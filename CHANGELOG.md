@@ -11,6 +11,9 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- The `iss` parameter ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)) in authorization
+  responses, both success and error, added to the query of the redirect. The metadata has
+  `authorization_response_iss_parameter_supported: true`.
 - Authorization server metadata ([RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)) at
   `GET /.well-known/oauth-authorization-server`, built from `server.public_base_url` and the
   configuration.
@@ -76,13 +79,34 @@ a breaking change bumps the minor version.
   wildcard arm no longer compiles.
 - A store adapter outside this repository must save and read `pkce` for authorization requests and
   codes. The `authorization_flow_records_roundtrip` case of `komainu-testkit` checks this.
-- The `komainu` facade with the `http` feature sets `ApplicationConfig::issuer` from
-  `server.public_base_url` when it is unset. So the metadata now lists `private_key_jwt` in
+- The `komainu` facade with the `http` feature uses `server.public_base_url` as
+  `ApplicationConfig::issuer` when no application config is given. So the metadata now lists `private_key_jwt` in
   `token_endpoint_auth_methods_supported` and `revocation_endpoint_auth_methods_supported`, the
   jwt-bearer URN in `grant_types_supported`, and `RS256` and `ES256` in
   `token_endpoint_auth_signing_alg_values_supported` and
-  `revocation_endpoint_auth_signing_alg_values_supported`. There is no setting to turn this off.
-  Use `ApplicationConfig::with_issuer` when you build the use cases yourself.
+  `revocation_endpoint_auth_signing_alg_values_supported`. To turn them off, use
+  `disabled_auth_methods` or `disabled_grant_types`.
+  Pass the issuer to `ApplicationConfig::new` when you build the use cases yourself.
+- `ApplicationConfig::issuer` is now a required `String`. `ApplicationConfig::default` and
+  `ApplicationConfig::with_issuer` are removed; build the config with
+  `ApplicationConfig::new(issuer)` and adjust it with the other `with_*` methods.
+  `ApplicationConfig::validate` returns the new `ApplicationConfigError::EmptyIssuer` for an empty
+  issuer.
+- `AppState::new` returns `Result<Self, AppStateError>`. It fails with
+  `AppStateError::IssuerMismatch` unless `ApplicationConfig::issuer` is exactly equal to
+  `HttpConfig::public_base_url()`, which has no trailing `/`. Build `ApplicationConfig` with
+  `http_config.public_base_url()`, and handle the `Result`.
+- `KomainuBuilder::build` has the new error `BuildError::IssuerMismatch`, from the check above,
+  and `BuildError::MissingApplicationConfig`, returned only without the `http` feature when no
+  application config was given. With the `http` feature, the default is
+  `ApplicationConfig::new(http_config.public_base_url())`.
+- Because an issuer is now always set, `private_key_jwt` and the jwt-bearer grant are enabled for
+  users who had not set an issuer (when you build `ApplicationConfig` yourself). To turn them
+  off, use `disabled_auth_methods` or `disabled_grant_types`.
+- `ApplicationConfig::validate` returns `ApplicationConfigError::NoAuthMethod` only when no method
+  is left. Disabling both `client_secret_basic` and `client_secret_post` no longer triggers it
+  while `private_key_jwt` remains, so such a `disabled_auth_methods` setting in `komainu-server`,
+  which used to fail at startup, now starts.
 - `ClientAuthentication` has a new variant `Assertion`, `TokenEndpointAuthMethod` has
   `PrivateKeyJwt`, `GrantType` has `JwtBearer` and `GrantOrigin` has `JwtBearer`. They are
   exhaustive, so a `match` without a wildcard arm no longer compiles.

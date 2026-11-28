@@ -172,9 +172,9 @@ impl KomainuBuilder {
     ///
     /// The `csrf_cookie_ttl` of `config` is replaced by
     /// `ApplicationConfig::authorization_request_ttl`, because the CSRF cookie must live as
-    /// long as the authorization request. `ApplicationConfig::issuer` must equal
-    /// its public base URL; without an application config, the default uses that URL as the
-    /// issuer.
+    /// long as the authorization request. `ApplicationConfig::issuer` must equal its public base
+    /// URL (otherwise `BuildError::IssuerMismatch`); without an application config, the default
+    /// uses that URL as the issuer.
     #[cfg(feature = "http")]
     pub fn http_config(mut self, config: HttpConfig) -> Self {
         self.http_config = Some(config);
