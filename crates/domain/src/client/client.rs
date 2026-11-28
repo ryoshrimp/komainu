@@ -410,8 +410,9 @@ impl Client {
         }
     }
 
-    /// §3.1.2.3: requested must exactly match a registered URI;
-    /// when omitted, succeeds only if exactly one URI is registered.
+    /// §3.1.2.3: some registered URI must accept the requested one (exact match, except that
+    /// loopback URIs ignore the port, RFC 8252 §7.3); returns the *requested* URI, port included.
+    /// When omitted, succeeds only if exactly one URI is registered, and returns it unchanged.
     pub fn resolve_redirect_uri(
         &self,
         requested: Option<&RedirectUri>,
@@ -420,8 +421,8 @@ impl Client {
             Some(uri) => self
                 .redirect_uris
                 .iter()
-                .find(|registered| *registered == uri)
-                .cloned()
+                .any(|registered| registered.accepts(uri))
+                .then(|| uri.clone())
                 .ok_or(RedirectUriError::NotRegistered),
             None => match self.redirect_uris.as_slice() {
                 [only] => Ok(only.clone()),
@@ -531,8 +532,11 @@ impl Client {
             if !(1..=10).contains(&n) {
                 return Err(violation("redirect_uris must contain 1 to 10 entries"));
             }
-            let unique: BTreeSet<&str> =
-                self.redirect_uris.iter().map(RedirectUri::as_str).collect();
+            let unique: BTreeSet<&str> = self
+                .redirect_uris
+                .iter()
+                .map(RedirectUri::match_key)
+                .collect();
             if unique.len() != n {
                 return Err(violation("redirect_uris must not contain duplicates"));
             }
@@ -554,13 +558,19 @@ impl Client {
             ));
         }
         for uri in &self.redirect_uris {
-            let ok = match uri.scheme() {
-                "https" => true,
-                "http" => matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]")),
-                _ => self.client_type == ClientType::Public,
-            };
-            if !ok {
-                return Err(violation("redirect_uri scheme or host is not allowed"));
+            match uri.scheme() {
+                "https" => {}
+                "http" if uri.is_loopback() => {}
+                "http" => return Err(violation("redirect_uri scheme or host is not allowed")),
+                scheme if self.client_type == ClientType::Public => {
+                    // RFC 8252 §7.1: private-use schemes are reverse domain names.
+                    if !scheme.contains('.') {
+                        return Err(violation(
+                            "private-use redirect_uri scheme must contain a period",
+                        ));
+                    }
+                }
+                _ => return Err(violation("redirect_uri scheme or host is not allowed")),
             }
         }
         Ok(())
@@ -812,6 +822,127 @@ mod tests {
             two.resolve_redirect_uri(None),
             Err(RedirectUriError::Missing)
         );
+    }
+
+    fn loopback_client() -> Client {
+        let mut new = new_client(ClientType::Confidential);
+        new.redirect_uris = vec![uri("http://127.0.0.1/cb")];
+        Client::register(new, Some(secret("x").hash()), now()).unwrap()
+    }
+
+    #[test]
+    fn resolve_redirect_uri_ignores_loopback_port() {
+        let client = loopback_client();
+        assert_eq!(
+            client
+                .resolve_redirect_uri(Some(&uri("http://127.0.0.1:51234/cb")))
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:51234/cb"
+        );
+        assert_eq!(
+            client.resolve_redirect_uri(Some(&uri("http://localhost:51234/cb"))),
+            Err(RedirectUriError::NotRegistered)
+        );
+        assert_eq!(
+            client.resolve_redirect_uri(None).unwrap().as_str(),
+            "http://127.0.0.1/cb"
+        );
+    }
+
+    #[test]
+    fn loopback_duplicates_differing_only_by_port_are_rejected() {
+        let dup = || DomainError::ClientInvariant("redirect_uris must not contain duplicates");
+        let hash = Some(secret("x").hash());
+        let mut new = new_client(ClientType::Confidential);
+        new.redirect_uris = vec![
+            uri("http://127.0.0.1:3000/cb"),
+            uri("http://127.0.0.1:4000/cb"),
+        ];
+        assert_eq!(Client::register(new, hash, now()).unwrap_err(), dup());
+
+        let mut new = new_client(ClientType::Confidential);
+        new.redirect_uris = vec![uri("http://127.0.0.1/cb"), uri("http://localhost/cb")];
+        assert!(Client::register(new, hash, now()).is_ok());
+
+        let mut client = loopback_client();
+        let before = client.to_record();
+        let update = ClientUpdate {
+            redirect_uris: Some(vec![
+                uri("http://127.0.0.1:3000/cb"),
+                uri("http://127.0.0.1:4000/cb"),
+            ]),
+            ..Default::default()
+        };
+        assert_eq!(client.update(update, now()).unwrap_err(), dup());
+        assert_eq!(client.to_record(), before);
+    }
+
+    #[test]
+    fn private_use_scheme_needs_a_period_for_public_clients() {
+        let period =
+            DomainError::ClientInvariant("private-use redirect_uri scheme must contain a period");
+        let not_allowed =
+            DomainError::ClientInvariant("redirect_uri scheme or host is not allowed");
+        for bad in [
+            "myapp:/cb",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "file:///tmp/x",
+        ] {
+            let mut public = new_client(ClientType::Public);
+            public.redirect_uris = vec![uri(bad)];
+            assert_eq!(
+                Client::register(public, None, now()).unwrap_err(),
+                period,
+                "{bad}"
+            );
+            let mut conf = new_client(ClientType::Confidential);
+            conf.redirect_uris = vec![uri(bad)];
+            assert_eq!(
+                Client::register(conf, Some(secret("x").hash()), now()).unwrap_err(),
+                not_allowed,
+                "{bad}"
+            );
+        }
+        let mut public = new_client(ClientType::Public);
+        public.redirect_uris = vec![uri("com.example.app:/cb")];
+        assert!(Client::register(public, None, now()).is_ok());
+        let mut conf = new_client(ClientType::Confidential);
+        conf.redirect_uris = vec![uri("com.example.app:/cb")];
+        assert_eq!(
+            Client::register(conf, Some(secret("x").hash()), now()).unwrap_err(),
+            not_allowed
+        );
+    }
+
+    #[test]
+    fn non_loopback_http_spellings_are_rejected() {
+        let not_allowed =
+            DomainError::ClientInvariant("redirect_uri scheme or host is not allowed");
+        for bad in [
+            "http://127.1/cb",
+            "http://[0:0:0:0:0:0:0:1]/cb",
+            "http://local%68ost/cb",
+            "http:/localhost/cb",
+            "http://127.0.0.1/a\\b",
+            "http://localhost/cb?x=\\",
+        ] {
+            let mut public = new_client(ClientType::Public);
+            public.redirect_uris = vec![uri(bad)];
+            assert_eq!(
+                Client::register(public, None, now()).unwrap_err(),
+                not_allowed,
+                "public {bad}"
+            );
+            let mut conf = new_client(ClientType::Confidential);
+            conf.redirect_uris = vec![uri(bad)];
+            assert_eq!(
+                Client::register(conf, Some(secret("x").hash()), now()).unwrap_err(),
+                not_allowed,
+                "confidential {bad}"
+            );
+        }
     }
 
     #[test]
