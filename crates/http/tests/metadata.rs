@@ -56,6 +56,7 @@ async fn serves_the_document_with_headers() {
         "revocation_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "private_key_jwt", "none"],
         "revocation_endpoint_auth_signing_alg_values_supported": ["RS256", "ES256"],
         "code_challenge_methods_supported": ["S256"],
+        "authorization_response_iss_parameter_supported": true,
         "scopes_supported": ["read", "write"]
     });
     assert_eq!(json_body(&reply.body), expected);

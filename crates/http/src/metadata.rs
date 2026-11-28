@@ -35,6 +35,8 @@ pub struct AuthorizationServerMetadata {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub revocation_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
     pub code_challenge_methods_supported: Vec<&'static str>,
+    /// Always `true` (RFC 9207). Serialized after `code_challenge_methods_supported`.
+    pub authorization_response_iss_parameter_supported: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scopes_supported: Vec<String>,
 }
@@ -90,6 +92,7 @@ impl AuthorizationServerMetadata {
                 .iter()
                 .map(|v| v.as_str())
                 .collect(),
+            authorization_response_iss_parameter_supported: true,
             scopes_supported: capabilities
                 .scopes
                 .iter()

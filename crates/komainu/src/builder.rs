@@ -288,7 +288,8 @@ impl KomainuBuilder {
 
         #[cfg(feature = "http")]
         let state = {
-            let state = AppState::new(authorization.clone(), token.clone(), http_config);
+            let state = AppState::new(authorization.clone(), token.clone(), http_config)
+                .map_err(BuildError::IssuerMismatch)?;
             let state = match &signing_keys {
                 Some(service) => state.with_signing_keys(service.clone()),
                 None => state,
@@ -337,6 +338,10 @@ pub enum BuildError {
     /// The Argon2 hasher could not be initialized.
     #[error("failed to initialize the password hasher: {0}")]
     PasswordHasher(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// `ApplicationConfig::issuer` differs from `HttpConfig::public_base_url`.
+    #[cfg(feature = "http")]
+    #[error("invalid HTTP state: {0}")]
+    IssuerMismatch(#[source] komainu_http::AppStateError),
     /// The HTTP client for `jwks_uri` could not be created.
     #[cfg(feature = "jwks-uri")]
     #[error("failed to build the JWKS fetcher: {0}")]

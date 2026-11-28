@@ -33,7 +33,7 @@ pub use screens::{
     ConsentScreen, DefaultScreens, ErrorKind, ErrorScreen, FormTarget, LoggedOutScreen,
     LoginErrorKind, LoginScreen, RenderError, ScreenRenderer, ScreenRequest, form_fields,
 };
-pub use state::{AppState, HttpConfig, HttpConfigError};
+pub use state::{AppState, AppStateError, HttpConfig, HttpConfigError};
 
 /// All endpoints plus the middleware stack.
 ///

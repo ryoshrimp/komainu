@@ -76,7 +76,8 @@ impl Harness {
             AuthorizationService::new(deps.clone()),
             TokenService::new(deps.clone()),
             config,
-        );
+        )
+        .unwrap();
         Self {
             admin: AdminService::new(deps),
             router: komainu_http::router(state.clone()),
@@ -98,6 +99,7 @@ impl Harness {
             TokenService::new(deps.clone()),
             config,
         )
+        .unwrap()
         .with_screens(screens);
         Self {
             admin: AdminService::new(deps),

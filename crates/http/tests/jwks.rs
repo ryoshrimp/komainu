@@ -116,6 +116,7 @@ fn new_alone_does_not_enable_jwks() {
         AuthorizationService::new(env.deps.clone()),
         TokenService::new(env.deps.clone()),
         HttpConfig::new(BASE).unwrap(),
-    );
+    )
+    .unwrap();
     assert!(state.metadata().jwks_uri.is_none());
 }

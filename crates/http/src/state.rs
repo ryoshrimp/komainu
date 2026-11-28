@@ -151,6 +151,20 @@ pub enum HttpConfigError {
     MissingHost,
 }
 
+/// The error of [`AppState::new`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum AppStateError {
+    /// `ApplicationConfig::issuer` differs from `HttpConfig::public_base_url`.
+    #[error("issuer {issuer} does not match public_base_url {public_base_url}")]
+    IssuerMismatch {
+        /// The issuer of the application configuration.
+        issuer: String,
+        /// The public base URL of the HTTP configuration.
+        public_base_url: String,
+    },
+}
+
 /// The shared state of the handlers.
 #[derive(Clone)]
 pub struct AppState {
@@ -168,20 +182,31 @@ impl AppState {
     /// `authorization` and `token` must be built from the same `Dependencies` (the same
     /// `ApplicationConfig`). The published metadata is derived once, here, from the
     /// `TokenService` configuration, which is the authority.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `authorization.issuer()` differs from `config.public_base_url()`, because
+    /// the `iss` of authorization responses must equal the metadata `issuer` (RFC 9207).
     pub fn new(
         authorization: AuthorizationService,
         token: TokenService,
         config: HttpConfig,
-    ) -> Self {
+    ) -> Result<Self, AppStateError> {
+        if authorization.issuer() != config.public_base_url() {
+            return Err(AppStateError::IssuerMismatch {
+                issuer: authorization.issuer().to_owned(),
+                public_base_url: config.public_base_url().to_owned(),
+            });
+        }
         let metadata = AuthorizationServerMetadata::new(&config, &token.server_capabilities());
-        Self {
+        Ok(Self {
             authorization,
             token,
             config: Arc::new(config),
             screens: Arc::new(DefaultScreens),
             metadata: Arc::new(metadata),
             signing_keys: None,
-        }
+        })
     }
 
     /// The metadata served at `/.well-known/oauth-authorization-server`.
