@@ -5,7 +5,7 @@ use common::*;
 use komainu_application::{
     AuthorizeError, AuthorizeOutcome, AuthorizeParams, LoginError, NonRedirectableError,
 };
-use komainu_domain::{RedirectUri, Username};
+use komainu_domain::{ClientId, GrantType, OpaqueToken, RedirectUri, Username};
 
 /// `ISSUER` as it appears percent-encoded in a query string.
 const ISS: &str = "https%3A%2F%2Fas.example.com";
@@ -543,4 +543,114 @@ fn authorization_futures_are_send() {
     assert_send(&fx.authz.resume(&c, rid, None));
     assert_send(&fx.authz.decide(&c, rid, &csrf, None, true));
     assert_send(&fx.authz.logout(&c, &csrf));
+}
+
+fn public_setup(skip_consent: bool) -> (Fixture, ClientId) {
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let mut input = public(&[GrantType::AuthorizationCode]);
+    input.skip_consent = skip_consent;
+    let id = register_public(&fx, input);
+    create_user(&fx, "alice");
+    (fx, id)
+}
+
+/// Logs in, approves once (so a `Consent` is stored) and returns a live session token.
+fn consented_session(fx: &Fixture, client: &ClientId) -> OpaqueToken {
+    let s = start(fx, params(client, &[("scope", "read")])).unwrap();
+    let rid = request_id(&s.outcome);
+    let csrf = s.csrf_token.unwrap();
+    let logged = block_on(
+        fx.authz
+            .login(&ctx(), rid, &csrf, credentials("alice", PASSWORD)),
+    )
+    .unwrap();
+    block_on(
+        fx.authz
+            .decide(&ctx(), rid, &csrf, Some(&logged.session_token), true),
+    )
+    .unwrap();
+    logged.session_token
+}
+
+#[test]
+fn public_client_ignores_stored_consent_on_start() {
+    let (fx, client) = public_setup(false);
+    let session = consented_session(&fx, &client);
+    // F-11: the consent is still recorded.
+    let state = fx.env.store.state();
+    assert_eq!(state.consents.len(), 1);
+    let (id, record) = state.consents.iter().next().unwrap();
+    assert_eq!(id.client_id, client);
+    assert!(record.scope.is_subset(&scopes("read")) && scopes("read").is_subset(&record.scope));
+    let again = block_on(fx.authz.start(
+        &ctx(),
+        params(&client, &[("scope", "read")]),
+        Some(&session),
+    ))
+    .unwrap();
+    assert!(matches!(
+        again.outcome,
+        AuthorizeOutcome::ConsentRequired { .. }
+    ));
+}
+
+#[test]
+fn public_client_ignores_stored_consent_on_resume() {
+    let (fx, client) = public_setup(false);
+    consented_session(&fx, &client);
+    let s = start(&fx, params(&client, &[("scope", "read")])).unwrap();
+    assert!(matches!(s.outcome, AuthorizeOutcome::LoginRequired { .. }));
+    let rid = request_id(&s.outcome);
+    let logged = block_on(fx.authz.login(
+        &ctx(),
+        rid,
+        s.csrf_token.as_ref().unwrap(),
+        credentials("alice", PASSWORD),
+    ))
+    .unwrap();
+    let outcome = block_on(fx.authz.resume(&ctx(), rid, Some(&logged.session_token))).unwrap();
+    assert!(matches!(outcome, AuthorizeOutcome::ConsentRequired { .. }));
+}
+
+#[test]
+fn confidential_client_still_uses_stored_consent_on_resume() {
+    let (fx, client) = setup(false);
+    obtain_code(&fx, &client.id, "alice", &[("scope", "read")]);
+    let s = start(&fx, params(&client.id, &[("scope", "read")])).unwrap();
+    let rid = request_id(&s.outcome);
+    let logged = block_on(fx.authz.login(
+        &ctx(),
+        rid,
+        s.csrf_token.as_ref().unwrap(),
+        credentials("alice", PASSWORD),
+    ))
+    .unwrap();
+    let outcome = block_on(fx.authz.resume(&ctx(), rid, Some(&logged.session_token))).unwrap();
+    assert!(matches!(outcome, AuthorizeOutcome::Redirect { .. }));
+}
+
+#[test]
+fn skip_consent_applies_to_public_clients() {
+    let (fx, client) = public_setup(true);
+    let s = start(&fx, params(&client, &[("scope", "read")])).unwrap();
+    let rid = request_id(&s.outcome);
+    let logged = block_on(fx.authz.login(
+        &ctx(),
+        rid,
+        s.csrf_token.as_ref().unwrap(),
+        credentials("alice", PASSWORD),
+    ))
+    .unwrap();
+    let again = block_on(fx.authz.start(
+        &ctx(),
+        params(&client, &[("scope", "read")]),
+        Some(&logged.session_token),
+    ))
+    .unwrap();
+    match again.outcome {
+        AuthorizeOutcome::Redirect { location } => {
+            assert!(query_param(&location, "code").is_some())
+        }
+        other => panic!("expected redirect, got {other:?}"),
+    }
 }
