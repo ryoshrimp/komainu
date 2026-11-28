@@ -151,11 +151,11 @@ pub enum HttpConfigError {
     MissingHost,
 }
 
-/// The error of [`AppState::new`].
+/// Why [`AppState::new`] failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum AppStateError {
-    /// `ApplicationConfig::issuer` differs from `HttpConfig::public_base_url`.
+    /// `ApplicationConfig::issuer` is not `HttpConfig::public_base_url()`.
     #[error("issuer {issuer} does not match public_base_url {public_base_url}")]
     IssuerMismatch {
         /// The issuer of the application configuration.

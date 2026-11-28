@@ -21,8 +21,8 @@ pub struct ServerCapabilities {
     /// `[AuthorizationCode, ClientCredentials, RefreshToken]`, plus `JwtBearer` (unless
     /// disabled).
     pub grant_types: Vec<GrantType>,
-    /// `[ClientSecretBasic, ClientSecretPost]`, then `PrivateKeyJwt`,
-    /// plus `None` last when `allow_public_clients` is true.
+    /// `[ClientSecretBasic, ClientSecretPost]`, then `PrivateKeyJwt` (each unless disabled),
+    /// plus `None` last when `allow_public_clients` is true (unless disabled).
     pub token_endpoint_auth_methods: Vec<TokenEndpointAuthMethod>,
     /// Same as `token_endpoint_auth_methods`.
     pub revocation_endpoint_auth_methods: Vec<TokenEndpointAuthMethod>,

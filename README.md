@@ -60,9 +60,10 @@ Secrets (tokens, codes, client secrets, session IDs) are stored only as SHA-256 
 are stored with Argon2id, and none of these values is written to the logs.
 
 Not supported (yet): OpenID Connect, JWT access tokens, the token introspection endpoint, dynamic
-client registration, signed metadata, the implicit and password grants, external identity providers, rate limiting of logins, TLS
-termination (use a reverse proxy), translations of the built-in screens (they are English only;
-see [Embedding](#embedding-as-a-library) to replace them), and a REST/UI for administration.
+client registration, signed metadata, the implicit and password grants, external identity
+providers, rate limiting of logins, TLS termination (use a reverse proxy), translations of the
+built-in screens (they are English only; see [Embedding](#embedding-as-a-library) to replace
+them), and a REST/UI for administration.
 
 ## Quick start
 

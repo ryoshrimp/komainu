@@ -27,8 +27,9 @@ pub(crate) trait ClientAuthMethod: Send + Sync {
     /// The method this handler serves.
     fn method(&self) -> TokenEndpointAuthMethod;
     /// Whether to list it, from the configuration: `none` follows
-    /// `config.allow_public_clients`, `private_key_jwt`,
-    /// `client_secret_basic` and `client_secret_post` are always available. Whether
+    /// `config.allow_public_clients`; `client_secret_basic`, `client_secret_post` and
+    /// `private_key_jwt` are always available (the issuer is always set), unless
+    /// `config.disabled_auth_methods` removes them from the registry. Whether
     /// authentication succeeds is decided in `authenticate`.
     fn is_available(&self, config: &ApplicationConfig) -> bool;
     /// Values for `*_auth_signing_alg_values_supported`.

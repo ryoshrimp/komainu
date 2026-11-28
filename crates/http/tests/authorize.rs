@@ -202,6 +202,7 @@ async fn unknown_scope_redirects_with_invalid_scope() {
     );
     assert!(query_param(location, "error_description").is_some());
     assert_eq!(query_param(location, "state").as_deref(), Some("xyz"));
+    assert_eq!(query_param(location, "iss").as_deref(), Some(BASE));
 }
 
 #[tokio::test]

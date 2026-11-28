@@ -162,26 +162,7 @@ impl ApplicationConfig {
         }
         Ok(())
     }
-}
 
-/// An invalid [`ApplicationConfig`].
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum ApplicationConfigError {
-    /// `issuer` is empty.
-    #[error("issuer must not be empty")]
-    EmptyIssuer,
-    /// `disabled_grant_types` contains `AuthorizationCode`.
-    #[error("authorization_code cannot be disabled")]
-    AuthorizationCodeDisabled,
-    /// Every client authentication method is disabled or unavailable.
-    #[error("at least one client authentication method must stay enabled")]
-    NoAuthMethod,
-    /// `signing.retire_overlap` is shorter than `access_token_ttl`.
-    #[error("signing retire overlap must be at least the access token lifetime")]
-    RetireOverlapTooShort,
-}
-
-impl ApplicationConfig {
     /// Creates the configuration with the given issuer and the defaults of every other field.
     pub fn new(issuer: impl Into<String>) -> Self {
         Self {
@@ -201,4 +182,21 @@ impl ApplicationConfig {
             disabled_auth_methods: BTreeSet::new(),
         }
     }
+}
+
+/// An invalid [`ApplicationConfig`].
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ApplicationConfigError {
+    /// `issuer` is empty.
+    #[error("issuer must not be empty")]
+    EmptyIssuer,
+    /// `disabled_grant_types` contains `AuthorizationCode`.
+    #[error("authorization_code cannot be disabled")]
+    AuthorizationCodeDisabled,
+    /// Every client authentication method is disabled or unavailable.
+    #[error("at least one client authentication method must stay enabled")]
+    NoAuthMethod,
+    /// `signing.retire_overlap` is shorter than `access_token_ttl`.
+    #[error("signing retire overlap must be at least the access token lifetime")]
+    RetireOverlapTooShort,
 }

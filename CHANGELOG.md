@@ -80,12 +80,12 @@ a breaking change bumps the minor version.
 - A store adapter outside this repository must save and read `pkce` for authorization requests and
   codes. The `authorization_flow_records_roundtrip` case of `komainu-testkit` checks this.
 - The `komainu` facade with the `http` feature uses `server.public_base_url` as
-  `ApplicationConfig::issuer` when no application config is given. So the metadata now lists `private_key_jwt` in
-  `token_endpoint_auth_methods_supported` and `revocation_endpoint_auth_methods_supported`, the
-  jwt-bearer URN in `grant_types_supported`, and `RS256` and `ES256` in
-  `token_endpoint_auth_signing_alg_values_supported` and
-  `revocation_endpoint_auth_signing_alg_values_supported`. To turn them off, use
-  `disabled_auth_methods` or `disabled_grant_types`.
+  `ApplicationConfig::issuer` when no application config is given. So the metadata now lists
+  `private_key_jwt` in `token_endpoint_auth_methods_supported` and
+  `revocation_endpoint_auth_methods_supported`, the jwt-bearer URN in `grant_types_supported`, and
+  `RS256` and `ES256` in `token_endpoint_auth_signing_alg_values_supported` and
+  `revocation_endpoint_auth_signing_alg_values_supported`. To turn off `private_key_jwt` or the
+  jwt-bearer grant, use `disabled_auth_methods` or `disabled_grant_types`.
   Pass the issuer to `ApplicationConfig::new` when you build the use cases yourself.
 - `ApplicationConfig::issuer` is now a required `String`. `ApplicationConfig::default` and
   `ApplicationConfig::with_issuer` are removed; build the config with
@@ -104,9 +104,10 @@ a breaking change bumps the minor version.
   users who had not set an issuer (when you build `ApplicationConfig` yourself). To turn them
   off, use `disabled_auth_methods` or `disabled_grant_types`.
 - `ApplicationConfig::validate` returns `ApplicationConfigError::NoAuthMethod` only when no method
-  is left. Disabling both `client_secret_basic` and `client_secret_post` no longer triggers it
-  while `private_key_jwt` remains, so such a `disabled_auth_methods` setting in `komainu-server`,
-  which used to fail at startup, now starts.
+  is left. Disabling both `client_secret_basic` and `client_secret_post` (with public clients not
+  allowed, so `none` is unavailable too) no longer triggers it while `private_key_jwt` remains. So
+  `disabled_auth_methods = ["client_secret_basic", "client_secret_post"]` without public clients
+  in `komainu-server`, which used to fail at startup, now starts.
 - `ClientAuthentication` has a new variant `Assertion`, `TokenEndpointAuthMethod` has
   `PrivateKeyJwt`, `GrantType` has `JwtBearer` and `GrantOrigin` has `JwtBearer`. They are
   exhaustive, so a `match` without a wildcard arm no longer compiles.
