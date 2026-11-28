@@ -86,11 +86,13 @@ fn error_location(
     code: AuthorizeErrorCode,
     description: &str,
     state: Option<&State>,
+    issuer: &str,
 ) -> String {
     let mut params = vec![("error", code.as_str()), ("error_description", description)];
     if let Some(state) = state {
         params.push(("state", state.as_inner()));
     }
+    params.push(("iss", issuer));
     redirect_uri.with_query_params(&params)
 }
 
@@ -100,9 +102,10 @@ fn redirect_error(
     code: AuthorizeErrorCode,
     description: &str,
     state: Option<&State>,
+    issuer: &str,
 ) -> AuthorizeError {
     AuthorizeError::Redirect {
-        location: error_location(redirect_uri, code, description, state),
+        location: error_location(redirect_uri, code, description, state, issuer),
         error: code,
     }
 }
@@ -110,6 +113,11 @@ fn redirect_error(
 impl AuthorizationService {
     pub fn new(deps: Dependencies) -> Self {
         Self { deps }
+    }
+
+    /// The issuer sent as `iss` in authorization responses (`ApplicationConfig::issuer`).
+    pub fn issuer(&self) -> &str {
+        &self.deps.config.issuer
     }
 
     /// Handles `GET /authorize`.
@@ -166,12 +174,15 @@ impl AuthorizationService {
                     AuthorizeErrorCode::InvalidRequest,
                     "state is malformed",
                     None,
+                    &deps.config.issuer,
                 )
             })?),
             None => None,
         };
         let echo = if has("state") { None } else { state.as_ref() };
-        let fail = |code, description: &str| redirect_error(&redirect_uri, code, description, echo);
+        let fail = |code, description: &str| {
+            redirect_error(&redirect_uri, code, description, echo, &deps.config.issuer)
+        };
 
         // 5-9: errors reported to the client.
         if !params.duplicated.is_empty() {
@@ -426,6 +437,7 @@ impl AuthorizationService {
                 AuthorizeErrorCode::AccessDenied,
                 "the resource owner denied the request",
                 request.state(),
+                &deps.config.issuer,
             )
         };
         append_all(uow.as_mut(), events).await?;
@@ -523,6 +535,7 @@ impl AuthorizationService {
         if let Some(state) = request.state() {
             params.push(("state", state.as_inner()));
         }
+        params.push(("iss", &deps.config.issuer));
         let location = request.redirect_uri().with_query_params(&params);
         Ok((code, location))
     }
