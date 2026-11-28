@@ -43,7 +43,10 @@ fn missing_clock_without_std() {
 #[cfg(all(not(feature = "std"), not(feature = "http")))]
 #[test]
 fn all_components_without_std_build() {
-    let builder = no_std_parts(Komainu::builder().store(InMemoryUnitOfWorkFactory::new()));
+    let builder = no_std_parts(Komainu::builder().store(InMemoryUnitOfWorkFactory::new()))
+        .application_config(komainu::application::ApplicationConfig::new(
+            "https://auth.example.com",
+        ));
     assert!(builder.build().is_ok());
 }
 
@@ -76,7 +79,7 @@ mod flow {
     const REDIRECT: &str = "https://app.example/cb";
 
     fn config() -> ApplicationConfig {
-        ApplicationConfig::default().with_scopes(vec![ScopeDefinition {
+        ApplicationConfig::new(BASE).with_scopes(vec![ScopeDefinition {
             name: ScopeToken::try_new("read".to_owned()).unwrap(),
             description: "Read your data".to_owned(),
         }])
@@ -432,7 +435,7 @@ mod signing {
     }
 
     fn signing() -> ApplicationConfig {
-        ApplicationConfig::default().with_signing(
+        ApplicationConfig::new("https://auth.example.com").with_signing(
             SigningConfig::new(vec![SigningAlgorithm::Es256], SigningPolicy::default()).unwrap(),
         )
     }
@@ -449,7 +452,7 @@ mod signing {
 
     #[test]
     fn invalid_config_is_reported() {
-        let config = ApplicationConfig::default()
+        let config = ApplicationConfig::new("https://auth.example.com")
             .with_disabled_grant_types([GrantType::AuthorizationCode].into());
         let error = builder().application_config(config).build().err().unwrap();
         assert!(matches!(error, BuildError::InvalidConfig(_)));
@@ -473,6 +476,7 @@ mod signing {
     #[test]
     fn without_signing_a_sealer_is_ignored() {
         let komainu = builder()
+            .application_config(ApplicationConfig::new("https://auth.example.com"))
             .key_sealer(Arc::new(TestKeySealer))
             .build()
             .unwrap();

@@ -18,17 +18,17 @@ pub struct ServerCapabilities {
     pub response_types: Vec<ResponseType>,
     /// Always `[ResponseMode::Query]` today.
     pub response_modes: Vec<ResponseMode>,
-    /// `[AuthorizationCode, ClientCredentials, RefreshToken]`, plus `JwtBearer` when `issuer`
-    /// is set.
+    /// `[AuthorizationCode, ClientCredentials, RefreshToken]`, plus `JwtBearer` (unless
+    /// disabled).
     pub grant_types: Vec<GrantType>,
-    /// `[ClientSecretBasic, ClientSecretPost]`, then `PrivateKeyJwt` when `issuer` is set,
+    /// `[ClientSecretBasic, ClientSecretPost]`, then `PrivateKeyJwt`,
     /// plus `None` last when `allow_public_clients` is true.
     pub token_endpoint_auth_methods: Vec<TokenEndpointAuthMethod>,
     /// Same as `token_endpoint_auth_methods`.
     pub revocation_endpoint_auth_methods: Vec<TokenEndpointAuthMethod>,
     /// `[CodeChallengeMethod::S256]`.
     pub code_challenge_methods: Vec<CodeChallengeMethod>,
-    /// `[Rs256, Es256]` when `issuer` is set (`private_key_jwt` is advertised), else empty.
+    /// `[Rs256, Es256]` while `private_key_jwt` is advertised, else empty.
     pub token_endpoint_auth_signing_algs: Vec<Algorithm>,
     /// Same as `token_endpoint_auth_signing_algs`.
     pub revocation_endpoint_auth_signing_algs: Vec<Algorithm>,

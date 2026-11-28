@@ -189,7 +189,7 @@ fn service(db: &TestDb) -> komainu_application::TokenService {
         random: Arc::new(komainu_adapter_std::OsSecureRandom),
         password_hasher: hasher.clone(),
         authenticator: Arc::new(BuiltinAuthenticator::new(hasher)),
-        config: Arc::new(ApplicationConfig::default()),
+        config: Arc::new(ApplicationConfig::new("https://as.example.com")),
     };
     TokenService::new(deps)
 }
@@ -318,10 +318,11 @@ async fn tokens_are_stored_hashed_only() {
     use std::sync::Arc;
     let db = start().await;
     let hasher = Arc::new(komainu_adapter_std::Argon2PasswordHasher::new().unwrap());
-    let config = ApplicationConfig::default().with_scopes(vec![ScopeDefinition {
-        name: ScopeToken::try_new("read".to_owned()).unwrap(),
-        description: "read".to_owned(),
-    }]);
+    let config =
+        ApplicationConfig::new("https://as.example.com").with_scopes(vec![ScopeDefinition {
+            name: ScopeToken::try_new("read".to_owned()).unwrap(),
+            description: "read".to_owned(),
+        }]);
     let clock: Arc<dyn komainu_application::Clock> = Arc::new(komainu_adapter_std::SystemClock);
     let deps = Dependencies {
         store: Arc::new(db.factory.clone()),

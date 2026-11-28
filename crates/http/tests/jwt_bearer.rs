@@ -18,10 +18,7 @@ const GRANT: &str = "urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer";
 const EXTERNAL: &str = "https://idp.example.org";
 
 fn harness() -> Harness {
-    Harness::from_config(
-        TestEnv::new(app_config().with_issuer(BASE)),
-        HttpConfig::new(BASE).unwrap(),
-    )
+    Harness::from_config(TestEnv::new(app_config()), HttpConfig::new(BASE).unwrap())
 }
 
 fn form(auth: &str, body: &str) -> Request<Body> {
@@ -136,7 +133,7 @@ async fn unregistered_issuer_is_invalid_grant() {
 }
 
 #[tokio::test]
-async fn metadata_lists_jwt_bearer_only_with_an_issuer() {
+async fn metadata_lists_jwt_bearer_unless_disabled() {
     let json = |body: String| serde_json::from_str::<Value>(&body).unwrap();
     let uri = "/.well-known/oauth-authorization-server";
     let urn = "urn:ietf:params:oauth:grant-type:jwt-bearer";
@@ -147,7 +144,11 @@ async fn metadata_lists_jwt_bearer_only_with_an_issuer() {
             .unwrap()
             .contains(&Value::from(urn))
     );
-    let without = json(Harness::new().send(get(uri, "")).await.body);
+    let disabled = Harness::from_config(
+        TestEnv::new(app_config().with_disabled_grant_types([GrantType::JwtBearer].into())),
+        HttpConfig::new(BASE).unwrap(),
+    );
+    let without = json(disabled.send(get(uri, "")).await.body);
     assert!(
         !without["grant_types_supported"]
             .as_array()

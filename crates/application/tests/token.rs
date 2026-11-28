@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use komainu_application::{AuditKind, TokenError, TokenRequest};
-use komainu_domain::{ClientKeys, GrantType, ScopeSet};
+use komainu_domain::{ClientKeys, GrantType, ScopeSet, TokenEndpointAuthMethod};
 use time::Duration;
 
 /// Registers a client with all grants, a user, and returns an authorization code.
@@ -784,13 +784,30 @@ fn private_key_jwt_client_id_mismatch_is_invalid_request() {
 }
 
 #[test]
-fn private_key_jwt_without_issuer_is_not_configured() {
-    let fx = Fixture::new();
+fn private_key_jwt_disabled_is_not_accepted() {
+    let (fx, _) = assertion_fixture();
     let key = key_with_kid("k1");
     let id = register_private_key_jwt(&fx, jwks_keys(&[&key]));
     let jwt = assertion(&fx, &key, &id, "j");
-    assert!(token_with(&fx, assertion_auth(None, jwt)).is_err());
-    assert_eq!(failure_reasons(&fx), ["not_configured"]);
+    // Disabled after the client was registered: the token endpoint refuses it.
+    let mut deps = fx.env.deps.clone();
+    deps.config = std::sync::Arc::new(
+        config().with_disabled_auth_methods([TokenEndpointAuthMethod::PrivateKeyJwt].into()),
+    );
+    let token = komainu_application::TokenService::new(deps.clone());
+    let err =
+        block_on(token.exchange(&ctx(), assertion_auth(None, jwt), cc_request())).unwrap_err();
+    assert!(matches!(err, TokenError::InvalidClient { .. }));
+    assert_eq!(failure_reasons(&fx), ["method_disabled"]);
+
+    // Registering a new such client is refused as well.
+    let admin = komainu_application::AdminService::new(deps);
+    let err =
+        block_on(admin.register_client(&ctx(), private_key_jwt(jwks_keys(&[&key])))).unwrap_err();
+    assert!(matches!(
+        err,
+        komainu_application::AdminError::AuthMethodDisabled(TokenEndpointAuthMethod::PrivateKeyJwt)
+    ));
 }
 
 #[test]
@@ -1039,7 +1056,7 @@ mod jwt_bearer {
 
     #[test]
     fn a_fake_subject_resolver_works_without_a_mapping_table() {
-        let test_env = komainu_testkit::TestEnv::new(config().with_issuer(ISSUER))
+        let test_env = komainu_testkit::TestEnv::new(config())
             .with_subject_resolver(std::sync::Arc::new(AliceResolver));
         let deps = test_env.deps.clone();
         let fx = Fixture {
@@ -1216,8 +1233,9 @@ mod jwt_bearer {
     }
 
     #[test]
-    fn unsupported_without_an_issuer() {
-        let fx = Fixture::new();
+    fn unsupported_when_jwt_bearer_is_disabled() {
+        let fx =
+            Fixture::with_config(config().with_disabled_grant_types([GrantType::JwtBearer].into()));
         let client = register(&fx, bearer(&[GrantType::ClientCredentials]));
         let err = exchange(&fx, client.basic(), request("x".to_owned())).unwrap_err();
         assert!(matches!(err, TokenError::UnsupportedGrantType));

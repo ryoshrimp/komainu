@@ -18,7 +18,7 @@ use time::Duration;
 
 fn env(algorithms: Vec<SigningAlgorithm>) -> (TestEnv, Arc<SigningKeyService>) {
     let config = SigningConfig::new(algorithms, SigningPolicy::default()).unwrap();
-    let env = TestEnv::new(ApplicationConfig::default()).with_signing(config);
+    let env = TestEnv::new(ApplicationConfig::new("https://as.example.com")).with_signing(config);
     let service = env.deps.signing_keys.clone().unwrap();
     (env, service)
 }
@@ -470,7 +470,8 @@ fn validate_checks_retire_overlap_against_the_access_token_ttl() {
         )
         .unwrap()
     };
-    let base = ApplicationConfig::default().with_access_token_ttl(Duration::hours(1));
+    let base =
+        ApplicationConfig::new("https://as.example.com").with_access_token_ttl(Duration::hours(1));
     assert_eq!(base.validate(), Ok(()));
     assert_eq!(
         base.clone()

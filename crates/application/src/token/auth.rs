@@ -27,7 +27,7 @@ pub(crate) trait ClientAuthMethod: Send + Sync {
     /// The method this handler serves.
     fn method(&self) -> TokenEndpointAuthMethod;
     /// Whether to list it, from the configuration: `none` follows
-    /// `config.allow_public_clients`, `private_key_jwt` follows `config.issuer.is_some()`,
+    /// `config.allow_public_clients`, `private_key_jwt`,
     /// `client_secret_basic` and `client_secret_post` are always available. Whether
     /// authentication succeeds is decided in `authenticate`.
     fn is_available(&self, config: &ApplicationConfig) -> bool;
@@ -177,8 +177,8 @@ impl ClientAuthMethod for PrivateKeyJwt {
     fn method(&self) -> TokenEndpointAuthMethod {
         TokenEndpointAuthMethod::PrivateKeyJwt
     }
-    fn is_available(&self, config: &ApplicationConfig) -> bool {
-        config.issuer.is_some()
+    fn is_available(&self, _config: &ApplicationConfig) -> bool {
+        true
     }
     fn signing_algs(&self) -> &'static [Algorithm] {
         &[Algorithm::Rs256, Algorithm::Es256]
@@ -212,31 +212,28 @@ mod tests {
     #[test]
     fn available_methods_follow_the_configuration() {
         use TokenEndpointAuthMethod::*;
-        let config = ApplicationConfig::default();
+        let config = ApplicationConfig::new("https://as.example.com");
         let registry = AuthMethodRegistry::builtin(&config);
         assert_eq!(
             registry.available(&config),
-            [ClientSecretBasic, ClientSecretPost]
-        );
-        assert!(registry.signing_algs(&config).is_empty());
-
-        let with_issuer = config.clone().with_issuer("https://as.example.com");
-        assert_eq!(
-            registry.available(&with_issuer),
             [ClientSecretBasic, ClientSecretPost, PrivateKeyJwt]
         );
         assert_eq!(
-            registry.signing_algs(&with_issuer),
+            registry.signing_algs(&config),
             [Algorithm::Rs256, Algorithm::Es256]
         );
 
-        let public_only = config.with_allow_public_clients(true);
+        let without_jwt = config
+            .clone()
+            .with_disabled_auth_methods([PrivateKeyJwt].into());
+        let registry_without_jwt = AuthMethodRegistry::builtin(&without_jwt);
         assert_eq!(
-            registry.available(&public_only),
-            [ClientSecretBasic, ClientSecretPost, None]
+            registry_without_jwt.available(&without_jwt),
+            [ClientSecretBasic, ClientSecretPost]
         );
+        assert!(registry_without_jwt.signing_algs(&without_jwt).is_empty());
 
-        let with_public = with_issuer.with_allow_public_clients(true);
+        let with_public = config.with_allow_public_clients(true);
         assert_eq!(
             registry.available(&with_public),
             [ClientSecretBasic, ClientSecretPost, PrivateKeyJwt, None]

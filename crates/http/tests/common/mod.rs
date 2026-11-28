@@ -48,7 +48,7 @@ pub fn app_config() -> ApplicationConfig {
         name: ScopeToken::try_new(name.to_owned()).unwrap(),
         description: description.to_owned(),
     };
-    ApplicationConfig::default().with_scopes(vec![
+    ApplicationConfig::new(BASE).with_scopes(vec![
         scope("read", "Read your data"),
         scope("write", "Write your data"),
     ])

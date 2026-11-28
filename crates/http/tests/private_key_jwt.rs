@@ -17,10 +17,7 @@ use time::Duration;
 const TYPE: &str = "urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer";
 
 fn harness() -> Harness {
-    Harness::from_config(
-        TestEnv::new(app_config().with_issuer(BASE)),
-        HttpConfig::new(BASE).unwrap(),
-    )
+    Harness::from_config(TestEnv::new(app_config()), HttpConfig::new(BASE).unwrap())
 }
 
 fn form(uri: &str, auth: Option<&str>, body: &str) -> Request<Body> {
@@ -167,7 +164,7 @@ async fn revoke_with_assertion_works_once() {
 }
 
 #[tokio::test]
-async fn metadata_advertises_private_key_jwt_only_with_an_issuer() {
+async fn metadata_advertises_private_key_jwt_unless_disabled() {
     let h = harness();
     let json: Value = serde_json::from_str(
         &h.send(get("/.well-known/oauth-authorization-server", ""))
@@ -191,7 +188,12 @@ async fn metadata_advertises_private_key_jwt_only_with_an_issuer() {
         json["revocation_endpoint_auth_signing_alg_values_supported"],
         serde_json::json!(["RS256", "ES256"])
     );
-    let plain = Harness::new();
+    let plain = Harness::from_config(
+        TestEnv::new(app_config().with_disabled_auth_methods(
+            [komainu_domain::TokenEndpointAuthMethod::PrivateKeyJwt].into(),
+        )),
+        HttpConfig::new(BASE).unwrap(),
+    );
     let json: Value = serde_json::from_str(
         &plain
             .send(get("/.well-known/oauth-authorization-server", ""))

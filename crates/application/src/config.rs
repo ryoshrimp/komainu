@@ -17,7 +17,7 @@ pub struct ScopeDefinition {
 
 /// Settings of the use cases.
 ///
-/// Start from [`Default`] and adjust with the `with_*` methods; the struct is
+/// Start from [`ApplicationConfig::new`] and adjust with the `with_*` methods; the struct is
 /// `#[non_exhaustive]`, so it cannot be built with a struct expression outside this crate.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -35,9 +35,10 @@ pub struct ApplicationConfig {
     pub purge_grace: Duration,
     pub audit_retention: Duration,
     /// The server's issuer identifier (for example `"https://as.example.com"`, no trailing `/`).
-    /// Assertions must have this value or `"{issuer}/token"` as `aud`. `None` disables
-    /// `private_key_jwt` and jwt-bearer. Defaults to `None`.
-    pub issuer: Option<String>,
+    /// Sent as `iss` in authorization responses (RFC 9207), and assertions must have this
+    /// value or `"{issuer}/token"` as `aud`. With `komainu-http` it must equal
+    /// `HttpConfig::public_base_url()` (checked by `AppState::new`).
+    pub issuer: String,
     /// Signing keys of the AS. `None` means the AS signs nothing. Defaults to `None`.
     pub signing: Option<SigningConfig>,
     /// Grant types turned off. Must not contain `AuthorizationCode` (see [`Self::validate`]).
@@ -118,13 +119,6 @@ impl ApplicationConfig {
         self
     }
 
-    /// Sets `issuer`.
-    #[must_use]
-    pub fn with_issuer(mut self, value: impl Into<String>) -> Self {
-        self.issuer = Some(value.into());
-        self
-    }
-
     /// Sets `signing`.
     #[must_use]
     pub fn with_signing(mut self, value: SigningConfig) -> Self {
@@ -149,6 +143,9 @@ impl ApplicationConfig {
     /// Checks combinations of settings that cannot work together. Returns the first
     /// violation.
     pub fn validate(&self) -> Result<(), ApplicationConfigError> {
+        if self.issuer.is_empty() {
+            return Err(ApplicationConfigError::EmptyIssuer);
+        }
         if self
             .disabled_grant_types
             .contains(&GrantType::AuthorizationCode)
@@ -170,6 +167,9 @@ impl ApplicationConfig {
 /// An invalid [`ApplicationConfig`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ApplicationConfigError {
+    /// `issuer` is empty.
+    #[error("issuer must not be empty")]
+    EmptyIssuer,
     /// `disabled_grant_types` contains `AuthorizationCode`.
     #[error("authorization_code cannot be disabled")]
     AuthorizationCodeDisabled,
@@ -181,8 +181,9 @@ pub enum ApplicationConfigError {
     RetireOverlapTooShort,
 }
 
-impl Default for ApplicationConfig {
-    fn default() -> Self {
+impl ApplicationConfig {
+    /// Creates the configuration with the given issuer and the defaults of every other field.
+    pub fn new(issuer: impl Into<String>) -> Self {
         Self {
             authorization_code_ttl: Duration::seconds(60),
             access_token_ttl: Duration::seconds(3600),
@@ -194,7 +195,7 @@ impl Default for ApplicationConfig {
             scopes: Vec::new(),
             purge_grace: Duration::hours(24),
             audit_retention: Duration::days(90),
-            issuer: None,
+            issuer: issuer.into(),
             signing: None,
             disabled_grant_types: BTreeSet::new(),
             disabled_auth_methods: BTreeSet::new(),

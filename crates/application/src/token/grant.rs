@@ -140,8 +140,8 @@ impl GrantHandler for JwtBearerGrant {
     fn grant_type(&self) -> GrantType {
         GrantType::JwtBearer
     }
-    fn is_available(&self, config: &ApplicationConfig) -> bool {
-        config.issuer.is_some()
+    fn is_available(&self, _config: &ApplicationConfig) -> bool {
+        true
     }
     fn handle<'a>(
         &'a self,
@@ -159,36 +159,40 @@ impl GrantHandler for JwtBearerGrant {
 mod tests {
     use super::*;
 
+    fn config() -> ApplicationConfig {
+        ApplicationConfig::new("https://as.example.com")
+    }
+
     #[test]
     fn available_grants_follow_the_configuration() {
-        let config = ApplicationConfig::default();
+        let config = config();
         let registry = GrantRegistry::builtin(&config);
         assert_eq!(
             registry.available(&config),
             [
                 GrantType::AuthorizationCode,
                 GrantType::ClientCredentials,
-                GrantType::RefreshToken
+                GrantType::RefreshToken,
+                GrantType::JwtBearer
             ]
         );
-        let config = config.with_issuer("https://as.example.com");
-        assert_eq!(
-            registry.available(&config).last(),
-            Some(&GrantType::JwtBearer)
-        );
-        assert_eq!(registry.available(&config).len(), 4);
+        let config = config.with_disabled_grant_types([GrantType::JwtBearer].into());
+        let registry = GrantRegistry::builtin(&config);
+        assert_eq!(registry.available(&config).len(), 3);
     }
 
     #[test]
     fn find_requires_registration_and_availability() {
-        let config = ApplicationConfig::default();
+        let config = config();
         let registry = GrantRegistry::builtin(&config);
         let jwt = GrantType::JwtBearer.as_str();
         assert!(registry.find("refresh_token", &config).is_some());
-        assert!(registry.find(jwt, &config).is_none());
-        assert!(registry.find("password", &config).is_none());
-        let config = config.with_issuer("https://as.example.com");
         assert!(registry.find(jwt, &config).is_some());
+        assert!(registry.find("password", &config).is_none());
         assert!(registry.is_registered(GrantType::JwtBearer));
+        let config = config.with_disabled_grant_types([GrantType::JwtBearer].into());
+        let registry = GrantRegistry::builtin(&config);
+        assert!(registry.find(jwt, &config).is_none());
+        assert!(!registry.is_registered(GrantType::JwtBearer));
     }
 }
