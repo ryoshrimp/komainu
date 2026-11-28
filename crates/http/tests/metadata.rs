@@ -45,10 +45,18 @@ async fn serves_the_document_with_headers() {
         "revocation_endpoint": "https://auth.example.com/revoke",
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
-        "grant_types_supported": ["authorization_code", "client_credentials", "refresh_token"],
-        "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
-        "revocation_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
+        "grant_types_supported": [
+            "authorization_code",
+            "client_credentials",
+            "refresh_token",
+            "urn:ietf:params:oauth:grant-type:jwt-bearer"
+        ],
+        "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "private_key_jwt", "none"],
+        "token_endpoint_auth_signing_alg_values_supported": ["RS256", "ES256"],
+        "revocation_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "private_key_jwt", "none"],
+        "revocation_endpoint_auth_signing_alg_values_supported": ["RS256", "ES256"],
         "code_challenge_methods_supported": ["S256"],
+        "authorization_response_iss_parameter_supported": true,
         "scopes_supported": ["read", "write"]
     });
     assert_eq!(json_body(&reply.body), expected);
@@ -59,8 +67,10 @@ async fn serves_the_document_with_headers() {
 
 #[tokio::test]
 async fn issuer_keeps_the_path_of_public_base_url() {
+    let mut config = app_config();
+    config.issuer = "https://example.com/auth".to_owned();
     let harness = Harness::from_config(
-        TestEnv::new(app_config()),
+        TestEnv::new(config),
         HttpConfig::new("https://example.com/auth").unwrap(),
     );
     let body = json_body(&harness.send(get(PATH, "")).await.body);
@@ -80,7 +90,11 @@ async fn issuer_keeps_the_path_of_public_base_url() {
 async fn public_clients_are_off_by_default() {
     let harness = Harness::new();
     let body = json_body(&harness.send(get(PATH, "")).await.body);
-    let methods = json!(["client_secret_basic", "client_secret_post"]);
+    let methods = json!([
+        "client_secret_basic",
+        "client_secret_post",
+        "private_key_jwt"
+    ]);
     assert_eq!(body["token_endpoint_auth_methods_supported"], methods);
     assert_eq!(body["revocation_endpoint_auth_methods_supported"], methods);
 }
@@ -88,7 +102,7 @@ async fn public_clients_are_off_by_default() {
 #[tokio::test]
 async fn scopes_key_is_absent_without_scopes() {
     let harness = Harness::from_config(
-        TestEnv::new(komainu_application::ApplicationConfig::default()),
+        TestEnv::new(komainu_application::ApplicationConfig::new(common::BASE)),
         HttpConfig::new(common::BASE).unwrap(),
     );
     let body = json_body(&harness.send(get(PATH, "")).await.body);

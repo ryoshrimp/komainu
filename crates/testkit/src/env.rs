@@ -90,7 +90,7 @@ mod tests {
     }
 
     fn env_with_user() -> (TestEnv, User) {
-        let env = TestEnv::new(ApplicationConfig::default());
+        let env = TestEnv::new(ApplicationConfig::new("https://as.example.com"));
         let user = User::create(
             UserId::new(uuid::Uuid::from_u128(7)),
             komainu_domain::Username::try_new("alice".to_owned()).unwrap(),
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn wiring_uses_fixed_clock() {
-        let env = TestEnv::new(ApplicationConfig::default());
+        let env = TestEnv::new(ApplicationConfig::new("https://as.example.com"));
         assert_eq!(env.deps.clock.now().unix_timestamp(), 1_767_225_600);
         env.clock.advance(time::Duration::seconds(5));
         assert_eq!(env.deps.clock.now().unix_timestamp(), 1_767_225_605);
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn uuid_v7_and_tokens_are_well_formed_and_distinct() {
-        let env = TestEnv::new(ApplicationConfig::default());
+        let env = TestEnv::new(ApplicationConfig::new("https://as.example.com"));
         let (clock, random) = (env.deps.clock.as_ref(), env.deps.random.as_ref());
         let a = new_uuid_v7(clock, random);
         let b = new_uuid_v7(clock, random);

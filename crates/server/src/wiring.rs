@@ -65,7 +65,23 @@ impl Settings {
                 })
             })
             .collect::<Result<Vec<_>, komainu::domain::DomainError>>()?;
-        let application = ApplicationConfig::default()
+        let http = if server.allow_insecure_http {
+            HttpConfig::new_insecure(&server.public_base_url)
+        } else {
+            HttpConfig::new(&server.public_base_url)
+        }
+        .map_err(|e| anyhow::anyhow!("server.public_base_url: {e}"))?
+        .with_cookie_secure(session.cookie_secure)
+        .with_max_body_bytes(MAX_BODY_BYTES);
+        let http = match &server.content_security_policy {
+            Some(policy) => http.with_content_security_policy(
+                ContentSecurityPolicy::custom(policy)
+                    .map_err(|e| anyhow::anyhow!("server.content_security_policy: {e}"))?,
+            ),
+            None => http,
+        };
+        // The issuer is the normalized public base URL.
+        let application = ApplicationConfig::new(http.public_base_url())
             .with_authorization_code_ttl(secs(oauth.authorization_code_ttl_secs))
             .with_access_token_ttl(secs(oauth.access_token_ttl_secs))
             .with_refresh_token_ttl(secs(oauth.refresh_token_ttl_secs))
@@ -114,24 +130,7 @@ impl Settings {
         application
             .validate()
             .map_err(|e| anyhow::anyhow!("invalid configuration: {e}"))?;
-        let http = if server.allow_insecure_http {
-            HttpConfig::new_insecure(&server.public_base_url)
-        } else {
-            HttpConfig::new(&server.public_base_url)
-        }
-        .map_err(|e| anyhow::anyhow!("server.public_base_url: {e}"))?
-        .with_cookie_secure(session.cookie_secure)
-        .with_max_body_bytes(MAX_BODY_BYTES)
-        .with_csrf_cookie_ttl(application.authorization_request_ttl);
-        let http = match &server.content_security_policy {
-            Some(policy) => http.with_content_security_policy(
-                ContentSecurityPolicy::custom(policy)
-                    .map_err(|e| anyhow::anyhow!("server.content_security_policy: {e}"))?,
-            ),
-            None => http,
-        };
-        // The issuer is the normalized public base URL; it enables private_key_jwt.
-        let application = application.with_issuer(http.public_base_url());
+        let http = http.with_csrf_cookie_ttl(application.authorization_request_ttl);
         let pg = PgStoreConfig {
             url: database.url,
             max_connections: database.max_connections,

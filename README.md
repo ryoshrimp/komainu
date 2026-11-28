@@ -25,6 +25,9 @@ Grants and endpoints:
   grant
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
   also advertises `private_key_jwt`, the jwt-bearer grant and the signing algorithms
+- The `iss` parameter in authorization responses
+  ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), advertised as
+  `authorization_response_iss_parameter_supported`
 - Client authentication with `client_secret_basic` (always) and `client_secret_post`
   (per client); public clients are off by default (`clients.allow_public`)
 - Client authentication with `private_key_jwt`
@@ -57,10 +60,10 @@ Secrets (tokens, codes, client secrets, session IDs) are stored only as SHA-256 
 are stored with Argon2id, and none of these values is written to the logs.
 
 Not supported (yet): OpenID Connect, JWT access tokens, the token introspection endpoint, dynamic
-client registration, the `iss` parameter of authorization responses (RFC 9207), signed metadata,
-the implicit and password grants, external identity providers, rate limiting of logins, TLS
-termination (use a reverse proxy), translations of the built-in screens (they are English only;
-see [Embedding](#embedding-as-a-library) to replace them), and a REST/UI for administration.
+client registration, signed metadata, the implicit and password grants, external identity
+providers, rate limiting of logins, TLS termination (use a reverse proxy), translations of the
+built-in screens (they are English only; see [Embedding](#embedding-as-a-library) to replace
+them), and a REST/UI for administration.
 
 ## Quick start
 

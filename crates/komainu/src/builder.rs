@@ -114,7 +114,8 @@ impl KomainuBuilder {
         self
     }
 
-    /// Default: `ApplicationConfig::default()`.
+    /// Default with `http`: `ApplicationConfig::new(http_config.public_base_url())`. Required
+    /// without `http`.
     pub fn application_config(mut self, config: ApplicationConfig) -> Self {
         self.application_config = Some(config);
         self
@@ -171,8 +172,9 @@ impl KomainuBuilder {
     ///
     /// The `csrf_cookie_ttl` of `config` is replaced by
     /// `ApplicationConfig::authorization_request_ttl`, because the CSRF cookie must live as
-    /// long as the authorization request. When `ApplicationConfig::issuer` is unset it
-    /// becomes the public base URL, which enables `private_key_jwt`.
+    /// long as the authorization request. `ApplicationConfig::issuer` must equal its public base
+    /// URL (otherwise `BuildError::IssuerMismatch`); without an application config, the default
+    /// uses that URL as the issuer.
     #[cfg(feature = "http")]
     pub fn http_config(mut self, config: HttpConfig) -> Self {
         self.http_config = Some(config);
@@ -193,11 +195,6 @@ impl KomainuBuilder {
     /// Returns a [`BuildError`] when the application configuration is invalid, a required
     /// part is missing or the password hasher cannot be created.
     pub fn build(self) -> Result<Komainu, BuildError> {
-        #[cfg_attr(not(feature = "http"), expect(unused_mut))]
-        let mut application_config = self.application_config.unwrap_or_default();
-        application_config
-            .validate()
-            .map_err(BuildError::InvalidConfig)?;
         let store = self.store.ok_or(BuildError::MissingStore)?;
 
         #[cfg(not(feature = "std"))]
@@ -232,12 +229,19 @@ impl KomainuBuilder {
         #[cfg(feature = "http")]
         let http_config = self.http_config.ok_or(BuildError::MissingHttpConfig)?;
         #[cfg(feature = "http")]
+        let application_config = self
+            .application_config
+            .unwrap_or_else(|| ApplicationConfig::new(http_config.public_base_url()));
+        #[cfg(not(feature = "http"))]
+        let application_config = self
+            .application_config
+            .ok_or(BuildError::MissingApplicationConfig)?;
+        application_config
+            .validate()
+            .map_err(BuildError::InvalidConfig)?;
+        #[cfg(feature = "http")]
         let http_config =
             http_config.with_csrf_cookie_ttl(application_config.authorization_request_ttl);
-        #[cfg(feature = "http")]
-        if application_config.issuer.is_none() {
-            application_config.issuer = Some(http_config.public_base_url().to_owned());
-        }
 
         let jwks_fetcher = self.jwks_fetcher;
         #[cfg(feature = "jwks-uri")]
@@ -284,7 +288,8 @@ impl KomainuBuilder {
 
         #[cfg(feature = "http")]
         let state = {
-            let state = AppState::new(authorization.clone(), token.clone(), http_config);
+            let state = AppState::new(authorization.clone(), token.clone(), http_config)
+                .map_err(BuildError::IssuerMismatch)?;
             let state = match &signing_keys {
                 Some(service) => state.with_signing_keys(service.clone()),
                 None => state,
@@ -320,6 +325,10 @@ pub enum BuildError {
     /// With the `http` feature, the HTTP settings are required.
     #[error("an HTTP configuration is required; call KomainuBuilder::http_config")]
     MissingHttpConfig,
+    /// No application configuration was given. Returned only without the `http` feature;
+    /// with it, the default is `ApplicationConfig::new(http_config.public_base_url())`.
+    #[error("an application configuration is required; call KomainuBuilder::application_config")]
+    MissingApplicationConfig,
     /// `ApplicationConfig::signing` is set but no key sealer was given.
     #[error("a key sealer is required when signing is enabled; call KomainuBuilder::key_sealer")]
     MissingKeySealer,
@@ -329,6 +338,10 @@ pub enum BuildError {
     /// The Argon2 hasher could not be initialized.
     #[error("failed to initialize the password hasher: {0}")]
     PasswordHasher(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// `ApplicationConfig::issuer` differs from `HttpConfig::public_base_url`.
+    #[cfg(feature = "http")]
+    #[error("invalid HTTP state: {0}")]
+    IssuerMismatch(#[source] komainu_http::AppStateError),
     /// The HTTP client for `jwks_uri` could not be created.
     #[cfg(feature = "jwks-uri")]
     #[error("failed to build the JWKS fetcher: {0}")]

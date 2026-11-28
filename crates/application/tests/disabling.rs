@@ -35,7 +35,11 @@ fn disabled_client_credentials() {
     let caps = ServerCapabilities::from_config(&cfg);
     assert_eq!(
         caps.grant_types,
-        [GrantType::AuthorizationCode, GrantType::RefreshToken]
+        [
+            GrantType::AuthorizationCode,
+            GrantType::RefreshToken,
+            GrantType::JwtBearer
+        ]
     );
 
     let fx = Fixture::new();
@@ -116,7 +120,11 @@ fn disabled_refresh_token_is_not_issued_and_not_accepted() {
             &config().with_disabled_grant_types(grants(&[GrantType::RefreshToken]))
         )
         .grant_types,
-        [GrantType::AuthorizationCode, GrantType::ClientCredentials]
+        [
+            GrantType::AuthorizationCode,
+            GrantType::ClientCredentials,
+            GrantType::JwtBearer
+        ]
     );
 }
 
@@ -125,7 +133,10 @@ fn disabled_client_secret_post() {
     let cfg =
         config().with_disabled_auth_methods([TokenEndpointAuthMethod::ClientSecretPost].into());
     let caps = ServerCapabilities::from_config(&cfg);
-    let expected = [TokenEndpointAuthMethod::ClientSecretBasic];
+    let expected = [
+        TokenEndpointAuthMethod::ClientSecretBasic,
+        TokenEndpointAuthMethod::PrivateKeyJwt,
+    ];
     assert_eq!(caps.token_endpoint_auth_methods, expected);
     assert_eq!(caps.revocation_endpoint_auth_methods, expected);
 
@@ -217,22 +228,35 @@ fn validate_rules() {
         cfg.validate(),
         Err(ApplicationConfigError::AuthorizationCodeDisabled)
     );
+    assert_eq!(
+        ApplicationConfig::new("").validate(),
+        Err(ApplicationConfigError::EmptyIssuer)
+    );
     let both = [
         TokenEndpointAuthMethod::ClientSecretBasic,
         TokenEndpointAuthMethod::ClientSecretPost,
     ];
-    let cfg = config().with_disabled_auth_methods(both.into());
+    let all = [
+        TokenEndpointAuthMethod::ClientSecretBasic,
+        TokenEndpointAuthMethod::ClientSecretPost,
+        TokenEndpointAuthMethod::PrivateKeyJwt,
+    ];
+    let cfg = config().with_disabled_auth_methods(all.into());
     assert_eq!(cfg.validate(), Err(ApplicationConfigError::NoAuthMethod));
     // Another method keeps the server usable.
     assert_eq!(
         cfg.clone().with_allow_public_clients(true).validate(),
         Ok(())
     );
-    assert_eq!(cfg.with_issuer(ISSUER).validate(), Ok(()));
+    // private_key_jwt alone keeps it usable too.
+    assert_eq!(
+        config().with_disabled_auth_methods(both.into()).validate(),
+        Ok(())
+    );
     // The first violation wins.
     let cfg = config()
         .with_disabled_grant_types(grants(&[GrantType::AuthorizationCode]))
-        .with_disabled_auth_methods(both.into());
+        .with_disabled_auth_methods(all.into());
     assert_eq!(
         cfg.validate(),
         Err(ApplicationConfigError::AuthorizationCodeDisabled)

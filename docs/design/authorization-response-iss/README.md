@@ -1,7 +1,7 @@
 # 認可応答の iss パラメータ（RFC 9207）設計書
 
-- 状態: 設計済み（未実装）
-- 最終更新: 2026-11-28
+- 状態: 実装済み
+- 最終更新: 2026-11-29
 - 関連: [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)、[Issue #28](https://github.com/ryoshrimp/komainu/issues/28)（本書はその 1 項目目「RFC 9207」だけを扱う）、[認可サーバー設計書 §8 ロードマップ](../authorization-server/README.md#8-ロードマップ)、[認可サーバーメタデータ設計書 U-2](../authorization-server-metadata/README.md#7-未決事項)
 
 ## 1. 概要

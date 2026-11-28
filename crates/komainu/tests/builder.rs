@@ -43,7 +43,10 @@ fn missing_clock_without_std() {
 #[cfg(all(not(feature = "std"), not(feature = "http")))]
 #[test]
 fn all_components_without_std_build() {
-    let builder = no_std_parts(Komainu::builder().store(InMemoryUnitOfWorkFactory::new()));
+    let builder = no_std_parts(Komainu::builder().store(InMemoryUnitOfWorkFactory::new()))
+        .application_config(komainu::application::ApplicationConfig::new(
+            "https://auth.example.com",
+        ));
     assert!(builder.build().is_ok());
 }
 
@@ -76,7 +79,7 @@ mod flow {
     const REDIRECT: &str = "https://app.example/cb";
 
     fn config() -> ApplicationConfig {
-        ApplicationConfig::default().with_scopes(vec![ScopeDefinition {
+        ApplicationConfig::new(BASE).with_scopes(vec![ScopeDefinition {
             name: ScopeToken::try_new("read".to_owned()).unwrap(),
             description: "Read your data".to_owned(),
         }])
@@ -391,8 +394,18 @@ mod flow {
     }
 
     #[tokio::test]
-    async fn http_config_alone_enables_private_key_jwt_in_the_metadata() {
-        let komainu = builder().build().unwrap();
+    async fn default_application_config_enables_private_key_jwt_in_the_metadata() {
+        let komainu = Komainu::builder()
+            .store(InMemoryUnitOfWorkFactory::new())
+            .clock(Arc::new(FixedClock::new(
+                time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+            )))
+            .random(Arc::new(SequenceRandom::default()))
+            .password_hasher(Arc::new(PlainPasswordHasher))
+            .http_config(HttpConfig::new(BASE).unwrap())
+            .build()
+            .unwrap();
+        assert_eq!(komainu.metadata().issuer, BASE);
         let reply = komainu
             .router()
             .oneshot(
@@ -409,6 +422,26 @@ mod flow {
         assert!(text.contains("private_key_jwt"), "{text}");
         assert!(text.contains("\"RS256\""), "{text}");
     }
+
+    #[test]
+    fn a_config_with_another_issuer_is_reported() {
+        let error = builder()
+            .application_config(ApplicationConfig::new("https://other.example.com"))
+            .build()
+            .err()
+            .unwrap();
+        assert!(matches!(error, komainu::BuildError::IssuerMismatch(_)));
+    }
+}
+
+#[cfg(not(feature = "http"))]
+#[test]
+fn missing_application_config_is_reported() {
+    let builder = Komainu::builder().store(InMemoryUnitOfWorkFactory::new());
+    #[cfg(not(feature = "std"))]
+    let builder = no_std_parts(builder);
+    let error = builder.build().err().unwrap();
+    assert!(matches!(error, BuildError::MissingApplicationConfig));
 }
 
 mod signing {
@@ -432,7 +465,7 @@ mod signing {
     }
 
     fn signing() -> ApplicationConfig {
-        ApplicationConfig::default().with_signing(
+        ApplicationConfig::new("https://auth.example.com").with_signing(
             SigningConfig::new(vec![SigningAlgorithm::Es256], SigningPolicy::default()).unwrap(),
         )
     }
@@ -449,7 +482,7 @@ mod signing {
 
     #[test]
     fn invalid_config_is_reported() {
-        let config = ApplicationConfig::default()
+        let config = ApplicationConfig::new("https://auth.example.com")
             .with_disabled_grant_types([GrantType::AuthorizationCode].into());
         let error = builder().application_config(config).build().err().unwrap();
         assert!(matches!(error, BuildError::InvalidConfig(_)));
@@ -473,6 +506,7 @@ mod signing {
     #[test]
     fn without_signing_a_sealer_is_ignored() {
         let komainu = builder()
+            .application_config(ApplicationConfig::new("https://auth.example.com"))
             .key_sealer(Arc::new(TestKeySealer))
             .build()
             .unwrap();

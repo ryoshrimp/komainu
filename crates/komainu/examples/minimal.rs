@@ -24,10 +24,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = connect(&pg).await?;
     migrate(&pool).await?;
 
-    let application = ApplicationConfig::default().with_scopes(vec![ScopeDefinition {
-        name: ScopeToken::try_new("read".to_owned())?,
-        description: "Read your data".to_owned(),
-    }]);
+    let application =
+        ApplicationConfig::new("http://127.0.0.1:8080").with_scopes(vec![ScopeDefinition {
+            name: ScopeToken::try_new("read".to_owned())?,
+            description: "Read your data".to_owned(),
+        }]);
     let komainu = Komainu::builder()
         .store(PgUnitOfWorkFactory::new(pool))
         .application_config(application)

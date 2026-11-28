@@ -47,7 +47,7 @@ pub fn config() -> ApplicationConfig {
         name: ScopeToken::try_new(name.to_owned()).unwrap(),
         description: description.to_owned(),
     };
-    ApplicationConfig::default().with_scopes(vec![
+    ApplicationConfig::new(ISSUER).with_scopes(vec![
         scope("read", "Read your data"),
         scope("write", "Write your data"),
     ])
@@ -268,7 +268,8 @@ pub fn assertion_fixture() -> (Fixture, StaticJwksFetcher) {
 /// [`assertion_fixture`] with another `issuer` value.
 pub fn assertion_fixture_with_issuer(issuer: &str) -> (Fixture, StaticJwksFetcher) {
     let fetcher = StaticJwksFetcher::new();
-    let config = config().with_issuer(issuer);
+    let mut config = config();
+    config.issuer = issuer.to_owned();
     let env = TestEnv::new(config).with_jwks_fetcher(Arc::new(fetcher.clone()));
     let deps = env.deps.clone();
     let fx = Fixture {

@@ -6,7 +6,7 @@ pub enum AuthorizeError {
     /// Must not redirect to the client. Show an error page.
     #[error("non-redirectable authorization error: {0}")]
     NonRedirectable(NonRedirectableError),
-    /// Redirect the user agent to `location`, which carries error/error_description/state.
+    /// Redirect the user agent to `location`, which carries error/error_description/state/iss.
     #[error("authorization error redirected to the client: {}", .error.as_str())]
     Redirect {
         location: String,

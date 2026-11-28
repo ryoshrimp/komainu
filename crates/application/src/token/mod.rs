@@ -418,12 +418,8 @@ impl TokenService {
 
     /// The configured issuer without a trailing `/`, so that `"{issuer}/token"` is the
     /// token endpoint that the metadata advertises.
-    fn own_issuer(&self) -> Option<&str> {
-        self.deps
-            .config
-            .issuer
-            .as_deref()
-            .map(|issuer| issuer.trim_end_matches('/'))
+    fn own_issuer(&self) -> &str {
+        self.deps.config.issuer.trim_end_matches('/')
     }
 
     /// `private_key_jwt` (RFC 7523 §2.2). On rejection the failure is audited in a new unit
@@ -478,9 +474,7 @@ impl TokenService {
         presented: &mut Option<String>,
     ) -> Result<(Box<dyn UnitOfWork>, Client), AssertionRejected> {
         let deps = &self.deps;
-        let Some(issuer) = self.own_issuer() else {
-            return Err("not_configured".into());
-        };
+        let issuer = self.own_issuer();
         let claims = jwt::peek_unverified(assertion, ASSERTION_MAX_LEN)
             .map_err(|_| AssertionRejected::from("malformed"))?;
         let (Some(iss), Some(sub)) = (claims.iss, claims.sub) else {
@@ -725,8 +719,7 @@ impl TokenService {
         request: &TokenRequest,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
-        // `exchange` already refused the grant without an issuer.
-        let own_issuer = self.own_issuer().ok_or(TokenError::UnsupportedGrantType)?;
+        let own_issuer = self.own_issuer();
         let assertion = request
             .assertion
             .as_deref()

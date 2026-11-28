@@ -5,7 +5,10 @@ use common::*;
 use komainu_application::{
     AuthorizeError, AuthorizeOutcome, AuthorizeParams, LoginError, NonRedirectableError,
 };
-use komainu_domain::Username;
+use komainu_domain::{RedirectUri, Username};
+
+/// `ISSUER` as it appears percent-encoded in a query string.
+const ISS: &str = "https%3A%2F%2Fas.example.com";
 
 fn setup(skip_consent: bool) -> (Fixture, Registered) {
     let fx = Fixture::new();
@@ -99,6 +102,10 @@ fn unsupported_response_type_redirects_with_error() {
         "{REDIRECT}?error=unsupported_response_type&error_description="
     )));
     assert_eq!(query_param(&location, "state").as_deref(), Some("xyz"));
+    assert!(
+        location.ends_with(&format!("&state=xyz&iss={ISS}")),
+        "{location}"
+    );
 }
 
 #[test]
@@ -305,7 +312,55 @@ fn consent_flow_issues_code_and_stores_consent() {
     assert!(location.starts_with(REDIRECT));
     assert_eq!(query_param(&location, "code").unwrap().len(), 43);
     assert_eq!(query_param(&location, "state").as_deref(), Some("xyz"));
+    let code = query_param(&location, "code").unwrap();
+    assert_eq!(
+        location,
+        format!("{REDIRECT}?code={code}&state=xyz&iss={ISS}")
+    );
     assert_eq!(fx.env.store.state().consents.len(), 1);
+}
+
+/// Logs in on a `skip_consent` client and returns the redirect location.
+fn skip_consent_location(fx: &Fixture, p: AuthorizeParams) -> String {
+    let s = start(fx, p).unwrap();
+    let rid = request_id(&s.outcome);
+    let csrf = s.csrf_token.unwrap();
+    let logged = block_on(
+        fx.authz
+            .login(&ctx(), rid, &csrf, credentials("alice", PASSWORD)),
+    )
+    .unwrap();
+    match block_on(fx.authz.resume(&ctx(), rid, Some(&logged.session_token))).unwrap() {
+        AuthorizeOutcome::Redirect { location } => location,
+        other => panic!("expected redirect, got {other:?}"),
+    }
+}
+
+#[test]
+fn success_redirect_without_state_ends_with_iss() {
+    let (fx, client) = setup(true);
+    let p = params(&client.id, &[("scope", "read"), ("state", "")]);
+    let location = skip_consent_location(&fx, p);
+    let code = query_param(&location, "code").unwrap();
+    assert_eq!(location, format!("{REDIRECT}?code={code}&iss={ISS}"));
+}
+
+#[test]
+fn success_redirect_keeps_existing_query_before_iss() {
+    let fx = Fixture::new();
+    let uri = "https://client.example.com/cb?x=1";
+    let mut input = confidential(&ALL_GRANTS);
+    input.skip_consent = true;
+    input.redirect_uris = vec![RedirectUri::try_new(uri.to_owned()).unwrap()];
+    let client = register(&fx, input);
+    create_user(&fx, "alice");
+    let p = params(&client.id, &[("scope", "read"), ("redirect_uri", uri)]);
+    let location = skip_consent_location(&fx, p);
+    let code = query_param(&location, "code").unwrap();
+    assert_eq!(
+        location,
+        format!("https://client.example.com/cb?x=1&code={code}&state=xyz&iss={ISS}")
+    );
 }
 
 #[test]
@@ -377,7 +432,7 @@ fn denial_redirects_with_access_denied_and_request_is_consumed() {
     assert_eq!(
         location,
         format!(
-            "{REDIRECT}?error=access_denied&error_description={}&state=xyz",
+            "{REDIRECT}?error=access_denied&error_description={}&state=xyz&iss={ISS}",
             query_param(&location, "error_description").unwrap()
         )
     );
