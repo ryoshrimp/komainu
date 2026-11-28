@@ -394,8 +394,18 @@ mod flow {
     }
 
     #[tokio::test]
-    async fn http_config_alone_enables_private_key_jwt_in_the_metadata() {
-        let komainu = builder().build().unwrap();
+    async fn default_application_config_enables_private_key_jwt_in_the_metadata() {
+        let komainu = Komainu::builder()
+            .store(InMemoryUnitOfWorkFactory::new())
+            .clock(Arc::new(FixedClock::new(
+                time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+            )))
+            .random(Arc::new(SequenceRandom::default()))
+            .password_hasher(Arc::new(PlainPasswordHasher))
+            .http_config(HttpConfig::new(BASE).unwrap())
+            .build()
+            .unwrap();
+        assert_eq!(komainu.metadata().issuer, BASE);
         let reply = komainu
             .router()
             .oneshot(
@@ -412,6 +422,26 @@ mod flow {
         assert!(text.contains("private_key_jwt"), "{text}");
         assert!(text.contains("\"RS256\""), "{text}");
     }
+
+    #[test]
+    fn a_config_with_another_issuer_is_reported() {
+        let error = builder()
+            .application_config(ApplicationConfig::new("https://other.example.com"))
+            .build()
+            .err()
+            .unwrap();
+        assert!(matches!(error, komainu::BuildError::IssuerMismatch(_)));
+    }
+}
+
+#[cfg(not(feature = "http"))]
+#[test]
+fn missing_application_config_is_reported() {
+    let builder = Komainu::builder().store(InMemoryUnitOfWorkFactory::new());
+    #[cfg(not(feature = "std"))]
+    let builder = no_std_parts(builder);
+    let error = builder.build().err().unwrap();
+    assert!(matches!(error, BuildError::MissingApplicationConfig));
 }
 
 mod signing {

@@ -124,6 +124,12 @@ async fn full_authorization_code_flow() {
     assert!(location.starts_with("https://app.example/cb?"));
     assert_eq!(query_param(location, "code").unwrap().len(), 43);
     assert_eq!(query_param(location, "state").as_deref(), Some("xyz"));
+    assert!(location.ends_with("&iss=https%3A%2F%2Fauth.example.com"));
+    assert_eq!(
+        query_param(location, "iss").as_deref(),
+        Some(h.state.metadata().issuer.as_str())
+    );
+    assert_eq!(query_param(location, "iss").as_deref(), Some(BASE));
 }
 
 #[tokio::test]
@@ -151,6 +157,15 @@ async fn deny_redirects_with_access_denied() {
     assert_eq!(
         query_param(decision.location(), "error").as_deref(),
         Some("access_denied")
+    );
+    assert!(
+        decision
+            .location()
+            .ends_with("&iss=https%3A%2F%2Fauth.example.com")
+    );
+    assert_eq!(
+        query_param(decision.location(), "iss").as_deref(),
+        Some(BASE)
     );
 }
 

@@ -398,6 +398,10 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
     let metadata: serde_json::Value =
         serde_json::from_str(&response.text().await.unwrap()).unwrap();
     assert_eq!(metadata["issuer"], base.as_str());
+    assert_eq!(
+        metadata["authorization_response_iss_parameter_supported"],
+        true
+    );
     let token_endpoint = text(&metadata, "token_endpoint");
     let revocation_endpoint = text(&metadata, "revocation_endpoint");
     assert_eq!(token_endpoint, format!("{base}/token"));
@@ -472,6 +476,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
     assert_eq!(to.as_str().split('?').next(), Some(REDIRECT_URI));
     assert_eq!(query(&to, "error").as_deref(), Some("invalid_scope"));
     assert_eq!(query(&to, "state").as_deref(), Some("xyz"));
+    assert_eq!(query(&to, "iss").as_deref(), Some(h.base.as_str()));
 
     // F-1: authorize -> login (wrong password first) -> consent -> code.
     let response = h.authorize(&web_id, "read write").await;
@@ -543,6 +548,9 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
     let to = location(&response);
     assert_eq!(to.as_str().split('?').next(), Some(REDIRECT_URI));
     assert_eq!(query(&to, "state").as_deref(), Some("xyz"));
+    // RFC 9207 (F-6): the response names the issuer the metadata document names.
+    assert_eq!(query(&to, "iss").as_deref(), metadata["issuer"].as_str());
+    assert_eq!(query(&to, "iss").as_deref(), Some(h.base.as_str()));
     let code1 = query(&to, "code").unwrap();
     assert_eq!(code1.len(), 43);
     secrets.push(("code 1", code1.clone()));
