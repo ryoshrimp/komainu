@@ -12,6 +12,8 @@ use crate::error::DomainError;
 pub struct RedirectUri {
     raw: String,
     parsed: url::Url,
+    /// `Some(raw string without the port)` for a loopback URI; see `loopback_match_key`.
+    loopback_key: Option<String>,
 }
 
 impl PartialEq for RedirectUri {
@@ -58,11 +60,81 @@ fn parse_redirect_uri(s: &str) -> Result<url::Url, DomainError> {
     url::Url::parse(s).map_err(|_| DomainError::invalid("redirect_uri", "not an absolute URI"))
 }
 
+/// Match key of a loopback URI (README §2.3, §4.1), or `None` if `raw` is not one.
+///
+/// The raw host is cut out of the original string, not out of the `url` parse, so that
+/// spellings `url` rewrites (`127.1`, `local%68ost`, ...) are not taken for loopback.
+fn loopback_match_key(raw: &str, parsed: &url::Url) -> Option<String> {
+    const SCHEME: usize = "http://".len();
+    if parsed.scheme() != "http"
+        || !raw.get(..SCHEME)?.eq_ignore_ascii_case("http://")
+        || raw.contains('\\')
+    {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
+        return None;
+    }
+    let rest = &raw[SCHEME..];
+    let authority_len = rest.find(['/', '?']).unwrap_or(rest.len());
+    let authority = &rest[..authority_len];
+    let host_start = authority.rfind('@').map_or(0, |i| i + 1);
+    let host_part = &authority[host_start..];
+    let raw_host_len = if host_part.starts_with('[') {
+        host_part.find(']')? + 1
+    } else {
+        host_part.find(':').unwrap_or(host_part.len())
+    };
+    if !host_part[..raw_host_len].eq_ignore_ascii_case(host) {
+        return None;
+    }
+    let port_start = host_start + raw_host_len;
+    // Whatever follows the raw host in the authority is `:` plus optional digits: `try_new`
+    // already rejects whitespace and control characters, and `url` rejects a non-numeric port.
+    // So dropping it removes exactly the port.
+    Some(format!(
+        "{}{}",
+        &raw[..SCHEME + port_start],
+        &rest[authority_len..]
+    ))
+}
+
 impl RedirectUri {
     /// Validates `raw` and keeps it unchanged.
     pub fn try_new(raw: String) -> Result<Self, DomainError> {
         let parsed = parse_redirect_uri(&raw)?;
-        Ok(Self { raw, parsed })
+        let loopback_key = loopback_match_key(&raw, &parsed);
+        Ok(Self {
+            raw,
+            parsed,
+            loopback_key,
+        })
+    }
+
+    /// True for a loopback URI as defined in README §2.3 (RFC 8252 §7.3): `http://` written
+    /// out, no backslash, `host()` is `localhost`, `127.0.0.1` or `[::1]` and the raw host
+    /// spells it the same way (ASCII case aside). `https` URIs are never loopback URIs here.
+    pub fn is_loopback(&self) -> bool {
+        self.loopback_key.is_some()
+    }
+
+    /// Whether `self`, a registered redirect URI, accepts `presented` from a request.
+    /// Loopback URIs (both sides): same `host()` and equal strings once the port is removed
+    /// (RFC 8252 §8.4). Otherwise: exact string match, the same as `==`.
+    pub fn accepts(&self, presented: &RedirectUri) -> bool {
+        if self.is_loopback() && presented.is_loopback() {
+            self.host() == presented.host() && self.match_key() == presented.match_key()
+        } else {
+            self == presented
+        }
+    }
+
+    /// The string compared by `accepts`: for a loopback URI the original string without the
+    /// port (`http://127.0.0.1:8080/cb` -> `http://127.0.0.1/cb`), otherwise the original
+    /// string itself.
+    pub(crate) fn match_key(&self) -> &str {
+        self.loopback_key.as_deref().unwrap_or(&self.raw)
     }
 
     pub fn as_str(&self) -> &str {
@@ -162,5 +234,93 @@ mod tests {
             uri("https://a.example/cb").with_query_params(&[("code", "abc")]),
             "https://a.example/cb?code=abc"
         );
+    }
+
+    #[test]
+    fn is_loopback_cases() {
+        for ok in [
+            "http://127.0.0.1/cb",
+            "http://[::1]:1/cb",
+            "HTTP://LocalHost/cb",
+            "http://user@localhost:8/cb",
+        ] {
+            assert!(uri(ok).is_loopback(), "{ok}");
+        }
+        for ng in [
+            "https://localhost/cb",
+            "http://127.0.0.2/cb",
+            "http://localhost.evil.com/cb",
+            "http://evil.com\\@localhost/cb",
+            "http://localhost\\@127.0.0.1:80/cb",
+            "com.example.app:/cb",
+            "http://127.1/cb",
+            "http://[0:0:0:0:0:0:0:1]/cb",
+            "http://local%68ost/cb",
+            "http:/localhost/cb",
+            "http:localhost:5/cb",
+            "http://ｌｏｃａｌｈｏｓｔ/cb",
+            "http://127.0.0.1/a\\b",
+            "http://localhost/cb?x=\\",
+        ] {
+            assert!(!uri(ng).is_loopback(), "{ng}");
+        }
+    }
+
+    #[test]
+    fn match_key_drops_the_port() {
+        for (from, key) in [
+            ("http://127.0.0.1:8080/cb", "http://127.0.0.1/cb"),
+            ("http://[::1]:8080", "http://[::1]"),
+            (
+                "http://user@localhost:80/cb?x=1",
+                "http://user@localhost/cb?x=1",
+            ),
+            ("http://127.0.0.1:/cb", "http://127.0.0.1/cb"),
+            ("HTTP://LocalHost:9/cb", "HTTP://LocalHost/cb"),
+            ("https://a.example:443/cb", "https://a.example:443/cb"),
+        ] {
+            assert_eq!(uri(from).match_key(), key, "{from}");
+        }
+    }
+
+    #[test]
+    fn accepts_pairs() {
+        for (reg, req) in [
+            ("http://127.0.0.1/cb", "http://127.0.0.1:51234/cb"),
+            (
+                "http://localhost:3000/callback",
+                "http://localhost:4000/callback",
+            ),
+            (
+                "http://localhost:3000/callback",
+                "http://localhost/callback",
+            ),
+            ("http://[::1]/cb", "http://[::1]:8080/cb"),
+            ("HTTP://LocalHost/cb", "HTTP://LocalHost:5/cb"),
+            ("https://a.example/cb", "https://a.example/cb"),
+        ] {
+            assert!(uri(reg).accepts(&uri(req)), "{reg} {req}");
+        }
+        for (reg, req) in [
+            ("http://127.0.0.1/cb", "http://127.0.0.1:5000/cb/"),
+            ("http://127.0.0.1/cb", "http://127.0.0.1:5000/CB"),
+            ("http://127.0.0.1/cb", "http://127.0.0.1:5000/cb?x=1"),
+            ("http://127.0.0.1/cb", "http://localhost:5000/cb"),
+            ("http://127.0.0.1/cb", "http://[::1]:5000/cb"),
+            ("http://127.0.0.1/cb", "https://127.0.0.1:5000/cb"),
+            ("https://a.example/cb", "https://a.example:443/cb"),
+            ("https://a.example/cb", "https://a.example:8443/cb"),
+            ("https://localhost/cb", "https://localhost:8443/cb"),
+            ("http://localhost/cb", "http://localhost:1@evil.com/cb"),
+            ("http://localhost/cb", "http://evil.com\\@localhost/cb"),
+            (
+                "http://localhost\\@127.0.0.1/cb",
+                "http://localhost\\@127.0.0.1:80/cb",
+            ),
+            ("http://127.0.0.1/cb", "http://127.1:5/cb"),
+            ("http://LocalHost/cb", "http://localhost:5/cb"),
+        ] {
+            assert!(!uri(reg).accepts(&uri(req)), "{reg} {req}");
+        }
     }
 }
