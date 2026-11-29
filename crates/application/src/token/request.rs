@@ -142,6 +142,8 @@ pub struct AccessTokenInfo {
     /// None for `client_credentials`.
     pub subject: Option<Subject>,
     pub scope: ScopeSet,
+    /// The token's audience (RFC 8707), in issue order. Empty when none was given.
+    pub audiences: Vec<ResourceUri>,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }

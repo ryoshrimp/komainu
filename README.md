@@ -40,6 +40,11 @@ Grants and endpoints:
   `--access-token-audience` list, else `invalid_target`; the requested values are the audience
   (`aud`) of the access token, opaque or JWT, and the consent screen lists them. A client with two
   or more allowed resources must send `resource` on `POST /token`
+- Bearer token helper for a resource server in the same process ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750),
+  the `komainu-bearer` crate, `komainu::bearer`): an axum layer that reads the `Authorization`
+  header (the form body when enabled), checks the token and its audience, answers `400`, `401`
+  and `403` with `WWW-Authenticate: Bearer` (and `resource_metadata`), and gives the handler the
+  token with `require_scopes`. A token in the URI query is never read
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
   also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
   `private_key_jwt`, the jwt-bearer grant and the signing algorithms
@@ -102,12 +107,13 @@ See [docs/security/rfc9700.md](docs/security/rfc9700.md) for how komainu measure
 RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not do yet,
 [docs/security/rfc10017.md](docs/security/rfc10017.md) for RFC 10017 (OAuth 2.0 for
 Browser-Based Applications), [docs/security/rfc9068.md](docs/security/rfc9068.md) for
-RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens), and
+RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens),
 [docs/security/rfc7662.md](docs/security/rfc7662.md) for RFC 7662 (OAuth 2.0 Token
 Introspection), [docs/security/rfc8707.md](docs/security/rfc8707.md) for RFC 8707 (Resource
-Indicators, with what to do when upgrading), and
+Indicators, with what to do when upgrading),
 [docs/security/rfc9701.md](docs/security/rfc9701.md) for RFC 9701 (JWT Response for OAuth Token
-Introspection).
+Introspection) and [docs/security/rfc6750.md](docs/security/rfc6750.md) for RFC 6750 (Bearer
+Token Usage, the resource server side).
 
 Not supported (yet): OpenID Connect, dynamic client registration, signed metadata, the implicit
 and password grants, external identity providers, rate limiting of logins, TLS termination (use a reverse proxy),
@@ -303,6 +309,7 @@ komainu keeps the status codes, headers, cookies and CSRF checks. Examples:
 ```sh
 cargo run -p komainu --example minimal          # PostgreSQL (DATABASE_URL) and the default screens
 cargo run -p komainu --example custom_screens   # in-memory store and a Japanese login screen
+cargo run -p komainu --example resource_server  # a protected /api/items in the same process (komainu::bearer)
 ```
 
 The `komainu-testkit` crate has in-memory adapters and a conformance suite
@@ -318,6 +325,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-application` | use cases and the ports (traits) they need |
 | `komainu-adapter-postgres` | PostgreSQL implementation of the ports, with migrations |
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
+| `komainu-bearer` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
 | `komainu-adapter-http` | `ReqwestJwksFetcher`, which fetches client `jwks_uri` documents |

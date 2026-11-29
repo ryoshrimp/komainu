@@ -1,0 +1,27 @@
+[package]
+name = "komainu-bearer"
+description = "Bearer token (RFC 6750) helpers for resource servers that accept komainu access tokens"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["oauth2", "axum", "bearer", "resource-server", "rfc6750"]
+categories = ["authentication", "web-programming::http-server"]
+
+[dependencies]
+axum.workspace = true
+url.workspace = true
+thiserror.workspace = true
+form_urlencoded.workspace = true
+tower.workspace = true
+http-body-util.workspace = true
+tracing.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

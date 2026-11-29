@@ -11,6 +11,16 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- The `komainu-bearer` crate (RFC 6750, for a resource server): `bearer_from_headers`,
+  `bearer_from_form`, `BearerToken`, `BearerError`, `Challenge` (with `realm` and RFC 9728
+  `resource_metadata`), `BearerConfig` (the resource server's own Resource URI is required;
+  `allow_form_body`, `with_max_form_bytes`, `with_challenge`), the axum `BearerLayer`, the
+  `Authenticated` extractor with `require_scopes`, `BearerRejection`, and the `TokenVerifier`
+  trait with `VerifiedToken` and `VerifyError`. The audience is always checked; a token in the URI query is never read.
+- `komainu_http::TokenServiceVerifier`, a `TokenVerifier` for a resource server in the same
+  process as komainu, and `komainu::bearer` (the `http` feature re-exports `komainu-bearer`).
+- The example `resource_server` (`cargo run -p komainu --example resource_server`) and the
+  checklist [docs/security/rfc6750.md](docs/security/rfc6750.md).
 - `introspection_resources` (0 to 10 Resource URIs; 1 to 10 when `introspection_allowed`, empty
   otherwise, no duplicates) in `Client`, `NewClient`, `ClientRecord`, `ClientUpdate`,
   `RegisterClient` and `ClientView`, with the accessor `Client::introspection_resources()`.
@@ -232,6 +242,8 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `AccessTokenInfo` (from `TokenService::verify_access_token`) has a new public field `audiences`;
+  code that builds `AccessTokenInfo` with a struct literal must set it.
 - A client with two or more `access_token_audiences` must send `resource` on `POST /token`; when
   it is omitted the answer is `400 invalid_target` (the grant's target resources decide for
   `authorization_code` and `refresh_token`). `client_credentials` and jwt-bearer used to put every

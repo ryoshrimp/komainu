@@ -2128,6 +2128,7 @@ dependencies = [
  "komainu-adapter-postgres",
  "komainu-adapter-std",
  "komainu-application",
+ "komainu-bearer",
  "komainu-domain",
  "komainu-http",
  "komainu-testkit",
@@ -2199,6 +2200,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "komainu-bearer"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "axum",
+ "form_urlencoded",
+ "http-body-util",
+ "thiserror",
+ "time",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "komainu-domain"
 version = "0.1.0-alpha.3"
 dependencies = [
@@ -2222,6 +2238,7 @@ dependencies = [
  "form_urlencoded",
  "http-body-util",
  "komainu-application",
+ "komainu-bearer",
  "komainu-domain",
  "komainu-jose",
  "komainu-testkit",
