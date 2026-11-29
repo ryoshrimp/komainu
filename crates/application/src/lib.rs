@@ -17,6 +17,7 @@ pub mod deps;
 pub mod ids;
 pub mod maintenance;
 pub mod port;
+pub mod registration;
 pub mod signing;
 mod support;
 pub mod token;
@@ -47,6 +48,10 @@ pub use deps::Dependencies;
 pub use ids::{new_opaque_token, new_uuid_v7};
 pub use maintenance::{MaintenanceService, PurgeReport};
 pub use port::*;
+pub use registration::{
+    ClientInformation, RegistrationError, RegistrationErrorCode, RegistrationRequest,
+    RegistrationService,
+};
 pub use signing::{
     RevokeOutcome, RotationReport, SigningConfig, SigningConfigError, SigningKeyError,
     SigningKeyService, SigningKeySummary,

@@ -1,6 +1,6 @@
 //! Administration use cases for clients and users (used by the CLI).
 
-mod checks;
+pub(crate) mod checks;
 mod error;
 mod initial_access_token;
 mod issuer;

@@ -1,0 +1,191 @@
+//! Validation of registration members into a [`NewClient`] and its [`RegistrationMetadata`]
+//! (design §5.3 and §5.4).
+
+use std::collections::BTreeSet;
+use std::str::FromStr;
+
+use komainu_domain::{
+    Client, ClientId, ClientKeys, ClientName, ClientType, DomainError, GrantType, HttpsUrl,
+    JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata, ScopeSet, ScopeToken,
+    SigningAlgorithm, TokenEndpointAuthMethod,
+};
+use serde_json::Value;
+
+use super::error::RegistrationError;
+use super::metadata::{Members, localized, string, string_array};
+use crate::deps::Dependencies;
+
+/// Maps a `DomainError` that is not a redirect URI problem.
+pub(super) fn domain_error(error: DomainError) -> RegistrationError {
+    RegistrationError::metadata(error.to_string())
+}
+
+/// Validates the members for client `id`. The caller still runs the shared admin checks.
+pub(super) fn validate(
+    deps: &Dependencies,
+    members: &Members,
+    id: &ClientId,
+) -> Result<(NewClient, RegistrationMetadata), RegistrationError> {
+    let policy = &deps.config.registration;
+
+    let auth_method = match string(members, "token_endpoint_auth_method")? {
+        None => TokenEndpointAuthMethod::ClientSecretBasic,
+        Some(s) => TokenEndpointAuthMethod::from_str(&s).map_err(domain_error)?,
+    };
+    let client_type = if auth_method == TokenEndpointAuthMethod::None {
+        ClientType::Public
+    } else {
+        ClientType::Confidential
+    };
+
+    let grant_types = match string_array(members, "grant_types", RegistrationError::metadata)? {
+        None => BTreeSet::from([GrantType::AuthorizationCode]),
+        Some(items) => {
+            let mut set = BTreeSet::new();
+            for item in items {
+                let grant = GrantType::from_str(&item).map_err(domain_error)?;
+                if grant == GrantType::JwtBearer {
+                    return Err(RegistrationError::metadata(format!(
+                        "grant type is not supported: {item}"
+                    )));
+                }
+                set.insert(grant);
+            }
+            set
+        }
+    };
+
+    let response_types = string_array(members, "response_types", RegistrationError::metadata)?;
+    if let Some(types) = response_types {
+        let expected: &[&str] = if grant_types.contains(&GrantType::AuthorizationCode) {
+            &["code"]
+        } else {
+            &[]
+        };
+        let types: BTreeSet<&str> = types.iter().map(String::as_str).collect();
+        if types != expected.iter().copied().collect() {
+            return Err(RegistrationError::metadata(
+                "response_types must be [\"code\"] with authorization_code and empty otherwise",
+            ));
+        }
+    }
+
+    let redirect_uris = string_array(members, "redirect_uris", RegistrationError::redirect_uri)?
+        .unwrap_or_default()
+        .into_iter()
+        .map(|uri| {
+            RedirectUri::try_new(uri).map_err(|e| RegistrationError::redirect_uri(e.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let grant_list: Vec<GrantType> = grant_types.iter().copied().collect();
+    Client::check_redirect_uris(client_type, &grant_list, &redirect_uris)
+        .map_err(|e| RegistrationError::redirect_uri(e.to_string()))?;
+
+    let allowed: Vec<ScopeToken> = match &policy.allowed_scopes {
+        Some(scopes) => scopes.clone(),
+        None => deps.config.scopes.iter().map(|d| d.name.clone()).collect(),
+    };
+    let allowed = ScopeSet::from_tokens(allowed);
+    let scope = match string(members, "scope")? {
+        None => allowed,
+        Some(s) => {
+            let requested = ScopeSet::parse(&s).map_err(domain_error)?;
+            if !requested.is_subset(&allowed) {
+                return Err(RegistrationError::metadata(
+                    "scope contains a scope that is not allowed",
+                ));
+            }
+            requested
+        }
+    };
+
+    let jwks = members.get("jwks");
+    let jwks_uri = string(members, "jwks_uri")?;
+    let keys = match (jwks, jwks_uri) {
+        (Some(_), Some(_)) => {
+            return Err(RegistrationError::metadata(
+                "jwks and jwks_uri must not both be given",
+            ));
+        }
+        (Some(Value::Object(_)), None) => {
+            let doc = JwksDocument::try_new(jwks.map(Value::to_string).unwrap_or_default())
+                .map_err(domain_error)?;
+            Some(ClientKeys::Jwks(doc))
+        }
+        (Some(_), None) => return Err(RegistrationError::metadata("jwks must be an object")),
+        (None, Some(uri)) => Some(ClientKeys::JwksUri(
+            JwksUri::try_new(uri).map_err(domain_error)?,
+        )),
+        (None, None) => None,
+    };
+    if auth_method == TokenEndpointAuthMethod::PrivateKeyJwt && keys.is_none() {
+        return Err(RegistrationError::metadata(
+            "private_key_jwt requires jwks or jwks_uri",
+        ));
+    }
+
+    let mut name = localized(members, "client_name", |v| {
+        ClientName::try_new(v.clone())
+            .map(|_| v)
+            .map_err(domain_error)
+    })?;
+    let default_name = name
+        .default
+        .take()
+        .unwrap_or_else(|| id.as_inner().to_string());
+    let name_column = ClientName::try_new(default_name).map_err(domain_error)?;
+    let https = |v: String| HttpsUrl::try_new(v).map_err(domain_error);
+    let contacts =
+        string_array(members, "contacts", RegistrationError::metadata)?.unwrap_or_default();
+    if contacts.len() > 10
+        || contacts
+            .iter()
+            .any(|c| !(1..=320).contains(&c.chars().count()))
+    {
+        return Err(RegistrationError::metadata(
+            "contacts must hold up to 10 entries of 1 to 320 characters",
+        ));
+    }
+    let bounded = |key: &str| -> Result<Option<String>, RegistrationError> {
+        let value = string(members, key)?;
+        match &value {
+            Some(v) if !(1..=255).contains(&v.chars().count()) => Err(RegistrationError::metadata(
+                format!("{key} must be 1 to 255 characters"),
+            )),
+            _ => Ok(value),
+        }
+    };
+    let metadata = RegistrationMetadata {
+        client_name: name,
+        client_uri: localized(members, "client_uri", https)?,
+        logo_uri: localized(members, "logo_uri", https)?,
+        tos_uri: localized(members, "tos_uri", https)?,
+        policy_uri: localized(members, "policy_uri", https)?,
+        contacts,
+        software_id: bounded("software_id")?,
+        software_version: bounded("software_version")?,
+        software_statement: None,
+        software_statement_issuer: None,
+    };
+
+    let new = NewClient {
+        id: id.clone(),
+        name: name_column,
+        client_type,
+        auth_method,
+        redirect_uris,
+        grant_types,
+        default_scopes: scope.clone(),
+        allowed_scopes: scope,
+        skip_consent: false,
+        keys,
+        allowed_origins: Vec::new(),
+        access_token_format: komainu_domain::AccessTokenFormat::Opaque,
+        access_token_audiences: policy.access_token_audiences.clone(),
+        access_token_signing_alg: SigningAlgorithm::Rs256,
+        introspection_allowed: false,
+        introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_resources: Vec::new(),
+    };
+    Ok((new, metadata))
+}
