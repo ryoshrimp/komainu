@@ -295,10 +295,19 @@ impl SigningKeyService {
         typ: Option<&str>,
     ) -> Result<String, SigningKeyError> {
         let key = self.signer(algorithm).await?;
-        Ok(jwt::encode(claims, &key, &options(typ))?)
+        Self::encode_jwt(&key, claims, typ)
     }
 
-    async fn signer(
+    /// Signs `claims` as a JWT with `key` (no store access).
+    pub(crate) fn encode_jwt<T: Serialize>(
+        key: &SigningKey,
+        claims: &Claims<T>,
+        typ: Option<&str>,
+    ) -> Result<String, SigningKeyError> {
+        Ok(jwt::encode(claims, key, &options(typ))?)
+    }
+
+    pub(crate) async fn signer(
         &self,
         algorithm: SigningAlgorithm,
     ) -> Result<Arc<SigningKey>, SigningKeyError> {
