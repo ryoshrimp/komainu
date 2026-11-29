@@ -237,7 +237,7 @@ mod flow {
             ),
         )
         .await;
-        assert_eq!(login.status, StatusCode::FOUND);
+        assert_eq!(login.status, StatusCode::SEE_OTHER);
         let cookies = format!(
             "{cookies}; komainu_session={}",
             login.cookie_value("komainu_session")
@@ -262,7 +262,7 @@ mod flow {
             ),
         )
         .await;
-        assert_eq!(decision.status, StatusCode::FOUND);
+        assert_eq!(decision.status, StatusCode::SEE_OTHER);
         let code = query_param(decision.header("location"), "code");
 
         let token = send(
@@ -325,7 +325,7 @@ mod flow {
             ),
         )
         .await;
-        assert_eq!(login.status, StatusCode::FOUND);
+        assert_eq!(login.status, StatusCode::SEE_OTHER);
         assert!(login.header("location").contains("/authorize/resume"));
     }
 

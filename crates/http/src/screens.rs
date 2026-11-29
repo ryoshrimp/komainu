@@ -329,6 +329,8 @@ pub(crate) struct ScreenCtx<'a> {
     pub state: &'a AppState,
     pub headers: &'a HeaderMap,
     pub request_id: &'a str,
+    /// Status of a redirect this handler returns: `303` after a POST, `302` after a GET.
+    pub redirect_status: StatusCode,
 }
 
 impl<'a> ScreenCtx<'a> {

@@ -417,5 +417,6 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | 済 | AS 署名鍵・JWKS・グラントと認証方式の拡張ポイント（[#27](https://github.com/ryoshrimp/komainu/issues/27)）。[設計書](../signing-keys/README.md) | 次のリリースで実装済み（Unreleased） |
 | 済 | 認可応答の `iss` パラメータ（RFC 9207）と `authorization_response_iss_parameter_supported`。[設計書](../authorization-response-iss/README.md) | 次のリリースで実装済み（Unreleased） |
 | 済 | ネイティブアプリ対応（RFC 8252）。[設計書](../native-apps/README.md) | 次のリリースで実装済み（Unreleased） |
+| 済 | OAuth 2.0 セキュリティ BCP（RFC 9700）の点検と対応。[設計書](../security-bcp/README.md)、[チェックリスト](../../security/rfc9700.md) | 次のリリースで実装済み（Unreleased） |
 | 未定 | JWT アクセストークン（RFC 9068）、OIDC、Introspection（RFC 7662）、Dynamic Client Registration（RFC 7591） | 順番は未定 |
 | 保留 | SAML 2.0 アサーション（RFC 7522） | 保留。XML 署名の検証が要るため。需要が出たら RFC 7521 の共通部分に足す |

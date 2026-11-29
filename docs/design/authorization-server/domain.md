@@ -215,7 +215,7 @@ pub enum ScopeError { NotAllowed, NoDefault }
 6. `default_scopes ⊆ allowed_scopes`。
 7. 各 `redirect_uri` のスキームが次のどれかに当てはまる。
    - `https`
-   - `http` で、ループバック URI（`is_loopback()`。ホストが `localhost`、`127.0.0.1`、`[::1]` のどれかで、別表記や `\` を含まない）
+   - `Public` クライアントの場合だけ、`http` で、ループバック URI（`is_loopback()`。ホストが `localhost`、`127.0.0.1`、`[::1]` のどれかで、別表記や `\` を含まない）。`Confidential` は `http` を使えない（RFC 9700 §2.6）
    - `Public` クライアントの場合だけ、`http`・`https` 以外のスキームで、スキームに `.` を含むもの（逆ドメイン形式。RFC 8252 §7.1。ネイティブアプリ用）
 8. `update` では `client_type` を変えられない。`rotate_secret` は `Public` なら `InvalidState` を返す。
 
@@ -473,7 +473,7 @@ Grant の失効は、アクセストークンとリフレッシュトークン�
 - 2 つの URI を登録した Client で、`resolve_redirect_uri(None)` は `Missing` を返す。1 つだけなら、その URI を返す。
 - `allowed_scopes={read,write}`、`default_scopes={}` の Client で、`resolve_scope(None)` は `NoDefault`、`resolve_scope(Some({admin}))` は `NotAllowed` を返す。
 - `Confidential` で `secret_hash=None` の `register` は `ClientInvariant` を返す。
-- `Confidential` クライアントの `redirect_uris` に `http://example.com/cb` を入れると `ClientInvariant` を返す。`http://127.0.0.1:8080/cb` は成功する。`http://127.0.0.1:3000/cb` と `http://127.0.0.1:4000/cb` の両方を登録すると重複で `ClientInvariant` を返す。`Public` で `myapp:/cb` は `ClientInvariant`、`com.example.app:/cb` は成功する。
+- `Confidential` クライアントの `redirect_uris` に `http://example.com/cb` を入れると `ClientInvariant` を返す。`http://127.0.0.1:8080/cb` も `ClientInvariant` を返し、`https://127.0.0.1:9000/cb` は成功する。`Public` では `http://127.0.0.1:8080/cb` が成功し、`http://127.0.0.1:3000/cb` と `http://127.0.0.1:4000/cb` の両方を登録すると重複で `ClientInvariant` を返す。`Public` で `myapp:/cb` は `ClientInvariant`、`com.example.app:/cb` は成功する。
 - `Public` クライアントに `ClientCredentials` を入れると `ClientInvariant` を返す。
 - `verify_secret` は、正しいシークレットなら `true`、1 文字違えば `false` を返す。`Public` では常に `false` を返す。
 - `Username::try_new("Alice")` は `"alice"` になる。`"al"` と `"a b c"` はエラーになる。

@@ -89,7 +89,7 @@ async fn full_authorization_code_flow() {
             &login_body(&s, PASSWORD),
         ))
         .await;
-    assert_eq!(login.status, StatusCode::FOUND);
+    assert_eq!(login.status, StatusCode::SEE_OTHER);
     assert_eq!(
         login.location(),
         format!("{BASE}/authorize/resume?request_id={}", s.request_id)
@@ -119,7 +119,7 @@ async fn full_authorization_code_flow() {
             ),
         ))
         .await;
-    assert_eq!(decision.status, StatusCode::FOUND);
+    assert_eq!(decision.status, StatusCode::SEE_OTHER);
     let location = decision.location();
     assert!(location.starts_with("https://app.example/cb?"));
     assert_eq!(query_param(location, "code").unwrap().len(), 43);
@@ -153,7 +153,7 @@ async fn deny_redirects_with_access_denied() {
             ),
         ))
         .await;
-    assert_eq!(decision.status, StatusCode::FOUND);
+    assert_eq!(decision.status, StatusCode::SEE_OTHER);
     assert_eq!(
         query_param(decision.location(), "error").as_deref(),
         Some("access_denied")
@@ -280,7 +280,7 @@ async fn decision_with_wrong_csrf_or_no_cookie_is_rejected() {
             &body,
         ))
         .await;
-    assert_eq!(ok.status, StatusCode::FOUND);
+    assert_eq!(ok.status, StatusCode::SEE_OTHER);
 }
 
 #[tokio::test]
@@ -298,7 +298,7 @@ async fn decision_without_a_session_redirects_to_login() {
             ),
         ))
         .await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     assert_eq!(
         reply.location(),
         format!("{BASE}/login?request_id={}", s.request_id)
@@ -522,7 +522,7 @@ async fn loopback_redirect_uri_ignores_the_port_for_public_clients() {
             &format!("request_id={request_id}&csrf_token={csrf}&decision=approve"),
         ))
         .await;
-    assert_eq!(decision.status, StatusCode::FOUND);
+    assert_eq!(decision.status, StatusCode::SEE_OTHER);
     assert!(
         decision
             .location()
@@ -546,4 +546,77 @@ async fn loopback_redirect_uri_ignores_the_port_for_public_clients() {
     let mismatch = h.send(get(&authorize("localhost%3A51234"), "")).await;
     assert_eq!(mismatch.status, StatusCode::BAD_REQUEST);
     assert!(mismatch.header("location").is_none());
+}
+
+/// F-2: every redirect `POST /authorize` returns is `303` (RFC 9700 section 4.12): to the
+/// login screen, to the client with a code, and to the client with an error.
+#[tokio::test]
+async fn post_authorize_redirects_with_303() {
+    let h = Harness::new();
+    let client = setup(&h).await;
+    let form = |scope: &str| {
+        authorize_uri_with_scope(&client.id(), scope, "")
+            .trim_start_matches("/authorize?")
+            .to_owned()
+    };
+
+    // To the login screen.
+    let reply = h.send(post_form("/authorize", "", &form("read"))).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert!(
+        reply
+            .location()
+            .starts_with(&format!("{BASE}/login?request_id="))
+    );
+    assert!(reply.cookie_value("komainu_csrf").is_some());
+
+    // A redirectable error to the client.
+    let reply = h.send(post_form("/authorize", "", &form("unknown"))).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        query_param(reply.location(), "error").as_deref(),
+        Some("invalid_scope")
+    );
+
+    // To the client with a code: signed in, and the client skips the consent screen.
+    let mut input = confidential(&[GrantType::AuthorizationCode]);
+    input.skip_consent = true;
+    let trusted = h.register(input).await;
+    let (_, s) = start(&h, &client).await;
+    let csrf_cookie = format!("komainu_csrf={}", s.csrf);
+    let login = h
+        .send(post_form("/login", &csrf_cookie, &login_body(&s, PASSWORD)))
+        .await;
+    let session = login.cookie_value("komainu_session").unwrap();
+    let body = authorize_uri_with_scope(&trusted.id(), "read", "")
+        .trim_start_matches("/authorize?")
+        .to_owned();
+    let reply = h
+        .send(post_form(
+            "/authorize",
+            &format!("komainu_session={session}"),
+            &body,
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert!(query_param(reply.location(), "code").is_some());
+}
+
+/// F-2: `GET /authorize/resume` keeps `302` when it sends the user to the login screen.
+#[tokio::test]
+async fn get_resume_redirects_to_login_with_302() {
+    let h = Harness::new();
+    let client = setup(&h).await;
+    let (_, s) = start(&h, &client).await;
+    let reply = h
+        .send(get(
+            &format!("/authorize/resume?request_id={}", s.request_id),
+            &format!("komainu_csrf={}", s.csrf),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(
+        reply.location(),
+        format!("{BASE}/login?request_id={}", s.request_id)
+    );
 }

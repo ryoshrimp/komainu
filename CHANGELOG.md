@@ -64,13 +64,33 @@ a breaking change bumps the minor version.
   tables. It does not delete rows.
 - Loopback redirect URIs (`http://127.0.0.1`, `http://[::1]` and `http://localhost`) are matched
   without the port ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252) §7.3), on both the
-  registered and the requested side, for every client type. A native app can listen on any free
+  registered and the requested side, for public clients (stored confidential clients still
+  match). A native app can listen on any free
   port without registering it, but must send `redirect_uri` in the authorization request. A code
   is still redeemed only with the exact URI of the authorization request. `RedirectUri` has new
   methods `is_loopback` and `accepts`.
+- [`docs/security/rfc9700.md`](docs/security/rfc9700.md), a checklist of the requirements of
+  [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) (OAuth 2.0 Security Best Current Practice) for
+  an authorization server, with the status of each (met, gap with an issue number, planned, or
+  not applicable).
 
 ### Changed
 
+- The redirect after a POST is now `303 See Other` instead of `302 Found`
+  ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.12): `POST /authorize`, `POST /login`
+  and `POST /authorize/decision`, including the redirect to the login screen when the session
+  has expired. The redirect after a GET (`GET /authorize`, `GET /authorize/resume`) stays `302`.
+  `Location` and `Set-Cookie` are the same as before. A client that checks for a `302` after
+  these POSTs must accept `303`.
+- A confidential client can no longer have an `http` redirect URI, loopback or not
+  ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §2.6). Only a public client may use `http`,
+  and only with a loopback URI. `komainu client create`, `komainu client update` and
+  `AdminService` answer with `ClientInvariant("redirect_uri scheme or host is not allowed")`.
+  Stored clients still load and their redirect URIs still match, but `komainu client update` on
+  such a client fails for any change, not only for `--redirect-uri`, until its URI is fixed,
+  because `update` checks the whole client again. Fix it with
+  `komainu client update <id> --redirect-uri https://...`, or register it again as a public
+  client. `rotate-secret`, `disable` and `enable` are not affected.
 - PKCE is now required for every client, confidential or public. An authorization request without
   `code_challenge`, or with a `code_challenge_method` other than `S256`, is answered with
   `invalid_request`, and a code exchange without a matching `code_verifier` is refused. Clients

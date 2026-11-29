@@ -524,7 +524,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
             ],
         )
         .await;
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     let session = set_cookie(&response, "komainu_session").expect("session cookie");
     assert!(!session.is_empty());
     secrets.push(("session cookie", session));
@@ -544,7 +544,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
             ],
         )
         .await;
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     let to = location(&response);
     assert_eq!(to.as_str().split('?').next(), Some(REDIRECT_URI));
     assert_eq!(query(&to, "state").as_deref(), Some("xyz"));

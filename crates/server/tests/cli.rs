@@ -147,6 +147,26 @@ async fn cli_invalid_redirect_uri_and_unknown_scope_exit_2() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn cli_confidential_client_with_http_loopback_redirect_uri_exits_2() {
+    // RFC 9700 §2.6: `--type` defaults to confidential, which cannot use `http`.
+    let env = env().await;
+    let output = env.run(&[
+        "client",
+        "create",
+        "--name",
+        "x",
+        "--redirect-uri",
+        "http://127.0.0.1/cb",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("redirect_uri scheme or host is not allowed"),
+        "{stderr}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cli_user_create_twice_exits_4_and_audits() {
     let env = env().await;
     let create = || {

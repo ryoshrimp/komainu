@@ -59,15 +59,15 @@ pub fn router(state: AppState) -> axum::Router;
 
 1. クエリ（POST ならボディ）を `form_urlencoded::parse` で `(String, String)` の列にし、`AuthorizeParams::from_pairs` に渡す。
 2. Cookie `komainu_session` があれば `OpaqueToken::try_new` に通し、失敗したら `None` にする。
-3. `AuthorizationService::start` を呼び、結果に応じて返す。
+3. `AuthorizationService::start` を呼び、結果に応じて返す。リダイレクトの状態コードは、GET の後は `302`、POST の後は `303`（RFC 9700 §4.12）。
 
 | 結果 | レスポンス |
 |---|---|
-| `LoginRequired { request_id }` | `302`、`Location: <base>/login?request_id=<id>`。`csrf_token` を `komainu_csrf` に設定 |
+| `LoginRequired { request_id }` | `302`（POST は `303`）、`Location: <base>/login?request_id=<id>`。`csrf_token` を `komainu_csrf` に設定 |
 | `ConsentRequired { request_id, prompt }` | `200` 同意画面。`csrf_token` を `komainu_csrf` に設定し、同じ値を画面の hidden に入れる |
-| `Redirect { location }` | `302`、`Location: <location>` |
+| `Redirect { location }` | `302`（POST は `303`）、`Location: <location>` |
 | `Err(NonRedirectable(e))` | `400` エラー画面（下の表） |
-| `Err(Redirect { location, .. })` | `302`、`Location: <location>` |
+| `Err(Redirect { location, .. })` | `302`（POST は `303`）、`Location: <location>` |
 | `Err(Store(_))` | `500` エラー画面「Temporarily unavailable.」 |
 
 ### GET /login
@@ -88,7 +88,7 @@ pub fn router(state: AppState) -> axum::Router;
 
 | 結果 | レスポンス |
 |---|---|
-| `LoggedIn { session_token, max_age, .. }` | `302`、`Location: <base>/authorize/resume?request_id=<id>`。`komainu_session` を設定（`Max-Age` は `max_age` の秒数） |
+| `LoggedIn { session_token, max_age, .. }` | `303`、`Location: <base>/authorize/resume?request_id=<id>`。`komainu_session` を設定（`Max-Age` は `max_age` の秒数） |
 | `InvalidCredentials` | `200` ログイン画面を再表示し、「Invalid username or password.」を出す。`username` の入力値は残し、`password` は空にする |
 | `Authorize(NonRedirectable(e))` | `400` エラー画面 |
 | `Store(_)` | `500` エラー画面 |
@@ -99,7 +99,7 @@ pub fn router(state: AppState) -> axum::Router;
 
 ### POST /authorize/decision
 
-`Content-Type` は `application/x-www-form-urlencoded` だけを受け付ける（ほかは `400`、`RequestNotFound` の文言。`/login` も同じ）。フォーム: `request_id`、`csrf_token`、`decision`（`approve` か `deny`。ほかの値は `400`、`RequestNotFound` の文言）。CSRF の二重確認は `/login` と同じ。`decide` の結果の URI へ `302`。成功したら `komainu_csrf` を削除する（`Max-Age=0`）。
+`Content-Type` は `application/x-www-form-urlencoded` だけを受け付ける（ほかは `400`、`RequestNotFound` の文言。`/login` も同じ）。フォーム: `request_id`、`csrf_token`、`decision`（`approve` か `deny`。ほかの値は `400`、`RequestNotFound` の文言）。CSRF の二重確認は `/login` と同じ。`decide` の結果の URI へ `303`。セッション切れで `LoginRequired` のときもログイン画面へ `303`。成功したら `komainu_csrf` を削除する（`Max-Age=0`）。
 
 ### POST /logout
 
@@ -117,7 +117,7 @@ Cookie `komainu_session` があれば `logout` を呼び、`komainu_session` を
 | `MissingRedirectUri` | `redirect_uri is required for this client.` |
 | `RequestNotFound` | `This authorization request has expired or was already used. Please start again from the application.` |
 | `CsrfMismatch` | `The form has expired. Please start again from the application.` |
-| `LoginRequired` | `Please sign in again.`（`400` ではなく `302 <base>/login?request_id=<id>` にする） |
+| `LoginRequired` | `Please sign in again.`（`400` ではなく `302 <base>/login?request_id=<id>` にする。POST の後は `303`） |
 
 ### POST /token
 
@@ -233,7 +233,7 @@ Pragma: no-cache
 認可系:
 
 - 有効な `GET /authorize?response_type=code&client_id=..&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&scope=read&state=xyz` は `302`、`Location: https://auth.example.com/login?request_id=<uuid>` を返し、`Set-Cookie: komainu_csrf=...; HttpOnly; SameSite=Lax; Path=/` が付く。
-- 続けて `POST /login`（正しい資格情報と CSRF）→ `302 .../authorize/resume?...` と `komainu_session` の Set-Cookie。`GET /authorize/resume` → `200` で同意画面。`POST /authorize/decision`（`approve`）→ `302`、`Location` が `https://app.example/cb?code=<43文字>&state=xyz`（F-1）。
+- 続けて `POST /login`（正しい資格情報と CSRF）→ `303 .../authorize/resume?...` と `komainu_session` の Set-Cookie。`GET /authorize/resume` → `200` で同意画面。`POST /authorize/decision`（`approve`）→ `303`、`Location` が `https://app.example/cb?code=<43文字>&state=xyz`（F-1）。
 - 未登録の `client_id` → `400` で、`Location` ヘッダーがない（F-2）。
 - `scope=unknown` → `302`、`Location: https://app.example/cb?error=invalid_scope&error_description=...&state=xyz`（F-2）。
 - フォームの `csrf_token` と Cookie が違う `POST /login` は `400`（N-7）。Cookie なしでも `400`。

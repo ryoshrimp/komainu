@@ -1,6 +1,6 @@
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use komainu_application::NonRedirectableError;
 
@@ -23,6 +23,7 @@ pub(crate) async fn decision(
         state: &state,
         headers: &headers,
         request_id: &ctx.request_id,
+        redirect_status: StatusCode::SEE_OTHER,
     };
     // Every early rejection is an error screen and is counted as such.
     let reject = |error: NonRedirectableError| {
@@ -61,7 +62,7 @@ pub(crate) async fn decision(
         Ok(location) => {
             count_authorization_request(if approve { "code" } else { "redirect_error" });
             with_cookie(
-                redirect(&location),
+                redirect(screens.redirect_status, &location),
                 cookies::delete(CSRF_COOKIE, state.config.cookie_secure()),
             )
         }
