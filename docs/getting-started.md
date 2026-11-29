@@ -55,13 +55,18 @@ komainu migrate
 
 komainu client create --name service --grant-type client_credentials --scope read
 komainu client create --name web \
-  --redirect-uri http://localhost:3000/callback \
+  --redirect-uri https://localhost:3000/callback \
   --grant-type authorization_code --grant-type refresh_token --scope "read write"
 echo 'a-long-enough-password' | komainu user create alice
 ```
 
 Each `client create` prints `client_id` and `client_secret`. Copy the secret now; it cannot be
 shown again (`komainu client rotate-secret` issues a new one).
+
+A confidential client cannot use an `http` redirect URI
+([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §2.6), so even for a local trial the `web`
+client registers an `https` one. Nothing needs to listen there; copy the `code` from the
+browser's address bar.
 
 ## 4. Run
 
@@ -93,16 +98,16 @@ echo "$CHALLENGE"
 Open this URL in a browser (replace `WEB_ID` and `CHALLENGE`):
 
 ```
-http://localhost:8080/authorize?response_type=code&client_id=WEB_ID&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fcallback&scope=read&state=xyz&code_challenge=CHALLENGE&code_challenge_method=S256
+http://localhost:8080/authorize?response_type=code&client_id=WEB_ID&redirect_uri=https%3A%2F%2Flocalhost%3A3000%2Fcallback&scope=read&state=xyz&code_challenge=CHALLENGE&code_challenge_method=S256
 ```
 
 Sign in as `alice` and allow the access. The browser is redirected to
-`http://localhost:3000/callback?code=...&state=xyz` (nothing needs to listen there; copy the
+`https://localhost:3000/callback?code=...&state=xyz` (nothing needs to listen there; copy the
 `code` from the address bar). The code is valid for 60 seconds and can be used once:
 
 ```sh
 curl -u "$WEB_ID:$WEB_SECRET" -d grant_type=authorization_code -d code=CODE -d code_verifier="$VERIFIER" \
-  --data-urlencode redirect_uri=http://localhost:3000/callback http://localhost:8080/token
+  --data-urlencode redirect_uri=https://localhost:3000/callback http://localhost:8080/token
 ```
 
 Use the returned `refresh_token` to get a new pair. The old refresh token stops working, and
@@ -179,6 +184,7 @@ CLI tools and desktop apps are public clients. Enable them in `komainu.toml` fir
 allow_public = true
 ```
 
+Only a public client can use an `http` redirect URI, and only a loopback one.
 Register the client with a loopback redirect URI without a port. Prefer the IP literal
 `127.0.0.1` (or `[::1]`) to `localhost`:
 

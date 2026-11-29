@@ -46,7 +46,8 @@ Grants and endpoints:
 - PKCE ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), required for every client; only the
   `S256` method is supported
 - Reusing an authorization code revokes the tokens issued from it
-- Loopback redirect URIs (`http://127.0.0.1`, `http://[::1]`, `http://localhost`) match without
+- Loopback redirect URIs (`http://127.0.0.1`, `http://[::1]`, `http://localhost`), for public
+  clients only (a confidential client must use `https`, RFC 9700 §2.6), match without
   the port ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252) §7.3), so a native app can listen
   on any free port. `localhost` works but IP literals are recommended. The app must always send
   `redirect_uri` in the authorization request, because omitting it redirects to the registered

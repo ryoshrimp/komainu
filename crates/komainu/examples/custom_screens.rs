@@ -112,7 +112,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 name: ClientName::try_new("Example".to_owned())?,
                 client_type: ClientType::Confidential,
                 auth_method: TokenEndpointAuthMethod::ClientSecretBasic,
-                redirect_uris: vec![RedirectUri::try_new("http://127.0.0.1:9000/cb".to_owned())?],
+                redirect_uris: vec![RedirectUri::try_new(
+                    "https://127.0.0.1:9000/cb".to_owned(),
+                )?],
                 grant_types: [GrantType::AuthorizationCode, GrantType::RefreshToken]
                     .into_iter()
                     .collect(),
@@ -136,7 +138,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `a` characters; the URL is only for viewing the login screen.
     println!(
         "open: http://127.0.0.1:8080/authorize?response_type=code&client_id={}\
-&redirect_uri=http%3A%2F%2F127.0.0.1%3A9000%2Fcb&scope=read&state=xyz\
+&redirect_uri=https%3A%2F%2F127.0.0.1%3A9000%2Fcb&scope=read&state=xyz\
 &code_challenge=ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA&code_challenge_method=S256",
         registered.client.id.as_inner()
     );

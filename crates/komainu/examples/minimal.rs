@@ -47,7 +47,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 name: ClientName::try_new("Example".to_owned())?,
                 client_type: ClientType::Confidential,
                 auth_method: TokenEndpointAuthMethod::ClientSecretBasic,
-                redirect_uris: vec![RedirectUri::try_new("http://127.0.0.1:9000/cb".to_owned())?],
+                redirect_uris: vec![RedirectUri::try_new(
+                    "https://127.0.0.1:9000/cb".to_owned(),
+                )?],
                 grant_types: [GrantType::AuthorizationCode, GrantType::RefreshToken]
                     .into_iter()
                     .collect(),
