@@ -219,13 +219,13 @@ fn revoking_both_tokens_of_a_grant_audits_once() {
 #[test]
 fn unknown_and_malformed_tokens_succeed_silently() {
     let (fx, client, tokens) = setup();
-    let unissued = "a".repeat(512);
+    let unissued = "a".repeat(8192);
     for raw in [
         "nope",
         "ünicode-トークン",
         "bad\x01token",
         "line\nbreak",
-        &"a".repeat(513),
+        &"a".repeat(8193),
         &unissued,
     ] {
         revoke(&fx, client.basic(), request(raw, None)).unwrap();

@@ -9,7 +9,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use crate::wiring::{Settings, services};
+use crate::wiring::{Settings, background_context, services};
 use crate::{Exit, cleanup, ops, rotation};
 
 /// `komainu migrate`: applies the embedded migrations.
@@ -65,6 +65,23 @@ pub(crate) async fn run_serve(
     {
         tracing::error!(%error, "initial signing key rotation failed");
         return Err(Exit::runtime(error));
+    }
+    match services
+        .komainu
+        .admin()
+        .clients_with_disabled_access_token_alg(&background_context())
+        .await
+    {
+        Ok(clients) => {
+            for (id, alg) in clients {
+                tracing::warn!(
+                    client_id = %id.as_inner(),
+                    alg = alg.as_str(),
+                    "jwt access token client uses a signing algorithm that is not enabled; token requests will fail"
+                );
+            }
+        }
+        Err(error) => tracing::warn!(%error, "cannot check jwt access token clients"),
     }
 
     let main_listener = bind(listen).await?;

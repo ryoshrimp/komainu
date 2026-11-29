@@ -11,6 +11,33 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- JWT access tokens ([RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)), chosen per client. A
+  client with `access_token_format = jwt` gets an access token that is a JWS (`typ: at+jwt`,
+  `kid` of the signing key) with `iss`, `sub`, `aud`, `exp`, `iat`, `jti`, `client_id` and `scope`,
+  verifiable with `GET /jwks`. This works for the `authorization_code`, `refresh_token`,
+  `client_credentials` and `jwt-bearer` grants. The hash of the JWT is stored, so `POST /revoke`,
+  `verify_access_token` and the revocation on code reuse work as for opaque tokens. If the token
+  cannot be signed (signing is off, the algorithm is not enabled, no active key, or the JWT is
+  longer than 8192 bytes), the request fails with `server_error` and nothing is stored. A resource
+  server that verifies the JWT itself does not learn of a revocation before `exp`.
+- `ResourceUri` (a validated resource server identifier) and `AccessTokenFormat` (`opaque` or
+  `jwt`) in `komainu-domain`. `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and
+  `ClientView` have the new fields `access_token_format` (default `opaque`),
+  `access_token_audiences` (1 to 10 for `jwt`, empty for `opaque`) and `access_token_signing_alg`
+  (default `RS256`, kept but not used for `opaque`). `Client` has the accessors
+  `access_token_format()`, `access_token_audiences()` and `access_token_signing_alg()`.
+- `AdminService::clients_with_disabled_access_token_alg`, and a warning at `komainu serve` start
+  for each JWT client whose signing algorithm is not enabled in `[signing] algorithms`. The server
+  still starts.
+- `komainu client create|update` take `--access-token-format opaque|jwt`, `--access-token-audience
+  URI` (repeatable) and `--access-token-signing-alg RS256|ES256`. `komainu client update` also takes
+  `--clear-access-token-audiences`. The three fields are in the output of the `komainu client`
+  commands.
+- Migration `0007` (applied automatically by `migrate`) adds the `access_token_format`,
+  `access_token_audiences` and `access_token_signing_alg` columns to `clients`. Existing clients
+  keep `opaque`, no audience and `RS256`.
+- [docs/security/rfc9068.md](docs/security/rfc9068.md), a checklist of what RFC 9068 asks of an
+  authorization server and whether komainu does it.
 - CORS for browser-based apps ([RFC 10017](https://www.rfc-editor.org/rfc/rfc10017) §6.3.3.4)
   on `POST /token` and `POST /revoke`. A public client lists the origins of its pages in the new
   `allowed_origins` (at most 10; `komainu client create|update --allowed-origin`, and
@@ -100,6 +127,19 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView` have three new
+  fields: `access_token_format`, `access_token_audiences` and `access_token_signing_alg`. Code
+  that builds them with a struct literal must set them: `access_token_format:
+  AccessTokenFormat::Opaque, access_token_audiences: Vec::new(), access_token_signing_alg:
+  SigningAlgorithm::Rs256` (`None` in `ClientUpdate`) keeps the behavior of before.
+- `AdminError::AccessTokenAlgorithmNotEnabled` was added, returned when a client in the `jwt`
+  format names a signing algorithm that is not enabled in `[signing] algorithms` (or signing is
+  off). The enum is exhaustive, so a `match` over it without a wildcard arm no longer compiles.
+  `komainu client create|update` exit with code 2.
+- `OpaqueToken::try_new` accepts up to 8192 bytes instead of 512, so that a JWT access token can be
+  passed to `/revoke` and `verify_access_token`. The limit applies to every `OpaqueToken`: client
+  secrets, authorization codes, refresh tokens, cookies and form values too. The error message is
+  now `length must be 1 to 8192 bytes`.
 - `NewClient`, `ClientUpdate`, `ClientRecord` and `RegisterClient` have a new `allowed_origins`
   field. Code that builds them with a struct literal must set it: `allowed_origins: Vec::new()`
   (`None` in `ClientUpdate`) keeps the behavior of before. `ClientView` has the same field.

@@ -72,6 +72,9 @@ DB から読んだ値を domain の型に戻すときに `try_new` が失敗し�
 | `allowed_scopes` | `text[]` | NOT NULL |
 | `default_scopes` | `text[]` | NOT NULL |
 | `skip_consent` | `boolean` | NOT NULL |
+| `access_token_format` | `text` | NOT NULL、既定 `opaque`、`opaque` / `jwt`（マイグレーション 0007） |
+| `access_token_audiences` | `text[]` | NOT NULL、既定 `{}`（登録順。0007） |
+| `access_token_signing_alg` | `text` | NOT NULL、既定 `RS256`、`RS256` / `ES256`（0007） |
 | `status` | `text` | NOT NULL、`active` / `disabled` |
 | `created_at`、`updated_at` | `timestamptz` | NOT NULL |
 
