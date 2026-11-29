@@ -2,6 +2,7 @@
 
 mod client_id;
 mod jwks;
+mod origin;
 mod pkce;
 mod redirect_uri;
 mod scope;
@@ -11,6 +12,7 @@ mod token;
 
 pub use client_id::{ClientId, ClientName};
 pub use jwks::{ClientKeys, JwksDocument, JwksUri};
+pub use origin::Origin;
 pub use pkce::{CodeChallenge, CodeChallengeMethod, CodeVerifier, PkceChallenge};
 pub use redirect_uri::RedirectUri;
 pub use scope::{ScopeSet, ScopeToken};

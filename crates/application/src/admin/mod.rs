@@ -225,6 +225,7 @@ impl AdminService {
                 default_scopes: input.default_scopes,
                 skip_consent: input.skip_consent,
                 keys: input.keys,
+                allowed_origins: Vec::new(),
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

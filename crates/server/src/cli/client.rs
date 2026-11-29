@@ -263,6 +263,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 skip_consent: args.skip_consent,
                 auth_method: args.auth_method.as_deref().map(parse).transpose()?,
                 keys: client_keys(args.jwks_file.as_ref(), args.jwks_uri.as_ref())?,
+                allowed_origins: None,
             };
             let view = admin
                 .update_client(&ctx, &id, update)
