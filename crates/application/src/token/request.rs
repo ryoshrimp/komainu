@@ -1,11 +1,11 @@
 use std::fmt;
 
-use komainu_domain::{ClientId, GrantId, OpaqueToken, ScopeSet, Secret, Subject};
+use komainu_domain::{ClientId, GrantId, OpaqueToken, ResourceUri, ScopeSet, Secret, Subject};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 use time::OffsetDateTime;
 
-use crate::support::collect_params;
+use crate::support::{collect_params, collect_repeated};
 
 /// Client credentials as presented to the token endpoint (parsed by the HTTP layer).
 #[derive(Debug)]
@@ -32,7 +32,7 @@ pub enum ClientAuthentication {
     None,
 }
 
-/// Form parameters of `POST /token`. Empty values are treated as absent.
+/// Form parameters of `POST /token`. Empty values are treated as absent, except for `resource`.
 #[derive(Clone, Default)]
 pub struct TokenRequest {
     pub grant_type: Option<String>,
@@ -43,6 +43,9 @@ pub struct TokenRequest {
     pub code_verifier: Option<String>,
     /// `assertion` of the jwt-bearer grant.
     pub assertion: Option<String>,
+    /// Every `resource` (RFC 8707), in order. Unlike the others, empty values are kept and
+    /// repetition is allowed.
+    pub resources: Vec<String>,
     /// Names of the above parameters that appeared more than once.
     pub duplicated: Vec<&'static str>,
 }
@@ -50,6 +53,8 @@ pub struct TokenRequest {
 impl TokenRequest {
     /// `client_id` and `client_secret` are not read here (the HTTP layer extracts them).
     pub fn from_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Self {
+        let pairs: Vec<(String, String)> = pairs.into_iter().collect();
+        let resources = collect_repeated(&pairs, "resource");
         let (
             [
                 grant_type,
@@ -81,6 +86,7 @@ impl TokenRequest {
             refresh_token,
             code_verifier,
             assertion,
+            resources,
             duplicated,
         }
     }
@@ -108,6 +114,7 @@ impl fmt::Debug for TokenRequest {
             .field("refresh_token", &Redacted(&self.refresh_token))
             .field("code_verifier", &Redacted(&self.code_verifier))
             .field("assertion", &Redacted(&self.assertion))
+            .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
             .finish()
     }
@@ -123,6 +130,8 @@ pub struct TokenResponse {
     pub refresh_token: Option<OpaqueToken>,
     /// Always included, even when identical to the request.
     pub scope: ScopeSet,
+    /// The audience of the access token (not part of the JSON response).
+    pub audiences: Vec<ResourceUri>,
 }
 
 /// What a valid access token stands for.
@@ -287,7 +296,8 @@ pub struct IntrospectedToken {
     pub expires_at: OffsetDateTime,
     /// `ApplicationConfig::issuer` without a trailing `/`.
     pub issuer: String,
-    /// The presented JWT's `aud`, in its order. Empty for an opaque token.
+    /// The stored audiences of the token, in their stored order. A token with no audience is
+    /// inactive, so this is never empty in an active answer.
     pub audiences: Vec<String>,
     /// The presented JWT's `jti`. `None` for an opaque token.
     pub jti: Option<String>,

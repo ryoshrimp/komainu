@@ -44,9 +44,10 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 22] = [
+pub(super) static CASES: [StoreCase; 24] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
+    case!(resource_indicator_records_roundtrip),
     case!(grant_revoked_by_client_request_roundtrip),
     case!(audit_append_commits),
     case!(dropped_uow_is_rolled_back),
@@ -56,6 +57,7 @@ pub(super) static CASES: [StoreCase; 22] = [
     case!(client_access_token_format_roundtrip),
     case!(client_introspection_allowed_roundtrip),
     case!(client_introspection_signed_response_alg_roundtrip),
+    case!(client_introspection_resources_roundtrip),
     case!(purge_expired_deletes_only_expired_rows),
     case!(purge_audit_events_deletes_old_events),
     case!(concurrent_code_redemption_has_one_winner),
@@ -203,6 +205,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         redirect_uri: uri("https://a.example/cb"),
         redirect_uri_provided: true,
         scope: scope("read write"),
+        resources: Vec::new(),
         state: Some(State::try_new("xyz".to_owned()).unwrap()),
         csrf_token_hash: hash(2),
         pkce: pkce(),
@@ -220,6 +223,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         redirect_uri: uri("https://a.example/cb"),
         redirect_uri_provided: false,
         scope: scope("read"),
+        resources: Vec::new(),
         pkce: pkce(),
         status: AuthorizationCodeStatus::Redeemed {
             grant_id: gid(1),
@@ -234,6 +238,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
             client_id: cid("c1"),
         },
         scope: scope("read"),
+        resources: Vec::new(),
         created_at: t(0),
         updated_at: t(0),
     };
@@ -243,6 +248,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         client_id: cid("c1"),
         subject: None,
         scope: scope("read"),
+        audiences: Vec::new(),
         issued_at: t(0),
         expires_at: t(3600),
     };
@@ -259,6 +265,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         client_id: cid("c1"),
         subject: None,
         scope: ScopeSet::empty(),
+        resources: Vec::new(),
         origin: GrantOrigin::ClientCredentials,
         status: GrantStatus::Revoked {
             revoked_at: t(4),
@@ -396,6 +403,135 @@ async fn audit_append_commits(store: Store) -> CaseResult {
     Ok(())
 }
 
+async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
+    seed_client(&store, "c1").await?;
+    let res = |v: &str| ResourceUri::try_new(v).unwrap();
+    let resources = vec![res("https://b.example"), res("https://a.example/")];
+    let request = AuthorizationRequestRecord {
+        id: AuthorizationRequestId::new(uuid::Uuid::from_u128(7)),
+        client_id: cid("c1"),
+        redirect_uri: uri("https://a.example/cb"),
+        redirect_uri_provided: true,
+        scope: scope("read"),
+        resources: resources.clone(),
+        state: None,
+        csrf_token_hash: hash(2),
+        pkce: pkce(),
+        status: AuthorizationRequestStatus::Pending,
+        subject: None,
+        created_at: t(0),
+        updated_at: t(0),
+        expires_at: t(600),
+    };
+    let code = AuthorizationCodeRecord {
+        id: hash(1),
+        client_id: cid("c1"),
+        subject: subject("alice"),
+        redirect_uri: uri("https://a.example/cb"),
+        redirect_uri_provided: true,
+        scope: scope("read"),
+        resources: resources.clone(),
+        pkce: pkce(),
+        status: AuthorizationCodeStatus::Issued,
+        issued_at: t(0),
+        expires_at: t(60),
+    };
+    let consent = ConsentRecord {
+        id: ConsentId {
+            subject: subject("alice"),
+            client_id: cid("c1"),
+        },
+        scope: scope("read"),
+        resources: resources.clone(),
+        created_at: t(0),
+        updated_at: t(0),
+    };
+    let mut grant = grant_record(1, "c1");
+    grant.resources = resources.clone();
+    let access = AccessTokenRecord {
+        id: hash(3),
+        grant_id: gid(1),
+        client_id: cid("c1"),
+        subject: None,
+        scope: scope("read"),
+        audiences: vec![res("https://a.example/")],
+        issued_at: t(0),
+        expires_at: t(3600),
+    };
+    {
+        let mut uow = store.begin().await?;
+        uow.authorization_requests()
+            .insert(&AuthorizationRequest::from_record(request.clone()))
+            .await?;
+        uow.grants()
+            .insert(&Grant::from_record(grant.clone()))
+            .await?;
+        uow.authorization_codes()
+            .insert(&AuthorizationCode::from_record(code.clone()))
+            .await?;
+        uow.consents()
+            .upsert(&Consent::from_record(consent.clone()))
+            .await?;
+        uow.access_tokens()
+            .insert(&AccessToken::from_record(access.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.authorization_requests()
+            .find_for_update(request.id)
+            .await?
+            .map(|r| r.to_record()),
+        Some(request.clone()),
+        "authorization_requests().find_for_update resources"
+    );
+    ensure_eq!(
+        uow.authorization_codes()
+            .find_for_update(&code.id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(code.clone()),
+        "authorization_codes().find_for_update resources"
+    );
+    ensure_eq!(
+        uow.consents()
+            .find(&consent.id.subject, &consent.id.client_id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(consent.clone()),
+        "consents().find resources"
+    );
+    ensure_eq!(
+        uow.grants().find(gid(1)).await?.map(|g| g.to_record()),
+        Some(grant.clone()),
+        "grants().find resources"
+    );
+    ensure_eq!(
+        uow.access_tokens()
+            .find(&access.id)
+            .await?
+            .map(|a| a.to_record()),
+        Some(access.clone()),
+        "access_tokens().find audiences"
+    );
+    // An upsert replaces the consent's resources.
+    let mut consent = consent;
+    consent.resources.push(res("https://c.example"));
+    uow.consents()
+        .upsert(&Consent::from_record(consent.clone()))
+        .await?;
+    ensure_eq!(
+        uow.consents()
+            .find(&consent.id.subject, &consent.id.client_id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(consent),
+        "consents().find after upsert of resources"
+    );
+    Ok(())
+}
+
 async fn grant_revoked_by_client_request_roundtrip(store: Store) -> CaseResult {
     seed_client(&store, "c1").await?;
     let record = GrantRecord {
@@ -403,6 +539,7 @@ async fn grant_revoked_by_client_request_roundtrip(store: Store) -> CaseResult {
         client_id: cid("c1"),
         subject: None,
         scope: ScopeSet::empty(),
+        resources: Vec::new(),
         origin: GrantOrigin::ClientCredentials,
         status: GrantStatus::Active,
         created_at: t(0),
@@ -548,6 +685,7 @@ async fn client_access_token_format_roundtrip(store: Store) -> CaseResult {
 async fn client_introspection_allowed_roundtrip(store: Store) -> CaseResult {
     let mut record = client_record("c1");
     record.introspection_allowed = true;
+    record.introspection_resources = vec![ResourceUri::try_new("https://api.example").unwrap()];
     {
         let mut uow = store.begin().await?;
         uow.clients()
@@ -562,6 +700,7 @@ async fn client_introspection_allowed_roundtrip(store: Store) -> CaseResult {
         "clients().find after insert with introspection_allowed"
     );
     record.introspection_allowed = false;
+    record.introspection_resources = Vec::new();
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -601,6 +740,46 @@ async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> Cas
     Ok(())
 }
 
+async fn client_introspection_resources_roundtrip(store: Store) -> CaseResult {
+    let uri = |v: &str| ResourceUri::try_new(v).unwrap();
+    let mut record = client_record("c1");
+    record.introspection_allowed = true;
+    record.introspection_resources = vec![uri("https://b.example"), uri("https://a.example/")];
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert with introspection_resources"
+    );
+    record.introspection_resources = vec![uri("https://c.example")];
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after update of introspection_resources"
+    );
+    record.introspection_allowed = false;
+    record.introspection_resources = Vec::new();
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record),
+        "clients().find after clearing introspection_resources"
+    );
+    Ok(())
+}
+
 async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     seed_client(&store, "c1").await?;
     let cutoff = t(1000);
@@ -625,6 +804,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             client_id: cid("c1"),
             subject: None,
             scope: ScopeSet::empty(),
+            audiences: Vec::new(),
             issued_at: t(0),
             expires_at: t(expires),
         })
@@ -637,6 +817,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             redirect_uri: uri("https://a.example/cb"),
             redirect_uri_provided: true,
             scope: scope("read"),
+            resources: Vec::new(),
             pkce: pkce(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: t(0),
@@ -660,6 +841,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             redirect_uri: uri("https://a.example/cb"),
             redirect_uri_provided: true,
             scope: scope("read"),
+            resources: Vec::new(),
             state: None,
             csrf_token_hash: hash(9),
             pkce: pkce(),
@@ -875,6 +1057,7 @@ async fn concurrent_code_redemption_has_one_winner(store: Store) -> CaseResult {
         redirect_uri: uri("https://a.example/cb"),
         redirect_uri_provided: true,
         scope: scope("read"),
+        resources: Vec::new(),
         pkce: pkce(),
         status: AuthorizationCodeStatus::Issued,
         issued_at: t(0),

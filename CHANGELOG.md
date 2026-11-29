@@ -11,6 +11,51 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `introspection_resources` (0 to 10 Resource URIs; 1 to 10 when `introspection_allowed`, empty
+  otherwise, no duplicates) in `Client`, `NewClient`, `ClientRecord`, `ClientUpdate`,
+  `RegisterClient` and `ClientView`, with the accessor `Client::introspection_resources()`.
+  `komainu client create --introspection-resource` and `komainu client update CLIENT_ID
+  --introspection-resource` / `--clear-introspection-resources`; the field is in the output of the
+  `komainu client` commands.
+- Migration `0010` (applied automatically by `migrate`) adds the `introspection_resources` column
+  to `clients`. Existing clients get an empty list.
+- `AdminService::introspection_clients_without_resources`, and a warning at `serve` start for each
+  introspection client with no `introspection_resources`.
+- The conformance case `client_introspection_resources_roundtrip` in `komainu-testkit`.
+- Target resources (RFC 8707) in the stored records. `resources` in `AuthorizationRequest`,
+  `AuthorizationCode`, `Consent` and `Grant` (and their `*Record`s and `NewAuthorizationRequest`),
+  `audiences` in `AccessToken` and `AccessTokenRecord`, with the accessors `resources()` and
+  `audiences()`. Migration `0010` adds the columns; existing grants, unredeemed authorization codes
+  and pending authorization requests get the `access_token_audiences` of their client, existing
+  consents and access tokens get an empty list. The `consent.granted` audit event has a
+  `resources` detail (space separated). `AccessToken::issue` rejects an audience that is not in
+  the grant's `resources` with `InvalidState("audiences exceed the grant")`.
+- The conformance case `resource_indicator_records_roundtrip` in `komainu-testkit`.
+- `resource` (RFC 8707) on `GET` and `POST /authorize`. It can be repeated; every value must be in
+  the client's `access_token_audiences`, else the user agent is redirected to the client with
+  `error=invalid_target` (`state` and `iss` as for other redirect errors). When omitted, the target
+  resources are all `access_token_audiences` of the client. The consent screen lists them under
+  "Resource servers" (nothing when empty), and `consent.granted` records them.
+  `AuthorizeParams::resources`, `AuthorizeErrorCode::InvalidTarget`, `ConsentPrompt::resources` and
+  `ConsentScreen::resources`.
+- `resource` (RFC 8707) on `POST /token`. It can be repeated; the audience of the access token is
+  the requested values (without duplicates, in request order) or, when omitted, the only target
+  resource. For `authorization_code` and `refresh_token` the values must be among the grant's
+  target resources, for `client_credentials` and jwt-bearer among the client's
+  `access_token_audiences`; every value must also still be in `access_token_audiences`. A refresh
+  can pick a different subset each time. When omitted with more than one target resource, or when
+  a value is invalid or not allowed, the answer is `400 invalid_target` (with a reason in
+  `error_description`), before anything is stored (an authorization code stays unused).
+  `client_credentials` and jwt-bearer grants now keep the decided audience as their `resources`.
+  `TokenRequest::resources`, `TokenResponse::audiences`, `TokenError::InvalidTarget` and
+  `InvalidTargetReason`. The `token.issued` audit event has an `audience` detail (space
+  separated). `komainu-testkit` and other `TokenError` matches need an `InvalidTarget` arm.
+- Resource Indicators ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)) as a whole: the
+  `resource` parameter picks the audience of access tokens, and `POST /introspect` shows a token
+  only to a resource server it is meant for. [docs/security/rfc8707.md](docs/security/rfc8707.md)
+  is a checklist of what RFC 8707 asks of an authorization server, with the steps for upgrading;
+  the checklists for RFC 9068, 9700, 9701 and 7662 are updated, and the narrowing of `scope` for
+  an introspecting resource server (RFC 9701 §5 SHOULD) is left as a gap with no issue yet.
 - JWT response for token introspection ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)).
   `POST /introspect` with `Accept: application/token-introspection+jwt` answers `200` with
   `Content-Type: application/token-introspection+jwt` and a JWT (`typ: token-introspection+jwt`,
@@ -18,8 +63,9 @@ a breaking change bumps the minor version.
   `token_introspection` (the RFC 7662 answer; `{"active":false}` for an inactive token), verifiable
   with `GET /jwks`. Other `Accept` values get JSON as before. If komainu cannot sign (`[signing]`
   off, the client's algorithm not in `[signing].algorithms`, no active key, or a signing failure)
-  the answer is `500 server_error` (JSON). The response is not encrypted (no JWE), and it is not
-  narrowed by audience yet (#28).
+  the answer is `500 server_error` (JSON). The response is not encrypted (no JWE). Like the JSON
+  answer, it is `active: false` for a token that is not meant for the caller (see "Introspection
+  is now narrowed by audience" under `### Changed`).
 - `TokenService::introspect_jwt`, `SignedIntrospection` and `TOKEN_INTROSPECTION_JWT_TYP` in
   `komainu-application`, and `impl Serialize for Introspection`, which the JSON answer and the
   `token_introspection` claim share.
@@ -40,10 +86,11 @@ a breaking change bumps the minor version.
 - Token introspection ([RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)): `POST /introspect`
   (`application/x-www-form-urlencoded`, `token` required, `token_type_hint` ignored). A resource
   server is registered as a confidential client with `introspection_allowed`, authenticates as on
-  `/token` (`client_secret_basic`, `client_secret_post` or `private_key_jwt`), and can look at
-  every access token, opaque or JWT. The answer is `{"active":true,...}` with `scope`,
-  `client_id`, `token_type`, `exp`, `iat`, `sub`, `iss` and, for a JWT, the `aud` and `jti` of the
-  presented token, or `{"active":false}` and nothing else for an unknown, expired, revoked or
+  `/token` (`client_secret_basic`, `client_secret_post` or `private_key_jwt`), and can get
+  `active: true` only for an access token, opaque or JWT, whose audience has one of its
+  `introspection_resources` (RFC 8707). The answer is `{"active":true,...}` with `scope`,
+  `client_id`, `token_type`, `exp`, `iat`, `sub`, `iss`, the stored `aud` and, for a JWT, the
+  `jti`, or `{"active":false}` and nothing else for an unknown, expired, revoked or
   refresh token. A revoked JWT is inactive at once. A client without `introspection_allowed` gets
   `401 invalid_client`. There is no CORS.
 - `TokenService::introspect`, with `IntrospectionRequest`, `Introspection`, `IntrospectedToken`
@@ -81,7 +128,7 @@ a breaking change bumps the minor version.
 - `ResourceUri` (a validated resource server identifier) and `AccessTokenFormat` (`opaque` or
   `jwt`) in `komainu-domain`. `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and
   `ClientView` have the new fields `access_token_format` (default `opaque`),
-  `access_token_audiences` (1 to 10 for `jwt`, empty for `opaque`) and `access_token_signing_alg`
+  `access_token_audiences` (1 to 10 for `jwt`, 0 to 10 for `opaque`) and `access_token_signing_alg`
   (default `RS256`, kept but not used for `opaque`). `Client` has the accessors
   `access_token_format()`, `access_token_audiences()` and `access_token_signing_alg()`.
 - `AdminService::clients_with_disabled_access_token_alg`, and a warning at `komainu serve` start
@@ -185,6 +232,43 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- A client with two or more `access_token_audiences` must send `resource` on `POST /token`; when
+  it is omitted the answer is `400 invalid_target` (the grant's target resources decide for
+  `authorization_code` and `refresh_token`). `client_credentials` and jwt-bearer used to put every
+  registered audience in the token; now they put the requested `resource` values (or the only
+  registered one).
+- `TokenError` has a new variant `InvalidTarget(InvalidTargetReason)`, so an exhaustive `match`
+  on it no longer compiles. `InvalidTargetReason` is new, and `TokenResponse` has a new public
+  field `audiences`.
+- `AuthorizeParams`, `ConsentPrompt` and `ConsentScreen` have a new `resources` field, and
+  `AuthorizeErrorCode` has the new variant `InvalidTarget` (a `match` over the enum must handle it;
+  a struct literal of the others must set `resources`). A custom `Screens` implementation can show
+  `ConsentScreen::resources`.
+- A stored consent now skips the consent screen only when it covers both the requested scope and
+  the target resources. A client with `access_token_audiences` therefore shows the screen once more
+  for a consent that was given before (its resources are empty).
+- `Consent::grant`, `Consent::extend`, `Consent::covers`, `Grant::for_client_credentials`,
+  `Grant::for_jwt_bearer` and `AccessToken::issue` take the target resources (or audiences) as an
+  extra argument, `ConsentEvent::Granted` has a `resources` field, and the `*Record` structs of
+  the authorization and token entities have a new field.
+- `access_token_audiences` can now be set on `opaque` clients too (0 to 10 entries, no
+  duplicates); `jwt` clients still need 1 to 10. It is the list of resource servers the client may
+  request.
+- An existing introspection client has an empty `introspection_resources`. Until it has one, every
+  `client update` of it that does not also pass `--introspection-resource` fails with an invariant
+  error, and `--introspection-allowed false` needs `--clear-introspection-resources` in the same
+  command (as `access_token_format` and `access_token_audiences`).
+- Introspection is now narrowed by audience (RFC 9701 §5). A token is `active: true` only when
+  one of its stored audiences is in the caller's `introspection_resources`; otherwise the answer
+  is `active: false`, in the JSON and the JWT response alike. So an existing introspection client
+  sees every token as inactive until it has `introspection_resources`, and a token issued before
+  this change, or with no audience (a client with an empty `access_token_audiences`), is always
+  inactive. The `aud` of an active answer is the stored audiences, for opaque tokens too, and
+  `IntrospectedToken::audiences` is never empty there.
+- `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView` have the new field
+  `introspection_resources`.
+- A store adapter outside this repository must save and read `introspection_resources` of a
+  client (the conformance case `client_introspection_resources_roundtrip` checks it).
 - `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView` have a new
   `introspection_signed_response_alg` field. Code that builds them with a struct literal must set
   it: `introspection_signed_response_alg: SigningAlgorithm::Rs256` (`None` in `ClientUpdate`)

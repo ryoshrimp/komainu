@@ -135,6 +135,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
             .into_sql_str(),
         false,
     );
+    let resource_indicators = Migration::new(
+        10,
+        Cow::Borrowed("resource_indicators"),
+        MigrationType::Simple,
+        include_str!("../migrations/0010_resource_indicators.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -145,6 +152,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         client_access_token_format,
         client_introspection,
         client_introspection_signed_response_alg,
+        resource_indicators,
     ])
     .run(pool)
     .await

@@ -8,7 +8,14 @@
 <li><strong>{{ scope.name }}</strong>{% if !scope.description.is_empty() %}: {{ scope.description }}{% endif %}</li>
 {% endfor %}
 </ul>
-<form method="post" action="{{ base_url }}/authorize/decision">
+{% if !resources.is_empty() %}
+<h2>Resource servers</h2>
+<ul>
+{% for resource in resources %}
+<li>{{ resource }}</li>
+{% endfor %}
+</ul>
+{% endif %}<form method="post" action="{{ base_url }}/authorize/decision">
 <input type="hidden" name="request_id" value="{{ request_id }}">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" name="decision" value="approve">Allow</button>

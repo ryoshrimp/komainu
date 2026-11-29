@@ -806,6 +806,7 @@ mod tests {
                 access_token_signing_alg: SigningAlgorithm::Rs256,
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
+                introspection_resources: Vec::new(),
             },
             None,
             t0(),
@@ -982,15 +983,22 @@ mod tests {
             let cid = ClientId::try_new("c1".to_owned()).unwrap();
             let long_ago = cutoff - Duration::days(10);
             let gid = |n| GrantId::new(uuid::Uuid::from_u128(n));
-            let kept =
-                Grant::for_client_credentials(gid(1), cid.clone(), ScopeSet::empty(), long_ago);
-            let gone = Grant::for_client_credentials(gid(2), cid, ScopeSet::empty(), long_ago);
+            let kept = Grant::for_client_credentials(
+                gid(1),
+                cid.clone(),
+                ScopeSet::empty(),
+                Vec::new(),
+                long_ago,
+            );
+            let gone =
+                Grant::for_client_credentials(gid(2), cid, ScopeSet::empty(), Vec::new(), long_ago);
             uow.grants().insert(&kept).await.unwrap();
             uow.grants().insert(&gone).await.unwrap();
             let token = AccessToken::issue(
                 hash(3),
                 &kept,
                 ScopeSet::empty(),
+                Vec::new(),
                 cutoff + Duration::days(1),
                 Duration::hours(1),
             )

@@ -5,17 +5,18 @@ mod auth;
 mod error;
 mod grant;
 mod request;
+mod target;
 
 use komainu_domain::{
     AccessToken, AccessTokenFormat, Client, ClientId, ClientKeys, CodeVerifier, ExternalSubject,
     Grant, GrantId, GrantType, IssuerId, OpaqueToken, Origin, RedeemCodeError, RedirectUri,
-    RefreshToken, RevocationReason, RotateRefreshTokenError, ScopeSet, Secret, Subject,
-    TokenEndpointAuthMethod, UserId,
+    RefreshToken, ResourceUri, RevocationReason, RotateRefreshTokenError, ScopeSet, Secret,
+    Subject, TokenEndpointAuthMethod, UserId,
 };
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
 use komainu_jose::{JwkSet, jwt};
 
-pub use error::{IntrospectionError, RevocationError, TokenError};
+pub use error::{IntrospectionError, InvalidTargetReason, RevocationError, TokenError};
 pub use request::{
     AccessTokenInfo, ClientAuthentication, IntrospectedToken, Introspection, IntrospectionRequest,
     RevocationRequest, SignedIntrospection, TokenRequest, TokenResponse, TokenTypeHint,
@@ -42,6 +43,7 @@ use access_jwt::{ACCESS_TOKEN_TYP, AccessTokenClaims, AccessTokenSigners, IssueA
 pub(crate) use auth::AuthMethodRegistry;
 use auth::presented_method;
 pub(crate) use grant::GrantRegistry;
+use target::{audit_value, resolve_audiences};
 
 /// The `typ` header of a JWT introspection response (RFC 9701 §5).
 pub const TOKEN_INTROSPECTION_JWT_TYP: &str = "token-introspection+jwt";
@@ -212,6 +214,7 @@ impl TokenService {
             .detail("grant_type", grant_type.as_str())
             .detail("grant_id", grant_id.as_inner().to_string())
             .detail("scope", response.scope.to_string())
+            .detail("audience", audit_value(&response.audiences))
             .detail(
                 "refresh_token_issued",
                 response.refresh_token.is_some().to_string(),
@@ -415,19 +418,28 @@ impl TokenService {
         let Some((access, _)) = find_active_access(uow.as_mut(), &token, now).await? else {
             return Ok((Introspection::Inactive, client, now));
         };
+        // Only a token meant for one of the caller's resource identifiers is active for it
+        // (RFC 9701 §5). A token with no audience, or a caller with no identifiers, never matches.
+        if !access
+            .audiences()
+            .iter()
+            .any(|a| client.introspection_resources().contains(a))
+        {
+            return Ok((Introspection::Inactive, client, now));
+        }
         let subject = match access.subject() {
             Some(subject) => subject.as_inner().to_string(),
             None => access.client_id().as_inner().clone(),
         };
-        let (mut audiences, mut jti) = (Vec::new(), None);
+        let audiences = access
+            .audiences()
+            .iter()
+            .map(|a| a.as_str().to_owned())
+            .collect();
+        let mut jti = None;
         if raw.contains('.')
             && let Ok(claims) = jwt::peek_unverified(&raw, 8192)
         {
-            audiences = match claims.aud {
-                Some(Audience::One(a)) => vec![a],
-                Some(Audience::Many(v)) => v,
-                None => Vec::new(),
-            };
             jti = claims.jti;
         }
         let introspection = Introspection::Active(IntrospectedToken {
@@ -862,6 +874,13 @@ impl TokenService {
             }
             Err(_) => return Err(TokenError::InvalidGrant),
         }
+        // Failing here returns without commit, so the code stays unused.
+        let audiences = resolve_audiences(
+            &request.resources,
+            code.resources(),
+            client.access_token_audiences(),
+            client.access_token_format() == AccessTokenFormat::Jwt,
+        )?;
         let grant = Grant::from_authorization_code(grant_id, &code, now);
         // The grant goes first: tokens and the code reference it.
         uow.grants().insert(&grant).await?;
@@ -871,7 +890,7 @@ impl TokenService {
                 uow,
                 client,
                 &grant,
-                grant.scope().clone(),
+                (grant.scope().clone(), audiences),
                 true,
                 IssueAt { now, signers },
             )
@@ -896,12 +915,25 @@ impl TokenService {
         let scope = client
             .resolve_scope(requested.as_ref())
             .map_err(|_| TokenError::InvalidScope)?;
+        let audiences = self.client_audiences(client, request)?;
         let grant_id = GrantId::new(new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()));
-        let grant =
-            Grant::for_client_credentials(grant_id, client.id().clone(), scope.clone(), now);
+        let grant = Grant::for_client_credentials(
+            grant_id,
+            client.id().clone(),
+            scope.clone(),
+            audiences.clone(),
+            now,
+        );
         uow.grants().insert(&grant).await?;
         let response = self
-            .issue_tokens(uow, client, &grant, scope, false, IssueAt { now, signers })
+            .issue_tokens(
+                uow,
+                client,
+                &grant,
+                (scope, audiences),
+                false,
+                IssueAt { now, signers },
+            )
             .await?;
         Ok(self.issued(ctx, client, &grant, response))
     }
@@ -921,8 +953,8 @@ impl TokenService {
             .assertion
             .as_deref()
             .ok_or(TokenError::InvalidRequest)?;
-        // Resolved before the assertion is checked: once its `jti` is recorded, only a
-        // server error may fail the request (D-3).
+        // Scope and audience are resolved before the assertion is checked: once its `jti` is
+        // recorded, only a server error may fail the request (D-3).
         let requested = match request.scope.as_deref() {
             Some(raw) => Some(ScopeSet::parse(raw).map_err(|_| TokenError::InvalidScope)?),
             None => None,
@@ -930,6 +962,7 @@ impl TokenService {
         let scope = client
             .resolve_scope(requested.as_ref())
             .map_err(|_| TokenError::InvalidScope)?;
+        let audiences = self.client_audiences(client, request)?;
         let mut presented: Option<String> = None;
         let verified = match self
             .verify_external_assertion(uow, client, own_issuer, assertion, &mut presented)
@@ -964,11 +997,19 @@ impl TokenService {
             client.id().clone(),
             Subject::from(verified.user_id),
             scope.clone(),
+            audiences.clone(),
             now,
         );
         uow.grants().insert(&grant).await?;
         let response = self
-            .issue_tokens(uow, client, &grant, scope, false, IssueAt { now, signers })
+            .issue_tokens(
+                uow,
+                client,
+                &grant,
+                (scope, audiences),
+                false,
+                IssueAt { now, signers },
+            )
             .await?;
         let audit = self
             .issued_event(ctx, client, &grant)
@@ -1104,21 +1145,34 @@ impl TokenService {
                 scope
             }
         };
+        let audiences = resolve_audiences(
+            &request.resources,
+            grant.resources(),
+            client.access_token_audiences(),
+            client.access_token_format() == AccessTokenFormat::Jwt,
+        )?;
         let response = self
-            .issue_tokens(uow, client, &grant, scope, true, IssueAt { now, signers })
+            .issue_tokens(
+                uow,
+                client,
+                &grant,
+                (scope, audiences),
+                true,
+                IssueAt { now, signers },
+            )
             .await?;
         uow.refresh_tokens().update(&old).await?;
         Ok(self.issued(ctx, client, &grant, response))
     }
 
-    /// Creates and stores the access token (and the refresh token when `refresh` and the
-    /// client may use it).
+    /// Creates and stores the access token for `(scope, audiences)` (and the refresh token
+    /// when `refresh` and the client may use it).
     async fn issue_tokens(
         &self,
         uow: &mut dyn UnitOfWork,
         client: &Client,
         grant: &Grant,
-        scope: ScopeSet,
+        (scope, audiences): (ScopeSet, Vec<ResourceUri>),
         refresh: bool,
         at: IssueAt<'_>,
     ) -> Result<TokenResponse, TokenError> {
@@ -1126,12 +1180,15 @@ impl TokenService {
         let now = at.now;
         let access = match client.access_token_format() {
             AccessTokenFormat::Opaque => new_opaque_token(deps.random.as_ref()),
-            AccessTokenFormat::Jwt => self.issue_access_jwt(client, grant, &scope, at)?,
+            AccessTokenFormat::Jwt => {
+                self.issue_access_jwt(client, grant, &scope, &audiences, at)?
+            }
         };
         let record = AccessToken::issue(
             access.hash(),
             grant,
             scope.clone(),
+            audiences.clone(),
             now,
             deps.config.access_token_ttl,
         )
@@ -1160,7 +1217,24 @@ impl TokenService {
             expires_in: self.expires_in(),
             refresh_token,
             scope,
+            audiences,
         })
+    }
+
+    /// The audience for a grant that has no stored target resources (client_credentials and
+    /// jwt-bearer): the `resource` values must be in the client's allow list.
+    fn client_audiences(
+        &self,
+        client: &Client,
+        request: &TokenRequest,
+    ) -> Result<Vec<ResourceUri>, TokenError> {
+        let allowed = client.access_token_audiences();
+        resolve_audiences(
+            &request.resources,
+            allowed,
+            allowed,
+            client.access_token_format() == AccessTokenFormat::Jwt,
+        )
     }
 
     /// An RFC 9068 JWT access token. Signs with a key taken out beforehand (never touches the
@@ -1170,10 +1244,11 @@ impl TokenService {
         client: &Client,
         grant: &Grant,
         scope: &ScopeSet,
+        audiences: &[ResourceUri],
         at: IssueAt<'_>,
     ) -> Result<OpaqueToken, TokenError> {
         let deps = &self.deps;
-        let aud = match client.access_token_audiences() {
+        let aud = match audiences {
             [] => {
                 return Err(TokenError::Server(StoreError::Other(
                     "jwt access token client has no audience".to_owned(),

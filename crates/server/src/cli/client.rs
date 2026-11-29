@@ -80,7 +80,7 @@ pub struct CreateArgs {
     allowed_origins: Vec<String>,
     #[arg(long, value_parser = ACCESS_TOKEN_FORMATS, default_value = "opaque")]
     access_token_format: String,
-    /// Resource server identifier used as `aud` of JWT access tokens (jwt format only).
+    /// Resource servers this client may request (RFC 8707); also the aud of JWT access tokens.
     #[arg(long = "access-token-audience", value_name = "URI")]
     access_token_audiences: Vec<String>,
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "RS256")]
@@ -99,6 +99,10 @@ pub struct CreateArgs {
     /// Allow the client to call the introspection endpoint (confidential clients only).
     #[arg(long)]
     introspection_allowed: bool,
+    /// Resource server identifier this introspection client may introspect tokens for
+    /// (required with --introspection-allowed).
+    #[arg(long = "introspection-resource", value_name = "URI")]
+    introspection_resources: Vec<String>,
     /// Algorithm for signing JWT introspection responses (RFC 9701).
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "RS256")]
     introspection_signed_response_alg: String,
@@ -137,7 +141,8 @@ pub struct UpdateArgs {
     clear_allowed_origins: bool,
     #[arg(long, value_parser = ACCESS_TOKEN_FORMATS)]
     access_token_format: Option<String>,
-    /// Replaces all audiences of JWT access tokens.
+    /// Replaces the resource servers this client may request (RFC 8707); also the aud of JWT
+    /// access tokens.
     #[arg(
         long = "access-token-audience",
         value_name = "URI",
@@ -159,6 +164,16 @@ pub struct UpdateArgs {
     skip_consent: Option<bool>,
     #[arg(long, value_name = "true|false")]
     introspection_allowed: Option<bool>,
+    /// Replaces the resource servers this introspection client may introspect tokens for.
+    #[arg(
+        long = "introspection-resource",
+        value_name = "URI",
+        conflicts_with = "clear_introspection_resources"
+    )]
+    introspection_resources: Vec<String>,
+    /// Remove all introspection resources.
+    #[arg(long)]
+    clear_introspection_resources: bool,
     /// Algorithm for signing JWT introspection responses (RFC 9701).
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
     introspection_signed_response_alg: Option<String>,
@@ -280,6 +295,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 introspection_signed_response_alg: parse::<SigningAlgorithm>(
                     &args.introspection_signed_response_alg,
                 )?,
+                introspection_resources: resource_uris(&args.introspection_resources)?,
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -363,6 +379,13 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     .as_deref()
                     .map(parse::<SigningAlgorithm>)
                     .transpose()?,
+                introspection_resources: if args.clear_introspection_resources {
+                    Some(Vec::new())
+                } else if args.introspection_resources.is_empty() {
+                    None
+                } else {
+                    Some(resource_uris(&args.introspection_resources)?)
+                },
             };
             let view = admin
                 .update_client(&ctx, &id, update)

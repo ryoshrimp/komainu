@@ -128,6 +128,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 access_token_signing_alg: SigningAlgorithm::Rs256,
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
+                introspection_resources: Vec::new(),
             },
         )
         .await?;

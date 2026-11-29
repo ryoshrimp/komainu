@@ -15,7 +15,8 @@ macro_rules! columns {
         "id, name, client_type, auth_method, secret_hash, redirect_uris, grant_types, \
          allowed_scopes, default_scopes, skip_consent, jwks, jwks_uri, status, created_at, \
          updated_at, allowed_origins, access_token_format, access_token_audiences, \
-         access_token_signing_alg, introspection_allowed, introspection_signed_response_alg"
+         access_token_signing_alg, introspection_allowed, introspection_signed_response_alg, \
+         introspection_resources"
     };
 }
 
@@ -34,6 +35,10 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
     let access_token_audiences = col::<Vec<String>>(row, "access_token_audiences")?
         .into_iter()
         .map(|u| valid(ResourceUri::try_new(u), "clients.access_token_audiences"))
+        .collect::<Result<_, _>>()?;
+    let introspection_resources = col::<Vec<String>>(row, "introspection_resources")?
+        .into_iter()
+        .map(|u| valid(ResourceUri::try_new(u), "clients.introspection_resources"))
         .collect::<Result<_, _>>()?;
     let grant_types = col::<Vec<String>>(row, "grant_types")?
         .iter()
@@ -86,6 +91,7 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
             "introspection_signed_response_alg",
         )?)
         .map_err(|_| corrupted("clients.introspection_signed_response_alg"))?,
+        introspection_resources,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
         created_at: col(row, "created_at")?,
@@ -139,9 +145,9 @@ impl ClientRepository for PgUnitOfWork {
                  redirect_uris, grant_types, allowed_scopes, default_scopes, skip_consent, \
                  jwks, jwks_uri, status, created_at, updated_at, allowed_origins, access_token_format, \
                  access_token_audiences, access_token_signing_alg, introspection_allowed, \
-                 introspection_signed_response_alg) \
+                 introspection_signed_response_alg, introspection_resources) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $19, $20, $21)",
+                 $17, $18, $19, $20, $21, $22)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -164,6 +170,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.access_token_signing_alg.as_str())
             .bind(r.introspection_allowed)
             .bind(r.introspection_signed_response_alg.as_str())
+            .bind(introspection_resources_to_db(&r))
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -181,7 +188,8 @@ impl ClientRepository for PgUnitOfWork {
                  status = $13, created_at = $14, updated_at = $15, \
                  allowed_origins = $16, access_token_format = $17, \
                  access_token_audiences = $18, access_token_signing_alg = $19, \
-                 introspection_allowed = $20, introspection_signed_response_alg = $21 WHERE id = $1",
+                 introspection_allowed = $20, introspection_signed_response_alg = $21, \
+                 introspection_resources = $22 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -204,6 +212,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.access_token_signing_alg.as_str())
             .bind(r.introspection_allowed)
             .bind(r.introspection_signed_response_alg.as_str())
+            .bind(introspection_resources_to_db(&r))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -254,6 +263,13 @@ fn allowed_origins_to_db(r: &ClientRecord) -> Vec<String> {
 
 fn access_token_audiences_to_db(r: &ClientRecord) -> Vec<String> {
     r.access_token_audiences
+        .iter()
+        .map(|u| u.as_str().to_owned())
+        .collect()
+}
+
+fn introspection_resources_to_db(r: &ClientRecord) -> Vec<String> {
+    r.introspection_resources
         .iter()
         .map(|u| u.as_str().to_owned())
         .collect()

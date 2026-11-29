@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 
 use super::event::GrantEvent;
 use crate::error::DomainError;
-use crate::{AuthorizationCode, ClientId, GrantId, ScopeSet, Subject, TokenHash};
+use crate::{AuthorizationCode, ClientId, GrantId, ResourceUri, ScopeSet, Subject, TokenHash};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantOrigin {
@@ -67,6 +67,7 @@ pub struct Grant {
     client_id: ClientId,
     subject: Option<Subject>,
     scope: ScopeSet,
+    resources: Vec<ResourceUri>,
     origin: GrantOrigin,
     status: GrantStatus,
     created_at: OffsetDateTime,
@@ -81,6 +82,7 @@ pub struct GrantRecord {
     pub client_id: ClientId,
     pub subject: Option<Subject>,
     pub scope: ScopeSet,
+    pub resources: Vec<ResourceUri>,
     pub origin: GrantOrigin,
     pub status: GrantStatus,
     pub created_at: OffsetDateTime,
@@ -97,6 +99,7 @@ impl Grant {
             code.client_id().clone(),
             Some(code.subject().clone()),
             code.scope().clone(),
+            code.resources().to_vec(),
             GrantOrigin::AuthorizationCode {
                 code_hash: *code.id(),
             },
@@ -108,6 +111,7 @@ impl Grant {
         id: GrantId,
         client_id: ClientId,
         scope: ScopeSet,
+        resources: Vec<ResourceUri>,
         now: OffsetDateTime,
     ) -> Grant {
         Self::create(
@@ -115,6 +119,7 @@ impl Grant {
             client_id,
             None,
             scope,
+            resources,
             GrantOrigin::ClientCredentials,
             now,
         )
@@ -125,6 +130,7 @@ impl Grant {
         client_id: ClientId,
         subject: Subject,
         scope: ScopeSet,
+        resources: Vec<ResourceUri>,
         now: OffsetDateTime,
     ) -> Grant {
         Self::create(
@@ -132,6 +138,7 @@ impl Grant {
             client_id,
             Some(subject),
             scope,
+            resources,
             GrantOrigin::JwtBearer,
             now,
         )
@@ -142,6 +149,7 @@ impl Grant {
         client_id: ClientId,
         subject: Option<Subject>,
         scope: ScopeSet,
+        resources: Vec<ResourceUri>,
         origin: GrantOrigin,
         now: OffsetDateTime,
     ) -> Grant {
@@ -150,6 +158,7 @@ impl Grant {
             client_id,
             subject,
             scope,
+            resources,
             origin,
             status: GrantStatus::Active,
             created_at: now,
@@ -202,6 +211,11 @@ impl Grant {
         &self.scope
     }
 
+    /// Target resources (RFC 8707); unique, in order.
+    pub fn resources(&self) -> &[ResourceUri] {
+        &self.resources
+    }
+
     pub fn is_active(&self) -> bool {
         self.status == GrantStatus::Active
     }
@@ -212,6 +226,7 @@ impl Grant {
             client_id: self.client_id.clone(),
             subject: self.subject.clone(),
             scope: self.scope.clone(),
+            resources: self.resources.clone(),
             origin: self.origin,
             status: self.status,
             created_at: self.created_at,
@@ -225,6 +240,7 @@ impl Grant {
             client_id: record.client_id,
             subject: record.subject,
             scope: record.scope,
+            resources: record.resources,
             origin: record.origin,
             status: record.status,
             created_at: record.created_at,
@@ -241,6 +257,10 @@ mod tests {
     #[test]
     fn created_events_name_the_origin() {
         let mut grant = code_grant();
+        assert_eq!(
+            grant.resources(),
+            [res("https://a.example"), res("https://b.example")]
+        );
         assert!(matches!(
             grant.pull_events().as_slice(),
             [GrantEvent::Created {
@@ -253,7 +273,14 @@ mod tests {
             matches!(grant.origin, GrantOrigin::AuthorizationCode { code_hash } if code_hash == TokenHash::from_bytes([2; 32]))
         );
 
-        let mut cc = Grant::for_client_credentials(gid(2), cid(), scopes("read"), t0());
+        let mut cc = Grant::for_client_credentials(
+            gid(2),
+            cid(),
+            scopes("read"),
+            vec![res("https://a.example")],
+            t0(),
+        );
+        assert_eq!(cc.resources(), [res("https://a.example")]);
         assert!(cc.subject().is_none());
         assert!(matches!(
             cc.pull_events().as_slice(),
@@ -272,6 +299,7 @@ mod tests {
             cid(),
             Subject::try_new("u1".to_owned()).unwrap(),
             scopes("read"),
+            Vec::new(),
             t0(),
         );
         assert!(grant.subject().is_some());

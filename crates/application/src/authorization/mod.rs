@@ -6,7 +6,8 @@ mod params;
 use komainu_domain::{
     AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, AuthorizationRequestStatus,
     Client, ClientId, CodeChallenge, CodeChallengeMethod, Consent, GrantType, LoginSession,
-    NewAuthorizationRequest, OpaqueToken, PkceChallenge, RedirectUri, ScopeSet, State, Subject,
+    NewAuthorizationRequest, OpaqueToken, PkceChallenge, RedirectUri, ResourceUri, ScopeSet, State,
+    Subject,
 };
 use time::OffsetDateTime;
 
@@ -36,6 +37,9 @@ pub struct ConsentPrompt {
     pub client_name: String,
     /// Requested scopes, sorted by name. `description` is "" for scopes not in config.
     pub scopes: Vec<ScopeView>,
+    /// Target resources (RFC 8707) in this order: the request order, or the
+    /// allow list order when omitted. Empty when there are none.
+    pub resources: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +232,35 @@ impl AuthorizationService {
             .resolve_scope(requested.as_ref())
             .map_err(|_| fail(AuthorizeErrorCode::InvalidScope, "scope is not allowed"))?;
 
+        // Target resources (RFC 8707): the allow list when omitted, else a subset of it.
+        let resources = if params.resources.is_empty() {
+            client.access_token_audiences().to_vec()
+        } else {
+            // §5.1 on every value first, then the allow list.
+            let mut resources: Vec<ResourceUri> = Vec::new();
+            for raw in &params.resources {
+                let uri = ResourceUri::try_new(raw.as_str()).map_err(|_| {
+                    fail(
+                        AuthorizeErrorCode::InvalidTarget,
+                        "resource is not a valid resource uri",
+                    )
+                })?;
+                if !resources.contains(&uri) {
+                    resources.push(uri);
+                }
+            }
+            if resources
+                .iter()
+                .any(|uri| !client.access_token_audiences().contains(uri))
+            {
+                return Err(fail(
+                    AuthorizeErrorCode::InvalidTarget,
+                    "resource is not allowed for this client",
+                ));
+            }
+            resources
+        };
+
         // 10: PKCE (RFC 7636); S256 only.
         let Some(challenge) = params.code_challenge.as_deref() else {
             return Err(fail(
@@ -265,6 +298,7 @@ impl AuthorizationService {
                 redirect_uri,
                 redirect_uri_provided: presented.is_some(),
                 scope,
+                resources,
                 state,
                 csrf_token_hash: csrf.hash(),
                 pkce: PkceChallenge::new(challenge, method),
@@ -412,12 +446,19 @@ impl AuthorizationService {
         let mut events = Vec::new();
         let location = if approve {
             let scope = request.scope().clone();
+            let resources = request.resources().to_vec();
             let mut consent = match uow.consents().find(&subject, request.client_id()).await? {
                 Some(mut existing) => {
-                    existing.extend(&scope, now);
+                    existing.extend(&scope, &resources, now);
                     existing
                 }
-                None => Consent::grant(subject.clone(), request.client_id().clone(), scope, now),
+                None => Consent::grant(
+                    subject.clone(),
+                    request.client_id().clone(),
+                    scope,
+                    resources,
+                    now,
+                ),
             };
             uow.consents().upsert(&consent).await?;
             events.extend(consent_events(deps, ctx, &mut consent));
@@ -564,7 +605,7 @@ impl AuthorizationService {
         // consent never skips the prompt for it.
         let covered = match client.client_type() {
             ClientType::Confidential => match uow.consents().find(&subject, client.id()).await? {
-                Some(consent) => consent.covers(request.scope()),
+                Some(consent) => consent.covers(request.scope(), request.resources()),
                 None => false,
             },
             ClientType::Public => false,
@@ -609,6 +650,11 @@ impl AuthorizationService {
             prompt: ConsentPrompt {
                 client_name: client.name().as_inner().to_string(),
                 scopes,
+                resources: request
+                    .resources()
+                    .iter()
+                    .map(|r| r.as_str().to_owned())
+                    .collect(),
             },
         })
     }

@@ -216,6 +216,7 @@ async fn seed_code_and_client(db: &TestDb) {
         redirect_uri: uri("https://a.example/cb"),
         redirect_uri_provided: true,
         scope: scope("read"),
+        resources: Vec::new(),
         pkce: pkce(),
         status: AuthorizationCodeStatus::Issued,
         issued_at: now,
@@ -358,6 +359,7 @@ async fn tokens_are_stored_hashed_only() {
                 access_token_signing_alg: SigningAlgorithm::Rs256,
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
+                introspection_resources: Vec::new(),
             },
         )
         .await
@@ -759,6 +761,132 @@ async fn migrate_0009_defaults_introspection_signed_response_alg_to_rs256() {
         client.introspection_signed_response_alg(),
         SigningAlgorithm::Rs256
     );
+}
+
+#[tokio::test]
+async fn migrate_0010_backfills_grant_resources_from_client_audiences() {
+    let db = start_raw().await;
+    let migration = |version, name: &'static str, sql: &'static str| {
+        Migration::new(
+            version,
+            Cow::Borrowed(name),
+            MigrationType::Simple,
+            sql.into_sql_str(),
+            false,
+        )
+    };
+    Migrator::with_migrations(vec![
+        migration(1, "init", include_str!("../migrations/0001_init.sql")),
+        migration(
+            2,
+            "client_request_revocation",
+            include_str!("../migrations/0002_client_request_revocation.sql"),
+        ),
+        migration(3, "pkce", include_str!("../migrations/0003_pkce.sql")),
+        migration(
+            4,
+            "assertion",
+            include_str!("../migrations/0004_assertion.sql"),
+        ),
+        migration(
+            5,
+            "signing_keys",
+            include_str!("../migrations/0005_signing_keys.sql"),
+        ),
+        migration(
+            6,
+            "client_allowed_origins",
+            include_str!("../migrations/0006_client_allowed_origins.sql"),
+        ),
+        migration(
+            7,
+            "client_access_token_format",
+            include_str!("../migrations/0007_client_access_token_format.sql"),
+        ),
+        migration(
+            8,
+            "client_introspection",
+            include_str!("../migrations/0008_client_introspection.sql"),
+        ),
+        migration(
+            9,
+            "client_introspection_signed_response_alg",
+            include_str!("../migrations/0009_client_introspection_signed_response_alg.sql"),
+        ),
+    ])
+    .run(&db.pool)
+    .await
+    .unwrap();
+    let challenge = "A".repeat(43);
+    let statements = [
+        "INSERT INTO clients (id, name, client_type, auth_method, redirect_uris, grant_types, \
+         allowed_scopes, default_scopes, skip_consent, status, created_at, updated_at, \
+         access_token_audiences) \
+         VALUES ('c1', 'n', 'confidential', 'client_secret_basic', '{}', '{}', '{}', '{}', false, \
+         'active', now(), now(), '{https://a.example,https://b.example}')"
+            .to_owned(),
+        "INSERT INTO grants (id, client_id, scope, origin, status, created_at) VALUES \
+         ('00000000-0000-0000-0000-000000000001', 'c1', '{read}', 'client_credentials', \
+         'active', now())"
+            .to_owned(),
+        format!(
+            "INSERT INTO authorization_codes (id, client_id, subject, redirect_uri, \
+             redirect_uri_provided, scope, status, issued_at, expires_at, code_challenge, \
+             code_challenge_method) \
+             VALUES (decode(repeat('01', 32), 'hex'), 'c1', 'alice', 'https://a.example/cb', true, \
+             '{{read}}', 'issued', now(), now(), '{challenge}', 'S256')"
+        ),
+        format!(
+            "INSERT INTO authorization_requests (id, client_id, redirect_uri, \
+             redirect_uri_provided, scope, csrf_token_hash, status, created_at, updated_at, \
+             expires_at, code_challenge, code_challenge_method) \
+             VALUES ('00000000-0000-0000-0000-000000000002', 'c1', 'https://a.example/cb', true, \
+             '{{read}}', decode(repeat('02', 32), 'hex'), 'pending', now(), now(), now(), \
+             '{challenge}', 'S256')"
+        ),
+        "INSERT INTO consents (subject, client_id, scope, created_at, updated_at) VALUES \
+         ('alice', 'c1', '{read}', now(), now())"
+            .to_owned(),
+        "INSERT INTO access_tokens (id, grant_id, client_id, scope, issued_at, expires_at) VALUES \
+         (decode(repeat('03', 32), 'hex'), '00000000-0000-0000-0000-000000000001', 'c1', \
+         '{read}', now(), now())"
+            .to_owned(),
+    ];
+    for statement in statements {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+    migrate(&db.pool).await.unwrap();
+    let audiences = vec![
+        "https://a.example".to_owned(),
+        "https://b.example".to_owned(),
+    ];
+    for (table, column) in [
+        ("grants", "resources"),
+        ("authorization_codes", "resources"),
+        ("authorization_requests", "resources"),
+    ] {
+        let values: Vec<String> =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT {column} FROM {table}")))
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(values, audiences, "{table}.{column}");
+    }
+    for (table, column) in [
+        ("consents", "resources"),
+        ("access_tokens", "audiences"),
+        ("clients", "introspection_resources"),
+    ] {
+        let values: Vec<String> =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT {column} FROM {table}")))
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert!(values.is_empty(), "{table}.{column}");
+    }
 }
 
 #[tokio::test]

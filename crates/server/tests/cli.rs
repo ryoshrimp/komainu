@@ -285,6 +285,8 @@ async fn cli_introspection_allowed_is_created_updated_and_refused_for_public() {
         "--redirect-uri",
         "https://app.example/cb",
         "--introspection-allowed",
+        "--introspection-resource",
+        "https://api.example",
     ]));
     // `create` prints only the id and secret in text; the flag shows in `show`.
     let shown = common::stdout(&env.run(&["client", "show", field(&text, "client_id")]));
@@ -297,11 +299,17 @@ async fn cli_introspection_allowed_is_created_updated_and_refused_for_public() {
         "--redirect-uri",
         "https://app.example/cb",
         "--introspection-allowed",
+        "--introspection-resource",
+        "https://api.example",
         "--output",
         "json",
     ]));
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["introspection_allowed"], true);
+    assert_eq!(
+        json["introspection_resources"],
+        serde_json::json!(["https://api.example"])
+    );
     let id = json["client_id"].as_str().unwrap().to_owned();
     let plain = common::stdout(&env.run(&[
         "client",
@@ -315,8 +323,16 @@ async fn cli_introspection_allowed_is_created_updated_and_refused_for_public() {
     ]));
     let plain: serde_json::Value = serde_json::from_str(&plain).unwrap();
     assert_eq!(plain["introspection_allowed"], false);
+    assert_eq!(plain["introspection_resources"], serde_json::json!([]));
 
-    let updated = env.run(&["client", "update", &id, "--introspection-allowed", "false"]);
+    let updated = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--introspection-allowed",
+        "false",
+        "--clear-introspection-resources",
+    ]);
     assert_eq!(updated.status.code(), Some(0), "{updated:?}");
     assert_eq!(
         field(&common::stdout(&updated), "introspection_allowed"),
@@ -342,6 +358,115 @@ async fn cli_introspection_allowed_is_created_updated_and_refused_for_public() {
     assert!(
         stderr.contains("introspection_allowed requires a confidential client"),
         "{stderr}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_introspection_resources_are_created_replaced_cleared_and_shown() {
+    let env = env().await;
+    // introspection_allowed without a resource is an invariant error.
+    let missing = env.run(&[
+        "client",
+        "create",
+        "--name",
+        "rs",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--introspection-allowed",
+    ]);
+    assert_eq!(missing.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        stderr.contains("introspection_resources must contain 1 to 10 entries"),
+        "{stderr}"
+    );
+
+    let out = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "rs",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--introspection-allowed",
+        "--introspection-resource",
+        "https://api.example",
+        "--introspection-resource",
+        "https://b.example",
+    ]));
+    let id = field(&out, "client_id").to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "introspection_resources"),
+        "https://api.example https://b.example"
+    );
+
+    let replaced = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--introspection-resource",
+        "https://c.example",
+        "--output",
+        "json",
+    ]);
+    assert_eq!(replaced.status.code(), Some(0), "{replaced:?}");
+    let replaced: serde_json::Value = serde_json::from_str(&common::stdout(&replaced)).unwrap();
+    assert_eq!(
+        replaced["introspection_resources"],
+        serde_json::json!(["https://c.example"])
+    );
+
+    let both = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--introspection-resource",
+        "https://d.example",
+        "--clear-introspection-resources",
+    ]);
+    assert_eq!(both.status.code(), Some(2));
+
+    // Clearing while introspection_allowed stays true is refused.
+    let cleared = env.run(&["client", "update", &id, "--clear-introspection-resources"]);
+    assert_eq!(cleared.status.code(), Some(2));
+    // Turning the permission off without clearing is refused too.
+    let off = env.run(&["client", "update", &id, "--introspection-allowed", "false"]);
+    assert_eq!(off.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&off.stderr);
+    assert!(
+        stderr.contains("introspection_resources require introspection_allowed"),
+        "{stderr}"
+    );
+    let off = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--introspection-allowed",
+        "false",
+        "--clear-introspection-resources",
+    ]);
+    assert_eq!(off.status.code(), Some(0), "{off:?}");
+    assert_eq!(field(&common::stdout(&off), "introspection_resources"), "");
+
+    // An opaque client can hold an allow list.
+    let opaque = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "opaque",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--access-token-audience",
+        "https://api.example",
+        "--output",
+        "json",
+    ]));
+    let opaque: serde_json::Value = serde_json::from_str(&opaque).unwrap();
+    assert_eq!(opaque["access_token_format"], "opaque");
+    assert_eq!(
+        opaque["access_token_audiences"],
+        serde_json::json!(["https://api.example"])
     );
 }
 

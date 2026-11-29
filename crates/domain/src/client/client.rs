@@ -187,6 +187,7 @@ pub struct NewClient {
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    pub introspection_resources: Vec<ResourceUri>,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -213,6 +214,8 @@ pub struct ClientUpdate {
     pub introspection_allowed: Option<bool>,
     /// `Some` replaces the introspection response signing algorithm.
     pub introspection_signed_response_alg: Option<SigningAlgorithm>,
+    /// `Some` replaces the resources an introspection client may introspect tokens for.
+    pub introspection_resources: Option<Vec<ResourceUri>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,6 +251,7 @@ pub struct Client {
     access_token_signing_alg: SigningAlgorithm,
     introspection_allowed: bool,
     introspection_signed_response_alg: SigningAlgorithm,
+    introspection_resources: Vec<ResourceUri>,
     status: ClientStatus,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
@@ -275,6 +279,7 @@ pub struct ClientRecord {
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    pub introspection_resources: Vec<ResourceUri>,
     pub status: ClientStatus,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -304,6 +309,7 @@ impl Client {
             access_token_signing_alg: new.access_token_signing_alg,
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
+            introspection_resources: new.introspection_resources,
             status: ClientStatus::Active,
             created_at: now,
             updated_at: now,
@@ -376,6 +382,9 @@ impl Client {
             introspection_signed_response_alg: update
                 .introspection_signed_response_alg
                 .unwrap_or(self.introspection_signed_response_alg),
+            introspection_resources: update
+                .introspection_resources
+                .unwrap_or_else(|| self.introspection_resources.clone()),
             status: self.status,
             created_at: self.created_at,
             updated_at: now,
@@ -495,6 +504,10 @@ impl Client {
         self.introspection_signed_response_alg
     }
 
+    pub fn introspection_resources(&self) -> &[ResourceUri] {
+        &self.introspection_resources
+    }
+
     /// Whether `origin` may call the token endpoints from a browser: the client must be
     /// active, public and have registered the origin.
     pub fn allows_origin(&self, origin: &Origin) -> bool {
@@ -581,6 +594,7 @@ impl Client {
             access_token_signing_alg: self.access_token_signing_alg,
             introspection_allowed: self.introspection_allowed,
             introspection_signed_response_alg: self.introspection_signed_response_alg,
+            introspection_resources: self.introspection_resources.clone(),
             status: self.status,
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -607,6 +621,7 @@ impl Client {
             access_token_signing_alg: record.access_token_signing_alg,
             introspection_allowed: record.introspection_allowed,
             introspection_signed_response_alg: record.introspection_signed_response_alg,
+            introspection_resources: record.introspection_resources,
             status: record.status,
             created_at: record.created_at,
             updated_at: record.updated_at,
@@ -720,18 +735,17 @@ impl Client {
         if unique.len() != self.allowed_origins.len() {
             return Err(violation("allowed_origins must not contain duplicates"));
         }
-        match self.access_token_format {
-            AccessTokenFormat::Opaque if !self.access_token_audiences.is_empty() => {
-                return Err(violation(
-                    "access_token_audiences require the jwt access token format",
-                ));
-            }
-            AccessTokenFormat::Jwt if !(1..=10).contains(&self.access_token_audiences.len()) => {
-                return Err(violation(
-                    "access_token_audiences must contain 1 to 10 entries",
-                ));
-            }
-            _ => {}
+        if self.access_token_audiences.len() > 10 {
+            return Err(violation(
+                "access_token_audiences must contain at most 10 entries",
+            ));
+        }
+        if self.access_token_format == AccessTokenFormat::Jwt
+            && self.access_token_audiences.is_empty()
+        {
+            return Err(violation(
+                "access_token_audiences must contain 1 to 10 entries",
+            ));
         }
         let unique: BTreeSet<&str> = self
             .access_token_audiences
@@ -746,6 +760,26 @@ impl Client {
         if self.introspection_allowed && self.client_type == ClientType::Public {
             return Err(violation(
                 "introspection_allowed requires a confidential client",
+            ));
+        }
+        if self.introspection_allowed && !(1..=10).contains(&self.introspection_resources.len()) {
+            return Err(violation(
+                "introspection_resources must contain 1 to 10 entries",
+            ));
+        }
+        if !self.introspection_allowed && !self.introspection_resources.is_empty() {
+            return Err(violation(
+                "introspection_resources require introspection_allowed",
+            ));
+        }
+        let unique: BTreeSet<&str> = self
+            .introspection_resources
+            .iter()
+            .map(ResourceUri::as_str)
+            .collect();
+        if unique.len() != self.introspection_resources.len() {
+            return Err(violation(
+                "introspection_resources must not contain duplicates",
             ));
         }
         Ok(())
@@ -799,6 +833,7 @@ mod tests {
             access_token_signing_alg: SigningAlgorithm::Rs256,
             introspection_allowed: false,
             introspection_signed_response_alg: SigningAlgorithm::Rs256,
+            introspection_resources: Vec::new(),
         }
     }
 
@@ -1511,12 +1546,14 @@ mod tests {
     fn introspection_allowed_rules() {
         let mut new = new_client(ClientType::Confidential);
         new.introspection_allowed = true;
+        new.introspection_resources = audiences(1);
         let mut client = Client::register(new, Some(secret("s3cret").hash()), now()).unwrap();
         assert!(client.introspection_allowed());
         assert!(Client::from_record(client.to_record()).introspection_allowed());
 
         let set = |v| ClientUpdate {
             introspection_allowed: Some(v),
+            introspection_resources: Some(if v { audiences(1) } else { Vec::new() }),
             ..Default::default()
         };
         client.update(set(false), now()).unwrap();
@@ -1532,10 +1569,170 @@ mod tests {
             DomainError::ClientInvariant("introspection_allowed requires a confidential client");
         let mut public = new_client(ClientType::Public);
         public.introspection_allowed = true;
+        public.introspection_resources = audiences(1);
         assert_eq!(Client::register(public, None, now()).unwrap_err(), err);
         let mut public = Client::register(new_client(ClientType::Public), None, now()).unwrap();
         assert_eq!(public.update(set(true), now()), Err(err));
         assert!(!public.introspection_allowed());
+    }
+
+    fn introspection_input(allowed: bool, resources: Vec<ResourceUri>) -> NewClient {
+        let mut new = new_client(ClientType::Confidential);
+        new.introspection_allowed = allowed;
+        new.introspection_resources = resources;
+        new
+    }
+
+    fn register_confidential(new: NewClient) -> Result<Client, DomainError> {
+        Client::register(new, Some(secret("s3cret").hash()), now())
+    }
+
+    #[test]
+    fn introspection_resources_rules_on_register() {
+        let count_err =
+            DomainError::ClientInvariant("introspection_resources must contain 1 to 10 entries");
+        for n in [1, 10] {
+            let client = register_confidential(introspection_input(true, audiences(n))).unwrap();
+            assert_eq!(client.introspection_resources(), audiences(n));
+            let restored = Client::from_record(client.to_record());
+            assert_eq!(restored.introspection_resources(), audiences(n));
+        }
+        for n in [0, 11] {
+            assert_eq!(
+                register_confidential(introspection_input(true, audiences(n))).unwrap_err(),
+                count_err,
+                "{n}"
+            );
+        }
+        assert_eq!(
+            register_confidential(introspection_input(false, audiences(1))).unwrap_err(),
+            DomainError::ClientInvariant("introspection_resources require introspection_allowed")
+        );
+        let dup = vec![resource("https://a.example"), resource("https://a.example")];
+        assert_eq!(
+            register_confidential(introspection_input(true, dup)).unwrap_err(),
+            DomainError::ClientInvariant("introspection_resources must not contain duplicates")
+        );
+        let distinct = vec![
+            resource("https://a.example"),
+            resource("https://a.example/"),
+        ];
+        assert!(register_confidential(introspection_input(true, distinct)).is_ok());
+        // introspection_allowed = false without resources is the default.
+        assert!(register_confidential(introspection_input(false, Vec::new())).is_ok());
+    }
+
+    #[test]
+    fn introspection_resources_check_order() {
+        // A public client hits the confidential check before the resources checks.
+        let mut public = new_client(ClientType::Public);
+        public.introspection_allowed = true;
+        assert_eq!(
+            Client::register(public, None, now()).unwrap_err(),
+            DomainError::ClientInvariant("introspection_allowed requires a confidential client")
+        );
+        // 11 duplicated entries report the count, not the duplicates.
+        let dup11 = vec![resource("https://a.example"); 11];
+        assert_eq!(
+            register_confidential(introspection_input(true, dup11)).unwrap_err(),
+            DomainError::ClientInvariant("introspection_resources must contain 1 to 10 entries")
+        );
+        // The audiences checks come before the introspection checks.
+        let mut both = introspection_input(true, Vec::new());
+        both.access_token_audiences = audiences(11);
+        assert_eq!(
+            register_confidential(both).unwrap_err(),
+            DomainError::ClientInvariant("access_token_audiences must contain at most 10 entries")
+        );
+        // introspection_allowed = false reports the missing permission before duplicates.
+        let dup = vec![resource("https://a.example"); 2];
+        assert_eq!(
+            register_confidential(introspection_input(false, dup.clone())).unwrap_err(),
+            DomainError::ClientInvariant("introspection_resources require introspection_allowed")
+        );
+        // Duplicated audiences are reported before a bad introspection_resources count.
+        let mut audiences_dup = introspection_input(true, Vec::new());
+        audiences_dup.access_token_audiences = dup;
+        assert_eq!(
+            register_confidential(audiences_dup).unwrap_err(),
+            DomainError::ClientInvariant("access_token_audiences must not contain duplicates")
+        );
+    }
+
+    #[test]
+    fn introspection_resources_updates() {
+        let mut client = register_confidential(introspection_input(true, audiences(1))).unwrap();
+        let replace = ClientUpdate {
+            introspection_resources: Some(audiences(2)),
+            ..Default::default()
+        };
+        client.update(replace, now()).unwrap();
+        assert_eq!(client.introspection_resources(), audiences(2));
+        client.update(ClientUpdate::default(), now()).unwrap();
+        assert_eq!(client.introspection_resources(), audiences(2));
+
+        // Clearing while introspection_allowed stays true is a violation that keeps the state.
+        let clear = ClientUpdate {
+            introspection_resources: Some(Vec::new()),
+            ..Default::default()
+        };
+        assert_eq!(
+            client.update(clear, now()),
+            Err(DomainError::ClientInvariant(
+                "introspection_resources must contain 1 to 10 entries"
+            ))
+        );
+        assert_eq!(client.introspection_resources(), audiences(2));
+        // Turning introspection_allowed off does not clear the resources by itself.
+        let off = ClientUpdate {
+            introspection_allowed: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(
+            client.update(off, now()),
+            Err(DomainError::ClientInvariant(
+                "introspection_resources require introspection_allowed"
+            ))
+        );
+        assert!(client.introspection_allowed());
+        let off_and_clear = ClientUpdate {
+            introspection_allowed: Some(false),
+            introspection_resources: Some(Vec::new()),
+            ..Default::default()
+        };
+        client.update(off_and_clear, now()).unwrap();
+        assert!(client.introspection_resources().is_empty());
+        let too_many = ClientUpdate {
+            introspection_allowed: Some(true),
+            introspection_resources: Some(audiences(11)),
+            ..Default::default()
+        };
+        assert!(client.update(too_many, now()).is_err());
+    }
+
+    #[test]
+    fn existing_introspection_client_without_resources_cannot_update_alone() {
+        // A record restored from storage skips the invariants (a pre-feature client).
+        let mut record = register_confidential(introspection_input(true, audiences(1)))
+            .unwrap()
+            .to_record();
+        record.introspection_resources = Vec::new();
+        let mut client = Client::from_record(record);
+        let rename = ClientUpdate {
+            name: Some(ClientName::try_new("renamed".to_owned()).unwrap()),
+            ..Default::default()
+        };
+        assert_eq!(
+            client.update(rename.clone(), now()),
+            Err(DomainError::ClientInvariant(
+                "introspection_resources must contain 1 to 10 entries"
+            ))
+        );
+        let with_resources = ClientUpdate {
+            introspection_resources: Some(audiences(1)),
+            ..rename
+        };
+        client.update(with_resources, now()).unwrap();
     }
 
     #[test]
@@ -1565,28 +1762,45 @@ mod tests {
 
     #[test]
     fn access_token_audience_rules_on_register() {
-        let mut opaque = new_client(ClientType::Public);
-        opaque.access_token_audiences = audiences(1);
-        assert_eq!(
-            Client::register(opaque, None, now()).unwrap_err(),
-            DomainError::ClientInvariant(
-                "access_token_audiences require the jwt access token format"
-            )
-        );
-        for n in [0, 11] {
-            assert_eq!(
-                Client::register(jwt_input(audiences(n)), None, now()).unwrap_err(),
-                DomainError::ClientInvariant("access_token_audiences must contain 1 to 10 entries"),
+        let opaque_input_with = |audiences| {
+            let mut new = new_client(ClientType::Public);
+            new.access_token_audiences = audiences;
+            new
+        };
+        let opaque_input = |n| {
+            let mut new = new_client(ClientType::Public);
+            new.access_token_audiences = audiences(n);
+            new
+        };
+        for n in [0, 1, 10] {
+            assert!(
+                Client::register(opaque_input(n), None, now()).is_ok(),
                 "{n}"
             );
         }
+        assert_eq!(
+            Client::register(opaque_input(11), None, now()).unwrap_err(),
+            DomainError::ClientInvariant("access_token_audiences must contain at most 10 entries")
+        );
+        assert_eq!(
+            Client::register(jwt_input(audiences(0)), None, now()).unwrap_err(),
+            DomainError::ClientInvariant("access_token_audiences must contain 1 to 10 entries")
+        );
+        // 11 entries hit the first row even for jwt.
+        assert_eq!(
+            Client::register(jwt_input(audiences(11)), None, now()).unwrap_err(),
+            DomainError::ClientInvariant("access_token_audiences must contain at most 10 entries")
+        );
         assert!(Client::register(jwt_input(audiences(1)), None, now()).is_ok());
         assert!(Client::register(jwt_input(audiences(10)), None, now()).is_ok());
+        // Duplicates are refused for both formats.
         let dup = vec![resource("https://a.example"), resource("https://a.example")];
-        assert_eq!(
-            Client::register(jwt_input(dup), None, now()).unwrap_err(),
-            DomainError::ClientInvariant("access_token_audiences must not contain duplicates")
-        );
+        for new in [jwt_input(dup.clone()), opaque_input_with(dup)] {
+            assert_eq!(
+                Client::register(new, None, now()).unwrap_err(),
+                DomainError::ClientInvariant("access_token_audiences must not contain duplicates")
+            );
+        }
         // A trailing slash makes a different value.
         let distinct = vec![
             resource("https://a.example"),
@@ -1631,21 +1845,23 @@ mod tests {
         assert_eq!(
             client.update(too_many, now()),
             Err(DomainError::ClientInvariant(
-                "access_token_audiences must contain 1 to 10 entries"
+                "access_token_audiences must contain at most 10 entries"
             ))
         );
         assert_eq!(client.access_token_audiences(), audiences(1));
+        // An opaque client may keep its audiences as an allow list.
         let keep_audiences = ClientUpdate {
             access_token_format: Some(AccessTokenFormat::Opaque),
             ..Default::default()
         };
-        assert_eq!(
-            client.update(keep_audiences, now()),
-            Err(DomainError::ClientInvariant(
-                "access_token_audiences require the jwt access token format"
-            ))
-        );
-        assert_eq!(client.access_token_format(), AccessTokenFormat::Jwt);
+        client.update(keep_audiences, now()).unwrap();
+        assert_eq!(client.access_token_format(), AccessTokenFormat::Opaque);
+        assert_eq!(client.access_token_audiences(), audiences(1));
+        let back_to_jwt = ClientUpdate {
+            access_token_format: Some(AccessTokenFormat::Jwt),
+            ..Default::default()
+        };
+        client.update(back_to_jwt, now()).unwrap();
 
         let dup = ClientUpdate {
             access_token_audiences: Some(vec![

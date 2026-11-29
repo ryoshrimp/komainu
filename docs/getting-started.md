@@ -190,7 +190,7 @@ with the keys of `GET /jwks`.
    ```
 
 2. Register the client with the format and the identifier of the resource server (an `https` URI;
-   repeat the option for up to 10). Add `--access-token-signing-alg ES256` to sign with ES256:
+   repeat the option for up to 10; with two or more, the token request must send `resource`). Add `--access-token-signing-alg ES256` to sign with ES256:
 
    ```sh
    komainu client create --name api-client --grant-type client_credentials --scope read \
@@ -222,15 +222,18 @@ A resource server can ask komainu whether an access token is active with `POST /
 revoked token is `active: false` at once, which a resource server that only verifies a JWT cannot
 see before `exp`.
 
-1. Register the resource server as a confidential client with `--introspection-allowed`.
-   The default grant type, `authorization_code`, needs a redirect URI, so name
-   `client_credentials` here:
+1. Register the resource server as a confidential client with `--introspection-allowed` and the
+   identifier of the resource server with `--introspection-resource` (an `https` URI, `http` for
+   loopback; 1 to 10 times). The default grant type, `authorization_code`, needs a redirect URI,
+   so name `client_credentials` here:
 
    ```sh
-   komainu client create --name api --grant-type client_credentials --introspection-allowed
+   komainu client create --name api --grant-type client_credentials --introspection-allowed \
+     --introspection-resource https://api.example
    ```
 
-   `komainu client update CLIENT_ID --introspection-allowed false` takes the permission away.
+   `komainu client update CLIENT_ID --introspection-allowed false --clear-introspection-resources`
+   takes the permission away (the resources have to be cleared in the same command).
 
 2. Send the token with the client's credentials (`client_secret_basic`, `client_secret_post` or
    `private_key_jwt`):
@@ -240,20 +243,28 @@ see before `exp`.
    ```
 
    ```json
-   {"active":true,"scope":"read","client_id":"0193...","token_type":"Bearer","exp":1764400000,"iat":1764399400,"sub":"0193...","iss":"http://localhost:8080"}
+   {"active":true,"scope":"read","client_id":"0193...","token_type":"Bearer","exp":1764400000,"iat":1764399400,"sub":"0193...","aud":"https://api.example","iss":"http://localhost:8080"}
    ```
 
-   A JWT also has `aud` and `jti`:
+   A JWT also has `jti`:
 
    ```json
    {"active":true,"scope":"read","client_id":"0193...","token_type":"Bearer","exp":1764400000,"iat":1764399400,"sub":"0193...","aud":"https://api.example","iss":"http://localhost:8080","jti":"6f1c..."}
    ```
 
-   An unknown, expired or revoked token, or a refresh token, gives `{"active":false}`. A client
-   without `introspection_allowed` gets `401 invalid_client`.
+   An unknown, expired or revoked token, a refresh token, or a token whose audience has none of
+   the client's `introspection_resources`, gives `{"active":false}`. A client without
+   `introspection_allowed` gets `401 invalid_client`.
 
-3. An introspecting client can look at every access token, whoever it was issued to, so allow only
-   resource servers you trust. See the [RFC 7662 checklist](security/rfc7662.md).
+3. A token is visible only to a resource server it is meant for. The audience of an access token
+   is the `resource` the client asked for (RFC 8707; the client's `--access-token-audience` is the
+   list it may ask for), and it is `active: true` for you only when that audience has one of your
+   `introspection_resources`. A token with no audience is always inactive. An introspection client
+   registered before this check has no `introspection_resources`, so everything is inactive for it
+   until you run `komainu client update CLIENT_ID --introspection-resource https://api.example`
+   (`komainu serve` logs a warning for each such client, and other `client update` options fail
+   until then). See the [RFC 8707 checklist](security/rfc8707.md) and the
+   [RFC 7662 checklist](security/rfc7662.md).
 
 ### A signed JWT answer
 
@@ -268,7 +279,7 @@ for a JWT ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)):
 
    ```sh
    komainu client create --name api --grant-type client_credentials --introspection-allowed \
-     --introspection-signed-response-alg ES256
+     --introspection-resource https://api.example --introspection-signed-response-alg ES256
    ```
 
    `komainu client update CLIENT_ID --introspection-signed-response-alg RS256` changes it later.

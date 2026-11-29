@@ -422,5 +422,6 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | 済 | JWT アクセストークン（RFC 9068）。クライアントごとの形式・audience・署名アルゴリズム。[設計書](../jwt-access-tokens/README.md)、[チェックリスト](../../security/rfc9068.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
 | 済 | トークン Introspection（RFC 7662）。`POST /introspect`、クライアントの `introspection_allowed`。[設計書](../token-introspection/README.md)、[チェックリスト](../../security/rfc7662.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
 | 済 | JWT 形式の Introspection 応答（RFC 9701）。クライアントの `introspection_signed_response_alg`、`Accept: application/token-introspection+jwt`。[設計書](../jwt-introspection-response/README.md)、[チェックリスト](../../security/rfc9701.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
+| 済 | Resource Indicators（RFC 8707）。`resource` による audience の決定、クライアントの `introspection_resources`、Introspection の audience による絞り込み。[設計書](../resource-indicators/README.md)、[チェックリスト](../../security/rfc8707.md)、[#28](https://github.com/ryoshrimp/komainu/issues/28) | 次のリリースで実装済み（Unreleased） |
 | 未定 | OIDC、Dynamic Client Registration（RFC 7591） | 順番は未定 |
 | 保留 | SAML 2.0 アサーション（RFC 7522） | 保留。XML 署名の検証が要るため。需要が出たら RFC 7521 の共通部分に足す |

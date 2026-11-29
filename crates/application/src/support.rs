@@ -303,6 +303,7 @@ pub(crate) fn consent_events(
                 subject,
                 client_id,
                 scope,
+                resources,
                 ..
             } = event;
             audit_event(
@@ -315,6 +316,14 @@ pub(crate) fn consent_events(
             .client(&client_id)
             .subject(&subject)
             .detail("scope", scope.to_string())
+            .detail(
+                "resources",
+                resources
+                    .iter()
+                    .map(|r| r.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
         })
         .collect()
 }
@@ -346,6 +355,16 @@ pub(crate) fn refresh_events(
             ),
             RefreshTokenEvent::Issued { .. } | RefreshTokenEvent::Rotated { .. } => None,
         })
+        .collect()
+}
+
+/// Every value of `name`, in the order they appear. Empty values are kept (unlike
+/// [`collect_params`], which treats them as absent).
+pub(crate) fn collect_repeated(pairs: &[(String, String)], name: &str) -> Vec<String> {
+    pairs
+        .iter()
+        .filter(|(key, _)| key == name)
+        .map(|(_, value)| value.clone())
         .collect()
 }
 

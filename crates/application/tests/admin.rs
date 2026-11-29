@@ -217,6 +217,7 @@ fn introspection_allowed_is_registered_updated_and_refused_for_public_clients() 
     let fx = Fixture::with_config(config().with_allow_public_clients(true));
     let mut input = confidential(&[GrantType::AuthorizationCode]);
     input.introspection_allowed = true;
+    input.introspection_resources = vec![resource("https://api.example")];
     let id = block_on(fx.admin.register_client(&ctx(), input))
         .unwrap()
         .client
@@ -228,6 +229,11 @@ fn introspection_allowed_is_registered_updated_and_refused_for_public_clients() 
     );
     let update = |value| ClientUpdate {
         introspection_allowed: Some(value),
+        introspection_resources: Some(if value {
+            vec![resource("https://api.example")]
+        } else {
+            Vec::new()
+        }),
         ..ClientUpdate::default()
     };
     let view = block_on(fx.admin.update_client(&ctx(), &id, update(false))).unwrap();
@@ -241,6 +247,90 @@ fn introspection_allowed_is_registered_updated_and_refused_for_public_clients() 
     public.introspection_allowed = true;
     let err = block_on(fx.admin.register_client(&ctx(), public)).unwrap_err();
     assert!(matches!(err, AdminError::Invalid(_)), "{err:?}");
+}
+
+#[test]
+fn introspection_resources_are_registered_read_back_and_updated() {
+    let fx = Fixture::new();
+    let mut input = confidential(&[GrantType::AuthorizationCode]);
+    input.introspection_allowed = true;
+    input.introspection_resources =
+        vec![resource("https://b.example"), resource("https://a.example")];
+    let id = block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client
+        .id;
+    let resources = |fx: &Fixture| {
+        block_on(fx.admin.get_client(&ctx(), &id))
+            .unwrap()
+            .introspection_resources
+    };
+    assert_eq!(
+        resources(&fx),
+        [resource("https://b.example"), resource("https://a.example")]
+    );
+    let replace = ClientUpdate {
+        introspection_resources: Some(vec![resource("https://c.example")]),
+        ..ClientUpdate::default()
+    };
+    block_on(fx.admin.update_client(&ctx(), &id, replace)).unwrap();
+    assert_eq!(resources(&fx), [resource("https://c.example")]);
+    // Clearing while introspection_allowed stays true is refused and keeps the state.
+    let clear = ClientUpdate {
+        introspection_resources: Some(Vec::new()),
+        ..ClientUpdate::default()
+    };
+    let err = block_on(fx.admin.update_client(&ctx(), &id, clear)).unwrap_err();
+    assert!(matches!(err, AdminError::Invalid(_)), "{err:?}");
+    assert_eq!(resources(&fx), [resource("https://c.example")]);
+    // Registering an introspection client without resources is refused.
+    let mut empty = confidential(&[GrantType::AuthorizationCode]);
+    empty.introspection_allowed = true;
+    let err = block_on(fx.admin.register_client(&ctx(), empty)).unwrap_err();
+    assert!(matches!(err, AdminError::Invalid(_)), "{err:?}");
+}
+
+#[test]
+fn introspection_clients_without_resources_lists_only_the_empty_ones() {
+    let fx = Fixture::new();
+    let mut ok = confidential(&[GrantType::AuthorizationCode]);
+    ok.introspection_allowed = true;
+    ok.introspection_resources = vec![resource("https://api.example")];
+    block_on(fx.admin.register_client(&ctx(), ok)).unwrap();
+    block_on(
+        fx.admin
+            .register_client(&ctx(), confidential(&[GrantType::AuthorizationCode])),
+    )
+    .unwrap();
+    assert!(
+        block_on(fx.admin.introspection_clients_without_resources(&ctx()))
+            .unwrap()
+            .is_empty()
+    );
+    // A pre-feature client: introspection_allowed without resources, stored as is.
+    let legacy = block_on(fx.admin.register_client(&ctx(), {
+        let mut i = confidential(&[GrantType::AuthorizationCode]);
+        i.introspection_allowed = true;
+        i.introspection_resources = vec![resource("https://old.example")];
+        i
+    }))
+    .unwrap()
+    .client
+    .id;
+    let mut record = fx.env.store.state().clients[&legacy].clone();
+    record.introspection_resources = Vec::new();
+    block_on(async {
+        let mut uow = fx.env.store.begin().await.unwrap();
+        uow.clients()
+            .update(&Client::from_record(record))
+            .await
+            .unwrap();
+        uow.commit().await.unwrap();
+    });
+    assert_eq!(
+        block_on(fx.admin.introspection_clients_without_resources(&ctx())).unwrap(),
+        [legacy]
+    );
 }
 
 #[test]

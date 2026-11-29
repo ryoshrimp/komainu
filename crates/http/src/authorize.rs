@@ -119,6 +119,7 @@ fn outcome_response(
                 },
                 client_name: &prompt.client_name,
                 scopes: &prompt.scopes,
+                resources: &prompt.resources,
             };
             (
                 with_csrf_cookie(screens.render(StatusCode::OK, |r| r.consent(&screen))),

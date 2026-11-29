@@ -72,6 +72,8 @@ pub fn router(state: AppState) -> axum::Router;
 | `Err(Redirect { location, .. })` | `302`（POST は `303`）、`Location: <location>` |
 | `Err(Store(_))` | `500` エラー画面「Temporarily unavailable.」 |
 
+`resource`（RFC 8707）は繰り返せる。不正な値、またはクライアントの許可リスト（`access_token_audiences`）にない値は `Err(Redirect)` になり、`error=invalid_target`（`error_description` は `resource is not a valid resource uri` か `resource is not allowed for this client`。`state`・`iss` 付き）で `redirect_uri` へ返す。[設計書](../resource-indicators/README.md)
+
 ### GET /login
 
 - `request_id` が UUID として読めない → `400` エラー画面（`RequestNotFound` の文言）。
@@ -159,7 +161,7 @@ Pragma: no-cache
 
 | `TokenError` | ステータス | 追加のヘッダー |
 |---|---|---|
-| `InvalidRequest`、`InvalidGrant`、`UnauthorizedClient`、`UnsupportedGrantType`、`InvalidScope` | `400` | |
+| `InvalidRequest`、`InvalidGrant`、`UnauthorizedClient`、`UnsupportedGrantType`、`InvalidScope`、`InvalidTarget` | `400` | |
 | `InvalidClient { basic_attempted: true }` | `401` | `WWW-Authenticate: Basic realm="komainu"` |
 | `InvalidClient { basic_attempted: false }` | `401` | なし |
 | `Server(_)` | `500` | |
@@ -210,8 +212,8 @@ RFC 10017 §6.3.3.4。`tower-http` の `CorsLayer` は使わず、クライア�
 |---|---|---|---|
 | `komainu_http_requests_total` | counter | `method`、`route`（axum の `MatchedPath`。なければ `unmatched`）、`status` | すべてのレスポンス |
 | `komainu_http_request_duration_seconds` | histogram | `method`、`route` | すべてのレスポンス |
-| `komainu_token_requests_total` | counter | `grant_type`（`authorization_code` / `client_credentials` / `refresh_token` / `other`）、`result`（`success` かエラーコード） | `/token` |
-| `komainu_authorization_requests_total` | counter | `result`（`login_required` / `consent_required` / `code` / `redirect_error` / `error_page`） | `/authorize` と `/authorize/resume` と `/authorize/decision` |
+| `komainu_token_requests_total` | counter | `grant_type`（`authorization_code` / `client_credentials` / `refresh_token` / `jwt_bearer` / `other`）、`result`（`success` かエラーコード。`invalid_target` を含む） | `/token` |
+| `komainu_authorization_requests_total` | counter | `result`（`login_required` / `consent_required` / `code` / `redirect_error` / `error_page`。`invalid_target` は `redirect_error`） | `/authorize` と `/authorize/resume` と `/authorize/decision` |
 | `komainu_login_attempts_total` | counter | `result`（`success` / `failure`） | `POST /login` |
 
 ## 画面
