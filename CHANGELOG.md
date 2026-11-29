@@ -31,6 +31,13 @@ a breaking change bumps the minor version.
   `resources` detail (space separated). `AccessToken::issue` rejects an audience that is not in
   the grant's `resources` with `InvalidState("audiences exceed the grant")`.
 - The conformance case `resource_indicator_records_roundtrip` in `komainu-testkit`.
+- `resource` (RFC 8707) on `GET` and `POST /authorize`. It can be repeated; every value must be in
+  the client's `access_token_audiences`, else the user agent is redirected to the client with
+  `error=invalid_target` (`state` and `iss` as for other redirect errors). When omitted, the target
+  resources are all `access_token_audiences` of the client. The consent screen lists them under
+  "Resource servers" (nothing when empty), and `consent.granted` records them.
+  `AuthorizeParams::resources`, `AuthorizeErrorCode::InvalidTarget`, `ConsentPrompt::resources` and
+  `ConsentScreen::resources`.
 - JWT response for token introspection ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)).
   `POST /introspect` with `Accept: application/token-introspection+jwt` answers `200` with
   `Content-Type: application/token-introspection+jwt` and a JWT (`typ: token-introspection+jwt`,
@@ -205,6 +212,13 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `AuthorizeParams`, `ConsentPrompt` and `ConsentScreen` have a new `resources` field, and
+  `AuthorizeErrorCode` has the new variant `InvalidTarget` (a `match` over the enum must handle it;
+  a struct literal of the others must set `resources`). A custom `Screens` implementation can show
+  `ConsentScreen::resources`.
+- A stored consent now skips the consent screen only when it covers both the requested scope and
+  the target resources. A client with `access_token_audiences` therefore shows the screen once more
+  for a consent that was given before (its resources are empty).
 - `Consent::grant`, `Consent::extend`, `Consent::covers`, `Grant::for_client_credentials`,
   `Grant::for_jwt_bearer` and `AccessToken::issue` take the target resources (or audiences) as an
   extra argument, `ConsentEvent::Granted` has a `resources` field, and the `*Record` structs of

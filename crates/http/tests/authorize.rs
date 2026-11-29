@@ -620,3 +620,69 @@ async fn get_resume_redirects_to_login_with_302() {
         format!("{BASE}/login?request_id={}", s.request_id)
     );
 }
+
+/// F-3, F-4: `resource` can be repeated on `GET` and `POST /authorize`; a value outside the
+/// allow list redirects to the client with `invalid_target`.
+#[tokio::test]
+async fn authorize_accepts_repeated_resources() {
+    let h = Harness::new();
+    h.create_user("alice").await;
+    let mut input = confidential(&[GrantType::AuthorizationCode]);
+    input.access_token_audiences = vec![
+        komainu_domain::ResourceUri::try_new("https://a.example").unwrap(),
+        komainu_domain::ResourceUri::try_new("https://b.example").unwrap(),
+    ];
+    let client = h.register(input).await;
+    // Reversed, so that it differs from the default (the whole allow list in order).
+    let both = "&resource=https%3A%2F%2Fb.example&resource=https%3A%2F%2Fa.example";
+    let stored = || -> Vec<Vec<String>> {
+        h.env
+            .store
+            .state()
+            .authorization_requests
+            .values()
+            .map(|r| r.resources.iter().map(|u| u.as_str().to_owned()).collect())
+            .collect()
+    };
+    let expected = vec![
+        "https://b.example".to_owned(),
+        "https://a.example".to_owned(),
+    ];
+
+    let reply = h.send(get(&authorize_uri(&client.id(), both), "")).await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    assert!(
+        reply
+            .location()
+            .starts_with(&format!("{BASE}/login?request_id="))
+    );
+    assert_eq!(stored(), vec![expected.clone()]);
+
+    let body = authorize_uri(&client.id(), both)
+        .trim_start_matches("/authorize?")
+        .to_owned();
+    let reply = h.send(post_form("/authorize", "", &body)).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert!(
+        reply
+            .location()
+            .starts_with(&format!("{BASE}/login?request_id="))
+    );
+    assert_eq!(stored(), vec![expected.clone(), expected]);
+
+    let reply = h
+        .send(get(
+            &authorize_uri(&client.id(), "&resource=https%3A%2F%2Fc.example"),
+            "",
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    let location = reply.location();
+    assert!(location.starts_with("https://app.example/cb?"));
+    assert_eq!(
+        query_param(location, "error").as_deref(),
+        Some("invalid_target")
+    );
+    assert_eq!(query_param(location, "state").as_deref(), Some("xyz"));
+    assert_eq!(query_param(location, "iss").as_deref(), Some(BASE));
+}

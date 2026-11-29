@@ -114,6 +114,9 @@ pub struct ConsentScreen<'a> {
     pub client_name: &'a str,
     /// Requested scopes, sorted by name.
     pub scopes: &'a [ScopeView],
+    /// Target resources (RFC 8707): the request order, or the allow list order when omitted.
+    /// Empty when there are none.
+    pub resources: &'a [String],
 }
 
 /// Context of the error screen.
@@ -258,6 +261,7 @@ struct ConsentPage<'a> {
     base_url: &'a str,
     client_name: &'a str,
     scopes: &'a [ScopeView],
+    resources: &'a [String],
     request_id: &'a str,
     csrf_token: &'a str,
 }
@@ -297,6 +301,7 @@ impl ScreenRenderer for DefaultScreens {
             base_url: screen.request.base_url,
             client_name: screen.client_name,
             scopes: screen.scopes,
+            resources: screen.resources,
             request_id: screen.form.authorization_request_id,
             csrf_token: screen.form.csrf_token,
         })
@@ -447,9 +452,32 @@ mod tests {
                 form: form("https://auth.example.com/authorize/decision"),
                 client_name: "Example <App>",
                 scopes: &scopes,
+                resources: &[],
             })
             .unwrap();
         assert_eq!(body, include_str!("snapshots/consent.html"));
+    }
+
+    #[test]
+    fn consent_with_resources_matches_snapshot() {
+        let scopes = [ScopeView {
+            name: "read".into(),
+            description: "Read your data".into(),
+        }];
+        let resources = [
+            "https://api.example.com/a".to_owned(),
+            "https://b.example.com".to_owned(),
+        ];
+        let body = DefaultScreens
+            .consent(&ConsentScreen {
+                request: REQUEST,
+                form: form("https://auth.example.com/authorize/decision"),
+                client_name: "Example <App>",
+                scopes: &scopes,
+                resources: &resources,
+            })
+            .unwrap();
+        assert_eq!(body, include_str!("snapshots/consent_resources.html"));
     }
 
     #[test]

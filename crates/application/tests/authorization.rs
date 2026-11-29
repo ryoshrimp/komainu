@@ -5,7 +5,7 @@ use common::*;
 use komainu_application::{
     AuthorizeError, AuthorizeOutcome, AuthorizeParams, LoginError, NonRedirectableError,
 };
-use komainu_domain::{ClientId, GrantType, OpaqueToken, RedirectUri, Username};
+use komainu_domain::{ClientId, GrantType, OpaqueToken, RedirectUri, ResourceUri, Username};
 
 /// `ISSUER` as it appears percent-encoded in a query string.
 const ISS: &str = "https%3A%2F%2Fas.example.com";
@@ -653,4 +653,200 @@ fn skip_consent_applies_to_public_clients() {
         }
         other => panic!("expected redirect, got {other:?}"),
     }
+}
+
+const RES_A: &str = "https://a.example";
+const RES_B: &str = "https://b.example";
+
+/// A confidential client whose allow list is `[A, B]`.
+fn resource_setup() -> (Fixture, Registered) {
+    let fx = Fixture::new();
+    let mut input = confidential(&ALL_GRANTS);
+    input.access_token_audiences = vec![
+        ResourceUri::try_new(RES_A).unwrap(),
+        ResourceUri::try_new(RES_B).unwrap(),
+    ];
+    let client = register(&fx, input);
+    create_user(&fx, "alice");
+    (fx, client)
+}
+
+fn with_resources(client: &ClientId, resources: &[&str]) -> AuthorizeParams {
+    let mut p = params(client, &[("scope", "read")]);
+    p.resources = resources.iter().map(|r| (*r).to_owned()).collect();
+    p
+}
+
+/// The target resources of the only stored authorization request.
+fn stored_request_resources(fx: &Fixture) -> Vec<String> {
+    let state = fx.env.store.state();
+    assert_eq!(state.authorization_requests.len(), 1);
+    state
+        .authorization_requests
+        .values()
+        .next()
+        .unwrap()
+        .resources
+        .iter()
+        .map(|r| r.as_str().to_owned())
+        .collect()
+}
+
+#[test]
+fn from_pairs_collects_every_resource_without_reporting_duplicates() {
+    let p = AuthorizeParams::from_pairs([
+        ("resource".to_owned(), RES_A.to_owned()),
+        ("resource".to_owned(), String::new()),
+        ("resource".to_owned(), RES_B.to_owned()),
+    ]);
+    assert_eq!(p.resources, vec![RES_A, "", RES_B]);
+    assert!(p.duplicated.is_empty());
+}
+
+#[test]
+fn target_resources_follow_the_request_order_without_repeats() {
+    let (fx, client) = resource_setup();
+    let r = start(&fx, with_resources(&client.id, &[RES_B, RES_A, RES_B])).unwrap();
+    assert!(matches!(r.outcome, AuthorizeOutcome::LoginRequired { .. }));
+    assert_eq!(stored_request_resources(&fx), vec![RES_B, RES_A]);
+}
+
+#[test]
+fn omitted_resource_targets_the_whole_allow_list() {
+    let (fx, client) = resource_setup();
+    start(&fx, with_resources(&client.id, &[])).unwrap();
+    assert_eq!(stored_request_resources(&fx), vec![RES_A, RES_B]);
+
+    let fx = Fixture::new();
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    start(&fx, with_resources(&client.id, &[])).unwrap();
+    assert!(stored_request_resources(&fx).is_empty());
+}
+
+#[test]
+fn invalid_or_disallowed_resource_redirects_with_invalid_target() {
+    let cases: [(&[&str], &str); 6] = [
+        (
+            &["https://c.example", ""],
+            "resource is not a valid resource uri",
+        ),
+        (&[""], "resource is not a valid resource uri"),
+        (
+            &["https://a.example/?q=1"],
+            "resource is not a valid resource uri",
+        ),
+        (
+            &["https://a.example/"],
+            "resource is not allowed for this client",
+        ),
+        (
+            &["https://c.example"],
+            "resource is not allowed for this client",
+        ),
+        (
+            &[RES_A, "https://c.example"],
+            "resource is not allowed for this client",
+        ),
+    ];
+    for (resources, description) in cases {
+        let (fx, client) = resource_setup();
+        let location = redirect_location(start(&fx, with_resources(&client.id, resources)));
+        assert_eq!(
+            query_param(&location, "error").as_deref(),
+            Some("invalid_target"),
+            "{resources:?}"
+        );
+        assert_eq!(
+            query_param(&location, "error_description").as_deref(),
+            Some(description.replace(' ', "+").as_str()),
+            "{resources:?}"
+        );
+        assert_eq!(query_param(&location, "state").as_deref(), Some("xyz"));
+        assert!(location.ends_with(&format!("&iss={ISS}")), "{location}");
+        assert!(fx.env.store.state().authorization_requests.is_empty());
+    }
+}
+
+#[test]
+fn stored_consent_skips_the_prompt_only_when_it_covers_the_resources() {
+    let (fx, client) = resource_setup();
+    // Approve once for resource A only.
+    let s = start(&fx, with_resources(&client.id, &[RES_A])).unwrap();
+    let rid = request_id(&s.outcome);
+    let csrf = s.csrf_token.unwrap();
+    let logged = block_on(
+        fx.authz
+            .login(&ctx(), rid, &csrf, credentials("alice", PASSWORD)),
+    )
+    .unwrap();
+    block_on(
+        fx.authz
+            .decide(&ctx(), rid, &csrf, Some(&logged.session_token), true),
+    )
+    .unwrap();
+    let granted: Vec<_> = fx
+        .env
+        .store
+        .audit_events()
+        .into_iter()
+        .filter(|e| e.kind.as_str() == "consent.granted")
+        .collect();
+    assert_eq!(granted.len(), 1);
+    assert_eq!(granted[0].details["resources"], RES_A);
+
+    let again = |resources: &[&str]| {
+        block_on(fx.authz.start(
+            &ctx(),
+            with_resources(&client.id, resources),
+            Some(&logged.session_token),
+        ))
+        .unwrap()
+        .outcome
+    };
+    assert!(matches!(again(&[RES_A]), AuthorizeOutcome::Redirect { .. }));
+    match again(&[RES_B]) {
+        AuthorizeOutcome::ConsentRequired { prompt, .. } => {
+            assert_eq!(prompt.resources, vec![RES_B]);
+        }
+        other => panic!("expected consent, got {other:?}"),
+    }
+    // Omitted: the whole allow list, which A alone does not cover.
+    assert!(matches!(
+        again(&[]),
+        AuthorizeOutcome::ConsentRequired { .. }
+    ));
+
+    // Approving the wider request extends the consent and audits the union.
+    let s = block_on(fx.authz.start(
+        &ctx(),
+        with_resources(&client.id, &[RES_B]),
+        Some(&logged.session_token),
+    ))
+    .unwrap();
+    let AuthorizeOutcome::ConsentRequired {
+        request_id: rid, ..
+    } = s.outcome
+    else {
+        panic!("consent expected");
+    };
+    block_on(fx.authz.decide(
+        &ctx(),
+        rid,
+        &s.csrf_token.unwrap(),
+        Some(&logged.session_token),
+        true,
+    ))
+    .unwrap();
+    let last = fx
+        .env
+        .store
+        .audit_events()
+        .into_iter()
+        .rfind(|e| e.kind.as_str() == "consent.granted")
+        .unwrap();
+    assert_eq!(last.details["resources"], format!("{RES_A} {RES_B}"));
+    assert!(matches!(
+        again(&[RES_A, RES_B]),
+        AuthorizeOutcome::Redirect { .. }
+    ));
 }

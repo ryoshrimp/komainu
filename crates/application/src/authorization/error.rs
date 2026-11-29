@@ -56,6 +56,7 @@ pub enum AuthorizeErrorCode {
     AccessDenied,
     UnsupportedResponseType,
     InvalidScope,
+    InvalidTarget,
 }
 
 impl AuthorizeErrorCode {
@@ -66,6 +67,7 @@ impl AuthorizeErrorCode {
             Self::AccessDenied => "access_denied",
             Self::UnsupportedResponseType => "unsupported_response_type",
             Self::InvalidScope => "invalid_scope",
+            Self::InvalidTarget => "invalid_target",
         }
     }
 }

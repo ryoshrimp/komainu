@@ -358,6 +358,16 @@ pub(crate) fn refresh_events(
         .collect()
 }
 
+/// Every value of `name`, in the order they appear. Empty values are kept (unlike
+/// [`collect_params`], which treats them as absent).
+pub(crate) fn collect_repeated(pairs: &[(String, String)], name: &str) -> Vec<String> {
+    pairs
+        .iter()
+        .filter(|(key, _)| key == name)
+        .map(|(_, value)| value.clone())
+        .collect()
+}
+
 /// Splits `pairs` for the parameters in `names`. Empty values are absent; a name that
 /// occurs more than once is reported in the second element. Unknown names are ignored.
 pub(crate) fn collect_params<const N: usize>(
