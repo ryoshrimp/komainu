@@ -80,6 +80,8 @@ pub enum AuditKind {
     TokenIssued,
     ClientAuthenticationFailed,
     TokenRevocationClientMismatch,
+    /// A client that may not introspect tokens called the introspection endpoint.
+    TokenIntrospectionNotAllowed,
     IssuerRegistered,
     IssuerUpdated,
     IssuerDisabled,
@@ -124,6 +126,7 @@ impl AuditKind {
             Self::TokenIssued => "token.issued",
             Self::ClientAuthenticationFailed => "client_authentication.failed",
             Self::TokenRevocationClientMismatch => "token_revocation.client_mismatch",
+            Self::TokenIntrospectionNotAllowed => "token_introspection.not_allowed",
             Self::IssuerRegistered => "issuer.registered",
             Self::IssuerUpdated => "issuer.updated",
             Self::IssuerDisabled => "issuer.disabled",

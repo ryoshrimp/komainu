@@ -15,10 +15,10 @@ use komainu_domain::{
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
 use komainu_jose::{JwkSet, jwt};
 
-pub use error::{RevocationError, TokenError};
+pub use error::{IntrospectionError, RevocationError, TokenError};
 pub use request::{
-    AccessTokenInfo, ClientAuthentication, RevocationRequest, TokenRequest, TokenResponse,
-    TokenTypeHint,
+    AccessTokenInfo, ClientAuthentication, IntrospectedToken, Introspection, IntrospectionRequest,
+    RevocationRequest, TokenRequest, TokenResponse, TokenTypeHint,
 };
 
 use crate::assertion::jwks::{Freshness, KeyResolveError};
@@ -36,6 +36,7 @@ use crate::support::{
 };
 use komainu_domain::{ClientType, TokenHash};
 use std::sync::Arc;
+use time::OffsetDateTime;
 
 use access_jwt::{ACCESS_TOKEN_TYP, AccessTokenClaims, AccessTokenSigners, IssueAt};
 pub(crate) use auth::AuthMethodRegistry;
@@ -54,6 +55,7 @@ pub struct TokenService {
 pub(crate) enum Endpoint {
     Token,
     Revocation,
+    Introspection,
 }
 
 /// Why `authenticate_assertion` did not accept.
@@ -107,6 +109,33 @@ fn domain_failure(error: komainu_domain::DomainError) -> TokenError {
 /// Parses a presented token string. `None` when it cannot be a token.
 fn parse_token(raw: &str) -> Option<OpaqueToken> {
     OpaqueToken::try_new(Secret::new(raw.to_owned())).ok()
+}
+
+/// The access token that `token` names, with its client, if it is valid at `now`: stored,
+/// not expired, its grant active and its client active. Shared by `verify_access_token` and
+/// `introspect`.
+async fn find_active_access(
+    uow: &mut dyn UnitOfWork,
+    token: &OpaqueToken,
+    now: OffsetDateTime,
+) -> Result<Option<(AccessToken, Client)>, StoreError> {
+    let Some(access) = uow.access_tokens().find(&token.hash()).await? else {
+        return Ok(None);
+    };
+    if !access.is_valid_at(now) {
+        return Ok(None);
+    }
+    let grant = uow.grants().find(access.grant_id()).await?;
+    if !grant.is_some_and(|g| g.is_active()) {
+        return Ok(None);
+    }
+    let Some(client) = uow.clients().find(access.client_id()).await? else {
+        return Ok(None);
+    };
+    if !client.is_active() {
+        return Ok(None);
+    }
+    Ok(Some((access, client)))
 }
 
 impl TokenService {
@@ -268,6 +297,84 @@ impl TokenService {
         Ok(())
     }
 
+    /// Handles `POST /introspect` (RFC 7662). Only access tokens can be active.
+    /// Writes nothing on success (N-2); only the not-allowed audit is committed.
+    pub async fn introspect(
+        &self,
+        ctx: &RequestContext,
+        auth: ClientAuthentication,
+        request: IntrospectionRequest,
+    ) -> Result<Introspection, IntrospectionError> {
+        let deps = &self.deps;
+        if !request.duplicated.is_empty() {
+            return Err(IntrospectionError::InvalidRequest);
+        }
+        let raw = request.token.ok_or(IntrospectionError::InvalidRequest)?;
+        let (mut uow, client) = match self
+            .authenticate_client(ctx, &auth, Endpoint::Introspection)
+            .await
+        {
+            Ok(authenticated) => authenticated,
+            Err(TokenError::InvalidClient { basic_attempted }) => {
+                return Err(IntrospectionError::InvalidClient { basic_attempted });
+            }
+            Err(TokenError::InvalidRequest) => return Err(IntrospectionError::InvalidRequest),
+            Err(TokenError::Server(e)) => return Err(IntrospectionError::Server(e)),
+            Err(_) => {
+                return Err(IntrospectionError::Server(StoreError::Other(
+                    "unexpected client authentication error".to_owned(),
+                )));
+            }
+        };
+        if !client.introspection_allowed() {
+            let event = audit_event(
+                deps,
+                ctx,
+                AuditKind::TokenIntrospectionNotAllowed,
+                AuditOutcome::Failure,
+                AuditActor::Client,
+            )
+            .client(client.id());
+            append_all(uow.as_mut(), vec![event]).await?;
+            uow.commit().await?;
+            return Err(IntrospectionError::InvalidClient {
+                basic_attempted: matches!(auth, ClientAuthentication::Basic { .. }),
+            });
+        }
+        let Some(token) = parse_token(&raw) else {
+            return Ok(Introspection::Inactive);
+        };
+        let Some((access, _)) = find_active_access(uow.as_mut(), &token, deps.clock.now()).await?
+        else {
+            return Ok(Introspection::Inactive);
+        };
+        let subject = match access.subject() {
+            Some(subject) => subject.as_inner().to_string(),
+            None => access.client_id().as_inner().clone(),
+        };
+        let (mut audiences, mut jti) = (Vec::new(), None);
+        if raw.contains('.')
+            && let Ok(claims) = jwt::peek_unverified(&raw, 8192)
+        {
+            audiences = match claims.aud {
+                Some(Audience::One(a)) => vec![a],
+                Some(Audience::Many(v)) => v,
+                None => Vec::new(),
+            };
+            jti = claims.jti;
+        }
+        Ok(Introspection::Active(IntrospectedToken {
+            scope: access.scope().clone(),
+            client_id: access.client_id().clone(),
+            subject,
+            issued_at: access.issued_at(),
+            expires_at: access.expires_at(),
+            issuer: self.own_issuer().to_owned(),
+            audiences,
+            jti,
+        }))
+    }
+
     /// Whether the token and revocation endpoints may send CORS headers for `origin`
     /// to a request that names `client_id` (RFC 10017 §6.3.3.4).
     /// `Ok(false)` for an unknown client id, a malformed client id, a disabled or
@@ -292,20 +399,9 @@ impl TokenService {
         };
         let now = self.deps.clock.now();
         let mut uow = self.deps.store.begin().await?;
-        let Some(access) = uow.access_tokens().find(&token.hash()).await? else {
+        let Some((access, _)) = find_active_access(uow.as_mut(), &token, now).await? else {
             return Ok(None);
         };
-        if !access.is_valid_at(now) {
-            return Ok(None);
-        }
-        let grant = uow.grants().find(access.grant_id()).await?;
-        if !grant.is_some_and(|g| g.is_active()) {
-            return Ok(None);
-        }
-        let client = uow.clients().find(access.client_id()).await?;
-        if !client.is_some_and(|c| c.is_active()) {
-            return Ok(None);
-        }
         Ok(Some(AccessTokenInfo {
             grant_id: access.grant_id(),
             client_id: access.client_id().clone(),
@@ -536,9 +632,11 @@ impl TokenService {
         let now = deps.clock.now();
         let token_endpoint = format!("{issuer}/token");
         let revocation_endpoint = format!("{issuer}/revoke");
+        let introspection_endpoint = format!("{issuer}/introspect");
         let audiences = match endpoint {
             Endpoint::Token => vec![issuer, &token_endpoint],
             Endpoint::Revocation => vec![issuer, &token_endpoint, &revocation_endpoint],
+            Endpoint::Introspection => vec![issuer, &token_endpoint, &introspection_endpoint],
         };
         let expected = Expected {
             issuer: &iss,
