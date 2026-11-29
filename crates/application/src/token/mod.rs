@@ -901,6 +901,15 @@ impl TokenService {
             .await?
             .filter(Grant::is_active)
             .ok_or(TokenError::InvalidGrant)?;
+        // Returned as an error, so nothing is committed (F-9).
+        if let Some(limit) = deps
+            .config
+            .refresh_token_max_lifetime
+            .and_then(|max| grant.created_at().checked_add(max))
+            && now >= limit
+        {
+            return Err(TokenError::InvalidGrant);
+        }
         let scope = match request.scope.as_deref() {
             None => grant.scope().clone(),
             Some(raw) => {
@@ -946,9 +955,14 @@ impl TokenService {
             && self.grants.is_registered(GrantType::RefreshToken)
         {
             let token = new_opaque_token(deps.random.as_ref());
-            let record =
-                RefreshToken::issue(token.hash(), grant, now, deps.config.refresh_token_ttl)
-                    .map_err(domain_failure)?;
+            let record = RefreshToken::issue(
+                token.hash(),
+                grant,
+                now,
+                deps.config.refresh_token_ttl,
+                deps.config.refresh_token_max_lifetime,
+            )
+            .map_err(domain_failure)?;
             uow.refresh_tokens().insert(&record).await?;
             refresh_token = Some(token);
         }

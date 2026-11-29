@@ -48,15 +48,30 @@ pub struct RefreshTokenRecord {
 }
 
 impl RefreshToken {
-    /// The grant must be active; otherwise `InvalidState`.
+    /// `expires_at` is `min(now + ttl, grant.created_at() + max_lifetime)`; with `None` (or a
+    /// limit beyond the representable range) there is no cap.
+    ///
+    /// The grant must be active; otherwise `InvalidState`. A grant whose limit has passed gives
+    /// `InvalidValue`.
     pub fn issue(
         token_hash: TokenHash,
         grant: &Grant,
         now: OffsetDateTime,
         ttl: Duration,
+        max_lifetime: Option<Duration>,
     ) -> Result<RefreshToken, DomainError> {
         if !grant.is_active() {
             return Err(DomainError::InvalidState("grant is revoked"));
+        }
+        let mut expires_at = now + ttl;
+        if let Some(limit) = max_lifetime.and_then(|max| grant.created_at().checked_add(max)) {
+            if limit <= now {
+                return Err(DomainError::invalid(
+                    "refresh_token",
+                    "grant exceeded its maximum lifetime",
+                ));
+            }
+            expires_at = expires_at.min(limit);
         }
         let mut token = RefreshToken {
             id: token_hash,
@@ -64,7 +79,7 @@ impl RefreshToken {
             client_id: grant.client_id().clone(),
             status: RefreshTokenStatus::Active,
             issued_at: now,
-            expires_at: now + ttl,
+            expires_at,
             events: Vec::new(),
         };
         token.record_event(RefreshTokenEvent::Issued {
@@ -147,15 +162,54 @@ mod tests {
     const HASH: TokenHash = TokenHash::from_bytes([8; 32]);
 
     fn issued() -> RefreshToken {
-        RefreshToken::issue(HASH, &code_grant(), t0(), Duration::seconds(100)).unwrap()
+        RefreshToken::issue(HASH, &code_grant(), t0(), Duration::seconds(100), None).unwrap()
     }
 
     #[test]
     fn issue_requires_active_grant() {
         let mut grant = code_grant();
         grant.revoke(RevocationReason::UserDisabled, t0());
-        let result = RefreshToken::issue(HASH, &grant, t0(), Duration::seconds(100));
+        let result = RefreshToken::issue(HASH, &grant, t0(), Duration::seconds(100), None);
         assert!(matches!(result, Err(DomainError::InvalidState(_))));
+    }
+
+    fn issue_with(now: OffsetDateTime, max: Option<Duration>) -> Result<RefreshToken, DomainError> {
+        RefreshToken::issue(HASH, &code_grant(), now, Duration::seconds(100), max)
+    }
+
+    #[test]
+    fn max_lifetime_caps_expiry_from_grant_creation() {
+        let created = code_grant().created_at();
+        let expires = |now, max| issue_with(now, max).unwrap().to_record().expires_at;
+        assert_eq!(expires(t0(), None), t0() + Duration::seconds(100));
+        // The cap is further away than the ttl: the ttl wins.
+        assert_eq!(
+            expires(t0(), Some(Duration::seconds(500))),
+            t0() + Duration::seconds(100)
+        );
+        // The cap is counted from the grant, not from `now`.
+        let later = t0() + Duration::seconds(450);
+        assert_eq!(
+            expires(later, Some(Duration::seconds(500))),
+            created + Duration::seconds(500)
+        );
+    }
+
+    #[test]
+    fn issue_fails_once_the_max_lifetime_has_passed() {
+        let max = Some(Duration::seconds(500));
+        let at_limit = code_grant().created_at() + Duration::seconds(500);
+        assert!(matches!(
+            issue_with(at_limit, max),
+            Err(DomainError::InvalidValue { .. })
+        ));
+        assert!(issue_with(at_limit - Duration::seconds(1), max).is_ok());
+    }
+
+    #[test]
+    fn max_lifetime_beyond_the_time_range_means_no_cap() {
+        let token = issue_with(t0(), Some(Duration::seconds(i64::MAX))).unwrap();
+        assert_eq!(token.to_record().expires_at, t0() + Duration::seconds(100));
     }
 
     #[test]

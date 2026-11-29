@@ -25,6 +25,9 @@ pub struct ApplicationConfig {
     pub authorization_code_ttl: Duration,
     pub access_token_ttl: Duration,
     pub refresh_token_ttl: Duration,
+    /// Upper bound on a refresh token's life, counted from the grant's creation. `None`: no bound.
+    /// Defaults to `None`.
+    pub refresh_token_max_lifetime: Option<Duration>,
     pub authorization_request_ttl: Duration,
     pub login_session_ttl: Duration,
     pub require_state: bool,
@@ -67,6 +70,13 @@ impl ApplicationConfig {
     #[must_use]
     pub fn with_refresh_token_ttl(mut self, value: Duration) -> Self {
         self.refresh_token_ttl = value;
+        self
+    }
+
+    /// Sets `refresh_token_max_lifetime`.
+    #[must_use]
+    pub fn with_refresh_token_max_lifetime(mut self, value: Duration) -> Self {
+        self.refresh_token_max_lifetime = Some(value);
         self
     }
 
@@ -147,6 +157,12 @@ impl ApplicationConfig {
             return Err(ApplicationConfigError::EmptyIssuer);
         }
         if self
+            .refresh_token_max_lifetime
+            .is_some_and(|max| max <= Duration::ZERO)
+        {
+            return Err(ApplicationConfigError::RefreshTokenMaxLifetime);
+        }
+        if self
             .disabled_grant_types
             .contains(&GrantType::AuthorizationCode)
         {
@@ -169,6 +185,7 @@ impl ApplicationConfig {
             authorization_code_ttl: Duration::seconds(60),
             access_token_ttl: Duration::seconds(3600),
             refresh_token_ttl: Duration::days(30),
+            refresh_token_max_lifetime: None,
             authorization_request_ttl: Duration::seconds(600),
             login_session_ttl: Duration::hours(8),
             require_state: false,
@@ -199,4 +216,7 @@ pub enum ApplicationConfigError {
     /// `signing.retire_overlap` is shorter than `access_token_ttl`.
     #[error("signing retire overlap must be at least the access token lifetime")]
     RetireOverlapTooShort,
+    /// `refresh_token_max_lifetime` is zero or negative.
+    #[error("refresh token max lifetime must be positive")]
+    RefreshTokenMaxLifetime,
 }

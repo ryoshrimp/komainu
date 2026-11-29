@@ -94,15 +94,18 @@ impl Settings {
             .with_audit_retention(time::Duration::days(
                 i64::try_from(cleanup.audit_retention_days).unwrap_or(i64::MAX),
             ));
-        let mut application = application
-            .with_disabled_grant_types(parse_set::<GrantType>(
-                "oauth.disabled_grant_types",
-                &oauth.disabled_grant_types,
-            )?)
-            .with_disabled_auth_methods(parse_set::<TokenEndpointAuthMethod>(
-                "oauth.disabled_auth_methods",
-                &oauth.disabled_auth_methods,
-            )?);
+        let mut application = match oauth.refresh_token_max_lifetime_secs {
+            Some(value) => application.with_refresh_token_max_lifetime(secs(value)),
+            None => application,
+        }
+        .with_disabled_grant_types(parse_set::<GrantType>(
+            "oauth.disabled_grant_types",
+            &oauth.disabled_grant_types,
+        )?)
+        .with_disabled_auth_methods(parse_set::<TokenEndpointAuthMethod>(
+            "oauth.disabled_auth_methods",
+            &oauth.disabled_auth_methods,
+        )?);
         let mut key_sealer: Option<Arc<dyn KeySealer>> = None;
         if signing.enabled() {
             let days = |value: u64| time::Duration::days(i64::try_from(value).unwrap_or(i64::MAX));
@@ -239,6 +242,17 @@ mod tests {
         let text = format!("{error:#}");
         assert!(!text.contains(KEY), "{text}");
         text
+    }
+
+    #[test]
+    fn refresh_token_max_lifetime_is_passed_to_the_application() {
+        let none = settings("", "").expect("ok");
+        assert_eq!(none.application.refresh_token_max_lifetime, None);
+        let some = settings("refresh_token_max_lifetime_secs = 3888000", "").expect("ok");
+        assert_eq!(
+            some.application.refresh_token_max_lifetime,
+            Some(time::Duration::seconds(3_888_000))
+        );
     }
 
     #[test]

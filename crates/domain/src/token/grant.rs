@@ -184,6 +184,11 @@ impl Grant {
         });
     }
 
+    /// When the grant was created.
+    pub fn created_at(&self) -> OffsetDateTime {
+        self.created_at
+    }
+
     pub fn client_id(&self) -> &ClientId {
         &self.client_id
     }

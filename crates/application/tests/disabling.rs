@@ -12,6 +12,7 @@ use komainu_application::{
     TokenService,
 };
 use komainu_domain::{GrantType, TokenEndpointAuthMethod};
+use time::Duration;
 
 /// Services over the fixture's store but with a different configuration. Clients are
 /// registered through the fixture first, so that disabling does not affect them.
@@ -231,6 +232,18 @@ fn validate_rules() {
     assert_eq!(
         ApplicationConfig::new("").validate(),
         Err(ApplicationConfigError::EmptyIssuer)
+    );
+    for value in [Duration::ZERO, Duration::seconds(-1)] {
+        assert_eq!(
+            config().with_refresh_token_max_lifetime(value).validate(),
+            Err(ApplicationConfigError::RefreshTokenMaxLifetime)
+        );
+    }
+    assert_eq!(
+        config()
+            .with_refresh_token_max_lifetime(Duration::seconds(1))
+            .validate(),
+        Ok(())
     );
     let both = [
         TokenEndpointAuthMethod::ClientSecretBasic,
