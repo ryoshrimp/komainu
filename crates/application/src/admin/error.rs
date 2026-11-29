@@ -1,4 +1,4 @@
-use komainu_domain::{ClientId, DomainError, GrantType, TokenEndpointAuthMethod};
+use komainu_domain::{ClientId, DomainError, GrantType, SigningAlgorithm, TokenEndpointAuthMethod};
 
 use crate::port::{PasswordHashError, StoreError};
 
@@ -26,6 +26,10 @@ pub enum AdminError {
     /// `allowed_clients` of an issuer names a client that does not exist.
     #[error("unknown client: {}", .0.as_inner())]
     UnknownClient(ClientId),
+    /// A jwt-format client names an algorithm that `ApplicationConfig::signing` does not enable
+    /// (or signing is not configured).
+    #[error("access token signing algorithm is not enabled: {}", .0.as_str())]
+    AccessTokenAlgorithmNotEnabled(SigningAlgorithm),
     #[error("not found")]
     NotFound,
     /// Duplicate username.

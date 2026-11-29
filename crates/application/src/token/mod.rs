@@ -1,16 +1,18 @@
 //! The token endpoint use cases and access token verification.
 
+mod access_jwt;
 mod auth;
 mod error;
 mod grant;
 mod request;
 
 use komainu_domain::{
-    AccessToken, Client, ClientId, ClientKeys, CodeVerifier, ExternalSubject, Grant, GrantId,
-    GrantType, IssuerId, OpaqueToken, Origin, RedeemCodeError, RedirectUri, RefreshToken,
-    RevocationReason, RotateRefreshTokenError, ScopeSet, Secret, Subject, TokenEndpointAuthMethod,
-    UserId,
+    AccessToken, AccessTokenFormat, Client, ClientId, ClientKeys, CodeVerifier, ExternalSubject,
+    Grant, GrantId, GrantType, IssuerId, OpaqueToken, Origin, RedeemCodeError, RedirectUri,
+    RefreshToken, RevocationReason, RotateRefreshTokenError, ScopeSet, Secret, Subject,
+    TokenEndpointAuthMethod, UserId,
 };
+use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
 use komainu_jose::{JwkSet, jwt};
 
 pub use error::{RevocationError, TokenError};
@@ -27,6 +29,7 @@ use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
 use crate::port::{AssertionKind, RecordOutcome, StoreError, UnitOfWork, UsedAssertion};
+use crate::signing::SigningKeyService;
 use crate::support::{
     AuditEventExt, append_all, audit_event, code_events, grant_events, refresh_events,
     truncate_chars,
@@ -34,6 +37,7 @@ use crate::support::{
 use komainu_domain::{ClientType, TokenHash};
 use std::sync::Arc;
 
+use access_jwt::{ACCESS_TOKEN_TYP, AccessTokenClaims, AccessTokenSigners, IssueAt};
 pub(crate) use auth::AuthMethodRegistry;
 use auth::presented_method;
 pub(crate) use grant::GrantRegistry;
@@ -139,6 +143,9 @@ impl TokenService {
             return Err(TokenError::UnsupportedGrantType);
         };
         let grant_type = handler.grant_type();
+        // Keys are taken out before the unit of work opens: `SigningKeyService` may need its own
+        // connection to reload them.
+        let signers = AccessTokenSigners::prepare(self.deps.signing_keys.as_deref()).await;
         let (mut uow, client) = self
             .authenticate_client(ctx, &auth, Endpoint::Token)
             .await?;
@@ -146,7 +153,7 @@ impl TokenService {
             return Err(TokenError::UnauthorizedClient);
         }
         let step = handler
-            .handle(self, ctx, uow.as_mut(), &client, &request)
+            .handle(self, ctx, uow.as_mut(), &client, &request, &signers)
             .await?;
         let (response, grant_id, audit) = match step {
             Step::Issued {
@@ -648,6 +655,7 @@ impl TokenService {
         uow: &mut dyn UnitOfWork,
         client: &Client,
         request: &TokenRequest,
+        signers: &AccessTokenSigners,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
         let now = deps.clock.now();
@@ -693,7 +701,14 @@ impl TokenService {
         uow.grants().insert(&grant).await?;
         uow.authorization_codes().update(&code).await?;
         let response = self
-            .issue_tokens(uow, client, &grant, grant.scope().clone(), true, now)
+            .issue_tokens(
+                uow,
+                client,
+                &grant,
+                grant.scope().clone(),
+                true,
+                IssueAt { now, signers },
+            )
             .await?;
         Ok(self.issued(ctx, client, &grant, response))
     }
@@ -704,6 +719,7 @@ impl TokenService {
         uow: &mut dyn UnitOfWork,
         client: &Client,
         request: &TokenRequest,
+        signers: &AccessTokenSigners,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
         let now = deps.clock.now();
@@ -719,7 +735,7 @@ impl TokenService {
             Grant::for_client_credentials(grant_id, client.id().clone(), scope.clone(), now);
         uow.grants().insert(&grant).await?;
         let response = self
-            .issue_tokens(uow, client, &grant, scope, false, now)
+            .issue_tokens(uow, client, &grant, scope, false, IssueAt { now, signers })
             .await?;
         Ok(self.issued(ctx, client, &grant, response))
     }
@@ -731,6 +747,7 @@ impl TokenService {
         uow: &mut dyn UnitOfWork,
         client: &Client,
         request: &TokenRequest,
+        signers: &AccessTokenSigners,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
         let own_issuer = self.own_issuer();
@@ -785,7 +802,7 @@ impl TokenService {
         );
         uow.grants().insert(&grant).await?;
         let response = self
-            .issue_tokens(uow, client, &grant, scope, false, now)
+            .issue_tokens(uow, client, &grant, scope, false, IssueAt { now, signers })
             .await?;
         let audit = self
             .issued_event(ctx, client, &grant)
@@ -871,6 +888,7 @@ impl TokenService {
         uow: &mut dyn UnitOfWork,
         client: &Client,
         request: &TokenRequest,
+        signers: &AccessTokenSigners,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
         let now = deps.clock.now();
@@ -921,7 +939,7 @@ impl TokenService {
             }
         };
         let response = self
-            .issue_tokens(uow, client, &grant, scope, true, now)
+            .issue_tokens(uow, client, &grant, scope, true, IssueAt { now, signers })
             .await?;
         uow.refresh_tokens().update(&old).await?;
         Ok(self.issued(ctx, client, &grant, response))
@@ -936,10 +954,14 @@ impl TokenService {
         grant: &Grant,
         scope: ScopeSet,
         refresh: bool,
-        now: time::OffsetDateTime,
+        at: IssueAt<'_>,
     ) -> Result<TokenResponse, TokenError> {
         let deps = &self.deps;
-        let access = new_opaque_token(deps.random.as_ref());
+        let now = at.now;
+        let access = match client.access_token_format() {
+            AccessTokenFormat::Opaque => new_opaque_token(deps.random.as_ref()),
+            AccessTokenFormat::Jwt => self.issue_access_jwt(client, grant, &scope, at)?,
+        };
         let record = AccessToken::issue(
             access.hash(),
             grant,
@@ -973,6 +995,62 @@ impl TokenService {
             refresh_token,
             scope,
         })
+    }
+
+    /// An RFC 9068 JWT access token. Signs with a key taken out beforehand (never touches the
+    /// store).
+    fn issue_access_jwt(
+        &self,
+        client: &Client,
+        grant: &Grant,
+        scope: &ScopeSet,
+        at: IssueAt<'_>,
+    ) -> Result<OpaqueToken, TokenError> {
+        let deps = &self.deps;
+        let aud = match client.access_token_audiences() {
+            [] => {
+                return Err(TokenError::Server(StoreError::Other(
+                    "jwt access token client has no audience".to_owned(),
+                )));
+            }
+            [one] => Audience::One(one.as_str().to_owned()),
+            many => Audience::Many(many.iter().map(|a| a.as_str().to_owned()).collect()),
+        };
+        let mut bytes = [0u8; 16];
+        deps.random.fill_bytes(&mut bytes);
+        let jti = uuid::Builder::from_random_bytes(bytes)
+            .into_uuid()
+            .to_string();
+        let scope = scope.to_string();
+        let claims = Claims {
+            registered: RegisteredClaims {
+                iss: Some(self.own_issuer().to_owned()),
+                sub: Some(match grant.subject() {
+                    Some(subject) => subject.as_inner().to_string(),
+                    None => client.id().as_inner().clone(),
+                }),
+                aud: Some(aud),
+                exp: Some(at.now + deps.config.access_token_ttl),
+                nbf: None,
+                iat: Some(at.now),
+                jti: Some(jti),
+            },
+            custom: AccessTokenClaims {
+                client_id: client.id().as_inner().clone(),
+                scope: (!scope.is_empty()).then_some(scope),
+            },
+        };
+        let key = at
+            .signers
+            .get(client.access_token_signing_alg())
+            .map_err(|m| TokenError::Server(StoreError::Other(m)))?;
+        let jwt =
+            SigningKeyService::encode_jwt(key, &claims, Some(ACCESS_TOKEN_TYP)).map_err(|e| {
+                TokenError::Server(StoreError::Other(format!(
+                    "access token signing failed: {e}"
+                )))
+            })?;
+        OpaqueToken::try_new(Secret::new(jwt)).map_err(domain_failure)
     }
 
     fn issued(

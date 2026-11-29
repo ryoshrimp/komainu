@@ -6,9 +6,9 @@ mod issuer;
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    Client, ClientId, ClientKeys, ClientName, ClientType, ClientUpdate, GrantType, JwksDocument,
-    NewClient, NewPassword, OpaqueToken, Origin, RedirectUri, RevocationReason, ScopeSet,
-    TokenEndpointAuthMethod, User, UserId, Username,
+    AccessTokenFormat, Client, ClientId, ClientKeys, ClientName, ClientType, ClientUpdate,
+    GrantType, JwksDocument, NewClient, NewPassword, OpaqueToken, Origin, RedirectUri, ResourceUri,
+    RevocationReason, ScopeSet, SigningAlgorithm, TokenEndpointAuthMethod, User, UserId, Username,
 };
 use komainu_jose::JwkSet;
 use time::OffsetDateTime;
@@ -37,6 +37,9 @@ pub struct RegisterClient {
     /// Required for `private_key_jwt`, forbidden otherwise.
     pub keys: Option<ClientKeys>,
     pub allowed_origins: Vec<Origin>,
+    pub access_token_format: AccessTokenFormat,
+    pub access_token_audiences: Vec<ResourceUri>,
+    pub access_token_signing_alg: SigningAlgorithm,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -53,6 +56,9 @@ pub struct ClientView {
     pub skip_consent: bool,
     pub keys: Option<ClientKeys>,
     pub allowed_origins: Vec<Origin>,
+    pub access_token_format: AccessTokenFormat,
+    pub access_token_audiences: Vec<ResourceUri>,
+    pub access_token_signing_alg: SigningAlgorithm,
     pub active: bool,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -72,6 +78,9 @@ impl ClientView {
             skip_consent: client.skip_consent(),
             keys: client.keys().cloned(),
             allowed_origins: client.allowed_origins().to_vec(),
+            access_token_format: client.access_token_format(),
+            access_token_audiences: client.access_token_audiences().to_vec(),
+            access_token_signing_alg: client.access_token_signing_alg(),
             active: client.is_active(),
             created_at: client.created_at(),
             updated_at: client.updated_at(),
@@ -177,6 +186,53 @@ impl AdminService {
         Ok(())
     }
 
+    /// Whether the client can be issued tokens in its format: a jwt-format client needs its
+    /// algorithm enabled by `Dependencies::signing_keys`. Opaque clients always can.
+    fn access_token_alg_enabled(&self, client: &Client) -> bool {
+        client.access_token_format() != AccessTokenFormat::Jwt
+            || self.deps.signing_keys.as_ref().is_some_and(|s| {
+                s.config()
+                    .algorithms()
+                    .contains(&client.access_token_signing_alg())
+            })
+    }
+
+    fn check_access_token_alg(&self, client: &Client) -> Result<(), AdminError> {
+        if self.access_token_alg_enabled(client) {
+            Ok(())
+        } else {
+            Err(AdminError::AccessTokenAlgorithmNotEnabled(
+                client.access_token_signing_alg(),
+            ))
+        }
+    }
+
+    /// Jwt-format clients whose `access_token_signing_alg` is not enabled by
+    /// `Dependencies::signing_keys` (all jwt-format clients when it is `None`).
+    /// Pages through `clients().list` 1000 at a time, in client id order.
+    pub async fn clients_with_disabled_access_token_alg(
+        &self,
+        _ctx: &RequestContext,
+    ) -> Result<Vec<(ClientId, SigningAlgorithm)>, AdminError> {
+        let mut uow = self.deps.store.begin().await?;
+        let mut found = Vec::new();
+        let mut after = None;
+        loop {
+            let page = ListPage { after, limit: 1000 };
+            let clients = uow.clients().list(&page).await?;
+            found.extend(
+                clients
+                    .iter()
+                    .filter(|c| !self.access_token_alg_enabled(c))
+                    .map(|c| (c.id().clone(), c.access_token_signing_alg())),
+            );
+            match clients.last() {
+                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
+                _ => return Ok(found),
+            }
+        }
+    }
+
     async fn load_client(uow: &mut dyn UnitOfWork, id: &ClientId) -> Result<Client, AdminError> {
         uow.clients()
             .find_for_update(id)
@@ -229,10 +285,14 @@ impl AdminService {
                 skip_consent: input.skip_consent,
                 keys: input.keys,
                 allowed_origins: input.allowed_origins,
+                access_token_format: input.access_token_format,
+                access_token_audiences: input.access_token_audiences,
+                access_token_signing_alg: input.access_token_signing_alg,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),
         )?;
+        self.check_access_token_alg(&client)?;
         let mut uow = deps.store.begin().await?;
         uow.clients().insert(&client).await?;
         append_all(uow.as_mut(), client_events(deps, ctx, &mut client)).await?;
@@ -258,6 +318,7 @@ impl AdminService {
         let mut uow = deps.store.begin().await?;
         let mut client = Self::load_client(uow.as_mut(), id).await?;
         client.update(update, deps.clock.now())?;
+        self.check_access_token_alg(&client)?;
         uow.clients().update(&client).await?;
         append_all(uow.as_mut(), client_events(deps, ctx, &mut client)).await?;
         uow.commit().await?;

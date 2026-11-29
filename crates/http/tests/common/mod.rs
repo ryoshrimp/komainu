@@ -10,8 +10,8 @@ use komainu_application::{
     ScopeDefinition, TokenService,
 };
 use komainu_domain::{
-    ClientId, ClientName, ClientType, GrantType, NewPassword, OpaqueToken, RedirectUri, ScopeSet,
-    ScopeToken, Secret, TokenEndpointAuthMethod, Username,
+    AccessTokenFormat, ClientId, ClientName, ClientType, GrantType, NewPassword, OpaqueToken,
+    RedirectUri, ScopeSet, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod, Username,
 };
 use komainu_http::{AppState, HttpConfig};
 use komainu_testkit::TestEnv;
@@ -170,6 +170,9 @@ pub fn confidential(grants: &[GrantType]) -> RegisterClient {
         skip_consent: false,
         keys: None,
         allowed_origins: Vec::new(),
+        access_token_format: AccessTokenFormat::Opaque,
+        access_token_audiences: Vec::new(),
+        access_token_signing_alg: SigningAlgorithm::Rs256,
     }
 }
 

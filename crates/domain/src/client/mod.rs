@@ -5,7 +5,7 @@ mod client;
 mod event;
 
 pub use client::{
-    Client, ClientRecord, ClientStatus, ClientType, ClientUpdate, GrantType, NewClient,
-    RedirectUriError, ScopeError, TokenEndpointAuthMethod,
+    AccessTokenFormat, Client, ClientRecord, ClientStatus, ClientType, ClientUpdate, GrantType,
+    NewClient, RedirectUriError, ScopeError, TokenEndpointAuthMethod,
 };
 pub use event::ClientEvent;

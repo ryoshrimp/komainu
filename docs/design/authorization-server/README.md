@@ -419,5 +419,6 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | 済 | ネイティブアプリ対応（RFC 8252）。[設計書](../native-apps/README.md) | 次のリリースで実装済み（Unreleased） |
 | 済 | OAuth 2.0 セキュリティ BCP（RFC 9700）の点検と対応。[設計書](../security-bcp/README.md)、[チェックリスト](../../security/rfc9700.md) | 次のリリースで実装済み（Unreleased） |
 | 済 | ブラウザベースのアプリ対応（RFC 10017）: `/token`・`/revoke` の CORS とリフレッシュトークンの最大寿命。[設計書](../browser-based-apps/README.md)、[チェックリスト](../../security/rfc10017.md) | 次のリリースで実装済み（Unreleased） |
-| 未定 | JWT アクセストークン（RFC 9068）、OIDC、Introspection（RFC 7662）、Dynamic Client Registration（RFC 7591） | 順番は未定 |
+| 済 | JWT アクセストークン（RFC 9068）。クライアントごとの形式・audience・署名アルゴリズム。[設計書](../jwt-access-tokens/README.md)、[チェックリスト](../../security/rfc9068.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
+| 未定 | OIDC、Introspection（RFC 7662）、Dynamic Client Registration（RFC 7591） | 順番は未定 |
 | 保留 | SAML 2.0 アサーション（RFC 7522） | 保留。XML 署名の検証が要るため。需要が出たら RFC 7521 の共通部分に足す |
