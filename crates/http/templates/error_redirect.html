@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Unverified application{% endblock %}
+{% block content %}
+<h1>Unverified application</h1>
+<p>Unverified application <strong>{{ client_name }}</strong> could not be authorized ({{ error }}). Continue to <strong>{{ redirect_host }}</strong>?</p>
+<form method="post" action="{{ base_url }}/authorize/error-redirect">
+<input type="hidden" name="request_id" value="{{ request_id }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit">Continue</button>
+</form>
+{% endblock %}

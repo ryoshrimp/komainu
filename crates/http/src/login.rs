@@ -72,6 +72,8 @@ async fn login_screen(
                     csrf_token,
                 },
                 client_name: &view.client_name,
+                unverified: view.unverified,
+                redirect_host: &view.redirect_host,
                 username,
                 error,
             };

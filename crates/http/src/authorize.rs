@@ -13,7 +13,7 @@ use crate::cookies::{self, CSRF_COOKIE, SESSION_COOKIE};
 use crate::form::parse_request_id;
 use crate::metrics::count_authorization_request;
 use crate::middleware::Ctx;
-use crate::screens::{ConsentScreen, FormTarget, ScreenCtx, internal_error};
+use crate::screens::{ConsentScreen, ErrorRedirectScreen, FormTarget, ScreenCtx, internal_error};
 use crate::state::AppState;
 
 /// `status` (`302` or `303`) to `location`. After a POST it is `303` (RFC 9700 section 4.12),
@@ -118,12 +118,42 @@ fn outcome_response(
                     csrf_token: csrf.expose(),
                 },
                 client_name: &prompt.client_name,
+                unverified: prompt.unverified,
+                redirect_host: &prompt.redirect_host,
                 scopes: &prompt.scopes,
                 resources: &prompt.resources,
             };
             (
                 with_csrf_cookie(screens.render(StatusCode::OK, |r| r.consent(&screen))),
                 "consent_required",
+            )
+        }
+        AuthorizeOutcome::ErrorRedirectConfirmation { request_id, prompt } => {
+            let Some(csrf) = csrf.as_ref() else {
+                return (
+                    screens.bad_request(NonRedirectableError::CsrfMismatch),
+                    "error_page",
+                );
+            };
+            let request_id = request_id.as_inner().to_string();
+            let action = format!(
+                "{}/authorize/error-redirect",
+                state.config.public_base_url()
+            );
+            let screen = ErrorRedirectScreen {
+                request: screens.request(),
+                form: FormTarget {
+                    action: &action,
+                    authorization_request_id: &request_id,
+                    csrf_token: csrf.expose(),
+                },
+                client_name: &prompt.client_name,
+                redirect_host: &prompt.redirect_host,
+                error: &prompt.error,
+            };
+            (
+                with_csrf_cookie(screens.render(StatusCode::OK, |r| r.error_redirect(&screen))),
+                "error_redirect_confirmation",
             )
         }
         AuthorizeOutcome::Redirect { location } => {

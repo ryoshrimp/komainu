@@ -231,3 +231,161 @@ async fn registered_public_client_runs_the_code_flow_until_it_is_deleted() {
         .unwrap();
     assert_eq!(response.status(), 401);
 }
+
+/// Starts a server that allows open dynamic registration and a user `alice`.
+async fn start_open_registration() -> (common::TestDb, common::ServeProcess, Client, String) {
+    let db = common::start_db().await;
+    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let config_path = common::write_config(&db.url, listen, ops);
+    let mut file = std::fs::read_to_string(&config_path).unwrap();
+    file.push_str("\n[clients]\nallow_public = true\n\n[registration]\nmode = \"open\"\n");
+    std::fs::write(&config_path, file).unwrap();
+    let output = common::run(&config_path, &["user", "create", "alice"], Some(PASSWORD));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let mut server = common::ServeProcess::spawn(&config_path);
+    let http = Client::builder()
+        .cookie_store(true)
+        .redirect(Policy::none())
+        .build()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok(response) = http.get(format!("http://{ops}/readyz")).send().await
+            && response.status() == 200
+        {
+            break;
+        }
+        server.assert_running();
+        assert!(Instant::now() < deadline, "server did not start");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    (db, server, http, format!("http://{listen}"))
+}
+
+/// A dynamic client is never sent an error without the user's confirmation, with or without a
+/// session (design 3.2, item 5).
+#[tokio::test(flavor = "multi_thread")]
+async fn dynamic_client_errors_need_the_users_confirmation() {
+    let (_db, _server, http, base) = start_open_registration().await;
+    let response = http
+        .post(format!("{base}/register"))
+        .header("content-type", "application/json")
+        .body(
+            json!({
+                "client_name": "dynamic app",
+                "redirect_uris": ["https://app.example:8443/cb"],
+                "token_endpoint_auth_method": "none",
+                "grant_types": ["authorization_code"],
+                "response_types": ["code"],
+                "scope": "read"
+            })
+            .to_string(),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 201);
+    let client_id = json(response).await["client_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let bad_scope = format!(
+        "{base}/authorize?{}",
+        form(&[
+            ("response_type", "code"),
+            ("client_id", &client_id),
+            ("redirect_uri", "https://app.example:8443/cb"),
+            ("scope", "no-such-scope"),
+            ("state", "xyz"),
+            ("code_challenge", CODE_CHALLENGE),
+            ("code_challenge_method", "S256"),
+        ])
+    );
+    let post = |path: &str, pairs: &[(&str, &str)]| {
+        http.post(format!("{base}{path}"))
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(form(pairs))
+            .send()
+    };
+
+    // Not signed in: deferred to the login screen, which already shows the unverified notice.
+    let response = http.get(&bad_scope).send().await.unwrap();
+    assert_eq!(response.status(), 302);
+    let login_url = location(&response);
+    assert_eq!(login_url.path(), "/login");
+    let request_id = query(&login_url, "request_id").unwrap();
+    let page = http
+        .get(login_url)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("Unverified application"), "{page}");
+    assert!(page.contains("app.example:8443"), "{page}");
+    let csrf = hidden(&page, "csrf_token");
+    let response = post(
+        "/login",
+        &[
+            ("request_id", &request_id),
+            ("csrf_token", &csrf),
+            ("username", "alice"),
+            ("password", PASSWORD),
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 303);
+    let response = http.get(location(&response)).send().await.unwrap();
+    assert_eq!(response.status(), 200, "no redirect before confirmation");
+    let page = response.text().await.unwrap();
+    assert!(page.contains("Unverified application"), "{page}");
+    assert!(page.contains("app.example:8443"), "{page}");
+    assert_eq!(hidden(&page, "request_id"), request_id);
+
+    // A wrong CSRF token cannot continue; the right one can, once.
+    let response = post(
+        "/authorize/error-redirect",
+        &[("request_id", &request_id), ("csrf_token", &"A".repeat(43))],
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 400);
+    assert!(response.headers().get(LOCATION).is_none());
+    let csrf = hidden(&page, "csrf_token");
+    let confirm = [("request_id", request_id.as_str()), ("csrf_token", &csrf)];
+    let response = post("/authorize/error-redirect", &confirm).await.unwrap();
+    assert_eq!(response.status(), 303);
+    let to = location(&response);
+    assert_eq!(
+        to.as_str().split('?').next(),
+        Some("https://app.example:8443/cb")
+    );
+    assert_eq!(query(&to, "error").as_deref(), Some("invalid_scope"));
+    assert_eq!(query(&to, "state").as_deref(), Some("xyz"));
+    assert_eq!(query(&to, "iss").as_deref(), Some(base.as_str()));
+    let response = post("/authorize/error-redirect", &confirm).await.unwrap();
+    assert_eq!(response.status(), 400);
+
+    // Signed in: the confirmation screen comes first.
+    let response = http.get(&bad_scope).send().await.unwrap();
+    assert_eq!(response.status(), 200, "no redirect before confirmation");
+    let page = response.text().await.unwrap();
+    assert!(page.contains("app.example:8443"), "{page}");
+    let request_id = hidden(&page, "request_id");
+    let response = post(
+        "/authorize/error-redirect",
+        &[
+            ("request_id", &request_id),
+            ("csrf_token", &hidden(&page, "csrf_token")),
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 303);
+    assert_eq!(
+        query(&location(&response), "error").as_deref(),
+        Some("invalid_scope")
+    );
+}

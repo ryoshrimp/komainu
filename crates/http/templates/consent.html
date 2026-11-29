@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Authorize access{% endblock %}
 {% block content %}
-<h1>{{ client_name }} wants to access your account</h1>
+<h1>{{ client_name }} wants to access your account</h1>{% if unverified %}
+<p role="note"><strong>Unverified application</strong></p>
+<p>You will be redirected to <strong>{{ redirect_host }}</strong></p>{% endif %}
 <p>This application is requesting permission to:</p>
 <ul>
 {% for scope in scopes %}

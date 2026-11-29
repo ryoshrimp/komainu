@@ -5,9 +5,10 @@ mod params;
 
 use komainu_domain::{
     AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, AuthorizationRequestStatus,
-    Client, ClientId, CodeChallenge, CodeChallengeMethod, Consent, DeferredAuthorizationError,
-    GrantType, LoginSession, NewAuthorizationRequest, NewDeferredAuthorizationError, OpaqueToken,
-    PkceChallenge, RedirectUri, ResourceUri, ScopeSet, State, Subject,
+    Client, ClientId, ClientOrigin, CodeChallenge, CodeChallengeMethod, Consent,
+    DeferredAuthorizationError, GrantType, LoginSession, NewAuthorizationRequest,
+    NewDeferredAuthorizationError, OpaqueToken, PkceChallenge, RedirectUri, ResourceUri, ScopeSet,
+    State, Subject,
 };
 use time::OffsetDateTime;
 
@@ -35,11 +36,25 @@ pub struct ScopeView {
 #[derive(Debug, Clone)]
 pub struct ConsentPrompt {
     pub client_name: String,
+    /// True for a dynamically registered client, whose name is self-asserted.
+    pub unverified: bool,
+    /// Where the user agent is sent afterwards; see [`redirect_host`].
+    pub redirect_host: String,
     /// Requested scopes, sorted by name. `description` is "" for scopes not in config.
     pub scopes: Vec<ScopeView>,
     /// Target resources (RFC 8707) in this order: the request order, or the
     /// allow list order when omitted. Empty when there are none.
     pub resources: Vec<String>,
+}
+
+/// The data of the confirmation screen shown before an error is redirected.
+#[derive(Debug, Clone)]
+pub struct ErrorRedirectPrompt {
+    pub client_name: String,
+    /// Where the error would be sent; see [`redirect_host`].
+    pub redirect_host: String,
+    /// The `error` code, e.g. "invalid_scope".
+    pub error: String,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +65,12 @@ pub enum AuthorizeOutcome {
     ConsentRequired {
         request_id: AuthorizationRequestId,
         prompt: ConsentPrompt,
+    },
+    /// Ask the user before an error is redirected to a dynamic client's redirect URI. The
+    /// user continues with [`AuthorizationService::confirm_error_redirect`].
+    ErrorRedirectConfirmation {
+        request_id: AuthorizationRequestId,
+        prompt: ErrorRedirectPrompt,
     },
     /// Redirect (302 after a GET, 303 after a POST) to this absolute URI (code or error response to the client).
     Redirect { location: String },
@@ -65,6 +86,10 @@ pub struct StartResult {
 #[derive(Debug, Clone)]
 pub struct LoginFormView {
     pub client_name: String,
+    /// True for a dynamically registered client, whose name is self-asserted.
+    pub unverified: bool,
+    /// Where the user agent is sent afterwards; see [`redirect_host`].
+    pub redirect_host: String,
 }
 
 #[derive(Debug)]
@@ -104,6 +129,26 @@ fn error_location(
     }
     params.push(("iss", issuer));
     redirect_uri.with_query_params(&params)
+}
+
+/// The host shown to the user for `uri`: the host, with `:port` when the port is not the
+/// default of the scheme (IDN stays punycode, IPv6 stays in brackets), or the scheme name for a
+/// private-use scheme such as `com.example.app`.
+fn redirect_host(uri: &RedirectUri) -> String {
+    // The scheme decides which app receives a private-use redirect, so any authority the client
+    // put in such a URI must never be shown instead of the scheme.
+    if !matches!(uri.scheme(), "http" | "https") {
+        return uri.scheme().to_owned();
+    }
+    match (uri.host(), uri.port()) {
+        (Some(host), Some(port)) => format!("{host}:{port}"),
+        (Some(host), None) => host.to_owned(),
+        (None, _) => uri.scheme().to_owned(),
+    }
+}
+
+fn is_unverified(client: &Client) -> bool {
+    client.origin() == ClientOrigin::Dynamic
 }
 
 fn is_request_not_found(error: &AuthorizeError) -> bool {
@@ -365,11 +410,13 @@ impl AuthorizationService {
     ) -> Result<StartResult, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
-        if self
+        let signed_in = self
             .session_subject(uow.as_mut(), session, now)
             .await?
-            .is_some()
-        {
+            .is_some();
+        // A dynamic client's redirect URI is self-asserted, so even a signed-in user is asked
+        // first.
+        if signed_in && !is_unverified(&client) {
             return Err(redirect_error(
                 &redirect_uri,
                 rejection.code,
@@ -381,6 +428,18 @@ impl AuthorizationService {
         let csrf = new_opaque_token(deps.random.as_ref());
         let id =
             AuthorizationRequestId::new(new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()));
+        let outcome = if signed_in {
+            AuthorizeOutcome::ErrorRedirectConfirmation {
+                request_id: id,
+                prompt: ErrorRedirectPrompt {
+                    client_name: client.name().as_inner().to_string(),
+                    redirect_host: redirect_host(&redirect_uri),
+                    error: rejection.code.as_str().to_owned(),
+                },
+            }
+        } else {
+            AuthorizeOutcome::LoginRequired { request_id: id }
+        };
         let deferred = DeferredAuthorizationError::create(
             NewDeferredAuthorizationError {
                 id,
@@ -399,7 +458,7 @@ impl AuthorizationService {
             .await?;
         uow.commit().await?;
         Ok(StartResult {
-            outcome: AuthorizeOutcome::LoginRequired { request_id: id },
+            outcome,
             csrf_token: Some(csrf),
         })
     }
@@ -412,15 +471,18 @@ impl AuthorizationService {
     ) -> Result<LoginFormView, AuthorizeError> {
         let now = self.deps.clock.now();
         let mut uow = self.deps.store.begin().await?;
-        let client = match self.load_pending(uow.as_mut(), request_id, now).await {
-            Ok((_, client)) => client,
+        let (client, redirect_uri) = match self.load_pending(uow.as_mut(), request_id, now).await {
+            Ok((request, client)) => (client, request.redirect_uri().clone()),
             Err(e) if is_request_not_found(&e) => {
-                self.load_deferred(uow.as_mut(), request_id, now).await?.1
+                let (deferred, client) = self.load_deferred(uow.as_mut(), request_id, now).await?;
+                (client, deferred.redirect_uri().clone())
             }
             Err(e) => return Err(e),
         };
         Ok(LoginFormView {
             client_name: client.name().as_inner().to_string(),
+            unverified: is_unverified(&client),
+            redirect_host: redirect_host(&redirect_uri),
         })
     }
 
@@ -517,13 +579,25 @@ impl AuthorizationService {
         let (request, client) = match self.load_pending(uow.as_mut(), request_id, now).await {
             Ok(found) => found,
             Err(e) if is_request_not_found(&e) => {
-                let (deferred, _) = self.load_deferred(uow.as_mut(), request_id, now).await?;
+                let (deferred, client) = self.load_deferred(uow.as_mut(), request_id, now).await?;
                 if self
                     .session_subject(uow.as_mut(), session, now)
                     .await?
                     .is_none()
                 {
                     return Ok(AuthorizeOutcome::LoginRequired { request_id });
+                }
+                // The CSRF token is the one of the login screen; the HTTP layer reads it from
+                // its cookie.
+                if is_unverified(&client) {
+                    return Ok(AuthorizeOutcome::ErrorRedirectConfirmation {
+                        request_id,
+                        prompt: ErrorRedirectPrompt {
+                            client_name: client.name().as_inner().to_string(),
+                            redirect_host: redirect_host(deferred.redirect_uri()),
+                            error: deferred.error().to_owned(),
+                        },
+                    });
                 }
                 // Already consumed by a concurrent resume: usable only once.
                 if !uow
@@ -549,6 +623,49 @@ impl AuthorizationService {
         let subject = self.session_subject(uow.as_mut(), session, now).await?;
         self.proceed(ctx, uow, &client, request, subject, false)
             .await
+    }
+
+    /// Redirects a deferred error to the client after the user confirmed it.
+    pub async fn confirm_error_redirect(
+        &self,
+        _ctx: &RequestContext,
+        request_id: AuthorizationRequestId,
+        csrf: &OpaqueToken,
+        session: Option<&OpaqueToken>,
+    ) -> Result<AuthorizeOutcome, AuthorizeError> {
+        let now = self.deps.clock.now();
+        let mut uow = self.deps.store.begin().await?;
+        // Intentionally no dynamic-client check: an admin client's deferred error is redirected
+        // by `resume` anyway.
+        let (deferred, _) = self.load_deferred(uow.as_mut(), request_id, now).await?;
+        if !deferred.verify_csrf(csrf) {
+            return Err(non_redirectable(NonRedirectableError::CsrfMismatch));
+        }
+        if self
+            .session_subject(uow.as_mut(), session, now)
+            .await?
+            .is_none()
+        {
+            return Err(non_redirectable(NonRedirectableError::LoginRequired));
+        }
+        // Already consumed by a concurrent request: usable only once.
+        if !uow
+            .deferred_authorization_errors()
+            .delete(request_id)
+            .await?
+        {
+            return Err(non_redirectable(NonRedirectableError::RequestNotFound));
+        }
+        uow.commit().await?;
+        Ok(AuthorizeOutcome::Redirect {
+            location: error_location(
+                deferred.redirect_uri(),
+                deferred.error(),
+                deferred.error_description(),
+                deferred.state(),
+                &self.deps.config.issuer,
+            ),
+        })
     }
 
     /// Records the user's consent decision and returns the redirect target.
@@ -802,6 +919,8 @@ impl AuthorizationService {
             request_id,
             prompt: ConsentPrompt {
                 client_name: client.name().as_inner().to_string(),
+                unverified: is_unverified(client),
+                redirect_host: redirect_host(request.redirect_uri()),
                 scopes,
                 resources: request
                     .resources()

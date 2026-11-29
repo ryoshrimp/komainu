@@ -154,6 +154,11 @@ impl RedirectUri {
         self.parsed.host_str()
     }
 
+    /// The explicit port when it is not the default of the scheme; None otherwise.
+    pub fn port(&self) -> Option<u16> {
+        self.parsed.port()
+    }
+
     /// Appends params to the existing query component, keeping existing params (§3.1.2, §4.1.2).
     /// Values are application/x-www-form-urlencoded.
     pub fn with_query_params(&self, params: &[(&str, &str)]) -> String {

@@ -815,7 +815,7 @@ flowchart TD
 ### T8. ドキュメント
 
 - 依存: T7
-- 対象: `docs/security/rfc7591.md`（新規）、`docs/security/rfc7592.md`（新規）、`docs/security/rfc9700.md`（§2.6/§4.15.1 の行、§4.11.2 を Met に、Notes）、`docs/security/rfc9068.md`、`docs/security/rfc8414.md`（あれば `registration_endpoint`）、`README.md`、`docs/getting-started.md`、`docs/design/authorization-server/README.md` §8 のロードマップ、`CHANGELOG.md`、`docs/design/authorization-server/server.md` と `docs/design/assertion/README.md`（F-8）の「`--client` は必須」の記述（SSA 専用の発行者は 0 件でよい）、本書の状態を「実装済み」に
+- 対象: `docs/security/rfc7591.md`（新規）、`docs/security/rfc7592.md`（新規）、`docs/security/rfc9700.md`（§2.6/§4.15.1 の行、§4.11.2 を Met に、Notes）、`docs/security/rfc9068.md`、`docs/security/rfc8414.md`（あれば `registration_endpoint`）、`README.md`、`docs/getting-started.md`、`docs/design/authorization-server/README.md` §8 のロードマップ、`CHANGELOG.md`、`docs/design/authorization-server/server.md` と `docs/design/assertion/README.md`（F-8）の「`--client` は必須」の記述（SSA 専用の発行者は 0 件でよい）、`docs/design/authorization-server/http.md` の `komainu_authorization_requests_total` の `result` 値に `error_redirect_confirmation` を足す、本書の状態を「実装済み」に
 - 内容: チェックリストは既存の `docs/security/*.md` の書式（節ごとに Met / Partially met / Not applicable と根拠）に合わせる。レート制限は前段に任せることを README とチェックリストに書く
 - 完了条件:
   - RFC 7591 と RFC 7592 の MUST / SHOULD がすべてチェックリストに載り、根拠のコードかテストを指している

@@ -1021,3 +1021,192 @@ fn expired_deferred_error_is_not_found() {
         ))
     ));
 }
+
+/// A dynamic client whose redirect URI is `redirect_uri`, with the admin client's user signed in.
+fn dynamic_setup(redirect_uri: &str) -> (Fixture, ClientId, OpaqueToken) {
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let admin_client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    let session = live_session(&fx, &admin_client.id);
+    let id = insert_dynamic_client(&fx, "dyn", redirect_uri);
+    (fx, id, session)
+}
+
+fn new_token() -> OpaqueToken {
+    OpaqueToken::try_new(komainu_domain::Secret::new("b".repeat(43))).unwrap()
+}
+
+fn dynamic_params(
+    client: &ClientId,
+    redirect_uri: &str,
+    extra: &[(&str, &str)],
+) -> AuthorizeParams {
+    let mut extra = extra.to_vec();
+    extra.push(("redirect_uri", redirect_uri));
+    params(client, &extra)
+}
+
+#[test]
+fn dynamic_client_error_with_a_session_asks_for_confirmation() {
+    let (fx, client, session) = dynamic_setup(REDIRECT);
+    let before = deferred_count(&fx);
+    let result = block_on(fx.authz.start(
+        &ctx(),
+        params(&client, &[("scope", "admin")]),
+        Some(&session),
+    ))
+    .unwrap();
+    let AuthorizeOutcome::ErrorRedirectConfirmation { request_id, prompt } = result.outcome else {
+        panic!("expected a confirmation, got {:?}", result.outcome);
+    };
+    assert_eq!(prompt.client_name, "Dynamic App");
+    assert_eq!(prompt.redirect_host, "app.example");
+    assert_eq!(prompt.error, "invalid_scope");
+    let csrf = result.csrf_token.expect("the HTTP layer sets the cookie");
+    assert_eq!(deferred_count(&fx), before + 1);
+
+    // A wrong token cannot continue and keeps the row.
+    let other = new_token();
+    let r = block_on(
+        fx.authz
+            .confirm_error_redirect(&ctx(), request_id, &other, Some(&session)),
+    );
+    assert!(matches!(
+        r,
+        Err(AuthorizeError::NonRedirectable(
+            NonRedirectableError::CsrfMismatch
+        ))
+    ));
+    // Without a session it cannot continue either.
+    let r = block_on(
+        fx.authz
+            .confirm_error_redirect(&ctx(), request_id, &csrf, None),
+    );
+    assert!(matches!(
+        r,
+        Err(AuthorizeError::NonRedirectable(
+            NonRedirectableError::LoginRequired
+        ))
+    ));
+    assert_eq!(deferred_count(&fx), before + 1);
+
+    let outcome =
+        block_on(
+            fx.authz
+                .confirm_error_redirect(&ctx(), request_id, &csrf, Some(&session)),
+        )
+        .unwrap();
+    let AuthorizeOutcome::Redirect { location } = outcome else {
+        panic!("expected redirect, got {outcome:?}");
+    };
+    assert!(location.starts_with(REDIRECT), "{location}");
+    assert_eq!(
+        query_param(&location, "error").as_deref(),
+        Some("invalid_scope")
+    );
+    assert_eq!(query_param(&location, "state").as_deref(), Some("xyz"));
+    assert!(location.ends_with(&format!("&iss={ISS}")), "{location}");
+    assert_eq!(deferred_count(&fx), before);
+    // Usable once.
+    let r = block_on(
+        fx.authz
+            .confirm_error_redirect(&ctx(), request_id, &csrf, Some(&session)),
+    );
+    assert!(matches!(
+        r,
+        Err(AuthorizeError::NonRedirectable(
+            NonRedirectableError::RequestNotFound
+        ))
+    ));
+}
+
+#[test]
+fn dynamic_client_error_without_session_asks_for_confirmation_after_login() {
+    let (fx, client, _) = dynamic_setup(REDIRECT);
+    let s = start(&fx, params(&client, &[("scope", "admin")])).unwrap();
+    let rid = request_id(&s.outcome);
+    assert!(matches!(s.outcome, AuthorizeOutcome::LoginRequired { .. }));
+    let view = block_on(fx.authz.login_form(&ctx(), rid)).unwrap();
+    assert!(view.unverified);
+    assert_eq!(view.redirect_host, "app.example");
+    let csrf = s.csrf_token.unwrap();
+    let logged = block_on(
+        fx.authz
+            .login(&ctx(), rid, &csrf, credentials("alice", PASSWORD)),
+    )
+    .unwrap();
+    let before = deferred_count(&fx);
+    let outcome = block_on(fx.authz.resume(&ctx(), rid, Some(&logged.session_token))).unwrap();
+    let AuthorizeOutcome::ErrorRedirectConfirmation { request_id, prompt } = outcome else {
+        panic!("expected a confirmation, got {outcome:?}");
+    };
+    assert_eq!(request_id, rid);
+    assert_eq!(prompt.error, "invalid_scope");
+    // The row is kept, and the login screen's token continues.
+    assert_eq!(deferred_count(&fx), before);
+    let outcome =
+        block_on(
+            fx.authz
+                .confirm_error_redirect(&ctx(), rid, &csrf, Some(&logged.session_token)),
+        )
+        .unwrap();
+    assert!(matches!(outcome, AuthorizeOutcome::Redirect { .. }));
+    assert_eq!(deferred_count(&fx), before - 1);
+}
+
+#[test]
+fn admin_client_never_asks_for_confirmation() {
+    let (fx, client) = setup(false);
+    let session = live_session(&fx, &client.id);
+    let r = block_on(fx.authz.start(
+        &ctx(),
+        params(&client.id, &[("scope", "admin")]),
+        Some(&session),
+    ));
+    redirect_location(r);
+    let s = start(&fx, params(&client.id, &[("scope", "admin")])).unwrap();
+    let view = block_on(fx.authz.login_form(&ctx(), request_id(&s.outcome))).unwrap();
+    assert!(!view.unverified);
+}
+
+#[test]
+fn unverified_prompts_show_the_redirect_host() {
+    for (uri, host) in [
+        ("https://app.example:8443/cb", "app.example:8443"),
+        ("https://app.example:443/cb", "app.example"),
+        ("com.example.app:/cb", "com.example.app"),
+        ("com.example.app://host:99/cb", "com.example.app"),
+        ("com.example.app://host/cb", "com.example.app"),
+        ("https://b\u{fc}cher.example/cb", "xn--bcher-kva.example"),
+        ("http://[::1]:3000/cb", "[::1]:3000"),
+    ] {
+        let (fx, client, session) = dynamic_setup(uri);
+        let p = dynamic_params(&client, uri, &[("scope", "read")]);
+        let outcome = block_on(fx.authz.start(&ctx(), p, Some(&session)))
+            .unwrap()
+            .outcome;
+        let AuthorizeOutcome::ConsentRequired { prompt, .. } = outcome else {
+            panic!("expected consent for {uri}, got {outcome:?}");
+        };
+        assert!(prompt.unverified, "{uri}");
+        assert_eq!(prompt.redirect_host, host, "{uri}");
+    }
+}
+
+#[test]
+fn admin_client_consent_is_not_unverified() {
+    let (fx, client) = setup(false);
+    let session = live_session(&fx, &client.id);
+    let outcome = block_on(fx.authz.start(
+        &ctx(),
+        params(&client.id, &[("scope", "read")]),
+        Some(&session),
+    ))
+    .unwrap()
+    .outcome;
+    let AuthorizeOutcome::ConsentRequired { prompt, .. } = outcome else {
+        panic!("expected consent, got {outcome:?}");
+    };
+    assert!(!prompt.unverified);
+    assert_eq!(prompt.redirect_host, "app.example");
+}

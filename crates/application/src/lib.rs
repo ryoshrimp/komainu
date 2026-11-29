@@ -35,8 +35,8 @@ pub use audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 pub use authentication::BuiltinAuthenticator;
 pub use authorization::{
     AuthorizationService, AuthorizeError, AuthorizeErrorCode, AuthorizeOutcome, AuthorizeParams,
-    ConsentPrompt, LoggedIn, LoginError, LoginFormView, NonRedirectableError, ScopeView,
-    StartResult,
+    ConsentPrompt, ErrorRedirectPrompt, LoggedIn, LoginError, LoginFormView, NonRedirectableError,
+    ScopeView, StartResult,
 };
 pub use capabilities::{ResponseMode, ResponseType, ServerCapabilities};
 pub use config::{

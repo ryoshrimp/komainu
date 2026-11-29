@@ -35,8 +35,9 @@ pub use bearer::TokenServiceVerifier;
 pub use csp::{ContentSecurityPolicy, CspError};
 pub use metadata::AuthorizationServerMetadata;
 pub use screens::{
-    ConsentScreen, DefaultScreens, ErrorKind, ErrorScreen, FormTarget, LoggedOutScreen,
-    LoginErrorKind, LoginScreen, RenderError, ScreenRenderer, ScreenRequest, form_fields,
+    ConsentScreen, DefaultScreens, ErrorKind, ErrorRedirectScreen, ErrorScreen, FormTarget,
+    LoggedOutScreen, LoginErrorKind, LoginScreen, RenderError, ScreenRenderer, ScreenRequest,
+    form_fields,
 };
 pub use state::{AppState, AppStateError, HttpConfig, HttpConfigError};
 
@@ -56,6 +57,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/authorize/resume", get(authorize::resume))
         .route("/authorize/decision", post(consent::decision))
+        .route("/authorize/error-redirect", post(consent::error_redirect))
         .route("/login", get(login::login_get).post(login::login_post))
         .route("/logout", post(login::logout))
         .route("/token", post(token::token).options(cors::preflight))

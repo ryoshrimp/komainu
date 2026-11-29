@@ -47,6 +47,15 @@ pub trait ScreenRenderer: Send + Sync + 'static {
     ///
     /// Returns a [`RenderError`] when the document cannot be produced.
     fn consent(&self, screen: &ConsentScreen<'_>) -> Result<String, RenderError>;
+    /// The screen that asks the user before an error is redirected to an unverified
+    /// (dynamically registered) client. The default calls [`DefaultScreens`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RenderError`] when the document cannot be produced.
+    fn error_redirect(&self, screen: &ErrorRedirectScreen<'_>) -> Result<String, RenderError> {
+        DefaultScreens.error_redirect(screen)
+    }
     /// The error screen (status 400 or 500).
     ///
     /// # Errors
@@ -96,6 +105,11 @@ pub struct LoginScreen<'a> {
     pub form: FormTarget<'a>,
     /// Display name of the client.
     pub client_name: &'a str,
+    /// True when the client registered itself (RFC 7591), so its name is self-asserted.
+    pub unverified: bool,
+    /// Host of the redirect URI (`host:port` for a non-default port, the scheme name for a
+    /// private-use scheme).
+    pub redirect_host: &'a str,
     /// Username to pre-fill; empty on the first display.
     pub username: &'a str,
     /// Set when the previous attempt failed.
@@ -112,11 +126,32 @@ pub struct ConsentScreen<'a> {
     pub form: FormTarget<'a>,
     /// Display name of the client.
     pub client_name: &'a str,
+    /// True when the client registered itself (RFC 7591), so its name is self-asserted.
+    pub unverified: bool,
+    /// Host of the redirect URI (`host:port` for a non-default port, the scheme name for a
+    /// private-use scheme).
+    pub redirect_host: &'a str,
     /// Requested scopes, sorted by name.
     pub scopes: &'a [ScopeView],
     /// Target resources (RFC 8707): the request order, or the allow list order when omitted.
     /// Empty when there are none.
     pub resources: &'a [String],
+}
+
+/// Context of the screen that asks before an error is redirected to an unverified client.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy)]
+pub struct ErrorRedirectScreen<'a> {
+    /// Request facts.
+    pub request: ScreenRequest<'a>,
+    /// The form; `action` is `{base_url}/authorize/error-redirect`.
+    pub form: FormTarget<'a>,
+    /// Display name of the client (self-asserted).
+    pub client_name: &'a str,
+    /// Host of the redirect URI the error would be sent to.
+    pub redirect_host: &'a str,
+    /// The `error` code, e.g. `invalid_scope`.
+    pub error: &'a str,
 }
 
 /// Context of the error screen.
@@ -249,6 +284,8 @@ struct LoginPage<'a> {
     /// `public_base_url`, used for the form action.
     base_url: &'a str,
     client_name: &'a str,
+    unverified: bool,
+    redirect_host: &'a str,
     request_id: &'a str,
     csrf_token: &'a str,
     username: &'a str,
@@ -260,8 +297,21 @@ struct LoginPage<'a> {
 struct ConsentPage<'a> {
     base_url: &'a str,
     client_name: &'a str,
+    unverified: bool,
+    redirect_host: &'a str,
     scopes: &'a [ScopeView],
     resources: &'a [String],
+    request_id: &'a str,
+    csrf_token: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "error_redirect.html")]
+struct ErrorRedirectPage<'a> {
+    base_url: &'a str,
+    client_name: &'a str,
+    redirect_host: &'a str,
+    error: &'a str,
     request_id: &'a str,
     csrf_token: &'a str,
 }
@@ -289,6 +339,8 @@ impl ScreenRenderer for DefaultScreens {
         render(&LoginPage {
             base_url: screen.request.base_url,
             client_name: screen.client_name,
+            unverified: screen.unverified,
+            redirect_host: screen.redirect_host,
             request_id: screen.form.authorization_request_id,
             csrf_token: screen.form.csrf_token,
             username: screen.username,
@@ -300,8 +352,21 @@ impl ScreenRenderer for DefaultScreens {
         render(&ConsentPage {
             base_url: screen.request.base_url,
             client_name: screen.client_name,
+            unverified: screen.unverified,
+            redirect_host: screen.redirect_host,
             scopes: screen.scopes,
             resources: screen.resources,
+            request_id: screen.form.authorization_request_id,
+            csrf_token: screen.form.csrf_token,
+        })
+    }
+
+    fn error_redirect(&self, screen: &ErrorRedirectScreen<'_>) -> Result<String, RenderError> {
+        render(&ErrorRedirectPage {
+            base_url: screen.request.base_url,
+            client_name: screen.client_name,
+            redirect_host: screen.redirect_host,
+            error: screen.error,
             request_id: screen.form.authorization_request_id,
             csrf_token: screen.form.csrf_token,
         })
@@ -415,6 +480,8 @@ mod tests {
                 request: REQUEST,
                 form: form("https://auth.example.com/login"),
                 client_name: "Example <App>",
+                unverified: false,
+                redirect_host: "app.example",
                 username,
                 error,
             })
@@ -451,6 +518,8 @@ mod tests {
                 request: REQUEST,
                 form: form("https://auth.example.com/authorize/decision"),
                 client_name: "Example <App>",
+                unverified: false,
+                redirect_host: "app.example",
                 scopes: &scopes,
                 resources: &[],
             })
@@ -473,6 +542,8 @@ mod tests {
                 request: REQUEST,
                 form: form("https://auth.example.com/authorize/decision"),
                 client_name: "Example <App>",
+                unverified: false,
+                redirect_host: "app.example",
                 scopes: &scopes,
                 resources: &resources,
             })
@@ -498,5 +569,55 @@ mod tests {
             .logged_out(&LoggedOutScreen { request: REQUEST })
             .unwrap();
         assert_eq!(body, include_str!("snapshots/logged_out.html"));
+    }
+
+    #[test]
+    fn unverified_login_matches_snapshot() {
+        let body = DefaultScreens
+            .login(&LoginScreen {
+                request: REQUEST,
+                form: form("https://auth.example.com/login"),
+                client_name: "Example <App>",
+                unverified: true,
+                redirect_host: "app.example:8443",
+                username: "",
+                error: None,
+            })
+            .unwrap();
+        assert_eq!(body, include_str!("snapshots/login_unverified.html"));
+    }
+
+    #[test]
+    fn unverified_consent_matches_snapshot() {
+        let scopes = [ScopeView {
+            name: "read".into(),
+            description: "Read your data".into(),
+        }];
+        let body = DefaultScreens
+            .consent(&ConsentScreen {
+                request: REQUEST,
+                form: form("https://auth.example.com/authorize/decision"),
+                client_name: "Example <App>",
+                unverified: true,
+                redirect_host: "com.example.app",
+                scopes: &scopes,
+                resources: &[],
+            })
+            .unwrap();
+        assert_eq!(body, include_str!("snapshots/consent_unverified.html"));
+    }
+
+    #[test]
+    fn error_redirect_matches_snapshot() {
+        let body = DefaultScreens
+            .error_redirect(&ErrorRedirectScreen {
+                request: REQUEST,
+                form: form("https://auth.example.com/authorize/error-redirect"),
+                client_name: "Example <App>",
+                redirect_host: "app.example",
+                error: "invalid_scope",
+            })
+            .unwrap();
+        assert_eq!(body, include_str!("snapshots/error_redirect.html"));
     }
 }
