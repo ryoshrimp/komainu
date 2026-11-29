@@ -409,7 +409,7 @@ graph LR
   - application（RS256 有効の `TestEnv::with_signing`。鍵は `rotate_now` などの既存の手段で作る）
     - 認可コードフローで JWT クライアントに発行した `access_token` が検証でき、`sub` が利用者の UUID、`client_id`・`scope`・`iss`・`aud`（1 件なので文字列）・`jti`（UUID 形式）が §4.4 どおり、`exp - iat` が `access_token_ttl`。ヘッダーのキーが `alg`・`typ`・`kid` だけで `alg = RS256`、クレームのキーが `iss`・`sub`・`aud`・`exp`・`iat`・`jti`・`client_id`・`scope` だけ
     - `refresh_token` で更新したアクセストークンも JWT で、`jti` が前と違う
-    - `client_credentials` で `sub == client_id`、スコープなしの要求では `scope` クレームがない
+    - `client_credentials` で `sub == client_id`。空のスコープでは発行されない（`Client::resolve_scope` が既定スコープのない要求を `invalid_scope` にするため）ので、`scope` クレームを省く処理は `access_jwt.rs` の単体テストで確かめ、統合テストでは空スコープの要求が `invalid_scope` で何も残らないことを確かめる
     - `jwt-bearer` で `sub` がマッピング先の利用者の UUID（既存の jwt-bearer テストの準備を使う）
     - audience 2 件のクライアントで `aud` が登録順の配列
     - ES256 を有効にした環境で `access_token_signing_alg = Es256` のクライアントの JWT は `alg = ES256`
