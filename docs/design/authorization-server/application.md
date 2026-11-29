@@ -237,6 +237,8 @@ pub struct ApplicationConfig {
     pub authorization_code_ttl: Duration,     // default 60s
     pub access_token_ttl: Duration,           // default 3600s
     pub refresh_token_ttl: Duration,          // default 30 days
+    /// Upper bound on a refresh token's life, counted from the grant's creation. None: no bound.
+    pub refresh_token_max_lifetime: Option<Duration>,  // default None
     pub authorization_request_ttl: Duration,  // default 600s
     pub login_session_ttl: Duration,          // default 8h
     pub require_state: bool,                  // default false
@@ -475,6 +477,10 @@ impl TokenService {
         -> Result<TokenResponse, TokenError>;
     /// Ok(None) for unknown, malformed, expired or revoked tokens, or a disabled client.
     pub async fn verify_access_token(&self, token: &str) -> Result<Option<AccessTokenInfo>, StoreError>;
+    /// Whether /token and /revoke may send CORS headers for `origin` to a request that names `client_id`
+    /// (RFC 10017 §6.3.3.4). Ok(false) for an unknown or malformed client id, a disabled or confidential
+    /// client, or an origin the client has not registered. Reads only.
+    pub async fn cors_allowed(&self, client_id: &str, origin: &Origin) -> Result<bool, StoreError>;
 }
 ```
 
@@ -547,6 +553,7 @@ pub struct RegisterClient {
     pub client_type: ClientType,
     pub auth_method: TokenEndpointAuthMethod,
     pub redirect_uris: Vec<RedirectUri>,
+    pub allowed_origins: Vec<Origin>,
     pub grant_types: BTreeSet<GrantType>,
     pub allowed_scopes: ScopeSet,
     pub default_scopes: ScopeSet,
@@ -556,6 +563,7 @@ pub struct RegisterClient {
 pub struct ClientView {
     pub id: ClientId, pub name: ClientName, pub client_type: ClientType,
     pub auth_method: TokenEndpointAuthMethod, pub redirect_uris: Vec<RedirectUri>,
+    pub allowed_origins: Vec<Origin>,
     pub grant_types: BTreeSet<GrantType>, pub allowed_scopes: ScopeSet, pub default_scopes: ScopeSet,
     pub skip_consent: bool, pub active: bool,
     pub created_at: OffsetDateTime, pub updated_at: OffsetDateTime,
@@ -695,6 +703,8 @@ impl AuditActor { pub fn as_str(&self) -> &'static str; }   // "client" / "user"
 ## 設定
 
 `ApplicationConfig` の既定値は上のとおり。設定ファイルとの対応は [server.md](server.md) に書く。
+
+`refresh_token_max_lifetime` が 0 以下なら検証で `ApplicationConfigError::RefreshTokenMaxLifetime` を返す。設定すると、グラントの作成からその期間を過ぎたリフレッシュトークンの更新は `invalid_grant` になり（何も保存しない）、発行するリフレッシュトークン（最初のものもローテーション後のものも）の `expires_at` は、グラントの作成時刻にその期間を足した時刻を超えない。
 
 ## 受け入れ条件
 

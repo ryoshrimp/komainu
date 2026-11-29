@@ -17,7 +17,7 @@ crates/domain/src/
   lib.rs                // 下のモジュールを pub mod で公開し、`pub use ddd_toolkit::secret::Secret;` と `pub use ddd_toolkit::AggregateRoot;` で再エクスポートする（`Secret` は 0.5.0 で crate ルートから `secret` モジュールに移った。`AggregateRoot` は application が `pull_events()` を呼ぶためのトレイト）
   error.rs              // DomainError
   shared/               // 共通の値オブジェクト
-    mod.rs  client_id.rs  subject.rs  scope.rs  redirect_uri.rs  state.rs  token.rs
+    mod.rs  client_id.rs  subject.rs  scope.rs  redirect_uri.rs  origin.rs  state.rs  token.rs  pkce.rs  jwks.rs
   client/               // Client 集約
     mod.rs  client.rs  event.rs
   identity/             // User 集約、LoginSession 集約
@@ -58,6 +58,7 @@ crates/domain/src/
 | `NewPassword` | `Password` | `Password` の検証に加えて 8 文字以上 | 手書き: `try_new(Secret<String>)`、`as_password(&self) -> &Password`、`Debug`（`NewPassword([REDACTED])`） | | ユーザー作成とパスワード変更でだけ使う |
 | `PasswordHash` | `String` | 空でない（PHC 文字列形式は adapter の責任） | derive | | |
 | `ScopeToken` | `String` | 1 文字以上、各文字が NQCHAR（`%x21 / %x23-5B / %x5D-7E`、§3.3） | derive | ✓ | |
+| `Origin` | `String` | 1〜253 バイトで、空白・制御文字・`\` を含まず、`scheme://host[:port]` の形だけ（ユーザー情報・パス・クエリ・フラグメントを含まない）。スキームは `https`、または `http` でホストが `localhost`・`127.0.0.1`・`[::1]`。ポートは 0 不可。`url` クレートが書き換える綴り（既定ポートの明記、`127.1`、パーセントエンコード、非 ASCII のホスト、ゼロ詰めや空のポート）は受け付けない。大文字小文字は小文字にそろえて保持する | 手書き: `try_new(impl Into<String>) -> Result<Origin, DomainError>`（検証し、正規形（小文字）を保持する）、`as_str(&self) -> &str`、`Display`。標準の `#[derive(Debug, Clone, PartialEq, Eq, Hash)]` を付ける。derive の validator は値を変えられないため手書きにする | | クライアントの `allowed_origins` と CORS の判定に使う（[browser-based-apps 設計書](../browser-based-apps/README.md)） |
 | `ScopeSet` | `BTreeSet<ScopeToken>` | 下を参照 | 手書き: `ValueObject` derive は使わず、標準の `#[derive(Debug, Clone, PartialEq, Eq, Hash)]` を付ける | | |
 | `RedirectUri` | `String` | 下を参照 | derive | | |
 | `State` | `String` | 1〜1024 文字、各文字が VSCHAR（`%x20-7E`、附録 A.5） | derive | | 1024 は komainu 独自の上限 |
@@ -154,6 +155,7 @@ pub struct NewClient {
     pub client_type: ClientType,
     pub auth_method: TokenEndpointAuthMethod,
     pub redirect_uris: Vec<RedirectUri>,
+    pub allowed_origins: Vec<Origin>,   // CORS を許す Origin（公開クライアントだけ）
     pub grant_types: BTreeSet<GrantType>,
     pub allowed_scopes: ScopeSet,
     pub default_scopes: ScopeSet,
@@ -163,6 +165,7 @@ pub struct NewClient {
 pub struct ClientUpdate {           // None means "leave unchanged"
     pub name: Option<ClientName>,
     pub redirect_uris: Option<Vec<RedirectUri>>,
+    pub allowed_origins: Option<Vec<Origin>>,
     pub grant_types: Option<BTreeSet<GrantType>>,
     pub allowed_scopes: Option<ScopeSet>,
     pub default_scopes: Option<ScopeSet>,
@@ -186,6 +189,9 @@ impl Client {
     pub fn skip_consent(&self) -> bool;
     pub fn supports_grant(&self, grant: GrantType) -> bool;
     pub fn redirect_uris(&self) -> &[RedirectUri];
+    pub fn allowed_origins(&self) -> &[Origin];
+    /// 有効な公開クライアントで、`origin` を登録していれば true（CORS の判定、RFC 10017 §6.3.3.4）。
+    pub fn allows_origin(&self, origin: &Origin) -> bool;
     pub fn grant_types(&self) -> &BTreeSet<GrantType>;
     pub fn allowed_scopes(&self) -> &ScopeSet;
     pub fn default_scopes(&self) -> &ScopeSet;
@@ -217,7 +223,8 @@ pub enum ScopeError { NotAllowed, NoDefault }
    - `https`
    - `Public` クライアントの場合だけ、`http` で、ループバック URI（`is_loopback()`。ホストが `localhost`、`127.0.0.1`、`[::1]` のどれかで、別表記や `\` を含まない）。`Confidential` は `http` を使えない（RFC 9700 §2.6）
    - `Public` クライアントの場合だけ、`http`・`https` 以外のスキームで、スキームに `.` を含むもの（逆ドメイン形式。RFC 8252 §7.1。ネイティブアプリ用）
-8. `update` では `client_type` を変えられない。`rotate_secret` は `Public` なら `InvalidState` を返す。
+8. `allowed_origins` は 10 個以下で重複がなく、`Confidential` なら空。
+9. `update` では `client_type` を変えられない。`rotate_secret` は `Public` なら `InvalidState` を返す。
 
 イベント（`ClientEvent`、各バリアントに `client_id` と `occurred_at` を含む）: `Registered`、`Updated`、`SecretRotated`、`Disabled`、`Enabled`。`disable` と `enable` は、すでにその状態なら何もせず、イベントも積まない。
 
@@ -405,7 +412,9 @@ pub enum RefreshTokenStatus { Active, Rotated { rotated_at: OffsetDateTime } }
 
 impl RefreshToken {
     /// grant must be active; otherwise InvalidState.
-    pub fn issue(token_hash: TokenHash, grant: &Grant, now: OffsetDateTime, ttl: Duration)
+    /// expires_at = min(now + ttl, grant.created_at() + max_lifetime); None means no cap.
+    /// Once grant.created_at() + max_lifetime <= now, InvalidValue.
+    pub fn issue(token_hash: TokenHash, grant: &Grant, now: OffsetDateTime, ttl: Duration, max_lifetime: Option<Duration>)
         -> Result<RefreshToken, DomainError>;
     pub fn grant_id(&self) -> GrantId;
     pub fn client_id(&self) -> &ClientId;

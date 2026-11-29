@@ -209,6 +209,44 @@ curl -d grant_type=authorization_code -d client_id=CLI_ID -d code=CODE -d code_v
 For public clients the consent screen appears on every authorization, even if the user has
 approved the same scopes before.
 
+## Browser-based apps (SPA)
+
+A single-page app that runs in the user's browser is a public client that calls `/token` and
+`/revoke` with `fetch`. komainu answers CORS for it ([RFC 10017](https://www.rfc-editor.org/rfc/rfc10017);
+see the [checklist](security/rfc10017.md)).
+
+1. Enable public clients in `komainu.toml`:
+
+   ```toml
+   [clients]
+   allow_public = true
+   ```
+
+2. Register the client with the origin of the page (`scheme://host[:port]`, no path; at most 10):
+
+   ```sh
+   komainu client create --name spa --type public \
+     --grant-type authorization_code --grant-type refresh_token \
+     --redirect-uri https://app.example/callback \
+     --allowed-origin https://app.example --scope read
+   ```
+
+   Only a `POST` whose `Origin` is registered for its `client_id` gets
+   `Access-Control-Allow-Origin` (the preflight approves any valid origin, because it cannot see
+   the `client_id`). Change the list with `komainu client update --allowed-origin ...`
+   and remove it with `--clear-allowed-origins`. A confidential client cannot have origins.
+3. The app sends the authorization request with PKCE, then asks `/token` for the tokens with its
+   `client_id` and the `code_verifier` (no client secret).
+4. If the app keeps the refresh token in the browser, set a maximum lifetime so that rotating the
+   token cannot extend the grant forever. The default is no limit:
+
+   ```toml
+   [oauth]
+   refresh_token_max_lifetime_secs = 7776000   # 90 days from the creation of the grant
+   ```
+
+   A refresh request after that time is answered with `invalid_grant`, and the user signs in again.
+
 ## Operations notes
 
 - `GET /.well-known/oauth-authorization-server` serves the authorization server metadata

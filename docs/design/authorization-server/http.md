@@ -52,6 +52,7 @@ pub fn router(state: AppState) -> axum::Router;
 | `POST /logout` | ログアウト |
 | `POST /token` | トークンエンドポイント（§3.2） |
 | `POST /revoke` | トークン失効エンドポイント（[token-revocation](../token-revocation/README.md)） |
+| `OPTIONS /token`、`OPTIONS /revoke` | CORS のプリフライト（[browser-based-apps](../browser-based-apps/README.md)） |
 
 ほかのメソッドは axum の既定どおり `405`。
 
@@ -161,6 +162,15 @@ Pragma: no-cache
 | `InvalidClient { basic_attempted: true }` | `401` | `WWW-Authenticate: Basic realm="komainu"` |
 | `InvalidClient { basic_attempted: false }` | `401` | なし |
 | `Server(_)` | `500` | |
+
+### /token と /revoke の CORS
+
+RFC 10017 §6.3.3.4。`tower-http` の `CorsLayer` は使わず、クライアントごとに判定する（実装は `crates/http/src/cors.rs`）。
+
+- `POST /token`・`POST /revoke` の要求に有効な `Origin`（`Origin::try_new` が通る値）があれば、応答に `Vary: Origin` を付ける。`Origin` がない、または `null` のように有効でない値のときは、`Vary` も `Access-Control-Allow-Origin` も付けない。
+- 要求が公開クライアントの `client_id` を名乗り（`ClientAuthentication::PublicId`）、`TokenService::cors_allowed` が `true` のときだけ、`Access-Control-Allow-Origin: <その Origin>` を付ける。機密クライアント、無効なクライアント、未知の ID、未登録の Origin、`client_id` のない要求には付けない。ステータスとボディは変えない。`cors_allowed` が `StoreError` のときは警告ログだけ出し、ヘッダーは付けない。
+- `Access-Control-Allow-Credentials` は付けない。
+- `OPTIONS /token`・`OPTIONS /revoke` は `204` を返す。`client_id` が見えないので DB は引かず、有効な `Origin` があれば `Access-Control-Allow-Origin: <Origin>`、`Access-Control-Allow-Methods: POST`、`Access-Control-Allow-Headers: Content-Type`、`Access-Control-Max-Age: 600`、`Vary: Origin` を付ける。許すかどうかは後続の `POST` の応答で決まる。`Origin` がない、または有効でなければ `204` のみ。
 
 ## Cookie
 

@@ -1,6 +1,6 @@
 # ブラウザベースのアプリ対応（RFC 10017）設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-11-29
 - 関連: [RFC 10017](https://www.rfc-editor.org/rfc/rfc10017)（OAuth 2.0 for Browser-Based Applications）、[Issue #28](https://github.com/ryoshrimp/komainu/issues/28)（本書はその「RFC 10017」の項目だけを扱う）、[Issue #2](https://github.com/ryoshrimp/komainu/issues/2)（ログアウト時のトークン失効）、[RFC 9700 チェックリスト](../../security/rfc9700.md)、[ネイティブアプリ設計書](../native-apps/README.md)、[認可サーバー設計書 §8 ロードマップ](../authorization-server/README.md#8-ロードマップ)
 
@@ -71,7 +71,7 @@ PKCE の必須化、公開クライアントの扱い、リダイレクト URI �
 | ID | 項目 | 基準 | 確かめ方 |
 |---|---|---|---|
 | N-1 | セキュリティ | `Access-Control-Allow-Origin` の値は常に、要求の `Origin` を正規化した文字列で、かつ要求の `client_id` の許可 Origin と一致するもの。`*` は `/token`・`/revoke` で返さない。`Access-Control-Allow-Credentials` は返さない | http の統合テスト |
-| N-2 | キャッシュ | `POST /token`・`POST /revoke`・プリフライトの応答には、要求に `Origin` があれば常に `Vary: Origin` を付ける（許可したかどうかによらない） | http の統合テスト |
+| N-2 | キャッシュ | `POST /token`・`POST /revoke`・プリフライトの応答には、要求に有効な `Origin` があれば `Vary: Origin` を付ける（許可したかどうかによらない） | http の統合テスト |
 | N-3 | 互換性 | `RegisterClient`・`NewClient`・`ClientUpdate`（domain。application の `update_client` もこれをそのまま受け取る）・`ClientRecord`・`ClientView` にフィールドが増えること、`ApplicationConfigError` にバリアントが増えること（`#[non_exhaustive]` でない）、`RefreshToken::issue` の引数が増えることの破壊的変更を CHANGELOG の `### Changed` に書く。該当コミットは `feat(...)!:` にする。既存のクライアントは `allowed_origins` 空で読み込まれ、挙動は変わらない | CHANGELOG と `git log` のレビュー |
 | N-4 | 品質ゲート | `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --features pg-tests -- -D warnings`、`cargo test --workspace --features pg-tests` が通る | コマンド（pg-tests は Docker 必須） |
 
