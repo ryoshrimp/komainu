@@ -96,6 +96,9 @@ pub struct CreateArgs {
     default_scope: Option<String>,
     #[arg(long)]
     skip_consent: bool,
+    /// Allow the client to call the introspection endpoint (confidential clients only).
+    #[arg(long)]
+    introspection_allowed: bool,
     /// JWK Set file with the public keys (private_key_jwt).
     #[arg(long, value_name = "PATH", conflicts_with = "jwks_uri")]
     jwks_file: Option<PathBuf>,
@@ -151,6 +154,8 @@ pub struct UpdateArgs {
     default_scope: Option<String>,
     #[arg(long, value_name = "true|false")]
     skip_consent: Option<bool>,
+    #[arg(long, value_name = "true|false")]
+    introspection_allowed: Option<bool>,
     #[arg(long, value_parser = AUTH_METHODS)]
     auth_method: Option<String>,
     /// JWK Set file with the public keys (private_key_jwt).
@@ -265,6 +270,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 access_token_signing_alg: parse::<SigningAlgorithm>(
                     &args.access_token_signing_alg,
                 )?,
+                introspection_allowed: args.introspection_allowed,
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -342,7 +348,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     .as_deref()
                     .map(parse::<SigningAlgorithm>)
                     .transpose()?,
-                introspection_allowed: None,
+                introspection_allowed: args.introspection_allowed,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

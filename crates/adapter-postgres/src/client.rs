@@ -15,7 +15,7 @@ macro_rules! columns {
         "id, name, client_type, auth_method, secret_hash, redirect_uris, grant_types, \
          allowed_scopes, default_scopes, skip_consent, jwks, jwks_uri, status, created_at, \
          updated_at, allowed_origins, access_token_format, access_token_audiences, \
-         access_token_signing_alg"
+         access_token_signing_alg, introspection_allowed"
     };
 }
 
@@ -80,8 +80,7 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
             "access_token_signing_alg",
         )?)
         .map_err(|_| corrupted("clients.access_token_signing_alg"))?,
-        // Placeholder until T2 reads the column.
-        introspection_allowed: false,
+        introspection_allowed: col(row, "introspection_allowed")?,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
         created_at: col(row, "created_at")?,
@@ -134,9 +133,9 @@ impl ClientRepository for PgUnitOfWork {
                 "INSERT INTO clients (id, name, client_type, auth_method, secret_hash, \
                  redirect_uris, grant_types, allowed_scopes, default_scopes, skip_consent, \
                  jwks, jwks_uri, status, created_at, updated_at, allowed_origins, access_token_format, \
-                 access_token_audiences, access_token_signing_alg) \
+                 access_token_audiences, access_token_signing_alg, introspection_allowed) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $19)",
+                 $17, $18, $19, $20)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -157,6 +156,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.access_token_format.as_str())
             .bind(access_token_audiences_to_db(&r))
             .bind(r.access_token_signing_alg.as_str())
+            .bind(r.introspection_allowed)
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -173,7 +173,8 @@ impl ClientRepository for PgUnitOfWork {
                  default_scopes = $9, skip_consent = $10, jwks = $11, jwks_uri = $12, \
                  status = $13, created_at = $14, updated_at = $15, \
                  allowed_origins = $16, access_token_format = $17, \
-                 access_token_audiences = $18, access_token_signing_alg = $19 WHERE id = $1",
+                 access_token_audiences = $18, access_token_signing_alg = $19, \
+                 introspection_allowed = $20 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -194,6 +195,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.access_token_format.as_str())
             .bind(access_token_audiences_to_db(&r))
             .bind(r.access_token_signing_alg.as_str())
+            .bind(r.introspection_allowed)
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
