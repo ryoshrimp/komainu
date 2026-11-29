@@ -244,6 +244,32 @@ fn introspection_allowed_is_registered_updated_and_refused_for_public_clients() 
 }
 
 #[test]
+fn introspection_signed_response_alg_is_registered_read_back_and_updated() {
+    // No `[signing]` in this environment: registering is not checked against it.
+    let fx = Fixture::new();
+    let mut input = confidential(&[GrantType::AuthorizationCode]);
+    input.introspection_signed_response_alg = SigningAlgorithm::Es256;
+    let id = block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client
+        .id;
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(
+        view.introspection_signed_response_alg,
+        SigningAlgorithm::Es256
+    );
+    let update = ClientUpdate {
+        introspection_signed_response_alg: Some(SigningAlgorithm::Rs256),
+        ..ClientUpdate::default()
+    };
+    let view = block_on(fx.admin.update_client(&ctx(), &id, update)).unwrap();
+    assert_eq!(
+        view.introspection_signed_response_alg,
+        SigningAlgorithm::Rs256
+    );
+}
+
+#[test]
 fn user_and_client_crud_and_listing() {
     let fx = Fixture::new();
     create_user(&fx, "alice");

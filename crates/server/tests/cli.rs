@@ -346,6 +346,54 @@ async fn cli_introspection_allowed_is_created_updated_and_refused_for_public() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn cli_introspection_signed_response_alg_is_created_shown_and_updated() {
+    let env = env().await;
+    let base = [
+        "client",
+        "create",
+        "--name",
+        "rs",
+        "--redirect-uri",
+        "https://app.example/cb",
+    ];
+    let json_of = |extra: &[&str]| {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--output", "json"]);
+        let out = env.run(&args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        serde_json::from_str::<serde_json::Value>(&common::stdout(&out)).unwrap()
+    };
+    let default = json_of(&[]);
+    assert_eq!(default["introspection_signed_response_alg"], "RS256");
+    let es = json_of(&["--introspection-signed-response-alg", "ES256"]);
+    assert_eq!(es["introspection_signed_response_alg"], "ES256");
+    let id = es["client_id"].as_str().unwrap().to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&shown, "introspection_signed_response_alg"), "ES256");
+
+    let updated = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--introspection-signed-response-alg",
+        "RS256",
+    ]);
+    assert_eq!(updated.status.code(), Some(0), "{updated:?}");
+    assert_eq!(
+        field(
+            &common::stdout(&updated),
+            "introspection_signed_response_alg"
+        ),
+        "RS256"
+    );
+
+    let mut args = base.to_vec();
+    args.extend_from_slice(&["--introspection-signed-response-alg", "HS256"]);
+    assert_eq!(env.run(&args).status.code(), Some(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cli_jwt_client_without_signing_exits_2() {
     let env = env().await;
     let output = env.run(&[

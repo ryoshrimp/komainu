@@ -86,6 +86,7 @@ struct ClientJson<'a> {
     default_scopes: Vec<&'a str>,
     skip_consent: bool,
     introspection_allowed: bool,
+    introspection_signed_response_alg: &'static str,
     keys: Option<KeysJson>,
     active: bool,
     created_at: String,
@@ -114,6 +115,7 @@ impl<'a> ClientJson<'a> {
             default_scopes: view.default_scopes.iter().map(|s| s.as_str()).collect(),
             skip_consent: view.skip_consent,
             introspection_allowed: view.introspection_allowed,
+            introspection_signed_response_alg: view.introspection_signed_response_alg.as_str(),
             keys: view.keys.as_ref().map(KeysJson::new),
             active: view.active,
             created_at: rfc3339(view.created_at),
@@ -265,6 +267,10 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
             println!("default_scopes: {}", view.default_scopes);
             println!("skip_consent: {}", view.skip_consent);
             println!("introspection_allowed: {}", view.introspection_allowed);
+            println!(
+                "introspection_signed_response_alg: {}",
+                view.introspection_signed_response_alg.as_str()
+            );
             if let Some(keys) = &view.keys {
                 println!("{}", keys_line(keys));
             }
