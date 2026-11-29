@@ -83,6 +83,22 @@ pub(crate) async fn run_serve(
         }
         Err(error) => tracing::warn!(%error, "cannot check jwt access token clients"),
     }
+    match services
+        .komainu
+        .admin()
+        .introspection_clients_without_resources(&background_context())
+        .await
+    {
+        Ok(clients) => {
+            for id in clients {
+                tracing::warn!(
+                    client_id = %id.as_inner(),
+                    "introspection client has no introspection_resources; every introspection answer will be active: false"
+                );
+            }
+        }
+        Err(error) => tracing::warn!(%error, "cannot check introspection clients"),
+    }
 
     let main_listener = bind(listen).await?;
     let ops_listener = bind(ops_listen).await?;

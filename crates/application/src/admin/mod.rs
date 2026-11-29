@@ -42,6 +42,7 @@ pub struct RegisterClient {
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    pub introspection_resources: Vec<ResourceUri>,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -63,6 +64,7 @@ pub struct ClientView {
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    pub introspection_resources: Vec<ResourceUri>,
     pub active: bool,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -87,6 +89,7 @@ impl ClientView {
             access_token_signing_alg: client.access_token_signing_alg(),
             introspection_allowed: client.introspection_allowed(),
             introspection_signed_response_alg: client.introspection_signed_response_alg(),
+            introspection_resources: client.introspection_resources().to_vec(),
             active: client.is_active(),
             created_at: client.created_at(),
             updated_at: client.updated_at(),
@@ -239,6 +242,33 @@ impl AdminService {
         }
     }
 
+    /// Introspection clients (`introspection_allowed`) whose
+    /// `introspection_resources` is empty, such as ones registered before the
+    /// field existed (F-17). Pages through `clients().list` 1000 at a time, in
+    /// client id order.
+    pub async fn introspection_clients_without_resources(
+        &self,
+        _ctx: &RequestContext,
+    ) -> Result<Vec<ClientId>, AdminError> {
+        let mut uow = self.deps.store.begin().await?;
+        let mut found = Vec::new();
+        let mut after = None;
+        loop {
+            let page = ListPage { after, limit: 1000 };
+            let clients = uow.clients().list(&page).await?;
+            found.extend(
+                clients
+                    .iter()
+                    .filter(|c| c.introspection_allowed() && c.introspection_resources().is_empty())
+                    .map(|c| c.id().clone()),
+            );
+            match clients.last() {
+                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
+                _ => return Ok(found),
+            }
+        }
+    }
+
     async fn load_client(uow: &mut dyn UnitOfWork, id: &ClientId) -> Result<Client, AdminError> {
         uow.clients()
             .find_for_update(id)
@@ -296,6 +326,7 @@ impl AdminService {
                 access_token_signing_alg: input.access_token_signing_alg,
                 introspection_allowed: input.introspection_allowed,
                 introspection_signed_response_alg: input.introspection_signed_response_alg,
+                introspection_resources: input.introspection_resources,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

@@ -53,6 +53,7 @@ fn access_of(tokens: &TokenResponse) -> String {
 fn introspector() -> RegisterClient {
     RegisterClient {
         introspection_allowed: true,
+        introspection_resources: vec![ResourceUri::try_new("https://api.example").unwrap()],
         ..confidential(&ALL_GRANTS)
     }
 }
@@ -376,6 +377,7 @@ fn assertion_aud_must_include_the_introspection_endpoint() {
         &ctx(),
         RegisterClient {
             introspection_allowed: true,
+            introspection_resources: vec![ResourceUri::try_new("https://api.example").unwrap()],
             ..private_key_jwt(jwks_keys(&[&key]))
         },
     ))

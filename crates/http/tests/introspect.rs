@@ -50,6 +50,9 @@ fn cc(allowed: bool) -> komainu_application::RegisterClient {
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
     input.introspection_allowed = allowed;
+    if allowed {
+        input.introspection_resources = vec![ResourceUri::try_new("https://api.example").unwrap()];
+    }
     input
 }
 

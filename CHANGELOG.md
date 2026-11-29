@@ -11,6 +11,17 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `introspection_resources` (0 to 10 Resource URIs; 1 to 10 when `introspection_allowed`, empty
+  otherwise, no duplicates) in `Client`, `NewClient`, `ClientRecord`, `ClientUpdate`,
+  `RegisterClient` and `ClientView`, with the accessor `Client::introspection_resources()`.
+  `komainu client create --introspection-resource` and `komainu client update CLIENT_ID
+  --introspection-resource` / `--clear-introspection-resources`; the field is in the output of the
+  `komainu client` commands.
+- Migration `0010` (applied automatically by `migrate`) adds the `introspection_resources` column
+  to `clients`. Existing clients get an empty list.
+- `AdminService::introspection_clients_without_resources`, and a warning at `serve` start for each
+  introspection client with no `introspection_resources`.
+- The conformance case `client_introspection_resources_roundtrip` in `komainu-testkit`.
 - JWT response for token introspection ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)).
   `POST /introspect` with `Accept: application/token-introspection+jwt` answers `200` with
   `Content-Type: application/token-introspection+jwt` and a JWT (`typ: token-introspection+jwt`,
@@ -185,6 +196,17 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `access_token_audiences` can now be set on `opaque` clients too (0 to 10 entries, no
+  duplicates); `jwt` clients still need 1 to 10. It is the list of resource servers the client may
+  request.
+- An existing introspection client has an empty `introspection_resources`. Until it has one, every
+  `client update` of it that does not also pass `--introspection-resource` fails with an invariant
+  error, and `--introspection-allowed false` needs `--clear-introspection-resources` in the same
+  command (as `access_token_format` and `access_token_audiences`).
+- `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView` have the new field
+  `introspection_resources`.
+- A store adapter outside this repository must save and read `introspection_resources` of a
+  client (the conformance case `client_introspection_resources_roundtrip` checks it).
 - `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView` have a new
   `introspection_signed_response_alg` field. Code that builds them with a struct literal must set
   it: `introspection_signed_response_alg: SigningAlgorithm::Rs256` (`None` in `ClientUpdate`)

@@ -60,6 +60,7 @@ pub(super) fn client_record(id: &str) -> ClientRecord {
         access_token_signing_alg: SigningAlgorithm::Rs256,
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_resources: Vec::new(),
         status: ClientStatus::Active,
         created_at: t(0),
         updated_at: t(1),
