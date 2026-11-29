@@ -11,6 +11,32 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- JWT response for token introspection ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)).
+  `POST /introspect` with `Accept: application/token-introspection+jwt` answers `200` with
+  `Content-Type: application/token-introspection+jwt` and a JWT (`typ: token-introspection+jwt`,
+  `kid` of the signing key) with `iss`, `aud` (the `client_id` of the caller), `iat` and
+  `token_introspection` (the RFC 7662 answer; `{"active":false}` for an inactive token), verifiable
+  with `GET /jwks`. Other `Accept` values get JSON as before. If komainu cannot sign (`[signing]`
+  off, the client's algorithm not in `[signing].algorithms`, no active key, or a signing failure)
+  the answer is `500 server_error` (JSON). The response is not encrypted (no JWE), and it is not
+  narrowed by audience yet (#28).
+- `TokenService::introspect_jwt`, `SignedIntrospection` and `TOKEN_INTROSPECTION_JWT_TYP` in
+  `komainu-application`, and `impl Serialize for Introspection`, which the JSON answer and the
+  `token_introspection` claim share.
+- `introspection_signed_response_alg` (`RS256` or `ES256`, default `RS256`) in `Client`,
+  `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView`, with the accessor
+  `Client::introspection_signed_response_alg()`. `komainu client create
+  --introspection-signed-response-alg` and `komainu client update CLIENT_ID
+  --introspection-signed-response-alg`; the field is in the output of the `komainu client`
+  commands.
+- Migration `0009` (applied automatically by `migrate`) adds the `introspection_signed_response_alg`
+  column to `clients`. Existing clients get `RS256`.
+- `introspection_signing_alg_values_supported` in the authorization server metadata (the
+  `[signing].algorithms`, when signing is on), and the matching field of
+  `AuthorizationServerMetadata`.
+- The conformance case `client_introspection_signed_response_alg_roundtrip` in `komainu-testkit`.
+- [docs/security/rfc9701.md](docs/security/rfc9701.md), a checklist of what RFC 9701 asks of an
+  authorization server and whether komainu does it.
 - Token introspection ([RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)): `POST /introspect`
   (`application/x-www-form-urlencoded`, `token` required, `token_type_hint` ignored). A resource
   server is registered as a confidential client with `introspection_allowed`, authenticates as on
@@ -19,8 +45,7 @@ a breaking change bumps the minor version.
   `client_id`, `token_type`, `exp`, `iat`, `sub`, `iss` and, for a JWT, the `aud` and `jti` of the
   presented token, or `{"active":false}` and nothing else for an unknown, expired, revoked or
   refresh token. A revoked JWT is inactive at once. A client without `introspection_allowed` gets
-  `401 invalid_client`. There is no CORS, and `Accept: application/token-introspection+jwt`
-  (RFC 9701) is ignored.
+  `401 invalid_client`. There is no CORS.
 - `TokenService::introspect`, with `IntrospectionRequest`, `Introspection`, `IntrospectedToken`
   and `IntrospectionError` in `komainu-application`. A
   `private_key_jwt` assertion for `/introspect` may name the issuer, the token endpoint or
@@ -160,6 +185,23 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView` have a new
+  `introspection_signed_response_alg` field. Code that builds them with a struct literal must set
+  it: `introspection_signed_response_alg: SigningAlgorithm::Rs256` (`None` in `ClientUpdate`)
+  keeps the behavior of before.
+- A store adapter outside this repository must save and read `introspection_signed_response_alg`
+  of a client (the conformance case `client_introspection_signed_response_alg_roundtrip` checks
+  it).
+- `POST /introspect` without any client authentication (no Basic `Authorization`, and no
+  `client_id`, `client_secret` or client assertion in the body) is now `400 invalid_request` without
+  `WWW-Authenticate`, not `401 invalid_client`, as RFC 9701 §5 asks, and it no longer writes the
+  audit event `client_authentication.failed`. A request that tried to authenticate and failed is
+  still `401 invalid_client`. `TokenService::introspect` returns
+  `IntrospectionError::InvalidRequest` for `ClientAuthentication::None`.
+- With the default `[signing].algorithms = ["ES256"]` and the default client algorithm `RS256`, a
+  request for a JWT answer always gets `500 server_error`. Add `RS256` to `[signing].algorithms`,
+  or register the client with `--introspection-signed-response-alg ES256`. JSON answers are not
+  affected.
 - `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView` have a new
   `introspection_allowed` field. Code that builds them with a struct literal must set it:
   `introspection_allowed: false` (`None` in `ClientUpdate`) keeps the behavior of before.

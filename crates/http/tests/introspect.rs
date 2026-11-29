@@ -128,18 +128,7 @@ async fn active_token_of_another_client_with_basic() {
 
 #[tokio::test]
 async fn jwt_token_has_string_aud_and_jti() {
-    let config =
-        SigningConfig::new(vec![SigningAlgorithm::Rs256], SigningPolicy::default()).unwrap();
-    let env = TestEnv::new(app_config()).with_signing(config);
-    let service = env.deps.signing_keys.clone().unwrap();
-    let harness = Harness::from_config(env, HttpConfig::new(BASE).unwrap());
-    let state = harness.state.clone().with_signing_keys(service.clone());
-    let h = Harness {
-        router: komainu_http::router(state.clone()),
-        state,
-        ..harness
-    };
-    service.rotate_due(&ctx()).await.unwrap();
+    let h = signing_harness().await;
     let rs = h.register(cc(true)).await;
     let mut input = cc(false);
     input.access_token_format = AccessTokenFormat::Jwt;
@@ -266,27 +255,147 @@ async fn malformed_requests_are_400() {
     assert_error(&duplicated, StatusCode::BAD_REQUEST, "invalid_request");
 }
 
+const JWT_TYPE: &str = "application/token-introspection+jwt";
+
+fn introspect_request(auth: Option<&str>, accept: Option<&str>, body: &str) -> Request<Body> {
+    post(
+        "/introspect",
+        "application/x-www-form-urlencoded",
+        auth,
+        accept,
+        body,
+    )
+}
+
+async fn signing_harness() -> Harness {
+    let config =
+        SigningConfig::new(vec![SigningAlgorithm::Rs256], SigningPolicy::default()).unwrap();
+    let env = TestEnv::new(app_config()).with_signing(config);
+    let service = env.deps.signing_keys.clone().unwrap();
+    let harness = Harness::from_config(env, HttpConfig::new(BASE).unwrap());
+    let state = harness.state.clone().with_signing_keys(service.clone());
+    let h = Harness {
+        router: komainu_http::router(state.clone()),
+        state,
+        ..harness
+    };
+    service.rotate_due(&ctx()).await.unwrap();
+    h
+}
+
+fn decode_part(part: &str) -> Value {
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(part)
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
 #[tokio::test]
-async fn jwt_accept_header_still_gets_json() {
-    let h = Harness::new();
+async fn jwt_accept_header_gets_a_jwt() {
+    let h = signing_harness().await;
     let rs = h.register(cc(true)).await;
     let owner = h.register(cc(false)).await;
     let token = issue(&h, &owner).await;
-    for (token, active) in [("x".to_owned(), false), (token, true)] {
+    let reply = h
+        .send(introspect_request(
+            Some(&basic(&rs)),
+            Some(JWT_TYPE),
+            &format!("token={token}"),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.header("content-type"), Some(JWT_TYPE));
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    assert_eq!(reply.header("pragma"), Some("no-cache"));
+    assert!(reply.header("vary").is_none());
+    let parts: Vec<&str> = reply.body.split('.').collect();
+    assert_eq!(parts.len(), 3, "{}", reply.body);
+    assert_eq!(decode_part(parts[0])["typ"], "token-introspection+jwt");
+    let payload = decode_part(parts[1]);
+    assert_eq!(payload["aud"], rs.id());
+    assert_eq!(payload["token_introspection"]["active"], true);
+    assert!(!reply.body.contains(&token));
+
+    // An unknown token is still a 200 JWT (F-7).
+    let reply = h
+        .send(introspect_request(
+            Some(&basic(&rs)),
+            Some(JWT_TYPE),
+            "token=x",
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.header("content-type"), Some(JWT_TYPE));
+    let parts: Vec<&str> = reply.body.split('.').collect();
+    assert_eq!(
+        decode_part(parts[1])["token_introspection"],
+        serde_json::json!({"active": false})
+    );
+}
+
+#[tokio::test]
+async fn other_accept_values_get_json() {
+    let h = signing_harness().await;
+    let rs = h.register(cc(true)).await;
+    for accept in [None, Some("*/*"), Some("application/json")] {
         let reply = h
-            .send(post(
-                "/introspect",
-                "application/x-www-form-urlencoded",
-                Some(&basic(&rs)),
-                Some("application/token-introspection+jwt"),
-                &format!("token={token}"),
-            ))
+            .send(introspect_request(Some(&basic(&rs)), accept, "token=x"))
             .await;
-        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.status, StatusCode::OK, "{accept:?}");
         assert_token_headers(&reply);
-        let body: Value = serde_json::from_str(&reply.body).unwrap();
-        assert_eq!(body["active"], active);
+        assert_eq!(reply.body, r#"{"active":false}"#);
     }
+}
+
+#[tokio::test]
+async fn jwt_without_signing_is_a_500() {
+    let h = Harness::new();
+    let rs = h.register(cc(true)).await;
+    let reply = h
+        .send(introspect_request(
+            Some(&basic(&rs)),
+            Some(JWT_TYPE),
+            "token=x",
+        ))
+        .await;
+    assert_error(&reply, StatusCode::INTERNAL_SERVER_ERROR, "server_error");
+}
+
+#[tokio::test]
+async fn jwt_by_a_caller_without_permission_is_401_json() {
+    let h = signing_harness().await;
+    let denied = h.register(cc(false)).await;
+    let reply = h
+        .send(introspect_request(
+            Some(&basic(&denied)),
+            Some(JWT_TYPE),
+            "token=x",
+        ))
+        .await;
+    assert_error(&reply, StatusCode::UNAUTHORIZED, "invalid_client");
+}
+
+#[tokio::test]
+async fn requests_without_credentials_are_400() {
+    let h = signing_harness().await;
+    let rs = h.register(cc(true)).await;
+    for accept in [None, Some(JWT_TYPE)] {
+        for (auth, body) in [
+            (None, "token=x"),
+            (Some("Bearer xxx"), "token=x"),
+            (None, "token=x&client_id=&client_secret="),
+        ] {
+            let reply = h.send(introspect_request(auth, accept, body)).await;
+            assert_error(&reply, StatusCode::BAD_REQUEST, "invalid_request");
+            assert!(reply.header("www-authenticate").is_none());
+        }
+    }
+    // A failed attempt is still a 401.
+    let wrong = format!("Basic {}", STANDARD.encode(format!("{}:wrong", rs.id())));
+    let reply = h
+        .send(introspect_request(Some(&wrong), None, "token=x"))
+        .await;
+    assert_error(&reply, StatusCode::UNAUTHORIZED, "invalid_client");
 }
 
 #[tokio::test]

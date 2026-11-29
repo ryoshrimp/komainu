@@ -486,6 +486,11 @@ impl TokenService {
     /// `verify_access_token` と同じ条件でアクセストークンだけを引き、成功時は何も書かない。
     pub async fn introspect(&self, ctx: &RequestContext, auth: ClientAuthentication, request: IntrospectionRequest)
         -> Result<Introspection, IntrospectionError>;
+    /// `Accept: application/token-introspection+jwt` の `POST /introspect`（RFC 9701）。`introspect` と同じ判定・エラーで、
+    /// 応答を呼び出し元の `introspection_signed_response_alg` で署名した JWT にする（クレーム `iss`・`aud`（呼び出し元の
+    /// client_id）・`iat`・`token_introspection`）。署名できなければ `Server`。
+    pub async fn introspect_jwt(&self, ctx: &RequestContext, auth: ClientAuthentication, request: IntrospectionRequest)
+        -> Result<SignedIntrospection, IntrospectionError>;
 }
 
 pub enum Introspection { Inactive, Active(IntrospectedToken) }
@@ -498,7 +503,7 @@ pub struct IntrospectedToken {
 pub enum IntrospectionError { InvalidRequest, InvalidClient { basic_attempted: bool }, Server(StoreError) }
 ```
 
-`introspect` の `private_key_jwt` の `aud` は、issuer・`{issuer}/token`・`{issuer}/introspect` のいずれかを含めばよい（`/revoke` は不可）。詳細は[トークン Introspection 設計書](../token-introspection/README.md) §4.4。
+`ClientAuthentication::None` の要求は `InvalidRequest`（クライアント認証の前。監査なし）。`SignedIntrospection { introspection, jwt }` と `TOKEN_INTROSPECTION_JWT_TYP` は [JWT 形式の Introspection 応答設計書](../jwt-introspection-response/README.md) §4.4。`introspect` の `private_key_jwt` の `aud` は、issuer・`{issuer}/token`・`{issuer}/introspect` のいずれかを含めばよい（`/revoke` は不可）。詳細は[トークン Introspection 設計書](../token-introspection/README.md) §4.4。
 
 #### exchange の処理順
 
@@ -587,6 +592,7 @@ pub struct RegisterClient {
     pub default_scopes: ScopeSet,
     pub skip_consent: bool,
     pub introspection_allowed: bool,
+    pub introspection_signed_response_alg: SigningAlgorithm,
 }
 
 pub struct ClientView {
@@ -596,7 +602,8 @@ pub struct ClientView {
     pub access_token_format: AccessTokenFormat, pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub grant_types: BTreeSet<GrantType>, pub allowed_scopes: ScopeSet, pub default_scopes: ScopeSet,
-    pub skip_consent: bool, pub introspection_allowed: bool, pub active: bool,
+    pub skip_consent: bool, pub introspection_allowed: bool,
+    pub introspection_signed_response_alg: SigningAlgorithm, pub active: bool,
     pub created_at: OffsetDateTime, pub updated_at: OffsetDateTime,
 }
 

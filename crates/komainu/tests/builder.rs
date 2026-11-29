@@ -124,6 +124,7 @@ mod flow {
                     access_token_audiences: Vec::new(),
                     access_token_signing_alg: SigningAlgorithm::Rs256,
                     introspection_allowed: false,
+                    introspection_signed_response_alg: SigningAlgorithm::Rs256,
                 },
             )
             .await

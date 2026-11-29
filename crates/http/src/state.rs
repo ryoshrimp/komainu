@@ -215,11 +215,18 @@ impl AppState {
     }
 
     /// Passes the signing key service. `GET /jwks` then serves its keys and the metadata gets
-    /// a `jwks_uri` (`{public_base_url}/jwks`); the metadata is derived again.
+    /// a `jwks_uri` (`{public_base_url}/jwks`) and `introspection_signing_alg_values_supported`;
+    /// the metadata is derived again.
     #[must_use]
     pub fn with_signing_keys(mut self, service: Arc<SigningKeyService>) -> Self {
         let mut metadata = (*self.metadata).clone();
         metadata.jwks_uri = Some(format!("{}/jwks", self.config.public_base_url()));
+        metadata.introspection_signing_alg_values_supported = service
+            .config()
+            .algorithms()
+            .iter()
+            .map(|algorithm| algorithm.as_str())
+            .collect();
         self.metadata = Arc::new(metadata);
         self.signing_keys = Some(service);
         self

@@ -76,6 +76,7 @@ DB から読んだ値を domain の型に戻すときに `try_new` が失敗し�
 | `access_token_audiences` | `text[]` | NOT NULL、既定 `{}`（登録順。0007） |
 | `access_token_signing_alg` | `text` | NOT NULL、既定 `RS256`、`RS256` / `ES256`（0007） |
 | `introspection_allowed` | `boolean` | NOT NULL、既定 `false`（マイグレーション 0008） |
+| `introspection_signed_response_alg` | `text` | NOT NULL、既定 `RS256`、`RS256` / `ES256`（マイグレーション 0009） |
 | `status` | `text` | NOT NULL、`active` / `disabled` |
 | `created_at`、`updated_at` | `timestamptz` | NOT NULL |
 

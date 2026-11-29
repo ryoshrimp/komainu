@@ -52,7 +52,7 @@ pub fn router(state: AppState) -> axum::Router;
 | `POST /logout` | ログアウト |
 | `POST /token` | トークンエンドポイント（§3.2） |
 | `POST /revoke` | トークン失効エンドポイント（[token-revocation](../token-revocation/README.md)） |
-| `POST /introspect` | トークン Introspection エンドポイント（RFC 7662、[token-introspection](../token-introspection/README.md)）。`OPTIONS` と CORS は対象外。メトリクス `komainu_introspection_requests_total{result}`（`active`、`inactive`、エラーの `code()`） |
+| `POST /introspect` | トークン Introspection エンドポイント（RFC 7662、[token-introspection](../token-introspection/README.md)）。`Accept: application/token-introspection+jwt` なら署名付き JWT（RFC 9701、`Content-Type: application/token-introspection+jwt`、[設計書](../jwt-introspection-response/README.md)）、それ以外は JSON。JWT を作れないときは 500 `server_error`（JSON）。認証情報のない要求は 400 `invalid_request`。`OPTIONS` と CORS は対象外。メトリクス `komainu_introspection_requests_total{result}`（`active`、`inactive`、エラーの `code()`） |
 | `OPTIONS /token`、`OPTIONS /revoke` | CORS のプリフライト（[browser-based-apps](../browser-based-apps/README.md)） |
 
 ほかのメソッドは axum の既定どおり `405`。

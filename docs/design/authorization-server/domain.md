@@ -165,6 +165,7 @@ pub struct NewClient {
     pub default_scopes: ScopeSet,
     pub skip_consent: bool,
     pub introspection_allowed: bool,                     // 既定 false。Introspection（RFC 7662）の呼び出しを許す。機密クライアントだけ
+    pub introspection_signed_response_alg: SigningAlgorithm, // 既定 RS256。JWT 形式の Introspection 応答（RFC 9701）の署名アルゴリズム。不変条件なし
 }
 
 pub struct ClientUpdate {           // None means "leave unchanged"
@@ -179,6 +180,7 @@ pub struct ClientUpdate {           // None means "leave unchanged"
     pub default_scopes: Option<ScopeSet>,
     pub skip_consent: Option<bool>,
     pub introspection_allowed: Option<bool>,
+    pub introspection_signed_response_alg: Option<SigningAlgorithm>,
     pub auth_method: Option<TokenEndpointAuthMethod>,
 }
 
@@ -200,6 +202,7 @@ impl Client {
     pub fn is_active(&self) -> bool;
     pub fn skip_consent(&self) -> bool;
     pub fn introspection_allowed(&self) -> bool;
+    pub fn introspection_signed_response_alg(&self) -> SigningAlgorithm;
     pub fn supports_grant(&self, grant: GrantType) -> bool;
     pub fn redirect_uris(&self) -> &[RedirectUri];
     pub fn allowed_origins(&self) -> &[Origin];

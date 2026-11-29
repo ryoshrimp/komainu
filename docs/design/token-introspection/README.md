@@ -37,7 +37,7 @@
 
 やらないこと:
 
-- RFC 9701（JWT 形式の Introspection 応答）。`Accept: application/token-introspection+jwt` は無視し、常に JSON で返す。Issue #29 の別項目として後で設計する
+- RFC 9701（JWT 形式の Introspection 応答）。本書では `Accept: application/token-introspection+jwt` を無視し、常に JSON で返す。[JWT 形式の Introspection 応答設計書](../jwt-introspection-response/README.md)で実装した（注記）
 - audience（Resource URI）による、呼び出し元ごとの見せる範囲の絞り込み（#28 で扱う）
 - リフレッシュトークンの Introspection
 - 応答の `username`・`nbf`、拡張メンバー
@@ -62,7 +62,7 @@
 | F-5 | JWT の `aud`・`jti` | JWT アクセストークンの `active: true` の応答には、提示された JWT のペイロードの `aud` と `jti` が入る。`aud` の形は件数で決める（1 件なら文字列、2 件以上なら配列）。komainu は 1 件のとき `Audience::One` で発行するので、提示された JWT と同じ形になる。不透明トークンの応答には `aud`・`jti` がない |
 | F-6 | `sub` | グラントに利用者がいれば利用者の UUID、いなければ（client_credentials）client_id。JWT の `sub`（RFC 9068 設計書の F-7）と同じ値 |
 | F-7 | 失効がすぐ反映される | JWT を `/revoke` で失効させた直後の Introspection は `active: false` |
-| F-8 | 呼び出し元の認証 | `client_secret_basic`・`client_secret_post`・`private_key_jwt` で認証する。認証の失敗は `/revoke` と同じく 401 `invalid_client`（Basic を試みたときは `WWW-Authenticate: Basic realm="komainu"`）で、監査 `client_authentication.failed` が残る |
+| F-8 | 呼び出し元の認証 | `client_secret_basic`・`client_secret_post`・`private_key_jwt` で認証する。認証の失敗は `/revoke` と同じく 401 `invalid_client`（Basic を試みたときは `WWW-Authenticate: Basic realm="komainu"`）で、監査 `client_authentication.failed` が残る。（注記: 認証情報のない要求は、[JWT 形式の Introspection 応答設計書](../jwt-introspection-response/README.md) F-11 で 400 `invalid_request`（`WWW-Authenticate` なし、監査なし）に変わった） |
 | F-9 | 権限のない呼び出し元 | 認証に成功したが `introspection_allowed = false` のクライアントは 401 `invalid_client`（Basic のときは `WWW-Authenticate` 付き）。監査 `token_introspection.not_allowed` が 1 件残る。トークンは調べない。public client も同じ: `allow_public_clients = true` で `none` が登録されていれば `Endpoint::Introspection` でも `PublicId` の認証は通り（メタデータでは広告しない）、その後の権限チェックで `not_allowed` になる |
 | F-10 | 不正なリクエスト | `Content-Type` がフォームでない、`token` がない・空、`token` または `token_type_hint` が重複、クライアント認証の形が不正（`/revoke` と同じ判定）のときは 400 `invalid_request` |
 | F-11 | `token_type_hint` | 値によらず無視する（`refresh_token` でもアクセストークンとして引く。未知の値でもエラーにしない） |

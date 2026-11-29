@@ -15,7 +15,7 @@ macro_rules! columns {
         "id, name, client_type, auth_method, secret_hash, redirect_uris, grant_types, \
          allowed_scopes, default_scopes, skip_consent, jwks, jwks_uri, status, created_at, \
          updated_at, allowed_origins, access_token_format, access_token_audiences, \
-         access_token_signing_alg, introspection_allowed"
+         access_token_signing_alg, introspection_allowed, introspection_signed_response_alg"
     };
 }
 
@@ -81,6 +81,11 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         )?)
         .map_err(|_| corrupted("clients.access_token_signing_alg"))?,
         introspection_allowed: col(row, "introspection_allowed")?,
+        introspection_signed_response_alg: SigningAlgorithm::from_str(&col::<String>(
+            row,
+            "introspection_signed_response_alg",
+        )?)
+        .map_err(|_| corrupted("clients.introspection_signed_response_alg"))?,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
         created_at: col(row, "created_at")?,
@@ -133,9 +138,10 @@ impl ClientRepository for PgUnitOfWork {
                 "INSERT INTO clients (id, name, client_type, auth_method, secret_hash, \
                  redirect_uris, grant_types, allowed_scopes, default_scopes, skip_consent, \
                  jwks, jwks_uri, status, created_at, updated_at, allowed_origins, access_token_format, \
-                 access_token_audiences, access_token_signing_alg, introspection_allowed) \
+                 access_token_audiences, access_token_signing_alg, introspection_allowed, \
+                 introspection_signed_response_alg) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $19, $20)",
+                 $17, $18, $19, $20, $21)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -157,6 +163,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(access_token_audiences_to_db(&r))
             .bind(r.access_token_signing_alg.as_str())
             .bind(r.introspection_allowed)
+            .bind(r.introspection_signed_response_alg.as_str())
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -174,7 +181,7 @@ impl ClientRepository for PgUnitOfWork {
                  status = $13, created_at = $14, updated_at = $15, \
                  allowed_origins = $16, access_token_format = $17, \
                  access_token_audiences = $18, access_token_signing_alg = $19, \
-                 introspection_allowed = $20 WHERE id = $1",
+                 introspection_allowed = $20, introspection_signed_response_alg = $21 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -196,6 +203,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(access_token_audiences_to_db(&r))
             .bind(r.access_token_signing_alg.as_str())
             .bind(r.introspection_allowed)
+            .bind(r.introspection_signed_response_alg.as_str())
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;

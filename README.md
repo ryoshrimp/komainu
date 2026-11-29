@@ -27,10 +27,16 @@ Grants and endpoints:
   [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)). Only a confidential client registered
   with `--introspection-allowed` (a resource server) may call it, and it can look at every access
   token, opaque or JWT. A revoked JWT is `active: false` at once. A refresh token is always
-  `active: false`. The JWT response of RFC 9701 is not supported
+  `active: false`. A resource server that sends `Accept: application/token-introspection+jwt`
+  gets the answer as a signed JWT
+  ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)), verifiable with `GET /jwks`. The
+  algorithm is the client's `introspection_signed_response_alg` (default `RS256`, so
+  `[signing].algorithms` must contain `RS256`, or register the client with
+  `--introspection-signed-response-alg ES256`; otherwise the request gets a `500`). The answer is
+  not encrypted, and it is not narrowed by audience yet (#28)
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
-  also advertises `introspection_endpoint`, `private_key_jwt`, the jwt-bearer grant and the
-  signing algorithms
+  also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
+  `private_key_jwt`, the jwt-bearer grant and the signing algorithms
 - The `iss` parameter in authorization responses
   ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), advertised as
   `authorization_response_iss_parameter_supported`
@@ -92,7 +98,8 @@ RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not 
 Browser-Based Applications), [docs/security/rfc9068.md](docs/security/rfc9068.md) for
 RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens), and
 [docs/security/rfc7662.md](docs/security/rfc7662.md) for RFC 7662 (OAuth 2.0 Token
-Introspection).
+Introspection), and [docs/security/rfc9701.md](docs/security/rfc9701.md) for RFC 9701 (JWT
+Response for OAuth Token Introspection).
 
 Not supported (yet): OpenID Connect, the `resource` parameter
 (RFC 8707), dynamic client registration, signed metadata, the implicit and password grants,

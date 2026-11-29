@@ -255,6 +255,49 @@ see before `exp`.
 3. An introspecting client can look at every access token, whoever it was issued to, so allow only
    resource servers you trust. See the [RFC 7662 checklist](security/rfc7662.md).
 
+### A signed JWT answer
+
+A resource server that wants to know the answer comes from komainu, and is meant for it, can ask
+for a JWT ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)):
+
+1. Make sure signing is on (`[signing]`, see [Enable signing keys](#7-enable-signing-keys-optional))
+   and komainu can sign with the client's algorithm. The client's
+   `introspection_signed_response_alg` is `RS256` unless you say otherwise, and the default
+   `[signing].algorithms` is only `["ES256"]`. Either add `"RS256"` to `[signing].algorithms`, or
+   register the resource server with another algorithm:
+
+   ```sh
+   komainu client create --name api --grant-type client_credentials --introspection-allowed \
+     --introspection-signed-response-alg ES256
+   ```
+
+   `komainu client update CLIENT_ID --introspection-signed-response-alg RS256` changes it later.
+
+2. Add `Accept: application/token-introspection+jwt`:
+
+   ```sh
+   curl -u "$API_ID:$API_SECRET" -H 'Accept: application/token-introspection+jwt' \
+     -d token="$ACCESS_TOKEN" http://localhost:8080/introspect
+   ```
+
+   The body is a JWT with `Content-Type: application/token-introspection+jwt`. Its payload is
+   `iss`, `aud` (your `client_id`), `iat` and `token_introspection`, which holds the JSON answer
+   above (`{"active":false}` for an inactive token, still with status `200`). Any other `Accept`
+   gets the JSON answer.
+
+3. Verify the signature with the keys of `GET /jwks`, and check that `typ` is
+   `token-introspection+jwt`, `iss` is your komainu, `aud` is your own `client_id` and `iat` is
+   recent. The JWT has no `exp`, so a verifier made for JWT access tokens, which requires `exp`,
+   cannot be used as it is.
+
+4. If komainu cannot sign, the answer is `500 server_error` (JSON), and the cause is in the log:
+   `[signing]` is off, the client's algorithm is not in `[signing].algorithms`, there is no active
+   key for it, or signing failed. With the default `[signing].algorithms = ["ES256"]` and the
+   default client algorithm `RS256` every request for a JWT gets this `500`, so do step 1 first.
+   The answer is not encrypted. See the [RFC 9701 checklist](security/rfc9701.md).
+
+A request with no client authentication at all gets `400 invalid_request`, not `401`.
+
 ## Native apps
 
 CLI tools and desktop apps are public clients. Enable them in `komainu.toml` first:

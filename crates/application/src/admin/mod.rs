@@ -41,6 +41,7 @@ pub struct RegisterClient {
     pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
+    pub introspection_signed_response_alg: SigningAlgorithm,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -61,6 +62,7 @@ pub struct ClientView {
     pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
+    pub introspection_signed_response_alg: SigningAlgorithm,
     pub active: bool,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -84,6 +86,7 @@ impl ClientView {
             access_token_audiences: client.access_token_audiences().to_vec(),
             access_token_signing_alg: client.access_token_signing_alg(),
             introspection_allowed: client.introspection_allowed(),
+            introspection_signed_response_alg: client.introspection_signed_response_alg(),
             active: client.is_active(),
             created_at: client.created_at(),
             updated_at: client.updated_at(),
@@ -292,6 +295,7 @@ impl AdminService {
                 access_token_audiences: input.access_token_audiences,
                 access_token_signing_alg: input.access_token_signing_alg,
                 introspection_allowed: input.introspection_allowed,
+                introspection_signed_response_alg: input.introspection_signed_response_alg,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

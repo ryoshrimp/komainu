@@ -357,6 +357,7 @@ async fn tokens_are_stored_hashed_only() {
                 access_token_audiences: Vec::new(),
                 access_token_signing_alg: SigningAlgorithm::Rs256,
                 introspection_allowed: false,
+                introspection_signed_response_alg: SigningAlgorithm::Rs256,
             },
         )
         .await
@@ -691,6 +692,73 @@ async fn migrate_0008_defaults_introspection_allowed_to_false() {
     let mut uow = db.factory.begin().await.unwrap();
     let client = uow.clients().find(&cid("c1")).await.unwrap().unwrap();
     assert!(!client.introspection_allowed());
+}
+
+#[tokio::test]
+async fn migrate_0009_defaults_introspection_signed_response_alg_to_rs256() {
+    let db = start_raw().await;
+    let migration = |version, name: &'static str, sql: &'static str| {
+        Migration::new(
+            version,
+            Cow::Borrowed(name),
+            MigrationType::Simple,
+            sql.into_sql_str(),
+            false,
+        )
+    };
+    Migrator::with_migrations(vec![
+        migration(1, "init", include_str!("../migrations/0001_init.sql")),
+        migration(
+            2,
+            "client_request_revocation",
+            include_str!("../migrations/0002_client_request_revocation.sql"),
+        ),
+        migration(3, "pkce", include_str!("../migrations/0003_pkce.sql")),
+        migration(
+            4,
+            "assertion",
+            include_str!("../migrations/0004_assertion.sql"),
+        ),
+        migration(
+            5,
+            "signing_keys",
+            include_str!("../migrations/0005_signing_keys.sql"),
+        ),
+        migration(
+            6,
+            "client_allowed_origins",
+            include_str!("../migrations/0006_client_allowed_origins.sql"),
+        ),
+        migration(
+            7,
+            "client_access_token_format",
+            include_str!("../migrations/0007_client_access_token_format.sql"),
+        ),
+        migration(
+            8,
+            "client_introspection",
+            include_str!("../migrations/0008_client_introspection.sql"),
+        ),
+    ])
+    .run(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO clients (id, name, client_type, auth_method, redirect_uris, grant_types, \
+         allowed_scopes, default_scopes, skip_consent, status, created_at, updated_at) \
+         VALUES ('c1', 'n', 'confidential', 'client_secret_basic', '{}', '{}', '{}', '{}', false, \
+         'active', now(), now())",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    migrate(&db.pool).await.unwrap();
+    let mut uow = db.factory.begin().await.unwrap();
+    let client = uow.clients().find(&cid("c1")).await.unwrap().unwrap();
+    assert_eq!(
+        client.introspection_signed_response_alg(),
+        SigningAlgorithm::Rs256
+    );
 }
 
 #[tokio::test]

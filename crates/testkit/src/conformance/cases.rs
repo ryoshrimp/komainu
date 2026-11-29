@@ -44,7 +44,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 21] = [
+pub(super) static CASES: [StoreCase; 22] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(grant_revoked_by_client_request_roundtrip),
@@ -55,6 +55,7 @@ pub(super) static CASES: [StoreCase; 21] = [
     case!(client_allowed_origins_roundtrip),
     case!(client_access_token_format_roundtrip),
     case!(client_introspection_allowed_roundtrip),
+    case!(client_introspection_signed_response_alg_roundtrip),
     case!(purge_expired_deletes_only_expired_rows),
     case!(purge_audit_events_deletes_old_events),
     case!(concurrent_code_redemption_has_one_winner),
@@ -568,6 +569,34 @@ async fn client_introspection_allowed_roundtrip(store: Store) -> CaseResult {
         uow.clients().find(&record.id).await?.map(|c| c.to_record()),
         Some(record),
         "clients().find after update of introspection_allowed"
+    );
+    Ok(())
+}
+
+async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> CaseResult {
+    let mut record = client_record("c1");
+    record.introspection_signed_response_alg = SigningAlgorithm::Es256;
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert with introspection_signed_response_alg"
+    );
+    record.introspection_signed_response_alg = SigningAlgorithm::Rs256;
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record),
+        "clients().find after update of introspection_signed_response_alg"
     );
     Ok(())
 }

@@ -186,6 +186,7 @@ pub struct NewClient {
     pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
+    pub introspection_signed_response_alg: SigningAlgorithm,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -210,6 +211,8 @@ pub struct ClientUpdate {
     pub access_token_signing_alg: Option<SigningAlgorithm>,
     /// `Some` replaces the introspection permission.
     pub introspection_allowed: Option<bool>,
+    /// `Some` replaces the introspection response signing algorithm.
+    pub introspection_signed_response_alg: Option<SigningAlgorithm>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,6 +247,7 @@ pub struct Client {
     access_token_audiences: Vec<ResourceUri>,
     access_token_signing_alg: SigningAlgorithm,
     introspection_allowed: bool,
+    introspection_signed_response_alg: SigningAlgorithm,
     status: ClientStatus,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
@@ -270,6 +274,7 @@ pub struct ClientRecord {
     pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
+    pub introspection_signed_response_alg: SigningAlgorithm,
     pub status: ClientStatus,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -298,6 +303,7 @@ impl Client {
             access_token_audiences: new.access_token_audiences,
             access_token_signing_alg: new.access_token_signing_alg,
             introspection_allowed: new.introspection_allowed,
+            introspection_signed_response_alg: new.introspection_signed_response_alg,
             status: ClientStatus::Active,
             created_at: now,
             updated_at: now,
@@ -367,6 +373,9 @@ impl Client {
             introspection_allowed: update
                 .introspection_allowed
                 .unwrap_or(self.introspection_allowed),
+            introspection_signed_response_alg: update
+                .introspection_signed_response_alg
+                .unwrap_or(self.introspection_signed_response_alg),
             status: self.status,
             created_at: self.created_at,
             updated_at: now,
@@ -482,6 +491,10 @@ impl Client {
         self.introspection_allowed
     }
 
+    pub fn introspection_signed_response_alg(&self) -> SigningAlgorithm {
+        self.introspection_signed_response_alg
+    }
+
     /// Whether `origin` may call the token endpoints from a browser: the client must be
     /// active, public and have registered the origin.
     pub fn allows_origin(&self, origin: &Origin) -> bool {
@@ -567,6 +580,7 @@ impl Client {
             access_token_audiences: self.access_token_audiences.clone(),
             access_token_signing_alg: self.access_token_signing_alg,
             introspection_allowed: self.introspection_allowed,
+            introspection_signed_response_alg: self.introspection_signed_response_alg,
             status: self.status,
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -592,6 +606,7 @@ impl Client {
             access_token_audiences: record.access_token_audiences,
             access_token_signing_alg: record.access_token_signing_alg,
             introspection_allowed: record.introspection_allowed,
+            introspection_signed_response_alg: record.introspection_signed_response_alg,
             status: record.status,
             created_at: record.created_at,
             updated_at: record.updated_at,
@@ -783,6 +798,7 @@ mod tests {
             access_token_audiences: Vec::new(),
             access_token_signing_alg: SigningAlgorithm::Rs256,
             introspection_allowed: false,
+            introspection_signed_response_alg: SigningAlgorithm::Rs256,
         }
     }
 
@@ -1458,6 +1474,37 @@ mod tests {
         new.access_token_format = AccessTokenFormat::Jwt;
         new.access_token_audiences = audiences;
         new
+    }
+
+    #[test]
+    fn introspection_signed_response_alg_registers_updates_and_round_trips() {
+        let mut new = new_client(ClientType::Public);
+        new.introspection_signed_response_alg = SigningAlgorithm::Es256;
+        let mut client = Client::register(new, None, now()).unwrap();
+        assert_eq!(
+            client.introspection_signed_response_alg(),
+            SigningAlgorithm::Es256
+        );
+        let restored = Client::from_record(client.to_record());
+        assert_eq!(
+            restored.introspection_signed_response_alg(),
+            SigningAlgorithm::Es256
+        );
+
+        let to_rs256 = ClientUpdate {
+            introspection_signed_response_alg: Some(SigningAlgorithm::Rs256),
+            ..Default::default()
+        };
+        client.update(to_rs256, now()).unwrap();
+        assert_eq!(
+            client.introspection_signed_response_alg(),
+            SigningAlgorithm::Rs256
+        );
+        client.update(ClientUpdate::default(), now()).unwrap();
+        assert_eq!(
+            client.introspection_signed_response_alg(),
+            SigningAlgorithm::Rs256
+        );
     }
 
     #[test]
