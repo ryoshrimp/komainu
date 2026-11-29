@@ -8,6 +8,7 @@ mod authorize;
 mod client_auth;
 mod consent;
 mod cookies;
+mod cors;
 mod csp;
 mod form;
 mod jwks;
@@ -51,8 +52,8 @@ pub fn router(state: AppState) -> Router {
         .route("/authorize/decision", post(consent::decision))
         .route("/login", get(login::login_get).post(login::login_post))
         .route("/logout", post(login::logout))
-        .route("/token", post(token::token))
-        .route("/revoke", post(revoke::revoke))
+        .route("/token", post(token::token).options(cors::preflight))
+        .route("/revoke", post(revoke::revoke).options(cors::preflight))
         .route("/jwks", get(jwks::serve))
         .route(
             "/.well-known/oauth-authorization-server",

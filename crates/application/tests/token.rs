@@ -1308,3 +1308,64 @@ mod jwt_bearer {
         );
     }
 }
+
+mod cors_allowed {
+    use super::*;
+    use komainu_domain::Origin;
+
+    fn origin(value: &str) -> Origin {
+        Origin::try_new(value.to_owned()).unwrap()
+    }
+
+    fn allowed(fx: &Fixture, client_id: &str, value: &str) -> bool {
+        block_on(fx.token.cors_allowed(client_id, &origin(value))).unwrap()
+    }
+
+    fn fixture() -> Fixture {
+        let mut cfg = config();
+        cfg.allow_public_clients = true;
+        Fixture::with_config(cfg)
+    }
+
+    fn spa(fx: &Fixture) -> komainu_domain::ClientId {
+        let mut input = public(&[GrantType::AuthorizationCode]);
+        input.allowed_origins = vec![origin("https://app.example")];
+        register_public(fx, input)
+    }
+
+    #[test]
+    fn registered_origin_of_active_public_client_is_allowed() {
+        let fx = fixture();
+        let id = spa(&fx);
+        assert!(allowed(&fx, id.as_inner(), "https://app.example"));
+    }
+
+    #[test]
+    fn unregistered_origin_is_not_allowed() {
+        let fx = fixture();
+        let id = spa(&fx);
+        assert!(!allowed(&fx, id.as_inner(), "https://evil.example"));
+    }
+
+    #[test]
+    fn confidential_client_is_not_allowed() {
+        let fx = fixture();
+        let client = register(&fx, confidential(&ALL_GRANTS));
+        assert!(!allowed(&fx, client.id.as_inner(), "https://app.example"));
+    }
+
+    #[test]
+    fn unknown_and_malformed_client_ids_are_not_allowed() {
+        let fx = fixture();
+        assert!(!allowed(&fx, "no-such-client", "https://app.example"));
+        assert!(!allowed(&fx, "", "https://app.example"));
+    }
+
+    #[test]
+    fn disabled_client_is_not_allowed() {
+        let fx = fixture();
+        let id = spa(&fx);
+        block_on(fx.admin.disable_client(&ctx(), &id)).unwrap();
+        assert!(!allowed(&fx, id.as_inner(), "https://app.example"));
+    }
+}

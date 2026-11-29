@@ -7,8 +7,9 @@ mod request;
 
 use komainu_domain::{
     AccessToken, Client, ClientId, ClientKeys, CodeVerifier, ExternalSubject, Grant, GrantId,
-    GrantType, IssuerId, OpaqueToken, RedeemCodeError, RedirectUri, RefreshToken, RevocationReason,
-    RotateRefreshTokenError, ScopeSet, Secret, Subject, TokenEndpointAuthMethod, UserId,
+    GrantType, IssuerId, OpaqueToken, Origin, RedeemCodeError, RedirectUri, RefreshToken,
+    RevocationReason, RotateRefreshTokenError, ScopeSet, Secret, Subject, TokenEndpointAuthMethod,
+    UserId,
 };
 use komainu_jose::{JwkSet, jwt};
 
@@ -258,6 +259,19 @@ impl TokenService {
         append_all(uow.as_mut(), events).await?;
         uow.commit().await?;
         Ok(())
+    }
+
+    /// Whether the token and revocation endpoints may send CORS headers for `origin`
+    /// to a request that names `client_id` (RFC 10017 §6.3.3.4).
+    /// `Ok(false)` for an unknown client id, a malformed client id, a disabled or
+    /// confidential client, or an origin it has not registered.
+    pub async fn cors_allowed(&self, client_id: &str, origin: &Origin) -> Result<bool, StoreError> {
+        let Ok(id) = ClientId::try_new(client_id.to_owned()) else {
+            return Ok(false);
+        };
+        let mut uow = self.deps.store.begin().await?;
+        let client = uow.clients().find(&id).await?;
+        Ok(client.is_some_and(|c| c.allows_origin(origin)))
     }
 
     /// Returns what the token stands for, or `None` for unknown, malformed, expired or
