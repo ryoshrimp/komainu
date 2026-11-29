@@ -78,6 +78,9 @@ struct ClientJson<'a> {
     auth_method: &'static str,
     redirect_uris: Vec<&'a str>,
     allowed_origins: Vec<&'a str>,
+    access_token_format: &'static str,
+    access_token_audiences: Vec<&'a str>,
+    access_token_signing_alg: &'static str,
     grant_types: Vec<&'static str>,
     allowed_scopes: Vec<&'a str>,
     default_scopes: Vec<&'a str>,
@@ -98,6 +101,13 @@ impl<'a> ClientJson<'a> {
             auth_method: view.auth_method.as_str(),
             redirect_uris: view.redirect_uris.iter().map(|u| u.as_str()).collect(),
             allowed_origins: view.allowed_origins.iter().map(|o| o.as_str()).collect(),
+            access_token_format: view.access_token_format.as_str(),
+            access_token_audiences: view
+                .access_token_audiences
+                .iter()
+                .map(|u| u.as_str())
+                .collect(),
+            access_token_signing_alg: view.access_token_signing_alg.as_str(),
             grant_types: view.grant_types.iter().map(|g| g.as_str()).collect(),
             allowed_scopes: view.allowed_scopes.iter().map(|s| s.as_str()).collect(),
             default_scopes: view.default_scopes.iter().map(|s| s.as_str()).collect(),
@@ -230,6 +240,20 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
             println!(
                 "allowed_origins: {}",
                 join(view.allowed_origins.iter().map(|o| o.as_str()).collect())
+            );
+            println!("access_token_format: {}", view.access_token_format.as_str());
+            println!(
+                "access_token_audiences: {}",
+                join(
+                    view.access_token_audiences
+                        .iter()
+                        .map(|u| u.as_str())
+                        .collect()
+                )
+            );
+            println!(
+                "access_token_signing_alg: {}",
+                view.access_token_signing_alg.as_str()
             );
             println!(
                 "grant_types: {}",

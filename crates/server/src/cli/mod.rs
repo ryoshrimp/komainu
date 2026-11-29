@@ -74,6 +74,7 @@ fn admin_exit(error: AdminError) -> Exit {
         | AdminError::AuthMethodDisabled(_)
         | AdminError::GrantTypeDisabled(_)
         | AdminError::InvalidJwks(_)
+        | AdminError::AccessTokenAlgorithmNotEnabled(_)
         | AdminError::UnknownClient(_)) => Exit::usage(error),
         AdminError::NotFound => Exit::new(3, "not found"),
         AdminError::Conflict => Exit::new(4, "already exists"),

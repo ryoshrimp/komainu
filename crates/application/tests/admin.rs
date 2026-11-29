@@ -4,12 +4,15 @@ mod common;
 
 use common::*;
 use komainu_application::{
-    AdminError, AuditActor, AuditKind, ClientAuthentication, ListPage, TokenError,
+    AdminError, AuditActor, AuditKind, ClientAuthentication, ListPage, SigningConfig, TokenError,
+    UnitOfWorkFactory,
 };
 use komainu_domain::{
-    ClientType, ClientUpdate, GrantType, NewPassword, Origin, ScopeSet, Secret,
-    TokenEndpointAuthMethod, Username,
+    AccessTokenFormat, Client, ClientType, ClientUpdate, GrantType, NewPassword, Origin,
+    ResourceUri, ScopeSet, Secret, SigningAlgorithm, SigningPolicy, TokenEndpointAuthMethod,
+    Username,
 };
+use komainu_testkit::TestEnv;
 
 fn user(name: &str) -> Username {
     Username::try_new(name.to_owned()).unwrap()
@@ -607,4 +610,164 @@ mod issuers {
         assert_eq!(ev.details["issuer"], IDP);
         assert_eq!(ev.details["subject"], "u-1");
     }
+}
+
+fn resource(value: &str) -> ResourceUri {
+    ResourceUri::try_new(value).unwrap()
+}
+
+fn signing_fixture(algorithms: Vec<SigningAlgorithm>) -> Fixture {
+    let signing = SigningConfig::new(algorithms, SigningPolicy::default()).unwrap();
+    Fixture::with_env(TestEnv::new(config()).with_signing(signing))
+}
+
+fn jwt_input(alg: SigningAlgorithm) -> komainu_application::RegisterClient {
+    let mut input = confidential(&[GrantType::AuthorizationCode]);
+    input.access_token_format = AccessTokenFormat::Jwt;
+    input.access_token_audiences = vec![resource("https://api.example")];
+    input.access_token_signing_alg = alg;
+    input
+}
+
+#[test]
+fn jwt_client_is_registered_and_read_back_when_its_algorithm_is_enabled() {
+    let fx = signing_fixture(vec![SigningAlgorithm::Rs256]);
+    let id = block_on(
+        fx.admin
+            .register_client(&ctx(), jwt_input(SigningAlgorithm::Rs256)),
+    )
+    .unwrap()
+    .client
+    .id;
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(view.access_token_format, AccessTokenFormat::Jwt);
+    assert_eq!(
+        view.access_token_audiences,
+        vec![resource("https://api.example")]
+    );
+    assert_eq!(view.access_token_signing_alg, SigningAlgorithm::Rs256);
+}
+
+#[test]
+fn jwt_client_with_a_disabled_algorithm_is_rejected() {
+    let fx = signing_fixture(vec![SigningAlgorithm::Rs256]);
+    let err = block_on(
+        fx.admin
+            .register_client(&ctx(), jwt_input(SigningAlgorithm::Es256)),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AdminError::AccessTokenAlgorithmNotEnabled(SigningAlgorithm::Es256)
+        ),
+        "{err:?}"
+    );
+    assert!(fx.env.store.state().clients.is_empty());
+}
+
+#[test]
+fn jwt_client_without_signing_is_rejected_but_opaque_is_not() {
+    let fx = Fixture::new();
+    let err = block_on(
+        fx.admin
+            .register_client(&ctx(), jwt_input(SigningAlgorithm::Rs256)),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            AdminError::AccessTokenAlgorithmNotEnabled(SigningAlgorithm::Rs256)
+        ),
+        "{err:?}"
+    );
+    block_on(
+        fx.admin
+            .register_client(&ctx(), confidential(&[GrantType::AuthorizationCode])),
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_opaque_client_becomes_jwt_only_when_signing_is_enabled() {
+    let to_jwt = ClientUpdate {
+        access_token_format: Some(AccessTokenFormat::Jwt),
+        access_token_audiences: Some(vec![resource("https://api.example")]),
+        ..ClientUpdate::default()
+    };
+    let fx = signing_fixture(vec![SigningAlgorithm::Rs256]);
+    let id = block_on(
+        fx.admin
+            .register_client(&ctx(), confidential(&[GrantType::AuthorizationCode])),
+    )
+    .unwrap()
+    .client
+    .id;
+    let view = block_on(fx.admin.update_client(&ctx(), &id, to_jwt.clone())).unwrap();
+    assert_eq!(view.access_token_format, AccessTokenFormat::Jwt);
+
+    let fx = Fixture::new();
+    let id = block_on(
+        fx.admin
+            .register_client(&ctx(), confidential(&[GrantType::AuthorizationCode])),
+    )
+    .unwrap()
+    .client
+    .id;
+    let before = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    let err = block_on(fx.admin.update_client(&ctx(), &id, to_jwt)).unwrap_err();
+    assert!(
+        matches!(err, AdminError::AccessTokenAlgorithmNotEnabled(_)),
+        "{err:?}"
+    );
+    let after = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(after.access_token_format, before.access_token_format);
+    assert_eq!(after.access_token_audiences, before.access_token_audiences);
+    assert!(after.access_token_audiences.is_empty());
+    assert_eq!(after.updated_at, before.updated_at);
+}
+
+#[test]
+fn disabled_algorithm_listing_returns_only_jwt_clients_with_a_disabled_algorithm() {
+    let fx = signing_fixture(vec![SigningAlgorithm::Rs256]);
+    let base_id = block_on(
+        fx.admin
+            .register_client(&ctx(), confidential(&[GrantType::AuthorizationCode])),
+    )
+    .unwrap()
+    .client
+    .id;
+    let base = fx.env.store.state().clients[&base_id].clone();
+    let record = |id: &str, format, alg| {
+        let mut r = base.clone();
+        r.id = komainu_domain::ClientId::try_new(id.to_owned()).unwrap();
+        r.access_token_format = format;
+        if format == AccessTokenFormat::Jwt {
+            r.access_token_audiences = vec![resource("https://api.example")];
+        }
+        r.access_token_signing_alg = alg;
+        r
+    };
+    let records = [
+        record("c-es", AccessTokenFormat::Jwt, SigningAlgorithm::Es256),
+        record("c-rs", AccessTokenFormat::Jwt, SigningAlgorithm::Rs256),
+        record(
+            "c-opaque",
+            AccessTokenFormat::Opaque,
+            SigningAlgorithm::Es256,
+        ),
+    ];
+    block_on(async {
+        let mut uow = fx.env.store.begin().await.unwrap();
+        for r in records {
+            uow.clients().insert(&Client::from_record(r)).await.unwrap();
+        }
+        uow.commit().await.unwrap();
+    });
+    let found = block_on(fx.admin.clients_with_disabled_access_token_alg(&ctx())).unwrap();
+    let found: Vec<_> = found
+        .into_iter()
+        .map(|(id, alg)| (id.as_inner().to_string(), alg))
+        .collect();
+    assert_eq!(found, vec![("c-es".to_owned(), SigningAlgorithm::Es256)]);
 }

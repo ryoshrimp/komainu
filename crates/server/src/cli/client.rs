@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use komainu::application::{AdminService, ListPage, RegisterClient};
 use komainu::domain::{
-    ClientId, ClientKeys, ClientName, ClientType, ClientUpdate, GrantType, JwksDocument, JwksUri,
-    Origin, RedirectUri, ScopeSet, TokenEndpointAuthMethod,
+    AccessTokenFormat, ClientId, ClientKeys, ClientName, ClientType, ClientUpdate, GrantType,
+    JwksDocument, JwksUri, Origin, RedirectUri, ResourceUri, ScopeSet, SigningAlgorithm,
+    TokenEndpointAuthMethod,
 };
 
 use super::admin_exit;
@@ -22,6 +23,8 @@ const AUTH_METHODS: [&str; 4] = [
     "private_key_jwt",
     "none",
 ];
+const ACCESS_TOKEN_FORMATS: [&str; 2] = ["opaque", "jwt"];
+const ACCESS_TOKEN_ALGS: [&str; 2] = ["RS256", "ES256"];
 const GRANT_TYPES: [&str; 4] = [
     "authorization_code",
     "client_credentials",
@@ -32,7 +35,7 @@ const GRANT_TYPES: [&str; 4] = [
 #[derive(Debug, Subcommand)]
 pub enum ClientCommand {
     /// Register a client. The secret is shown once.
-    Create(CreateArgs),
+    Create(Box<CreateArgs>),
     /// List clients ordered by client id.
     List {
         #[arg(long, default_value_t = 100)]
@@ -49,7 +52,7 @@ pub enum ClientCommand {
         output: OutputFormat,
     },
     /// Change a client. A list option replaces the whole list; omitted items stay as they are.
-    Update(UpdateArgs),
+    Update(Box<UpdateArgs>),
     /// Replace the secret of a confidential client. The new secret is shown once.
     RotateSecret {
         client_id: String,
@@ -75,6 +78,13 @@ pub struct CreateArgs {
     redirect_uris: Vec<String>,
     #[arg(long = "allowed-origin", value_name = "ORIGIN")]
     allowed_origins: Vec<String>,
+    #[arg(long, value_parser = ACCESS_TOKEN_FORMATS, default_value = "opaque")]
+    access_token_format: String,
+    /// Resource server identifier used as `aud` of JWT access tokens (jwt format only).
+    #[arg(long = "access-token-audience", value_name = "URI")]
+    access_token_audiences: Vec<String>,
+    #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "RS256")]
+    access_token_signing_alg: String,
     /// Default: authorization_code.
     #[arg(long = "grant-type", value_parser = GRANT_TYPES)]
     grant_types: Vec<String>,
@@ -119,6 +129,20 @@ pub struct UpdateArgs {
     /// Remove all allowed origins.
     #[arg(long)]
     clear_allowed_origins: bool,
+    #[arg(long, value_parser = ACCESS_TOKEN_FORMATS)]
+    access_token_format: Option<String>,
+    /// Replaces all audiences of JWT access tokens.
+    #[arg(
+        long = "access-token-audience",
+        value_name = "URI",
+        conflicts_with = "clear_access_token_audiences"
+    )]
+    access_token_audiences: Vec<String>,
+    /// Remove all access token audiences.
+    #[arg(long)]
+    clear_access_token_audiences: bool,
+    #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
+    access_token_signing_alg: Option<String>,
     #[arg(long = "grant-type", value_parser = GRANT_TYPES)]
     grant_types: Vec<String>,
     #[arg(long, value_name = "SCOPES")]
@@ -189,6 +213,13 @@ fn origins(values: &[String]) -> Result<Vec<Origin>, Exit> {
         .collect()
 }
 
+fn resource_uris(values: &[String]) -> Result<Vec<ResourceUri>, Exit> {
+    values
+        .iter()
+        .map(|value| ResourceUri::try_new(value.clone()).map_err(Exit::usage))
+        .collect()
+}
+
 fn grant_types(values: &[String]) -> Result<BTreeSet<GrantType>, Exit> {
     values.iter().map(|value| parse(value)).collect()
 }
@@ -229,6 +260,11 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 skip_consent: args.skip_consent,
                 keys,
                 allowed_origins: origins(&args.allowed_origins)?,
+                access_token_format: parse::<AccessTokenFormat>(&args.access_token_format)?,
+                access_token_audiences: resource_uris(&args.access_token_audiences)?,
+                access_token_signing_alg: parse::<SigningAlgorithm>(
+                    &args.access_token_signing_alg,
+                )?,
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -289,9 +325,23 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 } else {
                     Some(origins(&args.allowed_origins)?)
                 },
-                access_token_format: None,
-                access_token_audiences: None,
-                access_token_signing_alg: None,
+                access_token_format: args
+                    .access_token_format
+                    .as_deref()
+                    .map(parse::<AccessTokenFormat>)
+                    .transpose()?,
+                access_token_audiences: if args.clear_access_token_audiences {
+                    Some(Vec::new())
+                } else if args.access_token_audiences.is_empty() {
+                    None
+                } else {
+                    Some(resource_uris(&args.access_token_audiences)?)
+                },
+                access_token_signing_alg: args
+                    .access_token_signing_alg
+                    .as_deref()
+                    .map(parse::<SigningAlgorithm>)
+                    .transpose()?,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

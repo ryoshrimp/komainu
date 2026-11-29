@@ -136,3 +136,52 @@ async fn disabled_grant_types_are_absent_from_metadata() {
     assert!(!grants.contains("client_credentials"), "{grants}");
     assert!(grants.contains("authorization_code"), "{grants}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_warns_about_jwt_clients_with_a_disabled_algorithm_and_starts() {
+    let db = common::start_db().await;
+    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let config = common::write_config(&db.url, listen, ops);
+    let base = std::fs::read_to_string(&config).unwrap();
+    let with = |alg: &str| {
+        format!("{base}\n[signing]\nencryption_key = \"{KEY}\"\nalgorithms = [\"{alg}\"]\n")
+    };
+    std::fs::write(&config, with("ES256")).unwrap();
+    let output = common::run(
+        &config,
+        &[
+            "client",
+            "create",
+            "--name",
+            "api",
+            "--redirect-uri",
+            "https://app.example/cb",
+            "--access-token-format",
+            "jwt",
+            "--access-token-audience",
+            "https://api.example",
+            "--access-token-signing-alg",
+            "ES256",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = common::stdout(&output);
+    let id = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("client_id: "))
+        .expect("client_id")
+        .trim()
+        .to_owned();
+
+    std::fs::write(&config, with("RS256")).unwrap();
+    let mut child = common::ServeProcess::spawn(&config);
+    wait_ready(ops, &mut child).await;
+
+    let log = std::fs::read_to_string(config.with_file_name("serve.log")).unwrap();
+    let warned = log.lines().any(|line| {
+        line.contains("jwt access token client uses a signing algorithm that is not enabled")
+            && line.contains(&id)
+    });
+    assert!(warned, "{log}");
+}

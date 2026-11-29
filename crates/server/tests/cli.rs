@@ -188,6 +188,112 @@ async fn cli_allowed_origins_are_created_cleared_and_exclusive() {
     assert_eq!(field(&common::stdout(&cleared), "allowed_origins"), "");
 }
 
+const SIGNING_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_access_token_format_is_created_shown_and_reset() {
+    let env = env().await;
+    let mut config = std::fs::read_to_string(&env.config).unwrap();
+    config.push_str(&format!(
+        "\n[signing]\nencryption_key = \"{SIGNING_KEY}\"\nalgorithms = [\"RS256\"]\n"
+    ));
+    std::fs::write(&env.config, config).unwrap();
+    let out = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "api",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--access-token-format",
+        "jwt",
+        "--access-token-audience",
+        "https://api.example",
+        "--access-token-audience",
+        "https://b.example",
+    ]));
+    let id = field(&out, "client_id").to_owned();
+    let created = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "api2",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--access-token-format",
+        "jwt",
+        "--access-token-audience",
+        "https://api.example",
+        "--output",
+        "json",
+    ]));
+    let created: serde_json::Value = serde_json::from_str(&created).unwrap();
+    assert_eq!(created["access_token_format"], "jwt");
+    assert_eq!(
+        created["access_token_audiences"],
+        serde_json::json!(["https://api.example"])
+    );
+    assert_eq!(created["access_token_signing_alg"], "RS256");
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&shown, "access_token_format"), "jwt");
+    assert_eq!(
+        field(&shown, "access_token_audiences"),
+        "https://api.example https://b.example"
+    );
+    assert_eq!(field(&shown, "access_token_signing_alg"), "RS256");
+    let json = common::stdout(&env.run(&["client", "show", &id, "--output", "json"]));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["access_token_format"], "jwt");
+    assert_eq!(
+        json["access_token_audiences"],
+        serde_json::json!(["https://api.example", "https://b.example"])
+    );
+    assert_eq!(json["access_token_signing_alg"], "RS256");
+
+    let both = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--access-token-audience",
+        "https://c.example",
+        "--clear-access-token-audiences",
+    ]);
+    assert_eq!(both.status.code(), Some(2));
+
+    let reset = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--access-token-format",
+        "opaque",
+        "--clear-access-token-audiences",
+    ]);
+    assert_eq!(reset.status.code(), Some(0), "{reset:?}");
+    let reset = common::stdout(&reset);
+    assert_eq!(field(&reset, "access_token_format"), "opaque");
+    assert_eq!(field(&reset, "access_token_audiences"), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_jwt_client_without_signing_exits_2() {
+    let env = env().await;
+    let output = env.run(&[
+        "client",
+        "create",
+        "--name",
+        "api",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--access-token-format",
+        "jwt",
+        "--access-token-audience",
+        "https://api.example",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("not enabled"), "{stderr}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cli_confidential_client_with_http_loopback_redirect_uri_exits_2() {
     // RFC 9700 §2.6: `--type` defaults to confidential, which cannot use `http`.

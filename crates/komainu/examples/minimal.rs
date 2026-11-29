@@ -13,8 +13,8 @@ use komainu::application::{
     AdminError, ApplicationConfig, RegisterClient, RequestContext, ScopeDefinition, new_uuid_v7,
 };
 use komainu::domain::{
-    ClientName, ClientType, GrantType, NewPassword, RedirectUri, ScopeSet, ScopeToken, Secret,
-    TokenEndpointAuthMethod, Username,
+    AccessTokenFormat, ClientName, ClientType, GrantType, NewPassword, RedirectUri, ScopeSet,
+    ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod, Username,
 };
 use komainu::http::HttpConfig;
 
@@ -58,6 +58,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 skip_consent: false,
                 keys: None,
                 allowed_origins: Vec::new(),
+                access_token_format: AccessTokenFormat::Opaque,
+                access_token_audiences: Vec::new(),
+                access_token_signing_alg: SigningAlgorithm::Rs256,
             },
         )
         .await?;

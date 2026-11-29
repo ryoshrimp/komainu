@@ -63,8 +63,8 @@ mod flow {
         RequestContext, ResourceOwnerAuthenticator, ScopeDefinition, StoreError, UnitOfWork,
     };
     use komainu::domain::{
-        ClientName, ClientType, GrantType, NewPassword, RedirectUri, ScopeSet, ScopeToken, Secret,
-        Subject, TokenEndpointAuthMethod, Username,
+        AccessTokenFormat, ClientName, ClientType, GrantType, NewPassword, RedirectUri, ScopeSet,
+        ScopeToken, Secret, SigningAlgorithm, Subject, TokenEndpointAuthMethod, Username,
     };
     use komainu::http::{
         ConsentScreen, DefaultScreens, ErrorScreen, HttpConfig, LoggedOutScreen, LoginScreen,
@@ -120,6 +120,9 @@ mod flow {
                     skip_consent: false,
                     keys: None,
                     allowed_origins: Vec::new(),
+                    access_token_format: AccessTokenFormat::Opaque,
+                    access_token_audiences: Vec::new(),
+                    access_token_signing_alg: SigningAlgorithm::Rs256,
                 },
             )
             .await

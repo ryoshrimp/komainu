@@ -14,7 +14,8 @@ macro_rules! columns {
     () => {
         "id, name, client_type, auth_method, secret_hash, redirect_uris, grant_types, \
          allowed_scopes, default_scopes, skip_consent, jwks, jwks_uri, status, created_at, \
-         updated_at, allowed_origins"
+         updated_at, allowed_origins, access_token_format, access_token_audiences, \
+         access_token_signing_alg"
     };
 }
 
@@ -29,6 +30,10 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
     let allowed_origins = col::<Vec<String>>(row, "allowed_origins")?
         .into_iter()
         .map(|o| valid(Origin::try_new(o), "clients.allowed_origins"))
+        .collect::<Result<_, _>>()?;
+    let access_token_audiences = col::<Vec<String>>(row, "access_token_audiences")?
+        .into_iter()
+        .map(|u| valid(ResourceUri::try_new(u), "clients.access_token_audiences"))
         .collect::<Result<_, _>>()?;
     let grant_types = col::<Vec<String>>(row, "grant_types")?
         .iter()
@@ -64,9 +69,17 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         skip_consent: col(row, "skip_consent")?,
         keys,
         allowed_origins,
-        access_token_format: AccessTokenFormat::Opaque,
-        access_token_audiences: Vec::new(),
-        access_token_signing_alg: SigningAlgorithm::Rs256,
+        access_token_format: AccessTokenFormat::from_str(&col::<String>(
+            row,
+            "access_token_format",
+        )?)
+        .map_err(|_| corrupted("clients.access_token_format"))?,
+        access_token_audiences,
+        access_token_signing_alg: SigningAlgorithm::from_str(&col::<String>(
+            row,
+            "access_token_signing_alg",
+        )?)
+        .map_err(|_| corrupted("clients.access_token_signing_alg"))?,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
         created_at: col(row, "created_at")?,
@@ -118,8 +131,10 @@ impl ClientRepository for PgUnitOfWork {
             sqlx::query(
                 "INSERT INTO clients (id, name, client_type, auth_method, secret_hash, \
                  redirect_uris, grant_types, allowed_scopes, default_scopes, skip_consent, \
-                 jwks, jwks_uri, status, created_at, updated_at, allowed_origins) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+                 jwks, jwks_uri, status, created_at, updated_at, allowed_origins, access_token_format, \
+                 access_token_audiences, access_token_signing_alg) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
+                 $17, $18, $19)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -137,6 +152,9 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.created_at)
             .bind(r.updated_at)
             .bind(allowed_origins_to_db(&r))
+            .bind(r.access_token_format.as_str())
+            .bind(access_token_audiences_to_db(&r))
+            .bind(r.access_token_signing_alg.as_str())
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -152,7 +170,8 @@ impl ClientRepository for PgUnitOfWork {
                  secret_hash = $5, redirect_uris = $6, grant_types = $7, allowed_scopes = $8, \
                  default_scopes = $9, skip_consent = $10, jwks = $11, jwks_uri = $12, \
                  status = $13, created_at = $14, updated_at = $15, \
-                 allowed_origins = $16 WHERE id = $1",
+                 allowed_origins = $16, access_token_format = $17, \
+                 access_token_audiences = $18, access_token_signing_alg = $19 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -170,6 +189,9 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.created_at)
             .bind(r.updated_at)
             .bind(allowed_origins_to_db(&r))
+            .bind(r.access_token_format.as_str())
+            .bind(access_token_audiences_to_db(&r))
+            .bind(r.access_token_signing_alg.as_str())
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -215,6 +237,13 @@ fn allowed_origins_to_db(r: &ClientRecord) -> Vec<String> {
     r.allowed_origins
         .iter()
         .map(|o| o.as_str().to_owned())
+        .collect()
+}
+
+fn access_token_audiences_to_db(r: &ClientRecord) -> Vec<String> {
+    r.access_token_audiences
+        .iter()
+        .map(|u| u.as_str().to_owned())
         .collect()
 }
 

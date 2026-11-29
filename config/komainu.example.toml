@@ -37,6 +37,8 @@ require_state = false
 # and prefer KOMAINU_SIGNING__ENCRYPTION_KEY over writing it here.
 # encryption_key = ""
 # algorithms = ["ES256"]        # "ES256", "RS256"
+# Include "RS256" to use the default algorithm of JWT access tokens. If you remove an
+# algorithm later, token requests of JWT clients that use it fail.
 # active_days = 90
 # prepublish_days = 7
 # retire_overlap_days = 7       # at least oauth.access_token_ttl_secs
