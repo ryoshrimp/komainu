@@ -5,6 +5,7 @@
 //! request ids and HTTP metrics. It holds no business rules.
 
 mod authorize;
+mod bearer;
 mod client_auth;
 mod consent;
 mod cookies;
@@ -29,6 +30,7 @@ use axum::routing::{get, post};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
 
+pub use bearer::TokenServiceVerifier;
 pub use csp::{ContentSecurityPolicy, CspError};
 pub use metadata::AuthorizationServerMetadata;
 pub use screens::{

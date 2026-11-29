@@ -11,7 +11,7 @@ categories = ["authentication", "web-programming::http-server"]
 
 [features]
 default = ["http", "postgres", "std", "jwks-uri"]
-http = ["dep:komainu-http", "dep:axum"]
+http = ["dep:komainu-http", "dep:axum", "dep:komainu-bearer"]
 postgres = ["dep:komainu-adapter-postgres"]
 std = ["dep:komainu-adapter-std"]
 jwks-uri = ["dep:komainu-adapter-http"]
@@ -21,6 +21,7 @@ komainu-domain.workspace = true
 komainu-application.workspace = true
 komainu-http = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
+komainu-bearer = { workspace = true, optional = true }
 komainu-adapter-postgres = { workspace = true, optional = true }
 komainu-adapter-std = { workspace = true, optional = true }
 komainu-adapter-http = { workspace = true, optional = true }
@@ -32,6 +33,14 @@ required-features = ["http", "postgres", "std"]
 
 [[example]]
 name = "custom_screens"
+required-features = ["http", "std"]
+
+[[example]]
+name = "resource_server"
+required-features = ["http", "std"]
+
+[[test]]
+name = "resource_server"
 required-features = ["http", "std"]
 
 [dev-dependencies]

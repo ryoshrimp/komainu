@@ -12,6 +12,7 @@ categories = ["authentication", "web-programming::http-server"]
 [dependencies]
 komainu-application.workspace = true
 komainu-domain.workspace = true
+komainu-bearer.workspace = true
 axum.workspace = true
 tower.workspace = true
 tower-http.workspace = true
