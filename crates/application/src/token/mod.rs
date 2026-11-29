@@ -487,6 +487,7 @@ impl TokenService {
             client_id: access.client_id().clone(),
             subject: access.subject().cloned(),
             scope: access.scope().clone(),
+            audiences: access.audiences().to_vec(),
             issued_at: access.issued_at(),
             expires_at: access.expires_at(),
         }))

@@ -432,3 +432,27 @@ fn an_empty_resource_is_invalid_at_refresh() {
     );
     assert_eq!(reason(r), InvalidTargetReason::InvalidUri);
 }
+
+fn verified_audiences(fx: &Fixture, response: &TokenResponse) -> Vec<ResourceUri> {
+    block_on(fx.token.verify_access_token(response.access_token.expose()))
+        .unwrap()
+        .unwrap()
+        .audiences
+}
+
+#[test]
+fn verify_access_token_returns_the_audience_of_the_token() {
+    let (fx, client) = setup();
+    let code = code_for(&fx, &client, &[]);
+    let request = with_resources(code_request(&code), &[B]);
+    let response = exchange(&fx, client.basic(), request).unwrap();
+    assert_eq!(verified_audiences(&fx, &response), uris(&[B]));
+}
+
+#[test]
+fn verify_access_token_returns_empty_audiences_without_resource() {
+    let (fx, client) = setup_with(&[]);
+    let code = code_for(&fx, &client, &[]);
+    let response = exchange(&fx, client.basic(), code_request(&code)).unwrap();
+    assert!(verified_audiences(&fx, &response).is_empty());
+}
