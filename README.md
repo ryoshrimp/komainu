@@ -68,6 +68,9 @@ Operations:
 Secrets (tokens, codes, client secrets, session IDs) are stored only as SHA-256 hashes, passwords
 are stored with Argon2id, and none of these values is written to the logs.
 
+See [docs/security/rfc9700.md](docs/security/rfc9700.md) for how komainu measures up against
+RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not do yet.
+
 Not supported (yet): OpenID Connect, JWT access tokens, the token introspection endpoint, dynamic
 client registration, signed metadata, the implicit and password grants, external identity
 providers, rate limiting of logins, TLS termination (use a reverse proxy), translations of the

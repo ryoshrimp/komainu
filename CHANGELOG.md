@@ -69,6 +69,10 @@ a breaking change bumps the minor version.
   port without registering it, but must send `redirect_uri` in the authorization request. A code
   is still redeemed only with the exact URI of the authorization request. `RedirectUri` has new
   methods `is_loopback` and `accepts`.
+- [`docs/security/rfc9700.md`](docs/security/rfc9700.md), a checklist of the requirements of
+  [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) (OAuth 2.0 Security Best Current Practice) for
+  an authorization server, with the status of each (met, gap with an issue number, planned, or
+  not applicable).
 
 ### Changed
 
