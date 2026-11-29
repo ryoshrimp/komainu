@@ -64,6 +64,9 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         skip_consent: col(row, "skip_consent")?,
         keys,
         allowed_origins,
+        access_token_format: AccessTokenFormat::Opaque,
+        access_token_audiences: Vec::new(),
+        access_token_signing_alg: SigningAlgorithm::Rs256,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
         created_at: col(row, "created_at")?,

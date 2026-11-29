@@ -6,9 +6,9 @@ mod issuer;
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    Client, ClientId, ClientKeys, ClientName, ClientType, ClientUpdate, GrantType, JwksDocument,
-    NewClient, NewPassword, OpaqueToken, Origin, RedirectUri, RevocationReason, ScopeSet,
-    TokenEndpointAuthMethod, User, UserId, Username,
+    AccessTokenFormat, Client, ClientId, ClientKeys, ClientName, ClientType, ClientUpdate,
+    GrantType, JwksDocument, NewClient, NewPassword, OpaqueToken, Origin, RedirectUri,
+    RevocationReason, ScopeSet, SigningAlgorithm, TokenEndpointAuthMethod, User, UserId, Username,
 };
 use komainu_jose::JwkSet;
 use time::OffsetDateTime;
@@ -229,6 +229,9 @@ impl AdminService {
                 skip_consent: input.skip_consent,
                 keys: input.keys,
                 allowed_origins: input.allowed_origins,
+                access_token_format: AccessTokenFormat::Opaque,
+                access_token_audiences: Vec::new(),
+                access_token_signing_alg: SigningAlgorithm::Rs256,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

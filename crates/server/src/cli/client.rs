@@ -289,6 +289,9 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 } else {
                     Some(origins(&args.allowed_origins)?)
                 },
+                access_token_format: None,
+                access_token_audiences: None,
+                access_token_signing_alg: None,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

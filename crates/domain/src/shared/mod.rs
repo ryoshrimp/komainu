@@ -5,6 +5,7 @@ mod jwks;
 mod origin;
 mod pkce;
 mod redirect_uri;
+mod resource_uri;
 mod scope;
 mod state;
 mod subject;
@@ -15,6 +16,7 @@ pub use jwks::{ClientKeys, JwksDocument, JwksUri};
 pub use origin::Origin;
 pub use pkce::{CodeChallenge, CodeChallengeMethod, CodeVerifier, PkceChallenge};
 pub use redirect_uri::RedirectUri;
+pub use resource_uri::ResourceUri;
 pub use scope::{ScopeSet, ScopeToken};
 pub use state::State;
 pub use subject::{

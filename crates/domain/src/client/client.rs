@@ -7,8 +7,41 @@ use time::OffsetDateTime;
 use super::event::ClientEvent;
 use crate::error::DomainError;
 use crate::{
-    ClientId, ClientKeys, ClientName, OpaqueToken, Origin, RedirectUri, ScopeSet, TokenHash,
+    ClientId, ClientKeys, ClientName, OpaqueToken, Origin, RedirectUri, ResourceUri, ScopeSet,
+    SigningAlgorithm, TokenHash,
 };
+
+/// How the token endpoint issues access tokens to a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AccessTokenFormat {
+    /// A random opaque string (43 characters).
+    #[default]
+    Opaque,
+    /// An RFC 9068 JWT.
+    Jwt,
+}
+
+impl AccessTokenFormat {
+    /// "opaque" / "jwt"
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Opaque => "opaque",
+            Self::Jwt => "jwt",
+        }
+    }
+}
+
+impl FromStr for AccessTokenFormat {
+    type Err = DomainError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "opaque" => Ok(Self::Opaque),
+            "jwt" => Ok(Self::Jwt),
+            _ => Err(DomainError::invalid("access_token_format", "unknown value")),
+        }
+    }
+}
 
 /// Whether the client can keep a secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -149,6 +182,9 @@ pub struct NewClient {
     pub skip_consent: bool,
     pub keys: Option<ClientKeys>,
     pub allowed_origins: Vec<Origin>,
+    pub access_token_format: AccessTokenFormat,
+    pub access_token_audiences: Vec<ResourceUri>,
+    pub access_token_signing_alg: SigningAlgorithm,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -165,6 +201,12 @@ pub struct ClientUpdate {
     pub keys: Option<ClientKeys>,
     /// `Some` replaces the allowed origins.
     pub allowed_origins: Option<Vec<Origin>>,
+    /// `Some` replaces the access token format.
+    pub access_token_format: Option<AccessTokenFormat>,
+    /// `Some` replaces the access token audiences.
+    pub access_token_audiences: Option<Vec<ResourceUri>>,
+    /// `Some` replaces the access token signing algorithm.
+    pub access_token_signing_alg: Option<SigningAlgorithm>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +237,9 @@ pub struct Client {
     skip_consent: bool,
     keys: Option<ClientKeys>,
     allowed_origins: Vec<Origin>,
+    access_token_format: AccessTokenFormat,
+    access_token_audiences: Vec<ResourceUri>,
+    access_token_signing_alg: SigningAlgorithm,
     status: ClientStatus,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
@@ -217,6 +262,9 @@ pub struct ClientRecord {
     pub skip_consent: bool,
     pub keys: Option<ClientKeys>,
     pub allowed_origins: Vec<Origin>,
+    pub access_token_format: AccessTokenFormat,
+    pub access_token_audiences: Vec<ResourceUri>,
+    pub access_token_signing_alg: SigningAlgorithm,
     pub status: ClientStatus,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -241,6 +289,9 @@ impl Client {
             skip_consent: new.skip_consent,
             keys: new.keys,
             allowed_origins: new.allowed_origins,
+            access_token_format: new.access_token_format,
+            access_token_audiences: new.access_token_audiences,
+            access_token_signing_alg: new.access_token_signing_alg,
             status: ClientStatus::Active,
             created_at: now,
             updated_at: now,
@@ -298,6 +349,15 @@ impl Client {
             allowed_origins: update
                 .allowed_origins
                 .unwrap_or_else(|| self.allowed_origins.clone()),
+            access_token_format: update
+                .access_token_format
+                .unwrap_or(self.access_token_format),
+            access_token_audiences: update
+                .access_token_audiences
+                .unwrap_or_else(|| self.access_token_audiences.clone()),
+            access_token_signing_alg: update
+                .access_token_signing_alg
+                .unwrap_or(self.access_token_signing_alg),
             status: self.status,
             created_at: self.created_at,
             updated_at: now,
@@ -397,6 +457,18 @@ impl Client {
         &self.allowed_origins
     }
 
+    pub fn access_token_format(&self) -> AccessTokenFormat {
+        self.access_token_format
+    }
+
+    pub fn access_token_audiences(&self) -> &[ResourceUri] {
+        &self.access_token_audiences
+    }
+
+    pub fn access_token_signing_alg(&self) -> SigningAlgorithm {
+        self.access_token_signing_alg
+    }
+
     /// Whether `origin` may call the token endpoints from a browser: the client must be
     /// active, public and have registered the origin.
     pub fn allows_origin(&self, origin: &Origin) -> bool {
@@ -478,6 +550,9 @@ impl Client {
             skip_consent: self.skip_consent,
             keys: self.keys.clone(),
             allowed_origins: self.allowed_origins.clone(),
+            access_token_format: self.access_token_format,
+            access_token_audiences: self.access_token_audiences.clone(),
+            access_token_signing_alg: self.access_token_signing_alg,
             status: self.status,
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -499,6 +574,9 @@ impl Client {
             skip_consent: record.skip_consent,
             keys: record.keys,
             allowed_origins: record.allowed_origins,
+            access_token_format: record.access_token_format,
+            access_token_audiences: record.access_token_audiences,
+            access_token_signing_alg: record.access_token_signing_alg,
             status: record.status,
             created_at: record.created_at,
             updated_at: record.updated_at,
@@ -612,6 +690,29 @@ impl Client {
         if unique.len() != self.allowed_origins.len() {
             return Err(violation("allowed_origins must not contain duplicates"));
         }
+        match self.access_token_format {
+            AccessTokenFormat::Opaque if !self.access_token_audiences.is_empty() => {
+                return Err(violation(
+                    "access_token_audiences require the jwt access token format",
+                ));
+            }
+            AccessTokenFormat::Jwt if !(1..=10).contains(&self.access_token_audiences.len()) => {
+                return Err(violation(
+                    "access_token_audiences must contain 1 to 10 entries",
+                ));
+            }
+            _ => {}
+        }
+        let unique: BTreeSet<&str> = self
+            .access_token_audiences
+            .iter()
+            .map(ResourceUri::as_str)
+            .collect();
+        if unique.len() != self.access_token_audiences.len() {
+            return Err(violation(
+                "access_token_audiences must not contain duplicates",
+            ));
+        }
         Ok(())
     }
 }
@@ -658,6 +759,9 @@ mod tests {
             skip_consent: false,
             keys: None,
             allowed_origins: Vec::new(),
+            access_token_format: AccessTokenFormat::Opaque,
+            access_token_audiences: Vec::new(),
+            access_token_signing_alg: SigningAlgorithm::Rs256,
         }
     }
 
@@ -1316,5 +1420,156 @@ mod tests {
         assert!(!client.allows_origin(&origin("https://b.example")));
         client.disable(now());
         assert!(!client.allows_origin(&origin("https://a.example")));
+    }
+
+    fn resource(s: &str) -> ResourceUri {
+        ResourceUri::try_new(s).unwrap()
+    }
+
+    fn audiences(n: usize) -> Vec<ResourceUri> {
+        (0..n)
+            .map(|i| resource(&format!("https://api{i}.example")))
+            .collect()
+    }
+
+    fn jwt_input(audiences: Vec<ResourceUri>) -> NewClient {
+        let mut new = new_client(ClientType::Public);
+        new.access_token_format = AccessTokenFormat::Jwt;
+        new.access_token_audiences = audiences;
+        new
+    }
+
+    #[test]
+    fn access_token_format_round_trip() {
+        for f in [AccessTokenFormat::Opaque, AccessTokenFormat::Jwt] {
+            assert_eq!(f.as_str().parse(), Ok(f));
+        }
+        assert!("JWT".parse::<AccessTokenFormat>().is_err());
+        assert!("".parse::<AccessTokenFormat>().is_err());
+    }
+
+    #[test]
+    fn access_token_defaults_and_record_round_trip() {
+        let client = Client::register(new_client(ClientType::Public), None, now()).unwrap();
+        assert_eq!(client.access_token_format(), AccessTokenFormat::Opaque);
+        assert!(client.access_token_audiences().is_empty());
+        assert_eq!(client.access_token_signing_alg(), SigningAlgorithm::Rs256);
+
+        let mut new = jwt_input(audiences(2));
+        new.access_token_signing_alg = SigningAlgorithm::Es256;
+        let client = Client::register(new, None, now()).unwrap();
+        let restored = Client::from_record(client.to_record());
+        assert_eq!(restored.access_token_format(), AccessTokenFormat::Jwt);
+        assert_eq!(restored.access_token_audiences(), audiences(2));
+        assert_eq!(restored.access_token_signing_alg(), SigningAlgorithm::Es256);
+    }
+
+    #[test]
+    fn access_token_audience_rules_on_register() {
+        let mut opaque = new_client(ClientType::Public);
+        opaque.access_token_audiences = audiences(1);
+        assert_eq!(
+            Client::register(opaque, None, now()).unwrap_err(),
+            DomainError::ClientInvariant(
+                "access_token_audiences require the jwt access token format"
+            )
+        );
+        for n in [0, 11] {
+            assert_eq!(
+                Client::register(jwt_input(audiences(n)), None, now()).unwrap_err(),
+                DomainError::ClientInvariant("access_token_audiences must contain 1 to 10 entries"),
+                "{n}"
+            );
+        }
+        assert!(Client::register(jwt_input(audiences(1)), None, now()).is_ok());
+        assert!(Client::register(jwt_input(audiences(10)), None, now()).is_ok());
+        let dup = vec![resource("https://a.example"), resource("https://a.example")];
+        assert_eq!(
+            Client::register(jwt_input(dup), None, now()).unwrap_err(),
+            DomainError::ClientInvariant("access_token_audiences must not contain duplicates")
+        );
+        // A trailing slash makes a different value.
+        let distinct = vec![
+            resource("https://a.example"),
+            resource("https://a.example/"),
+        ];
+        assert!(Client::register(jwt_input(distinct), None, now()).is_ok());
+    }
+
+    #[test]
+    fn access_token_format_updates() {
+        let mut client = Client::register(new_client(ClientType::Public), None, now()).unwrap();
+        // Switching to jwt without audiences fails and keeps the state.
+        let only_format = ClientUpdate {
+            access_token_format: Some(AccessTokenFormat::Jwt),
+            ..Default::default()
+        };
+        assert_eq!(
+            client.update(only_format, now()),
+            Err(DomainError::ClientInvariant(
+                "access_token_audiences must contain 1 to 10 entries"
+            ))
+        );
+        assert_eq!(client.access_token_format(), AccessTokenFormat::Opaque);
+
+        let to_jwt = ClientUpdate {
+            access_token_format: Some(AccessTokenFormat::Jwt),
+            access_token_audiences: Some(audiences(1)),
+            access_token_signing_alg: Some(SigningAlgorithm::Es256),
+            ..Default::default()
+        };
+        client.update(to_jwt, now()).unwrap();
+        assert_eq!(client.access_token_format(), AccessTokenFormat::Jwt);
+        assert_eq!(client.access_token_audiences(), audiences(1));
+        assert_eq!(client.access_token_signing_alg(), SigningAlgorithm::Es256);
+
+        // Too many audiences, audiences left on an opaque target, and duplicates are
+        // violations that keep the state.
+        let too_many = ClientUpdate {
+            access_token_audiences: Some(audiences(11)),
+            ..Default::default()
+        };
+        assert_eq!(
+            client.update(too_many, now()),
+            Err(DomainError::ClientInvariant(
+                "access_token_audiences must contain 1 to 10 entries"
+            ))
+        );
+        assert_eq!(client.access_token_audiences(), audiences(1));
+        let keep_audiences = ClientUpdate {
+            access_token_format: Some(AccessTokenFormat::Opaque),
+            ..Default::default()
+        };
+        assert_eq!(
+            client.update(keep_audiences, now()),
+            Err(DomainError::ClientInvariant(
+                "access_token_audiences require the jwt access token format"
+            ))
+        );
+        assert_eq!(client.access_token_format(), AccessTokenFormat::Jwt);
+
+        let dup = ClientUpdate {
+            access_token_audiences: Some(vec![
+                resource("https://a.example"),
+                resource("https://a.example"),
+            ]),
+            ..Default::default()
+        };
+        assert_eq!(
+            client.update(dup, now()),
+            Err(DomainError::ClientInvariant(
+                "access_token_audiences must not contain duplicates"
+            ))
+        );
+        assert_eq!(client.access_token_audiences(), audiences(1));
+
+        let to_opaque = ClientUpdate {
+            access_token_format: Some(AccessTokenFormat::Opaque),
+            access_token_audiences: Some(Vec::new()),
+            ..Default::default()
+        };
+        client.update(to_opaque, now()).unwrap();
+        assert_eq!(client.access_token_format(), AccessTokenFormat::Opaque);
+        assert!(client.access_token_audiences().is_empty());
     }
 }
