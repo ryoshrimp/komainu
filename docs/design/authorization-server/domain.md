@@ -59,10 +59,11 @@ crates/domain/src/
 | `PasswordHash` | `String` | 空でない（PHC 文字列形式は adapter の責任） | derive | | |
 | `ScopeToken` | `String` | 1 文字以上、各文字が NQCHAR（`%x21 / %x23-5B / %x5D-7E`、§3.3） | derive | ✓ | |
 | `Origin` | `String` | 1〜253 バイトで、空白・制御文字・`\` を含まず、`scheme://host[:port]` の形だけ（ユーザー情報・パス・クエリ・フラグメントを含まない）。スキームは `https`、または `http` でホストが `localhost`・`127.0.0.1`・`[::1]`。ポートは 0 不可。`url` クレートが書き換える綴り（既定ポートの明記、`127.1`、パーセントエンコード、非 ASCII のホスト、ゼロ詰めや空のポート）は受け付けない。大文字小文字は小文字にそろえて保持する | 手書き: `try_new(impl Into<String>) -> Result<Origin, DomainError>`（検証し、正規形（小文字）を保持する）、`as_str(&self) -> &str`、`Display`。標準の `#[derive(Debug, Clone, PartialEq, Eq, Hash)]` を付ける。derive の validator は値を変えられないため手書きにする | | クライアントの `allowed_origins` と CORS の判定に使う（[browser-based-apps 設計書](../browser-based-apps/README.md)） |
+| `ResourceUri` | `String` | 1〜255 バイトで、空白・制御文字・`\`・`#`・`?`・非 ASCII 文字を含まず、`url::Url::parse` が成功する絶対 URI。スキームは `https`、または `http` でホストが `localhost`・`127.0.0.1`・`[::1]`。ユーザー情報なし、ホストあり、ポートは 0 不可。正規化せず入力のまま保持する（末尾の `/` の有無・大文字小文字の違いは別の値） | 手書き: `try_new(impl Into<String>) -> Result<ResourceUri, DomainError>`（エラーは `DomainError::invalid("resource_uri", ...)`）、`as_str(&self) -> &str`、`Display`。標準の `#[derive(Debug, Clone, PartialEq, Eq, Hash)]` を付ける | | クライアントの `access_token_audiences`（JWT アクセストークンの `aud`）に使う（[JWT アクセストークン設計書](../jwt-access-tokens/README.md) §4.1） |
 | `ScopeSet` | `BTreeSet<ScopeToken>` | 下を参照 | 手書き: `ValueObject` derive は使わず、標準の `#[derive(Debug, Clone, PartialEq, Eq, Hash)]` を付ける | | |
 | `RedirectUri` | `String` | 下を参照 | derive | | |
 | `State` | `String` | 1〜1024 文字、各文字が VSCHAR（`%x20-7E`、附録 A.5） | derive | | 1024 は komainu 独自の上限 |
-| `OpaqueToken` | `Secret<String>` | 1〜512 バイト、各文字が VSCHAR | 手書き: 下の節のメソッドと `Debug`（`OpaqueToken([REDACTED])`）。`Clone`、`PartialEq`、`Hash` は実装しない | | 平文のトークン、コード、シークレット、CSRF トークン、セッショントークン |
+| `OpaqueToken` | `Secret<String>` | 1〜8192 バイト（JWT アクセストークンを `/revoke` と `verify_access_token` に渡せるように 512 から広げた。client secret・認可コード・リフレッシュトークン・cookie・フォームの解析にも及ぶ）、各文字が VSCHAR | 手書き: 下の節のメソッドと `Debug`（`OpaqueToken([REDACTED])`）。`Clone`、`PartialEq`、`Hash` は実装しない | | 平文のトークン、コード、シークレット、CSRF トークン、セッショントークン |
 | `TokenHash` | `[u8; 32]` | なし | 手書き: `Clone`、`Copy`、`PartialEq`、`Eq`、`Hash`、`PartialOrd`、`Ord` を標準の derive で付け、`Debug` だけを手で書く | ✓ | `OpaqueToken` の SHA-256。`Debug` は `TokenHash(` + 先頭 4 バイトの 16 進表記（小文字 8 文字）+ `…)` |
 | `AuthorizationRequestId` / `GrantId` | `uuid::Uuid` | なし（`new`） | derive（`Copy` も付ける） | ✓ | |
 
@@ -156,6 +157,9 @@ pub struct NewClient {
     pub auth_method: TokenEndpointAuthMethod,
     pub redirect_uris: Vec<RedirectUri>,
     pub allowed_origins: Vec<Origin>,   // CORS を許す Origin（公開クライアントだけ）
+    pub access_token_format: AccessTokenFormat,          // 既定 Opaque
+    pub access_token_audiences: Vec<ResourceUri>,        // aud。Jwt なら 1〜10 件、Opaque なら空
+    pub access_token_signing_alg: SigningAlgorithm,      // 既定 Rs256。Opaque でも保持する（使わない）
     pub grant_types: BTreeSet<GrantType>,
     pub allowed_scopes: ScopeSet,
     pub default_scopes: ScopeSet,
@@ -166,6 +170,9 @@ pub struct ClientUpdate {           // None means "leave unchanged"
     pub name: Option<ClientName>,
     pub redirect_uris: Option<Vec<RedirectUri>>,
     pub allowed_origins: Option<Vec<Origin>>,
+    pub access_token_format: Option<AccessTokenFormat>,
+    pub access_token_audiences: Option<Vec<ResourceUri>>,
+    pub access_token_signing_alg: Option<SigningAlgorithm>,
     pub grant_types: Option<BTreeSet<GrantType>>,
     pub allowed_scopes: Option<ScopeSet>,
     pub default_scopes: Option<ScopeSet>,
@@ -174,6 +181,9 @@ pub struct ClientUpdate {           // None means "leave unchanged"
 }
 
 pub enum ClientStatus { Active, Disabled }
+
+/// How the token endpoint issues access tokens to a client (`opaque` / `jwt`, `as_str` と `FromStr`)。
+pub enum AccessTokenFormat { Opaque /* default */, Jwt }
 
 impl Client {
     pub fn register(new: NewClient, secret_hash: Option<TokenHash>, now: OffsetDateTime) -> Result<Client, DomainError>;
@@ -192,6 +202,9 @@ impl Client {
     pub fn allowed_origins(&self) -> &[Origin];
     /// 有効な公開クライアントで、`origin` を登録していれば true（CORS の判定、RFC 10017 §6.3.3.4）。
     pub fn allows_origin(&self, origin: &Origin) -> bool;
+    pub fn access_token_format(&self) -> AccessTokenFormat;
+    pub fn access_token_audiences(&self) -> &[ResourceUri];
+    pub fn access_token_signing_alg(&self) -> SigningAlgorithm;
     pub fn grant_types(&self) -> &BTreeSet<GrantType>;
     pub fn allowed_scopes(&self) -> &ScopeSet;
     pub fn default_scopes(&self) -> &ScopeSet;
@@ -224,7 +237,8 @@ pub enum ScopeError { NotAllowed, NoDefault }
    - `Public` クライアントの場合だけ、`http` で、ループバック URI（`is_loopback()`。ホストが `localhost`、`127.0.0.1`、`[::1]` のどれかで、別表記や `\` を含まない）。`Confidential` は `http` を使えない（RFC 9700 §2.6）
    - `Public` クライアントの場合だけ、`http`・`https` 以外のスキームで、スキームに `.` を含むもの（逆ドメイン形式。RFC 8252 §7.1。ネイティブアプリ用）
 8. `allowed_origins` は 10 個以下で重複がなく、`Confidential` なら空。
-9. `update` では `client_type` を変えられない。`rotate_secret` は `Public` なら `InvalidState` を返す。
+9. `access_token_format` が `Opaque` なら `access_token_audiences` は空（`"access_token_audiences require the jwt access token format"`）。`Jwt` なら 1〜10 件（`"access_token_audiences must contain 1 to 10 entries"`）。どちらも重複（文字列の比較）がない（`"access_token_audiences must not contain duplicates"`）。
+10. `update` では `client_type` を変えられない。`rotate_secret` は `Public` なら `InvalidState` を返す。
 
 イベント（`ClientEvent`、各バリアントに `client_id` と `occurred_at` を含む）: `Registered`、`Updated`、`SecretRotated`、`Disabled`、`Enabled`。`disable` と `enable` は、すでにその状態なら何もせず、イベントも積まない。
 

@@ -2192,6 +2192,7 @@ dependencies = [
  "komainu-jose",
  "komainu-testkit",
  "serde",
+ "serde_json",
  "thiserror",
  "time",
  "uuid",

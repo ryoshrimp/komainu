@@ -22,6 +22,7 @@ thiserror.workspace = true
 # Path only: dev-dependencies without a version are dropped when packaging, which breaks the
 # application <-> testkit cycle.
 komainu-testkit = { path = "../testkit" }
+serde_json.workspace = true
 
 [lints]
 workspace = true

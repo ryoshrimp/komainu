@@ -2,6 +2,7 @@
 
 use komainu_domain::{Client, GrantType};
 
+use super::access_jwt::AccessTokenSigners;
 use super::{Step, TokenError, TokenRequest, TokenService};
 use crate::config::ApplicationConfig;
 use crate::context::RequestContext;
@@ -22,6 +23,7 @@ pub(crate) trait GrantHandler: Send + Sync {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
+        signers: &'a AccessTokenSigners,
     ) -> BoxFuture<'a, Result<Step, TokenError>>;
 }
 
@@ -93,8 +95,9 @@ impl GrantHandler for AuthorizationCodeGrant {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
+        signers: &'a AccessTokenSigners,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.authorization_code(ctx, uow, client, request))
+        Box::pin(service.authorization_code(ctx, uow, client, request, signers))
     }
 }
 
@@ -112,8 +115,9 @@ impl GrantHandler for ClientCredentialsGrant {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
+        signers: &'a AccessTokenSigners,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.client_credentials(ctx, uow, client, request))
+        Box::pin(service.client_credentials(ctx, uow, client, request, signers))
     }
 }
 
@@ -131,8 +135,9 @@ impl GrantHandler for RefreshTokenGrant {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
+        signers: &'a AccessTokenSigners,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.refresh_token(ctx, uow, client, request))
+        Box::pin(service.refresh_token(ctx, uow, client, request, signers))
     }
 }
 
@@ -150,8 +155,9 @@ impl GrantHandler for JwtBearerGrant {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
+        signers: &'a AccessTokenSigners,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.jwt_bearer(ctx, uow, client, request))
+        Box::pin(service.jwt_bearer(ctx, uow, client, request, signers))
     }
 }
 

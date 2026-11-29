@@ -12,8 +12,9 @@ use komainu_application::{
     ScopeDefinition, TokenRequest, TokenResponse, TokenService,
 };
 use komainu_domain::{
-    AuthorizationRequestId, ClientId, ClientName, ClientType, GrantType, NewPassword, OpaqueToken,
-    RedirectUri, ScopeSet, ScopeToken, Secret, TokenEndpointAuthMethod, Username,
+    AccessTokenFormat, AuthorizationRequestId, ClientId, ClientName, ClientType, GrantType,
+    NewPassword, OpaqueToken, RedirectUri, ScopeSet, ScopeToken, Secret, SigningAlgorithm,
+    TokenEndpointAuthMethod, Username,
 };
 use komainu_testkit::TestEnv;
 
@@ -67,7 +68,10 @@ impl Fixture {
     }
 
     pub fn with_config(config: ApplicationConfig) -> Self {
-        let env = TestEnv::new(config);
+        Self::with_env(TestEnv::new(config))
+    }
+
+    pub fn with_env(env: TestEnv) -> Self {
         let deps = env.deps.clone();
         Self {
             admin: AdminService::new(deps.clone()),
@@ -100,6 +104,9 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         skip_consent: false,
         keys: None,
         allowed_origins: Vec::new(),
+        access_token_format: AccessTokenFormat::Opaque,
+        access_token_audiences: Vec::new(),
+        access_token_signing_alg: SigningAlgorithm::Rs256,
     }
 }
 

@@ -353,6 +353,9 @@ async fn tokens_are_stored_hashed_only() {
                 skip_consent: true,
                 keys: None,
                 allowed_origins: Vec::new(),
+                access_token_format: AccessTokenFormat::Opaque,
+                access_token_audiences: Vec::new(),
+                access_token_signing_alg: SigningAlgorithm::Rs256,
             },
         )
         .await
