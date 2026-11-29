@@ -365,7 +365,7 @@ impl AuthorizationService {
 10. `AuthorizationRequest` を作る（CSRF トークンを生成し、ハッシュを保存）。
 11. セッションを確かめる: `session` が `Some` で、`LoginSession` があり、`is_valid_at(now)`、かつ `authenticator.is_active` が `true` のときだけ「ログイン済み」とする。
     - 未ログイン → 保存して commit し、`LoginRequired`
-    - ログイン済みで、`skip_consent=true` か、Consent があって要求スコープを覆う → その場で `approve` し、認可コードを発行する。`AuthorizationRequest`（`Approved`）を insert してから `AuthorizationCode` を insert し、監査を書いて commit し、`Redirect`（`code` と `state`）を返す。`authorization_codes` は `grants` を参照しない（Grant ができるのは交換のとき）ので、この順で FK の制約に当たらない
+    - ログイン済みで、`skip_consent=true` か、機密クライアントで Consent があって要求スコープを覆う（公開クライアントでは記憶した Consent を使わない。RFC 8252 §8.6） → その場で `approve` し、認可コードを発行する。`AuthorizationRequest`（`Approved`）を insert してから `AuthorizationCode` を insert し、監査を書いて commit し、`Redirect`（`code` と `state`）を返す。`authorization_codes` は `grants` を参照しない（Grant ができるのは交換のとき）ので、この順で FK の制約に当たらない
     - ログイン済みでそれ以外 → 保存して commit し、`ConsentRequired`
 
 `StartResult.csrf_token` は 10 で作ったものを、`Redirect` 以外のときに `Some` で返す。
@@ -708,7 +708,7 @@ AuthorizationService:
 
 - 有効なクライアントで `start` を呼ぶと、セッションなしなら `LoginRequired` と `csrf_token: Some(_)` を返し、認可リクエストが 1 件保存されている。
 - `client_id` が未登録なら `NonRedirectable(UnknownClient)` を返し、認可リクエストは保存されない。
-- `redirect_uri` が登録値と 1 文字でも違えば `NonRedirectable(RedirectUriMismatch)` を返す。
+- `redirect_uri` が登録値と 1 文字でも違えば `NonRedirectable(RedirectUriMismatch)` を返す（ループバックの URI だけは、ポートの違いを許す）。
 - `response_type=token` なら `Redirect` で、`location` は `<redirect_uri>?error=unsupported_response_type&error_description=...&state=xyz` になる。
 - `scope=admin`（クライアントに許可されていない）なら `error=invalid_scope` で `Redirect` を返す。
 - `require_state=true` で `state` がなければ `error=invalid_request` で `Redirect` を返す。
@@ -716,7 +716,7 @@ AuthorizationService:
 - `login` に間違ったパスワードを渡すと `InvalidCredentials` を返し、`login.failed` の監査イベントが 1 件コミットされている。
 - `login` に違う CSRF トークンを渡すと `Authorize(NonRedirectable(CsrfMismatch))` を返す。
 - ログイン後の `resume` は `ConsentRequired` を返す。`decide(approve=true)` は `code=<43文字>&state=xyz` 付きの URI を返し、Consent が保存されている。
-- 同じユーザーとクライアントで同じスコープの `start` をもう一度呼ぶと、`Redirect`（`code` 付き）を返す。スコープを 1 つ増やすと `ConsentRequired` を返す。
+- 機密クライアントで、同じユーザーとクライアントで同じスコープの `start` をもう一度呼ぶと、`Redirect`（`code` 付き）を返す。公開クライアントでは `ConsentRequired` を返す。スコープを 1 つ増やすと `ConsentRequired` を返す。
 - `skip_consent=true` のクライアントでは、ログイン後の `resume` が `ConsentRequired` を経ずに `Redirect` を返す。
 - `decide(approve=false)` は `error=access_denied&state=xyz` 付きの URI を返す。同じ `request_id` でもう一度 `decide` すると `NonRedirectable(RequestNotFound)` を返す。
 - 作成から 600 秒たった認可リクエストに `login` すると `Err(LoginError::Authorize(AuthorizeError::NonRedirectable(NonRedirectableError::RequestNotFound)))` を返す。

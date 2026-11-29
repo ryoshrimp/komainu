@@ -62,6 +62,12 @@ a breaking change bumps the minor version.
   and the `jwt_bearer` grant origin, adds the `jwks` and `jwks_uri` columns to `clients`, and
   creates the `trusted_issuers`, `trusted_issuer_clients`, `issuer_subjects` and `used_assertions`
   tables. It does not delete rows.
+- Loopback redirect URIs (`http://127.0.0.1`, `http://[::1]` and `http://localhost`) are matched
+  without the port ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252) §7.3), on both the
+  registered and the requested side, for every client type. A native app can listen on any free
+  port without registering it, but must send `redirect_uri` in the authorization request. A code
+  is still redeemed only with the exact URI of the authorization request. `RedirectUri` has new
+  methods `is_loopback` and `accepts`.
 
 ### Changed
 
@@ -129,6 +135,22 @@ a breaking change bumps the minor version.
   types and the client records have a new `keys` field. A store adapter outside this repository
   must implement the new repositories and save the keys. The `komainu-testkit` conformance suite
   checks this.
+- `Client::resolve_redirect_uri` now returns the requested URI (with its port) instead of the
+  matched registered URI. For anything but loopback URIs the two are the same string.
+- Registering or updating a client now fails in these cases. Existing clients are still
+  loaded and used, but `komainu client update` fails for them until the URIs are fixed. Run
+  `komainu client update <ID> --redirect-uri <new value>...` and give every URI again:
+  - `redirect_uris` that differ only in the port of a loopback URI are duplicates, for example
+    `http://127.0.0.1:3000/cb` and `http://127.0.0.1:4000/cb`. Keep one without a port.
+  - A private-use scheme of a public client must contain a period (reverse domain name,
+    RFC 8252 §7.1). `myapp:/cb` is refused; use `com.example.app:/cb`.
+  - An `http` URI must be written out as `http://` with `localhost`, `127.0.0.1` or `[::1]`, and
+    must not contain a backslash. Other spellings of the host that were accepted before
+    (`http://127.1/cb`, `http://[0:0:0:0:0:0:0:1]/cb`, `http://local%68ost/cb`, `http:/localhost/cb`,
+    `http://127.0.0.1/a\b`) are refused.
+- Stored consent no longer skips the consent screen for public clients
+  ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252) §8.6). Public clients see the screen on every
+  authorization. Consent is still saved, and `skip_consent` still works for public clients.
 
 ## [0.1.0-alpha.3] - 2026-11-24
 
