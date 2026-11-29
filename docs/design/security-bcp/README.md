@@ -153,6 +153,7 @@ sequenceDiagram
 | §4.4 | mix-up 対策（RFC 9207 `iss`） | Met |
 | §4.7.1 | PKCE のサポートを検知できる（メタデータ）。ログイン・同意フォームの CSRF トークン | Met |
 | §4.11.2 | エラーでリダイレクトする前にユーザーを認証する（MUST） | Gap (#30)（現状はログイン前でも未知の scope などをリダイレクトする） |
+| §4.11.2 の補足 | 上の Gap は #30（動的クライアント登録）で解消した。[docs/security/rfc9700.md](../../security/rfc9700.md) を参照 | 解消済み |
 | §4.12 | POST 後のリダイレクトは 303、307 を使わない | Met（F-2） |
 | §4.13 | 逆プロキシが外からの `X-Forwarded-*` を消す（運用者の要件。komainu は XFF を使わない） | Not applicable |
 | §4.16 | クリックジャッキング対策（`X-Frame-Options`、CSP `frame-ancestors`） | Met |

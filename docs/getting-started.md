@@ -75,6 +75,21 @@ komainu serve          # or: komainu serve --migrate
 curl -i http://127.0.0.1:9090/readyz     # ops listener: 200 when the database is reachable
 ```
 
+Dynamic client registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)) is off by
+default. To let clients register themselves, set `[registration] mode = "initial_access_token"`,
+issue a token with `komainu access-token create --label demo` (shown once), and send it to
+`POST /register`:
+
+```sh
+curl -s http://localhost:8080/register -H "Authorization: Bearer $INITIAL_ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"client_name":"demo","redirect_uris":["https://localhost:3000/callback"]}'
+```
+
+The answer has `client_id`, `client_secret`, and `registration_access_token` with
+`registration_client_uri` for managing the client later. See the
+[README](../README.md#dynamic-client-registration).
+
 ## 5. Client credentials
 
 ```sh

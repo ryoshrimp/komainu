@@ -1,7 +1,7 @@
 # 動的クライアント登録（RFC 7591 / 7592）設計書
 
-- 状態: 草案
-- 最終更新: 2026-11-29
+- 状態: 実装済み
+- 最終更新: 2026-11-30
 - 関連: [Issue #30](https://github.com/ryoshrimp/komainu/issues/30)、[RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)（Dynamic Client Registration）、[RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)（Dynamic Client Registration Management）、[RFC 9700 §4.11.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.11.2)（認可サーバーのオープンリダイレクタ）、[RFC 8414 §2](https://www.rfc-editor.org/rfc/rfc8414#section-2)（`registration_endpoint`）、[Bearer トークンヘルパー設計書](../bearer-token/README.md)、[認可サーバー設計書](../authorization-server/README.md)、[JWT Bearer アサーション設計書](../assertion/README.md)
 
 ## 1. 概要
