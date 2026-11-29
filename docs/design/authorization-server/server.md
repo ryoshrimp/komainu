@@ -28,7 +28,7 @@ crates/server/src/
 |---|---|
 | 0 | 成功 |
 | 1 | 実行時のエラー（DB に接続できない、マイグレーションの失敗、強制停止など） |
-| 2 | 使い方・設定・入力値の誤り（clap のエラー、設定の検証エラー、`AdminError::Invalid` / `UnknownScope` / `PublicClientsDisabled` / `InvalidJwks` / `UnknownClient`、読めない `--jwks-file`） |
+| 2 | 使い方・設定・入力値の誤り（clap のエラー、設定の検証エラー、`AdminError::Invalid` / `UnknownScope` / `PublicClientsDisabled` / `InvalidJwks` / `UnknownClient` / `AccessTokenAlgorithmNotEnabled`、読めない `--jwks-file`） |
 | 3 | 対象が見つからない（`AdminError::NotFound`） |
 | 4 | 重複（`AdminError::Conflict`） |
 
@@ -126,6 +126,9 @@ komainu client create --name NAME
                                                   # default: client_secret_basic (confidential), none (public)
     [--redirect-uri URI]...                       # repeatable
     [--allowed-origin ORIGIN]...                  # repeatable; CORS を許す Origin（公開クライアントだけ。最大 10）
+    [--access-token-format opaque|jwt]            # default opaque; jwt なら RFC 9068 の JWT アクセストークン
+    [--access-token-audience URI]...              # repeatable; jwt なら 1〜10 件（aud）、opaque なら指定不可
+    [--access-token-signing-alg RS256|ES256]      # default RS256。[signing] algorithms で有効なものだけ
     [--grant-type authorization_code|client_credentials|refresh_token|urn:ietf:params:oauth:grant-type:jwt-bearer]...
                                                   # repeatable; default authorization_code
     [--scope "a b"]                               # allowed_scopes; default empty
@@ -137,6 +140,8 @@ komainu client list [--limit N] [--after CLIENT_ID] [--output text|json]   # lim
 komainu client show CLIENT_ID [--output text|json]
 komainu client update CLIENT_ID [--name NAME] [--redirect-uri URI]... [--grant-type G]...
     [--allowed-origin ORIGIN]... [--clear-allowed-origins]
+    [--access-token-format opaque|jwt] [--access-token-audience URI]... [--clear-access-token-audiences]
+    [--access-token-signing-alg RS256|ES256]    # --access-token-audience は全件を置き換える
     [--scope "a b"] [--default-scope "a"] [--skip-consent true|false] [--auth-method M]
     [--jwks-file PATH | --jwks-uri URL] [--output text|json]
 komainu client rotate-secret CLIENT_ID [--output text|json]
@@ -170,6 +175,7 @@ komainu user enable USERNAME
 - `client update` で `--allowed-origin` を 1 つでも指定すると、`allowed_origins` をまるごと置き換える。空にするには `--clear-allowed-origins` を付ける（`--allowed-origin` と同時には指定できない）。機密クライアントに指定すると `ClientInvariant`（終了コード 2）。`show` の `text` に `allowed_origins:` の行が付き、`json` に `allowed_origins` の配列が入る。
 - `[oauth] refresh_token_max_lifetime_secs` は省略でき、省略すると上限なし。0 は設定の検証でエラーになる。
 - `serve` と `migrate` 以外のコマンドは、DB に接続して `AdminService` を呼ぶ。`RequestContext` の `request_id` は UUIDv7、`client_ip` は `None`。
+- `--access-token-format jwt` のクライアントは、`--access-token-audience`（`ResourceUri`。1〜10 件）が要り、`opaque` に audience は付けられない。`access_token_signing_alg` が `[signing] algorithms` で有効でない（`[signing]` 自体が無効を含む）JWT クライアントの `create` / `update` は `AccessTokenAlgorithmNotEnabled` で終了コード 2。`update` で `--access-token-audience` を 1 つでも指定すると全件を置き換え、空にするには `--clear-access-token-audiences`（同時には指定できない）。`show` の `text` に `access_token_format:`・`access_token_audiences:`（空白区切り）・`access_token_signing_alg:` の行が付き、`json` に同名のキーが入る。
 - 管理コマンドは、マイグレーション未適用の DB に対してはエラー（終了コード 1）になる。
 
 出力（`text`）:
@@ -199,8 +205,9 @@ client_secret: Zq3...(43 chars)
 1. 設定を読み、`telemetry::init(&config.log)` でログを初期化し、Prometheus の recorder を登録する。
 2. `adapter_postgres::connect`。`--migrate` があれば `migrate` を実行する。
 3. `wiring` で `Dependencies`（`PgUnitOfWorkFactory`、`SystemClock`、`OsSecureRandom`、`Argon2PasswordHasher`、`BuiltinAuthenticator`）と `AppState` を作る。
-4. メインのリスナー（`komainu_http::router` を `into_make_service_with_connect_info::<SocketAddr>()` で）と ops のリスナーを起動し、`cleanup.enabled` なら削除ジョブも起動する。
-5. `info` ログ `komainu started` に `listen`、`ops_listen`、`version` を出す。
+4. 初回の鍵ローテーションの後、リスナーを開く前に `AdminService::clients_with_disabled_access_token_alg` を呼び、署名アルゴリズムが有効でない JWT クライアントごとに `warn` ログ（`jwt access token client uses a signing algorithm that is not enabled; token requests will fail`、`client_id` と `alg` 付き）を出す。呼び出しに失敗しても警告（`cannot check jwt access token clients`）を出して起動を続ける。
+5. メインのリスナー（`komainu_http::router` を `into_make_service_with_connect_info::<SocketAddr>()` で）と ops のリスナーを起動し、`cleanup.enabled` なら削除ジョブも起動する。
+6. `info` ログ `komainu started` に `listen`、`ops_listen`、`version` を出す。
 
 ### ops エンドポイント（`ops.listen`）
 

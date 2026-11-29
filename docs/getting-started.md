@@ -175,6 +175,46 @@ curl http://localhost:8080/jwks
 names an algorithm that is not in `signing.algorithms`, and when the `KID` is malformed. An unknown
 `KID` exits with code 3.
 
+## JWT access tokens
+
+By default the access token is an opaque string that only komainu can check. A client can get an
+[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) JWT instead, which a resource server verifies
+with the keys of `GET /jwks`.
+
+1. Enable signing as in section 7, and make sure `algorithms` contains the algorithm of the client.
+   The client's default is RS256, so a common setting is:
+
+   ```toml
+   [signing]
+   algorithms = ["ES256", "RS256"]
+   ```
+
+2. Register the client with the format and the identifier of the resource server (an `https` URI;
+   repeat the option for up to 10). Add `--access-token-signing-alg ES256` to sign with ES256:
+
+   ```sh
+   komainu client create --name api-client --grant-type client_credentials --scope read \
+     --access-token-format jwt --access-token-audience https://api.example
+   ```
+
+   `komainu client update CLIENT_ID --access-token-format opaque --clear-access-token-audiences`
+   goes back. Tokens issued before a change work until they expire.
+
+3. The resource server verifies the token with the keys at `GET /jwks`: `typ` is `at+jwt`, `alg` is
+   the expected one, the signature matches the `kid`, `iss` is the `issuer` of
+   `/.well-known/oauth-authorization-server`, `aud` contains its own identifier, and `exp` is in
+   the future. The [README](../README.md#jwt-access-tokens) has the full list and an example.
+
+4. Revocation does not reach a resource server that checks the JWT itself. It accepts a revoked
+   token until `exp`, so keep `oauth.access_token_ttl_secs` short (introspection is not
+   implemented yet).
+
+5. If you later remove an algorithm from `algorithms`, the token requests of the clients that use
+   it fail with `server_error`, and `komainu serve` logs a warning for each such client at start
+   (`jwt access token client uses a signing algorithm that is not enabled`). The server still
+   starts. `komainu client update CLIENT_ID --access-token-signing-alg ...` or putting the
+   algorithm back fixes it. Registering or updating such a client is refused (exit code 2).
+
 ## Native apps
 
 CLI tools and desktop apps are public clients. Enable them in `komainu.toml` first:

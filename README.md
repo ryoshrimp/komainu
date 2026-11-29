@@ -63,6 +63,11 @@ Grants and endpoints:
   RFC 8252 §7.1), for example `com.example.app:/cb`
 - Remembered consent, which is not used for public clients (RFC 8252 §8.6), and a per-client
   `skip_consent` option
+- JWT access tokens ([RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)), chosen per client: a
+  client registered with `--access-token-format jwt` gets an access token that is a signed JWT
+  (`typ: at+jwt`), with the audience (`--access-token-audience`) and signing algorithm
+  (`--access-token-signing-alg`, RS256 by default) set on the client. The default is still the
+  opaque token. See [JWT access tokens](#jwt-access-tokens)
 - A library API to verify access tokens (`TokenService::verify_access_token`)
 
 Operations:
@@ -76,15 +81,16 @@ Secrets (tokens, codes, client secrets, session IDs) are stored only as SHA-256 
 are stored with Argon2id, and none of these values is written to the logs.
 
 See [docs/security/rfc9700.md](docs/security/rfc9700.md) for how komainu measures up against
-RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not do yet, and
+RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not do yet,
 [docs/security/rfc10017.md](docs/security/rfc10017.md) for RFC 10017 (OAuth 2.0 for
-Browser-Based Applications).
+Browser-Based Applications), and [docs/security/rfc9068.md](docs/security/rfc9068.md) for
+RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens).
 
-Not supported (yet): OpenID Connect, JWT access tokens, the token introspection endpoint, dynamic
-client registration, signed metadata, the implicit and password grants, external identity
-providers, rate limiting of logins, TLS termination (use a reverse proxy), translations of the
-built-in screens (they are English only; see [Embedding](#embedding-as-a-library) to replace
-them), and a REST/UI for administration.
+Not supported (yet): OpenID Connect, the token introspection endpoint, the `resource` parameter
+(RFC 8707), dynamic client registration, signed metadata, the implicit and password grants,
+external identity providers, rate limiting of logins, TLS termination (use a reverse proxy),
+translations of the built-in screens (they are English only; see
+[Embedding](#embedding-as-a-library) to replace them), and a REST/UI for administration.
 
 ## Quick start
 
@@ -165,6 +171,8 @@ komainu migrate
 komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--redirect-uri URI]... [--grant-type G]... [--scope "a b"]
                       [--default-scope "a"] [--skip-consent] [--output text|json]
+                      [--access-token-format opaque|jwt] [--access-token-audience URI]...
+                      [--access-token-signing-alg RS256|ES256]
 komainu client create --name NAME --auth-method private_key_jwt --grant-type client_credentials
                       (--jwks-file PATH | --jwks-uri URL) [--scope "a b"]
 komainu client list | show | update | rotate-secret | disable | enable
@@ -184,6 +192,58 @@ refuses them. A trusted issuer can be used only by the clients listed with `--cl
 Run `komainu --help` or `komainu client create --help` for all options. Exit codes: 0 success,
 1 runtime error, 2 usage or configuration error, 3 not found, 4 already exists. Disabling a client
 makes every access token it received invalid.
+
+## JWT access tokens
+
+By default the access token is a random opaque string. A client registered with
+`--access-token-format jwt` gets an [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) JWT instead,
+so a resource server can check it with the public keys at `GET /jwks`, without calling komainu.
+Signing must be on (`[signing]`, see [docs/getting-started.md](docs/getting-started.md)), and
+`algorithms` must contain the client's `--access-token-signing-alg` (RS256 by default).
+
+```sh
+komainu client create --name api-client --grant-type client_credentials --scope read \
+  --access-token-format jwt --access-token-audience https://api.example
+```
+
+`--access-token-audience` (1 to 10 times) is the identifier of the resource server, an `https` URI
+(`http` for loopback), and becomes `aud` as given: a string for one value, an array for several.
+`komainu client update` can change the format later; tokens issued before the change work until
+they expire. The token holds `iss`, `sub` (the user, or the `client_id` for the client credentials
+grant), `aud`, `exp`, `iat`, `jti`, `client_id` and `scope`, and is stored by hash, so `/revoke` and
+`verify_access_token` accept it as before.
+
+A resource server checks, as RFC 9068 §4 says:
+
+1. the header `typ` is `at+jwt` (compare without regard to case; `application/at+jwt` is also fine)
+2. `alg` is the one you expect (`RS256` or `ES256`), never `none`
+3. the signature, with the key of `GET /jwks` that matches `kid` (fetch the JWKS again for an
+   unknown `kid`)
+4. `iss` is exactly the `issuer` of the authorization server metadata
+5. `aud` contains the resource server's own identifier
+6. `exp` is in the future (allow a clock skew of tens of seconds at most)
+7. decide with `scope`; a `sub` equal to `client_id` is the client, not a user
+
+With `komainu-jose`, `jwt::decode` does 1 to 6, with two caveats. It takes the algorithm from the
+key that `kid` selects and does not compare it with the one you expect, so pass only keys of the
+expected algorithm (that is step 2). It does not fetch the JWKS again for an unknown `kid`; it
+fails with `KeyNotFound`, and refetching is up to you.
+
+```rust
+use komainu_jose::{JwkSet, jwt::{self, Validation}};
+
+let jwks = JwkSet::from_json(&jwks_json)?; // the body of GET /jwks
+let validation = Validation::new("https://auth.example", "https://api.example")
+    .require_typ("at+jwt");
+let decoded = jwt::decode::<MyClaims>(token, jwks.keys(), &validation, now)?;
+// MyClaims: #[derive(Deserialize)] struct { client_id: String, scope: Option<String> }
+```
+
+**Revocation does not reach a resource server that checks the JWT itself.** `/revoke`, a reused
+authorization code and disabling a client revoke the grant in komainu, but a resource server that
+only verifies the signature accepts the token until `exp` (`oauth.access_token_ttl_secs`). Use a
+short TTL. Introspection, which would let a resource server ask, is not implemented yet. Details:
+[docs/security/rfc9068.md](docs/security/rfc9068.md).
 
 ## Embedding as a library
 

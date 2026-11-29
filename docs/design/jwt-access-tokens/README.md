@@ -1,6 +1,6 @@
 # JWT アクセストークン（RFC 9068）設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-11-29
 - 関連: [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT Profile for OAuth 2.0 Access Tokens）、[Issue #29](https://github.com/ryoshrimp/komainu/issues/29)（本書はその「RFC 9068」の項目だけを扱う）、[Issue #28](https://github.com/ryoshrimp/komainu/issues/28)（RFC 8707）、[Issue #11](https://github.com/ryoshrimp/komainu/issues/11)（リソースサーバー側の Bearer 検証）、[Issue #30](https://github.com/ryoshrimp/komainu/issues/30)（動的クライアント登録）、[署名鍵設計書](../signing-keys/README.md)、[認可サーバー設計書 §8 ロードマップ](../authorization-server/README.md#8-ロードマップ)
 
@@ -57,7 +57,7 @@
 | F-2 | JWT クライアントを登録できる | `access_token_format = jwt` と audience 1〜10 件で登録できる。0 件・11 件・重複はエラー |
 | F-3 | 不透明トークンのクライアントに audience を付けられない | `opaque` で audience が 1 件以上あると、`register` も `update` もエラー |
 | F-4 | Resource URI の検証 | `https://api.example`・`https://api.example/v1`・`https://api.example/`・`HTTPS://API.example`・`http://localhost:8080` は可（入力のまま保存し、`https://api.example` と `https://api.example/` は別の値）。`http://api.example`（ループバック以外の `http`）・`https://api.example#x`・`https://api.example?x=1`・`https://user@api.example`・`https://api.example:0`・`https://ドメイン.example`（非 ASCII）・`api.example`・`urn:example:api`・256 バイト以上・空白を含むものはエラー |
-| F-5 | 署名アルゴリズムの検証 | JWT クライアントの登録・更新で、`[signing]` が無効（`ApplicationConfig::signing` が `None`）か、`access_token_signing_alg` が `SigningConfig::algorithms()` にないと `AdminError::AccessTokenAlgorithmNotEnabled` になる。`opaque` のクライアントではこの検査をしない |
+| F-5 | 署名アルゴリズムの検証 | JWT クライアントの登録・更新で、`[signing]` が無効（`Dependencies::signing_keys` が `None`）か、`access_token_signing_alg` が `SigningConfig::algorithms()` にないと `AdminError::AccessTokenAlgorithmNotEnabled` になる。`opaque` のクライアントではこの検査をしない |
 | F-6 | JWT を発行する | JWT クライアントへの成功応答の `access_token` は §4.4 のヘッダーとクレームを持つ JWS（compact）で、`GET /jwks` の鍵で検証できる。`token_type` は `Bearer`、`expires_in` は従来どおり |
 | F-7 | `sub` の決め方 | `authorization_code`・`refresh_token`・`jwt-bearer` ではグラントの subject（利用者の UUID）。`client_credentials` では client_id |
 | F-8 | `aud` の形 | audience が 1 件なら JSON の文字列、2 件以上なら登録順の配列 |
@@ -107,7 +107,7 @@
 | 保存 | JWT のハッシュを `access_tokens` に保存 | 失効・`verify_access_token`・再使用時の失効・将来の Introspection が同じ仕組みで済む | 保存しない（AS 側での失効が効かない） |
 | 署名鍵の取り出し | 作業単位を開く前に、有効なアルゴリズムの鍵を取り出しておく | `sign_jwt` は鍵のキャッシュ（60 秒）が切れていると `store.begin()` で接続をもう 1 本取る。作業単位の中で呼ぶと、同時要求が多いときに接続プールが詰まる。先に取り出せば入れ子にならない。代わりに `prepare` はクライアント認証の前に全要求で呼ぶので、`[signing]` が有効なら opaque の要求にもキャッシュの確認がかかり、キャッシュが切れた瞬間は同時要求の数だけ DB を読む（60 秒に 1 回）。これは許容する | 作業単位の中で `sign_jwt`（入れ子の接続を許す） |
 | 使えないアルゴリズムの扱い | 起動時に警告ログ、発行時に 500 | 設定を変えたあとでも起動でき、運用者が原因に気づける | 何もしない（気づきにくい）、起動を止める（JWT と関係ないクライアントまで止まる） |
-| client_credentials の `sub` | client_id をそのまま | RFC 9068 §2.2。client_id は管理者が登録時に生成（UUID v7）するだけで、利用者の `sub`（UUID）と衝突しうるのは管理者が意図した場合だけ。DCR（#30）でクライアントが client_id を選べるようになるときに対策を入れる | 接頭辞を付ける（RS が client_id と照合できなくなる） |
+| client_credentials の `sub` | client_id をそのまま | RFC 9068 §2.2。管理 API と CLI では client_id を選べず、client_id も利用者 ID もランダムな UUID v7 で生成されるので、衝突しうるのはストアを直接書き換えた場合だけ。DCR（#30）でクライアントが client_id を選べるようになるときに対策を入れる | 接頭辞を付ける（RS が client_id と照合できなくなる） |
 | トークンの長さ | `OpaqueToken` の上限を 8192 バイトに | 提示されたトークンを解析する入口が `OpaqueToken` 1 つなので、そこを広げるのが最小。8192 は N-1 の目安の構成（約 4 KB）に余裕を持たせた値。client secret・認可コード・リフレッシュトークン・cookie・フォームの解析の上限も 8192 になるが、どれもハッシュの照合に使うだけで、HTTP の本文の上限は別にあるので容認する | JWT 用の別の型（入口が 2 つになり、`/revoke` で形式を判別する必要が出る） |
 
 ### 3.2 主要な流れ
@@ -288,7 +288,7 @@ pub(crate) struct IssueAt<'a> {
 - `AdminError` に次を足す。
 
 ```rust
-/// A jwt-format client names an algorithm that `ApplicationConfig::signing` does not enable
+/// A jwt-format client names an algorithm that `Dependencies::signing_keys` does not enable
 /// (or signing is not configured).
 #[error("access token signing algorithm is not enabled: {}", .0.as_str())]
 AccessTokenAlgorithmNotEnabled(SigningAlgorithm),
@@ -428,7 +428,7 @@ graph LR
 - 依存: T3
 - 対象: `README.md`、`CHANGELOG.md`、`docs/getting-started.md`、`docs/security/rfc9068.md`（新規）、`docs/design/authorization-server/README.md`、`docs/design/authorization-server/domain.md`、`docs/design/authorization-server/application.md`、`docs/design/authorization-server/adapters.md`、`docs/design/authorization-server/server.md`、本書
 - 内容:
-  - `docs/security/rfc9068.md`: `docs/security/rfc10017.md` と同じ形（英語、冒頭の説明・`Checked on`・`Design notes` へのリンク、`Status` の凡例、表 `| Section | Requirement | Status | Notes |`、Notes の節）。少なくとも次の行: §2.1 `typ` が `at+jwt` / §2.1 RS256 のサポート（MUST）/ §2.1 `alg: none` を使わない / §2.2 必須クレーム `iss`・`exp`・`aud`・`sub`・`client_id`・`iat`・`jti` / §2.2 client_credentials の `sub`（`Met`。Notes に衝突対策は DCR #30 で扱うと書く）/ §2.2.1 `auth_time`・`acr`・`amr`（`Not implemented`。OpenID Connect がない）/ §2.2.2 `groups`・`roles`・`entitlements`（`Not implemented`）/ §2.2.3 `scope` / §3 `resource` がないときの既定の audience（`Met`、クライアントの `access_token_audiences`）/ §3 `resource` パラメータ（`Gap (#28)`）/ §4 リソースサーバーの検証（`Not applicable`。手順を README に書いたことを Notes に）/ §5 メタデータの `jwks_uri` / §5 鍵のローテーション / §6 暗号化（`Not implemented`）/ 失効が JWT を検証するリソースサーバーに届かないこと（N-5）を Notes に
+  - `docs/security/rfc9068.md`: `docs/security/rfc10017.md` と同じ形（英語、冒頭の説明・`Checked on`・`Design notes` へのリンク、`Status` の凡例、表 `| Section | Requirement | Status | Notes |`、Notes の節）。少なくとも次の行: §2.1 `typ` が `at+jwt` / §2.1 RS256 のサポート（MUST）/ §2.1 `alg: none` を使わない / §2.2 必須クレーム `iss`・`exp`・`aud`・`sub`・`client_id`・`iat`・`jti` / §2.2 client_credentials の `sub`（`Met`。Notes に衝突対策は DCR #30 で扱うと書く）/ §2.2.1 `auth_time`・`acr`・`amr`（`Not implemented`。OpenID Connect がない）/ §2.2.2 Identity Claims（`Not implemented`。OpenID Connect がない）/ §2.2.3.1 `groups`・`roles`・`entitlements`（`Not implemented`）/ §2.2.3 `scope` / §3 `resource` がないときの既定の audience（`Met`、クライアントの `access_token_audiences`）/ §3 `resource` パラメータ（`Gap (#28)`）/ §4 リソースサーバーの検証（`Not applicable`。手順を README に書いたことを Notes に）/ §4 メタデータの `jwks_uri` / 鍵のローテーション（RFC に節がないので節番号は `—`）/ §6 暗号化（`Not implemented`）/ 失効が JWT を検証するリソースサーバーに届かないこと（N-5）を Notes に
   - README（英語）の「What is supported」に JWT アクセストークン（RFC 9068、クライアントごとの形式・audience・アルゴリズム）を足し、§4.8 の検証手順と N-5 の注意を短い節で書き、`docs/security/rfc9068.md` へのリンクを他のチェックリストの隣に足す
   - CHANGELOG の `[Unreleased]`: `### Added` に `ResourceUri`、`AccessTokenFormat`、3 項目、JWT 発行、マイグレーション `0007`、CLI のオプション、チェックリスト。`### Changed` に N-3 の構造体の変更（既定値を足せばよいこと）、`AdminError::AccessTokenAlgorithmNotEnabled` の追加、`OpaqueToken` の上限 8192
   - getting-started: 「JWT access tokens」の節を足す。①`[signing]` を有効にして `algorithms = ["ES256", "RS256"]` ②`komainu client create ... --access-token-format jwt --access-token-audience https://api.example` の例 ③リソースサーバーは `/jwks` で検証すること ④失効が届かないので TTL を短くすること ⑤あとで `algorithms` からアルゴリズムを外すと、そのクライアントのトークン要求が失敗し、起動時に警告が出ること（F-14）

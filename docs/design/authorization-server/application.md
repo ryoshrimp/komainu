@@ -520,6 +520,15 @@ impl TokenService {
 4. `scope` がない → Grant のスコープ。あって解析に失敗、または Grant のスコープの部分集合でない → `InvalidScope`（§6）
 5. 新しい `AccessToken`（4 のスコープ）と新しい `RefreshToken`（Grant のスコープ）を発行し、古いリフレッシュトークンと一緒に保存する。
 
+#### JWT アクセストークンの発行
+
+クライアントの `access_token_format` が `Jwt` なら、どのグラントでも、アクセストークンの文字列を不透明な乱数ではなく RFC 9068 の JWT にする（[JWT アクセストークン設計書](../jwt-access-tokens/README.md) §4.4）。
+
+- `exchange` は、クライアント認証の前（UoW を開く前）に `AccessTokenSigners::prepare` で、有効なアルゴリズムの署名鍵を取り出しておく（`SigningKeyService::signer`）。UoW の中で接続を入れ子に取らないため。失敗は保持するだけで、不透明トークンの発行には影響しない。
+- `issue_tokens` は `iss`（`public_base_url`）・`sub`（グラントの subject、なければ `client_id`）・`aud`（1 件なら文字列、2 件以上なら登録順の配列）・`exp`・`iat`・`jti`（UUID v4）・`client_id`・`scope`（空なら省く）の `Claims` を作り、`SigningKeyService::encode_jwt` で署名する。ヘッダーは `alg`・`typ: at+jwt`・`kid`。
+- JWT の SHA-256 を `AccessToken` として保存する（失効・`verify_access_token` は形式によらず同じ）。
+- 署名サービスがない、アルゴリズムが無効、有効な鍵がない、署名に失敗、audience が 0 件、8192 バイトを超える、のどれかなら `TokenError::Server(StoreError::Other(..))`。UoW を commit しないので何も残らない。
+
 #### verify_access_token
 
 UoW を開いて読むだけ（commit しない）。`OpaqueToken::try_new` に失敗、ハッシュで見つからない、`is_valid_at(now)` が `false`、Grant がないか失効済み、クライアントがないか無効、のどれかなら `Ok(None)`。
@@ -554,6 +563,9 @@ pub struct RegisterClient {
     pub auth_method: TokenEndpointAuthMethod,
     pub redirect_uris: Vec<RedirectUri>,
     pub allowed_origins: Vec<Origin>,
+    pub access_token_format: AccessTokenFormat,
+    pub access_token_audiences: Vec<ResourceUri>,
+    pub access_token_signing_alg: SigningAlgorithm,
     pub grant_types: BTreeSet<GrantType>,
     pub allowed_scopes: ScopeSet,
     pub default_scopes: ScopeSet,
@@ -564,6 +576,8 @@ pub struct ClientView {
     pub id: ClientId, pub name: ClientName, pub client_type: ClientType,
     pub auth_method: TokenEndpointAuthMethod, pub redirect_uris: Vec<RedirectUri>,
     pub allowed_origins: Vec<Origin>,
+    pub access_token_format: AccessTokenFormat, pub access_token_audiences: Vec<ResourceUri>,
+    pub access_token_signing_alg: SigningAlgorithm,
     pub grant_types: BTreeSet<GrantType>, pub allowed_scopes: ScopeSet, pub default_scopes: ScopeSet,
     pub skip_consent: bool, pub active: bool,
     pub created_at: OffsetDateTime, pub updated_at: OffsetDateTime,
@@ -612,11 +626,16 @@ pub enum AdminError {
     Conflict,
     PasswordHash(PasswordHashError),
     Store(StoreError),
+    /// A jwt-format client names an algorithm that `Dependencies::signing_keys` does not enable
+    /// (or signing is not configured).
+    AccessTokenAlgorithmNotEnabled(SigningAlgorithm),
 }
 ```
 
 - `register_client` と `update_client`（`allowed_scopes` を変えるとき）は、`allowed_scopes` のすべてが `config.scopes` にあることを確かめる。最初に見つかった未定義のスコープ名を `UnknownScope` に入れる。
 - `register_client` は `Confidential` なら `new_opaque_token` でシークレットを作り、そのハッシュを `Client::register` に渡す。
+- `register_client` は `Client::register` の後、`update_client` は `client.update(...)` の後（どちらも保存より前）に、結果のクライアントが `Jwt` なら `deps.signing_keys` が `Some` で、そのアルゴリズムが `SigningConfig::algorithms()` にあることを確かめ、なければ `AdminError::AccessTokenAlgorithmNotEnabled(alg)` を返す。`Opaque` では検査しない。鍵が実際にあるかは登録時には確かめない（発行時に失敗する）。
+- `clients_with_disabled_access_token_alg(ctx) -> Result<Vec<(ClientId, SigningAlgorithm)>, AdminError>` は、アルゴリズムが有効でない `Jwt` クライアント（署名なしなら `Jwt` の全員）を返す。`komainu serve` が起動時に警告ログを出すために使う。
 - `get_*` と `list_*` は監査イベントを書かない。`ListPage.limit` は 1〜1000 に丸める。
 - `disable_*` と `enable_*` は、すでにその状態でも成功し、`ClientView` / `UserView` を返す。
 
