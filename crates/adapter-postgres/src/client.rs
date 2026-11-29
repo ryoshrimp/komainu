@@ -5,6 +5,8 @@ use std::str::FromStr;
 use komainu_application::{BoxFuture, ClientRepository, ListPage, StoreError};
 use komainu_domain::*;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
+use time::OffsetDateTime;
 
 use crate::codec::{col, hash_from_db, hash_to_db, scope_from_db, scope_to_db, valid};
 use crate::error::{corrupted, map_sqlx, not_found};
@@ -16,7 +18,8 @@ macro_rules! columns {
          allowed_scopes, default_scopes, skip_consent, jwks, jwks_uri, status, created_at, \
          updated_at, allowed_origins, access_token_format, access_token_audiences, \
          access_token_signing_alg, introspection_allowed, introspection_signed_response_alg, \
-         introspection_resources"
+         introspection_resources, origin, registration_metadata, registration_token_hash, \
+         first_used_at, deleted_at"
     };
 }
 
@@ -94,6 +97,18 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         introspection_resources,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
+        origin: ClientOrigin::from_str(&col::<String>(row, "origin")?)
+            .map_err(|_| corrupted("clients.origin"))?,
+        registration_metadata: col::<Option<Json<RegistrationMetadata>>>(
+            row,
+            "registration_metadata",
+        )?
+        .map(|Json(metadata)| metadata),
+        registration_token_hash: col::<Option<Vec<u8>>>(row, "registration_token_hash")?
+            .map(|b| hash_from_db(b, "clients.registration_token_hash"))
+            .transpose()?,
+        first_used_at: col(row, "first_used_at")?,
+        deleted_at: col(row, "deleted_at")?,
         created_at: col(row, "created_at")?,
         updated_at: col(row, "updated_at")?,
     }))
@@ -145,9 +160,10 @@ impl ClientRepository for PgUnitOfWork {
                  redirect_uris, grant_types, allowed_scopes, default_scopes, skip_consent, \
                  jwks, jwks_uri, status, created_at, updated_at, allowed_origins, access_token_format, \
                  access_token_audiences, access_token_signing_alg, introspection_allowed, \
-                 introspection_signed_response_alg, introspection_resources) \
+                 introspection_signed_response_alg, introspection_resources, origin, \
+                 registration_metadata, registration_token_hash, first_used_at, deleted_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $19, $20, $21, $22)",
+                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -171,6 +187,11 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.introspection_allowed)
             .bind(r.introspection_signed_response_alg.as_str())
             .bind(introspection_resources_to_db(&r))
+            .bind(r.origin.as_str())
+            .bind(r.registration_metadata.as_ref().map(Json))
+            .bind(r.registration_token_hash.as_ref().map(hash_to_db))
+            .bind(r.first_used_at)
+            .bind(r.deleted_at)
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -189,7 +210,8 @@ impl ClientRepository for PgUnitOfWork {
                  allowed_origins = $16, access_token_format = $17, \
                  access_token_audiences = $18, access_token_signing_alg = $19, \
                  introspection_allowed = $20, introspection_signed_response_alg = $21, \
-                 introspection_resources = $22 WHERE id = $1",
+                 introspection_resources = $22, origin = $23, registration_metadata = $24, \
+                 registration_token_hash = $25, deleted_at = $26 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -213,6 +235,10 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.introspection_allowed)
             .bind(r.introspection_signed_response_alg.as_str())
             .bind(introspection_resources_to_db(&r))
+            .bind(r.origin.as_str())
+            .bind(r.registration_metadata.as_ref().map(Json))
+            .bind(r.registration_token_hash.as_ref().map(hash_to_db))
+            .bind(r.deleted_at)
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -243,6 +269,69 @@ impl ClientRepository for PgUnitOfWork {
             .await
             .map_err(map_sqlx)?;
             rows.iter().map(from_row).collect()
+        })
+    }
+
+    fn find_by_registration_token_for_update(
+        &mut self,
+        hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<Client>, StoreError>> {
+        let hash = hash.as_bytes().to_vec();
+        Box::pin(async move {
+            let row = sqlx::query(concat!(
+                "SELECT ",
+                columns!(),
+                " FROM clients WHERE registration_token_hash = $1 FOR UPDATE"
+            ))
+            .bind(hash)
+            .fetch_optional(&mut *self.tx)
+            .await
+            .map_err(map_sqlx)?;
+            row.as_ref().map(from_row).transpose()
+        })
+    }
+
+    fn mark_used(
+        &mut self,
+        id: &ClientId,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let id = id.as_inner().clone();
+        Box::pin(async move {
+            sqlx::query(
+                "UPDATE clients SET first_used_at = $2 WHERE id = $1 AND first_used_at IS NULL",
+            )
+            .bind(id)
+            .bind(now)
+            .execute(&mut *self.tx)
+            .await
+            .map(|_| ())
+            .map_err(map_sqlx)
+        })
+    }
+
+    fn delete_unused_dynamic(
+        &mut self,
+        created_before: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<Vec<ClientId>, StoreError>> {
+        Box::pin(async move {
+            let rows = sqlx::query(
+                "UPDATE clients SET status = 'deleted', deleted_at = $2, updated_at = $2 \
+                 WHERE origin = 'dynamic' AND first_used_at IS NULL AND status <> 'deleted' \
+                 AND created_at <= $1 RETURNING id",
+            )
+            .bind(created_before)
+            .bind(now)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(map_sqlx)?;
+            let mut ids = rows
+                .iter()
+                .map(|row| valid(ClientId::try_new(col(row, "id")?), "clients.id"))
+                .collect::<Result<Vec<_>, _>>()?;
+            ids.sort();
+            Ok(ids)
         })
     }
 }

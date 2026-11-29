@@ -91,6 +91,7 @@ impl AdminService {
                 id: input.id,
                 jwks: input.jwks,
                 allowed_clients: input.allowed_clients,
+                software_statements_allowed: false,
             },
             deps.clock.now(),
         )?;

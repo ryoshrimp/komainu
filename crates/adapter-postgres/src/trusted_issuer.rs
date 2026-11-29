@@ -13,7 +13,7 @@ use crate::uow::PgUnitOfWork;
 
 macro_rules! columns {
     () => {
-        "id, jwks, status, created_at, updated_at"
+        "id, jwks, software_statements_allowed, status, created_at, updated_at"
     };
 }
 
@@ -25,6 +25,7 @@ fn from_row(row: &PgRow, allowed_clients: BTreeSet<ClientId>) -> Result<TrustedI
             "trusted_issuers.jwks",
         )?,
         allowed_clients,
+        software_statements_allowed: col(row, "software_statements_allowed")?,
         status: IssuerStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("trusted_issuers.status"))?,
         created_at: col(row, "created_at")?,
@@ -135,14 +136,15 @@ impl TrustedIssuerRepository for PgUnitOfWork {
         let r = issuer.to_record();
         Box::pin(async move {
             sqlx::query(
-                "INSERT INTO trusted_issuers (id, jwks, status, created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5)",
+                "INSERT INTO trusted_issuers (id, jwks, status, created_at, updated_at, \
+                 software_statements_allowed) VALUES ($1, $2, $3, $4, $5, $6)",
             )
             .bind(r.id.as_inner())
             .bind(r.jwks.as_str())
             .bind(r.status.as_str())
             .bind(r.created_at)
             .bind(r.updated_at)
+            .bind(r.software_statements_allowed)
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -156,13 +158,14 @@ impl TrustedIssuerRepository for PgUnitOfWork {
         Box::pin(async move {
             let done = sqlx::query(
                 "UPDATE trusted_issuers SET jwks = $2, status = $3, created_at = $4, \
-                 updated_at = $5 WHERE id = $1",
+                 updated_at = $5, software_statements_allowed = $6 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.jwks.as_str())
             .bind(r.status.as_str())
             .bind(r.created_at)
             .bind(r.updated_at)
+            .bind(r.software_statements_allowed)
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;

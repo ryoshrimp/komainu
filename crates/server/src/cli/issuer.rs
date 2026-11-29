@@ -166,6 +166,7 @@ pub async fn run(admin: &AdminService, command: IssuerCommand) -> Result<(), Exi
                 } else {
                     Some(clients(&args.changes.clients)?)
                 },
+                software_statements_allowed: None,
             };
             let view = admin
                 .update_issuer(&ctx, &issuer_id(&args.id)?, update)

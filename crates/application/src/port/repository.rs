@@ -4,9 +4,9 @@
 
 use komainu_domain::{
     AccessToken, AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, Client, ClientId,
-    Consent, DeferredAuthorizationError, ExternalSubject, Grant, GrantId, IssuerId, LoginSession,
-    RefreshToken, ServerSigningKey, SigningKeyId, Subject, SubjectMapping, TokenHash,
-    TrustedIssuer, User, UserId, Username,
+    Consent, DeferredAuthorizationError, ExternalSubject, Grant, GrantId, InitialAccessToken,
+    InitialAccessTokenId, IssuerId, LoginSession, RefreshToken, ServerSigningKey, SigningKeyId,
+    Subject, SubjectMapping, TokenHash, TrustedIssuer, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -27,6 +27,46 @@ pub trait ClientRepository: Send {
     /// In ascending ID order.
     fn list(&mut self, page: &ListPage<ClientId>)
     -> BoxFuture<'_, Result<Vec<Client>, StoreError>>;
+    /// Like `find_for_update`, by the registration access token hash (RFC 7592). Deleted
+    /// clients are returned too.
+    fn find_by_registration_token_for_update(
+        &mut self,
+        hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<Client>, StoreError>>;
+    /// Sets `first_used_at = now` when it is NULL. No-op otherwise or when the client is absent.
+    fn mark_used(
+        &mut self,
+        id: &ClientId,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// Marks active or disabled dynamic clients with `first_used_at IS NULL AND
+    /// created_at <= created_before` as deleted (`deleted_at = now`) and returns their IDs
+    /// in ascending order.
+    fn delete_unused_dynamic(
+        &mut self,
+        created_before: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<Vec<ClientId>, StoreError>>;
+}
+
+pub trait InitialAccessTokenRepository: Send {
+    fn find_by_hash_for_update(
+        &mut self,
+        hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<InitialAccessToken>, StoreError>>;
+    fn find_for_update(
+        &mut self,
+        id: InitialAccessTokenId,
+    ) -> BoxFuture<'_, Result<Option<InitialAccessToken>, StoreError>>;
+    /// A duplicate ID or hash is `Conflict`.
+    fn insert(&mut self, token: &InitialAccessToken) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// A missing row is `Other`.
+    fn update(&mut self, token: &InitialAccessToken) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// In ascending ID order.
+    fn list(
+        &mut self,
+        page: &ListPage<InitialAccessTokenId>,
+    ) -> BoxFuture<'_, Result<Vec<InitialAccessToken>, StoreError>>;
 }
 
 pub trait UserRepository: Send {
@@ -135,7 +175,10 @@ pub trait PurgeRepository: Send {
     /// Deletes authorization requests, codes, access tokens, refresh tokens and login
     /// sessions with `expires_at <= cutoff`, then grants with `created_at <= cutoff` that no
     /// access token, refresh token or authorization code refers to. Used assertions are
-    /// deleted when `expires_at < cutoff` (strictly before).
+    /// deleted when `expires_at < cutoff` (strictly before). Clients with `status = deleted`
+    /// and `deleted_at <= cutoff` are deleted last, together with the rows that refer to them
+    /// (authorization requests, deferred errors, codes, tokens, consents and grants); the
+    /// audit log is left alone.
     fn purge_expired(
         &mut self,
         cutoff: OffsetDateTime,

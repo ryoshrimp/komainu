@@ -6,6 +6,7 @@ use komainu_application::*;
 use komainu_domain::*;
 use komainu_testkit::InMemoryUnitOfWorkFactory;
 use komainu_testkit::conformance::{run_store_conformance, store_cases};
+use time::OffsetDateTime;
 
 fn in_memory() -> Arc<dyn UnitOfWorkFactory> {
     Arc::new(InMemoryUnitOfWorkFactory::new())
@@ -17,7 +18,7 @@ async fn in_memory_store_passes() {
 }
 
 #[test]
-fn twenty_five_cases_with_the_documented_names() {
+fn twenty_nine_cases_with_the_documented_names() {
     let names: Vec<_> = store_cases().iter().map(|case| case.name).collect();
     assert_eq!(
         names,
@@ -37,6 +38,10 @@ fn twenty_five_cases_with_the_documented_names() {
             "client_introspection_resources_roundtrip",
             "deferred_authorization_error_roundtrip",
             "purge_expired_deletes_only_expired_rows",
+            "client_dynamic_registration_roundtrip",
+            "client_delete_unused_dynamic",
+            "initial_access_token_roundtrip",
+            "purge_expired_deletes_deleted_clients_with_related_rows",
             "purge_audit_events_deletes_old_events",
             "concurrent_code_redemption_has_one_winner",
             "private_key_jwt_client_and_jwt_bearer_grant_roundtrip",
@@ -132,6 +137,9 @@ impl UnitOfWork for BrokenUow {
     fn audit_log(&mut self) -> &mut dyn AuditLogRepository {
         self.inner.audit_log()
     }
+    fn initial_access_tokens(&mut self) -> &mut dyn InitialAccessTokenRepository {
+        self.inner.initial_access_tokens()
+    }
     fn trusted_issuers(&mut self) -> &mut dyn TrustedIssuerRepository {
         self.inner.trusted_issuers()
     }
@@ -179,5 +187,29 @@ impl ClientRepository for BrokenUow {
         page: &ListPage<ClientId>,
     ) -> BoxFuture<'_, Result<Vec<Client>, StoreError>> {
         self.inner.clients().list(page)
+    }
+    fn find_by_registration_token_for_update(
+        &mut self,
+        hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<Client>, StoreError>> {
+        self.inner
+            .clients()
+            .find_by_registration_token_for_update(hash)
+    }
+    fn mark_used(
+        &mut self,
+        id: &ClientId,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.inner.clients().mark_used(id, now)
+    }
+    fn delete_unused_dynamic(
+        &mut self,
+        created_before: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<Vec<ClientId>, StoreError>> {
+        self.inner
+            .clients()
+            .delete_unused_dynamic(created_before, now)
     }
 }

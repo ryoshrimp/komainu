@@ -90,6 +90,11 @@ pub fn client_record(id: &str) -> ClientRecord {
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
         introspection_resources: Vec::new(),
         status: ClientStatus::Active,
+        origin: ClientOrigin::Admin,
+        registration_metadata: None,
+        registration_token_hash: None,
+        first_used_at: None,
+        deleted_at: None,
         created_at: t(0),
         updated_at: t(1),
     }

@@ -8,7 +8,7 @@ use crate::{ClientId, JwksDocument};
 
 /// Identifier matched exactly against the assertion's `iss` (1-255 bytes of 0x21-0x7E).
 #[derive(ValueObject, PartialOrd, Ord)]
-#[value_object(validate = validate_issuer_id, error = DomainError)]
+#[value_object(validate = validate_issuer_id, error = DomainError, serde)]
 pub struct IssuerId(String);
 
 fn validate_issuer_id(value: &IssuerId) -> Result<(), DomainError> {
@@ -58,6 +58,8 @@ pub struct NewTrustedIssuer {
     pub id: IssuerId,
     pub jwks: JwksDocument,
     pub allowed_clients: BTreeSet<ClientId>,
+    /// Whether software statements signed by this issuer are accepted (RFC 7591 §2.3).
+    pub software_statements_allowed: bool,
 }
 
 /// Input of [`TrustedIssuer::update`]. `None` means "leave unchanged".
@@ -66,6 +68,7 @@ pub struct TrustedIssuerUpdate {
     pub jwks: Option<JwksDocument>,
     /// `Some` replaces the whole set.
     pub allowed_clients: Option<BTreeSet<ClientId>>,
+    pub software_statements_allowed: Option<bool>,
 }
 
 /// Events recorded by the `TrustedIssuer` aggregate.
@@ -96,6 +99,7 @@ pub struct TrustedIssuer {
     id: IssuerId,
     jwks: JwksDocument,
     allowed_clients: BTreeSet<ClientId>,
+    software_statements_allowed: bool,
     status: IssuerStatus,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
@@ -109,6 +113,7 @@ pub struct TrustedIssuerRecord {
     pub id: IssuerId,
     pub jwks: JwksDocument,
     pub allowed_clients: BTreeSet<ClientId>,
+    pub software_statements_allowed: bool,
     pub status: IssuerStatus,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -131,6 +136,7 @@ impl TrustedIssuer {
             id: new.id,
             jwks: new.jwks,
             allowed_clients: new.allowed_clients,
+            software_statements_allowed: new.software_statements_allowed,
             status: IssuerStatus::Active,
             created_at: now,
             updated_at: now,
@@ -157,6 +163,9 @@ impl TrustedIssuer {
         }
         if let Some(clients) = update.allowed_clients {
             self.allowed_clients = clients;
+        }
+        if let Some(allowed) = update.software_statements_allowed {
+            self.software_statements_allowed = allowed;
         }
         self.updated_at = now;
         let issuer_id = self.id.clone();
@@ -205,6 +214,10 @@ impl TrustedIssuer {
         self.allowed_clients.contains(client_id)
     }
 
+    pub fn software_statements_allowed(&self) -> bool {
+        self.software_statements_allowed
+    }
+
     pub fn is_active(&self) -> bool {
         self.status == IssuerStatus::Active
     }
@@ -226,6 +239,7 @@ impl TrustedIssuer {
             id: self.id.clone(),
             jwks: self.jwks.clone(),
             allowed_clients: self.allowed_clients.clone(),
+            software_statements_allowed: self.software_statements_allowed,
             status: self.status,
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -238,6 +252,7 @@ impl TrustedIssuer {
             id: record.id,
             jwks: record.jwks,
             allowed_clients: record.allowed_clients,
+            software_statements_allowed: record.software_statements_allowed,
             status: record.status,
             created_at: record.created_at,
             updated_at: record.updated_at,
@@ -263,6 +278,7 @@ mod tests {
             id: IssuerId::try_new("https://idp.example.com".to_owned()).unwrap(),
             jwks: JwksDocument::try_new("{\"keys\":[]}".to_owned()).unwrap(),
             allowed_clients: (0..clients).map(cid).collect(),
+            software_statements_allowed: false,
         }
     }
 
@@ -324,8 +340,10 @@ mod tests {
         let good = TrustedIssuerUpdate {
             jwks: Some(JwksDocument::try_new("{}".to_owned()).unwrap()),
             allowed_clients: Some([cid(5)].into()),
+            software_statements_allowed: Some(true),
         };
         issuer.update(good, now()).unwrap();
+        assert!(issuer.software_statements_allowed());
         assert_eq!(issuer.jwks().as_str(), "{}");
         assert!(issuer.allows_client(&cid(5)));
         assert!(!issuer.allows_client(&cid(0)));

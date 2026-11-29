@@ -85,6 +85,7 @@ fn reason_str(reason: RevocationReason) -> &'static str {
         RevocationReason::ClientDisabled => "client_disabled",
         RevocationReason::UserDisabled => "user_disabled",
         RevocationReason::ClientRequest => "client_request",
+        RevocationReason::ClientDeleted => "client_deleted",
     }
 }
 
@@ -108,6 +109,7 @@ pub(crate) fn client_events(
                 }
                 ClientEvent::Disabled { client_id, .. } => (AuditKind::ClientDisabled, client_id),
                 ClientEvent::Enabled { client_id, .. } => (AuditKind::ClientEnabled, client_id),
+                ClientEvent::Deleted { client_id, .. } => (AuditKind::ClientDeleted, client_id),
             };
             let mut out =
                 audit_event(deps, ctx, kind, AuditOutcome::Success, AuditActor::Admin).client(id);

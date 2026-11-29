@@ -23,6 +23,7 @@ pub trait UnitOfWorkFactory: Send + Sync + 'static {
 /// Dropping without commit rolls back.
 pub trait UnitOfWork: Send {
     fn clients(&mut self) -> &mut dyn ClientRepository;
+    fn initial_access_tokens(&mut self) -> &mut dyn InitialAccessTokenRepository;
     fn users(&mut self) -> &mut dyn UserRepository;
     fn login_sessions(&mut self) -> &mut dyn LoginSessionRepository;
     fn authorization_requests(&mut self) -> &mut dyn AuthorizationRequestRepository;
@@ -59,4 +60,5 @@ pub struct PurgeCounts {
     pub login_sessions: u64,
     pub grants: u64,
     pub used_assertions: u64,
+    pub clients: u64,
 }

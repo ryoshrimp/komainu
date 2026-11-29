@@ -391,7 +391,7 @@ impl AdminService {
         let now = deps.clock.now();
         let mut uow = deps.store.begin().await?;
         let mut client = Self::load_client(uow.as_mut(), id).await?;
-        client.disable(now);
+        client.disable(now)?;
         uow.clients().update(&client).await?;
         let mut events = client_events(deps, ctx, &mut client);
         for mut grant in uow.grants().list_active_by_client(id).await? {
@@ -412,7 +412,7 @@ impl AdminService {
         let deps = &self.deps;
         let mut uow = deps.store.begin().await?;
         let mut client = Self::load_client(uow.as_mut(), id).await?;
-        client.enable(deps.clock.now());
+        client.enable(deps.clock.now())?;
         uow.clients().update(&client).await?;
         append_all(uow.as_mut(), client_events(deps, ctx, &mut client)).await?;
         uow.commit().await?;

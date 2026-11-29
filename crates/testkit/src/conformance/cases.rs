@@ -44,7 +44,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 25] = [
+pub(super) static CASES: [StoreCase; 29] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -60,6 +60,10 @@ pub(super) static CASES: [StoreCase; 25] = [
     case!(client_introspection_resources_roundtrip),
     case!(deferred_authorization_error_roundtrip),
     case!(purge_expired_deletes_only_expired_rows),
+    case!(client_dynamic_registration_roundtrip),
+    case!(client_delete_unused_dynamic),
+    case!(initial_access_token_roundtrip),
+    case!(purge_expired_deletes_deleted_clients_with_related_rows),
     case!(purge_audit_events_deletes_old_events),
     case!(concurrent_code_redemption_has_one_winner),
     case!(private_key_jwt_client_and_jwt_bearer_grant_roundtrip),
@@ -974,6 +978,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             login_sessions: 1,
             grants: 1,
             used_assertions: 1,
+            clients: 0,
         },
         "purge_expired counts"
     );
@@ -1553,6 +1558,488 @@ async fn signing_key_uncommitted_insert_is_invisible(store: Store) -> CaseResult
     ensure!(
         reader.signing_keys().list().await?.is_empty(),
         "a dropped insert is visible"
+    );
+    Ok(())
+}
+
+async fn client_dynamic_registration_roundtrip(store: Store) -> CaseResult {
+    let record = dynamic_client_record("d1", 21, 0);
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find of a dynamic client"
+    );
+    ensure_eq!(
+        uow.clients()
+            .find_by_registration_token_for_update(&hash(21))
+            .await?
+            .map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find_by_registration_token_for_update"
+    );
+    ensure!(
+        uow.clients()
+            .find_by_registration_token_for_update(&hash(22))
+            .await?
+            .is_none(),
+        "an unknown registration token hash matched a client"
+    );
+    // The registration token hash is unique. A conflict aborts a PostgreSQL transaction, so
+    // it gets a unit of work of its own.
+    {
+        let mut other = store.begin().await?;
+        let clash = dynamic_client_record("d2", 21, 0);
+        ensure!(
+            matches!(
+                other.clients().insert(&Client::from_record(clash)).await,
+                Err(StoreError::Conflict)
+            ),
+            "a duplicate registration token hash was not a conflict"
+        );
+    }
+    // mark_used keeps the first time, and `update` does not touch it.
+    uow.clients().mark_used(&record.id, t(10)).await?;
+    uow.clients().mark_used(&record.id, t(20)).await?;
+    uow.clients().mark_used(&cid("none"), t(20)).await?;
+    let used = uow.clients().find(&record.id).await?.unwrap();
+    ensure_eq!(
+        used.first_used_at(),
+        Some(t(10)),
+        "first_used_at after two mark_used"
+    );
+    uow.clients().update(&used).await?;
+    // A deleted client is still found by its registration token hash.
+    let mut deleted = record.clone();
+    deleted.status = ClientStatus::Deleted;
+    deleted.deleted_at = Some(t(30));
+    deleted.first_used_at = Some(t(10));
+    uow.clients()
+        .update(&Client::from_record(deleted.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients()
+            .find_by_registration_token_for_update(&hash(21))
+            .await?
+            .map(|c| c.to_record()),
+        Some(deleted),
+        "deleted client found by registration token hash"
+    );
+    Ok(())
+}
+
+async fn client_delete_unused_dynamic(store: Store) -> CaseResult {
+    let mut used = dynamic_client_record("used", 31, 0);
+    used.first_used_at = Some(t(5));
+    let mut disabled = dynamic_client_record("disabled", 32, 0);
+    disabled.status = ClientStatus::Disabled;
+    let mut uow = store.begin().await?;
+    for record in [
+        dynamic_client_record("old-b", 33, 0),
+        dynamic_client_record("old-a", 34, 100),
+        dynamic_client_record("new", 35, 101),
+        used,
+        disabled,
+        client_record("admin"),
+    ] {
+        uow.clients().insert(&Client::from_record(record)).await?;
+    }
+    let ids = uow.clients().delete_unused_dynamic(t(100), t(200)).await?;
+    ensure_eq!(
+        ids,
+        vec![cid("disabled"), cid("old-a"), cid("old-b")],
+        "delete_unused_dynamic ids"
+    );
+    for (id, status, deleted_at) in [
+        ("old-a", ClientStatus::Deleted, Some(t(200))),
+        ("old-b", ClientStatus::Deleted, Some(t(200))),
+        ("disabled", ClientStatus::Deleted, Some(t(200))),
+        ("new", ClientStatus::Active, None),
+        ("used", ClientStatus::Active, None),
+        ("admin", ClientStatus::Active, None),
+    ] {
+        let record = uow.clients().find(&cid(id)).await?.unwrap().to_record();
+        ensure_eq!(
+            (record.status, record.deleted_at),
+            (status, deleted_at),
+            format!("status of {id}")
+        );
+    }
+    // Deleted clients are not selected again.
+    ensure!(
+        uow.clients().delete_unused_dynamic(t(1000), t(300)).await? == vec![cid("new")],
+        "a second delete_unused_dynamic did not select only the remaining unused client"
+    );
+    Ok(())
+}
+
+async fn initial_access_token_roundtrip(store: Store) -> CaseResult {
+    let record = |n: u128, hash_n: u8| InitialAccessTokenRecord {
+        id: InitialAccessTokenId::new(uuid::Uuid::from_u128(n)),
+        token_hash: hash(hash_n),
+        label: format!("token {n}"),
+        expires_at: Some(t(1000)),
+        max_uses: Some(3),
+        uses: 1,
+        status: InitialAccessTokenStatus::Active,
+        created_at: t(0),
+        revoked_at: None,
+    };
+    let first = record(1, 41);
+    let mut second = record(2, 42);
+    second.expires_at = None;
+    second.max_uses = None;
+    second.uses = 0;
+    {
+        let mut uow = store.begin().await?;
+        for r in [&second, &first] {
+            uow.initial_access_tokens()
+                .insert(&InitialAccessToken::from_record(r.clone()))
+                .await?;
+        }
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.initial_access_tokens()
+            .find_by_hash_for_update(&hash(41))
+            .await?
+            .map(|t| t.to_record()),
+        Some(first.clone()),
+        "find_by_hash_for_update"
+    );
+    ensure_eq!(
+        uow.initial_access_tokens()
+            .find_for_update(second.id)
+            .await?
+            .map(|t| t.to_record()),
+        Some(second.clone()),
+        "find_for_update"
+    );
+    ensure!(
+        uow.initial_access_tokens()
+            .find_by_hash_for_update(&hash(43))
+            .await?
+            .is_none(),
+        "an unknown hash matched an initial access token"
+    );
+    // Conflicts abort a PostgreSQL transaction, so each gets a unit of work of its own.
+    for clash in [record(3, 41), record(1, 44)] {
+        let mut other = store.begin().await?;
+        ensure!(
+            matches!(
+                other
+                    .initial_access_tokens()
+                    .insert(&InitialAccessToken::from_record(clash))
+                    .await,
+                Err(StoreError::Conflict)
+            ),
+            "a duplicate token hash or id was not a conflict"
+        );
+    }
+    let mut changed = first.clone();
+    changed.uses = 2;
+    changed.status = InitialAccessTokenStatus::Revoked;
+    changed.revoked_at = Some(t(5));
+    uow.initial_access_tokens()
+        .update(&InitialAccessToken::from_record(changed.clone()))
+        .await?;
+    ensure_eq!(
+        uow.initial_access_tokens()
+            .find_for_update(first.id)
+            .await?
+            .map(|t| t.to_record()),
+        Some(changed.clone()),
+        "find_for_update after update"
+    );
+    ensure!(
+        uow.initial_access_tokens()
+            .update(&InitialAccessToken::from_record(record(9, 49)))
+            .await
+            .is_err(),
+        "updating a missing token succeeded"
+    );
+    let all = uow
+        .initial_access_tokens()
+        .list(&ListPage {
+            after: None,
+            limit: 10,
+        })
+        .await?;
+    ensure_eq!(
+        all.into_iter().map(|t| t.to_record()).collect::<Vec<_>>(),
+        vec![changed.clone(), second.clone()],
+        "list in ascending id order"
+    );
+    let rest = uow
+        .initial_access_tokens()
+        .list(&ListPage {
+            after: Some(first.id),
+            limit: 10,
+        })
+        .await?;
+    ensure_eq!(
+        rest.into_iter().map(|t| t.to_record()).collect::<Vec<_>>(),
+        vec![second],
+        "list after the first id"
+    );
+    Ok(())
+}
+
+async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -> CaseResult {
+    let cutoff = t(1000);
+    let mut gone = dynamic_client_record("gone", 51, 0);
+    gone.status = ClientStatus::Deleted;
+    gone.deleted_at = Some(t(1000));
+    let mut recent = dynamic_client_record("recent", 52, 0);
+    recent.status = ClientStatus::Deleted;
+    recent.deleted_at = Some(t(1001));
+    let mut uow = store.begin().await?;
+    for record in [gone, recent, client_record("live")] {
+        uow.clients().insert(&Client::from_record(record)).await?;
+    }
+    // Related rows of the deleted client, none of them expired.
+    uow.grants()
+        .insert(&Grant::from_record(grant_record(1, "gone")))
+        .await?;
+    uow.access_tokens()
+        .insert(&AccessToken::from_record(AccessTokenRecord {
+            id: hash(61),
+            grant_id: gid(1),
+            client_id: cid("gone"),
+            subject: None,
+            scope: ScopeSet::empty(),
+            audiences: Vec::new(),
+            issued_at: t(0),
+            expires_at: t(5000),
+        }))
+        .await?;
+    uow.refresh_tokens()
+        .insert(&RefreshToken::from_record(RefreshTokenRecord {
+            id: hash(62),
+            grant_id: gid(1),
+            client_id: cid("gone"),
+            status: RefreshTokenStatus::Active,
+            issued_at: t(0),
+            expires_at: t(5000),
+        }))
+        .await?;
+    uow.authorization_codes()
+        .insert(&AuthorizationCode::from_record(AuthorizationCodeRecord {
+            id: hash(63),
+            client_id: cid("gone"),
+            subject: subject("alice"),
+            redirect_uri: uri("https://a.example/cb"),
+            redirect_uri_provided: true,
+            scope: scope("read"),
+            resources: Vec::new(),
+            pkce: pkce(),
+            status: AuthorizationCodeStatus::Issued,
+            issued_at: t(0),
+            expires_at: t(5000),
+        }))
+        .await?;
+    uow.authorization_requests()
+        .insert(&AuthorizationRequest::from_record(
+            AuthorizationRequestRecord {
+                id: AuthorizationRequestId::new(uuid::Uuid::from_u128(1)),
+                client_id: cid("gone"),
+                redirect_uri: uri("https://a.example/cb"),
+                redirect_uri_provided: true,
+                scope: scope("read"),
+                resources: Vec::new(),
+                state: None,
+                csrf_token_hash: hash(9),
+                pkce: pkce(),
+                status: AuthorizationRequestStatus::Pending,
+                subject: None,
+                created_at: t(0),
+                updated_at: t(0),
+                expires_at: t(5000),
+            },
+        ))
+        .await?;
+    uow.deferred_authorization_errors()
+        .insert(&DeferredAuthorizationError::from_record(
+            DeferredAuthorizationErrorRecord {
+                id: AuthorizationRequestId::new(uuid::Uuid::from_u128(2)),
+                client_id: cid("gone"),
+                redirect_uri: uri("https://a.example/cb"),
+                state: None,
+                error: "invalid_scope".to_owned(),
+                error_description: "scope is not allowed".to_owned(),
+                csrf_token_hash: hash(9),
+                created_at: t(0),
+                expires_at: t(5000),
+            },
+        ))
+        .await?;
+    uow.consents()
+        .upsert(&Consent::from_record(ConsentRecord {
+            id: ConsentId {
+                subject: subject("alice"),
+                client_id: cid("gone"),
+            },
+            scope: scope("read"),
+            resources: Vec::new(),
+            created_at: t(0),
+            updated_at: t(0),
+        }))
+        .await?;
+    uow.audit_log()
+        .append(&AuditEvent {
+            id: uuid::Uuid::from_u128(1),
+            occurred_at: t(0),
+            kind: AuditKind::ClientDeleted,
+            outcome: AuditOutcome::Success,
+            actor: AuditActor::System,
+            request_id: "r".to_owned(),
+            client_ip: None,
+            client_id: Some(cid("gone")),
+            subject: None,
+            details: BTreeMap::new(),
+        })
+        .await?;
+    // Rows of a client that is not purged must survive.
+    // Created after the cutoff, so the generic grant purge keeps it too.
+    let mut recent_grant = grant_record(2, "recent");
+    recent_grant.created_at = t(2000);
+    uow.grants()
+        .insert(&Grant::from_record(recent_grant))
+        .await?;
+    uow.authorization_requests()
+        .insert(&AuthorizationRequest::from_record(
+            AuthorizationRequestRecord {
+                id: AuthorizationRequestId::new(uuid::Uuid::from_u128(3)),
+                client_id: cid("recent"),
+                redirect_uri: uri("https://a.example/cb"),
+                redirect_uri_provided: true,
+                scope: scope("read"),
+                resources: Vec::new(),
+                state: None,
+                csrf_token_hash: hash(9),
+                pkce: pkce(),
+                status: AuthorizationRequestStatus::Pending,
+                subject: None,
+                created_at: t(0),
+                updated_at: t(0),
+                expires_at: t(5000),
+            },
+        ))
+        .await?;
+    uow.deferred_authorization_errors()
+        .insert(&DeferredAuthorizationError::from_record(
+            DeferredAuthorizationErrorRecord {
+                id: AuthorizationRequestId::new(uuid::Uuid::from_u128(4)),
+                client_id: cid("recent"),
+                redirect_uri: uri("https://a.example/cb"),
+                state: None,
+                error: "invalid_scope".to_owned(),
+                error_description: "scope is not allowed".to_owned(),
+                csrf_token_hash: hash(9),
+                created_at: t(0),
+                expires_at: t(5000),
+            },
+        ))
+        .await?;
+    uow.consents()
+        .upsert(&Consent::from_record(ConsentRecord {
+            id: ConsentId {
+                subject: subject("alice"),
+                client_id: cid("recent"),
+            },
+            scope: scope("read"),
+            resources: Vec::new(),
+            created_at: t(0),
+            updated_at: t(0),
+        }))
+        .await?;
+    let counts = uow.purge().purge_expired(cutoff).await?;
+    ensure_eq!(counts.clients, 1, "purged client count");
+    ensure!(
+        uow.clients().find(&cid("gone")).await?.is_none(),
+        "the deleted client was not purged"
+    );
+    ensure!(
+        uow.clients().find(&cid("recent")).await?.is_some(),
+        "a client deleted after the cutoff was purged"
+    );
+    ensure!(
+        uow.clients().find(&cid("live")).await?.is_some(),
+        "a live client was purged"
+    );
+    ensure!(
+        uow.grants().find(gid(1)).await?.is_none(),
+        "the grant of the purged client remains"
+    );
+    ensure!(
+        uow.access_tokens().find(&hash(61)).await?.is_none()
+            && uow
+                .refresh_tokens()
+                .find_for_update(&hash(62))
+                .await?
+                .is_none()
+            && uow
+                .authorization_codes()
+                .find_for_update(&hash(63))
+                .await?
+                .is_none(),
+        "tokens or codes of the purged client remain"
+    );
+    let gone_request = AuthorizationRequestId::new(uuid::Uuid::from_u128(1));
+    let gone_error = AuthorizationRequestId::new(uuid::Uuid::from_u128(2));
+    ensure!(
+        uow.authorization_requests()
+            .find_for_update(gone_request)
+            .await?
+            .is_none(),
+        "the authorization request of the purged client remains"
+    );
+    ensure!(
+        uow.deferred_authorization_errors()
+            .find(gone_error)
+            .await?
+            .is_none(),
+        "the deferred error of the purged client remains"
+    );
+    ensure!(
+        uow.consents()
+            .find(&subject("alice"), &cid("gone"))
+            .await?
+            .is_none(),
+        "the consent of the purged client remains"
+    );
+    ensure!(
+        uow.grants().find(gid(2)).await?.is_some()
+            && uow
+                .authorization_requests()
+                .find_for_update(AuthorizationRequestId::new(uuid::Uuid::from_u128(3)))
+                .await?
+                .is_some()
+            && uow
+                .deferred_authorization_errors()
+                .find(AuthorizationRequestId::new(uuid::Uuid::from_u128(4)))
+                .await?
+                .is_some()
+            && uow
+                .consents()
+                .find(&subject("alice"), &cid("recent"))
+                .await?
+                .is_some(),
+        "related rows of a client that was not purged were removed"
+    );
+    // The audit log keeps its row: it is still there to be purged by age.
+    ensure_eq!(
+        uow.purge().purge_audit_events(t(0)).await?,
+        1,
+        "audit events remaining after the client purge"
     );
     Ok(())
 }

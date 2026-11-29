@@ -1,5 +1,6 @@
 //! Fixed values written by the cases.
 
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use komainu_domain::*;
@@ -62,9 +63,40 @@ pub(super) fn client_record(id: &str) -> ClientRecord {
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
         introspection_resources: Vec::new(),
         status: ClientStatus::Active,
+        origin: ClientOrigin::Admin,
+        registration_metadata: None,
+        registration_token_hash: None,
+        first_used_at: None,
+        deleted_at: None,
         created_at: t(0),
         updated_at: t(1),
     }
+}
+
+/// A dynamically registered client with language-tagged metadata and registration token
+/// hash `hash(token)`.
+pub(super) fn dynamic_client_record(id: &str, token: u8, created: i64) -> ClientRecord {
+    let tag = |v: &str| LanguageTag::try_new(v.to_owned()).unwrap();
+    let url = |v: &str| HttpsUrl::try_new(v.to_owned()).unwrap();
+    let mut record = client_record(id);
+    record.origin = ClientOrigin::Dynamic;
+    record.registration_token_hash = Some(hash(token));
+    record.registration_metadata = Some(RegistrationMetadata {
+        client_name: Localized {
+            default: None,
+            tagged: BTreeMap::from([(tag("ja"), "アプリ".to_owned())]),
+        },
+        client_uri: Localized {
+            default: Some(url("https://app.example/")),
+            tagged: BTreeMap::from([(tag("en-us"), url("https://app.example/en"))]),
+        },
+        contacts: vec!["ops@app.example".to_owned()],
+        software_id: Some("sw".to_owned()),
+        ..Default::default()
+    });
+    record.created_at = t(created);
+    record.updated_at = t(created);
+    record
 }
 
 pub(super) fn user_record(n: u128, name: &str) -> UserRecord {
@@ -112,6 +144,7 @@ pub(super) fn issuer_record(id: &str, clients: &[&str]) -> TrustedIssuerRecord {
         id: issuer_id(id),
         jwks: jwks_document(),
         allowed_clients: clients.iter().map(|c| cid(c)).collect(),
+        software_statements_allowed: false,
         status: IssuerStatus::Active,
         created_at: t(0),
         updated_at: t(1),
