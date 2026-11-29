@@ -359,7 +359,7 @@ pub enum BearerConfigError {
 
 /// Checks the bearer token of every request and puts `Authenticated` in its extensions.
 #[derive(Clone)]
-pub struct BearerLayer { /* Arc<BearerConfig>, Arc<dyn TokenVerifier> */ }
+pub struct BearerLayer { /* Arc<BearerConfig>, Arc<Challenge>, Arc<dyn TokenVerifier> */ }
 
 impl BearerLayer {
     pub fn new(config: BearerConfig, verifier: Arc<dyn TokenVerifier>) -> Self;
