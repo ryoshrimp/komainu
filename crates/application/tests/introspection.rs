@@ -7,8 +7,8 @@ use std::sync::Arc;
 use common::*;
 use komainu_application::{
     AuditActor, AuditEvent, AuditKind, AuditOutcome, ClientAuthentication, Introspection,
-    IntrospectionError, IntrospectionRequest, RegisterClient, RevocationRequest, SigningConfig,
-    TokenResponse,
+    IntrospectionError, IntrospectionRequest, RegisterClient, RevocationRequest,
+    SignedIntrospection, SigningConfig, TOKEN_INTROSPECTION_JWT_TYP, TokenResponse,
 };
 use komainu_domain::{AccessTokenFormat, GrantType, ResourceUri, SigningAlgorithm, SigningPolicy};
 use komainu_jose::jwt::{self, Audience};
@@ -411,4 +411,174 @@ fn assertion_aud_must_include_the_introspection_endpoint() {
             basic_attempted: false
         }
     ));
+}
+
+// ---- JWT responses (RFC 9701) ----
+
+fn introspect_jwt(
+    fx: &Fixture,
+    auth: ClientAuthentication,
+    request: IntrospectionRequest,
+) -> Result<SignedIntrospection, IntrospectionError> {
+    block_on(fx.token.introspect_jwt(&ctx(), auth, request))
+}
+
+/// An environment signing with `algorithms`, with their keys created.
+fn response_env(algorithms: &[SigningAlgorithm]) -> Fixture {
+    let signing = SigningConfig::new(algorithms.to_vec(), SigningPolicy::default()).unwrap();
+    let env = TestEnv::new(config())
+        .with_jwks_fetcher(Arc::new(StaticJwksFetcher::new()))
+        .with_signing(signing);
+    let fx = Fixture::with_env(env);
+    let service = fx.env.deps.signing_keys.clone().unwrap();
+    block_on(service.rotate_due(&ctx())).unwrap();
+    fx
+}
+
+fn introspector_with(alg: SigningAlgorithm) -> RegisterClient {
+    RegisterClient {
+        introspection_signed_response_alg: alg,
+        ..introspector()
+    }
+}
+
+fn json_part(token: &str, index: usize) -> serde_json::Map<String, serde_json::Value> {
+    use base64::Engine;
+    let raw = token.split('.').nth(index).unwrap();
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(raw)
+        .unwrap();
+    match serde_json::from_slice(&bytes).unwrap() {
+        serde_json::Value::Object(map) => map,
+        other => panic!("not an object: {other}"),
+    }
+}
+
+/// Verifies the signature and `typ`, and returns the header and payload.
+fn verify_response(
+    fx: &Fixture,
+    jwt: &str,
+) -> (
+    serde_json::Map<String, serde_json::Value>,
+    serde_json::Map<String, serde_json::Value>,
+) {
+    let service = fx.env.deps.signing_keys.clone().unwrap();
+    let jwks = komainu_jose::JwkSet::from_json(&block_on(service.jwks_json()).unwrap()).unwrap();
+    let options = komainu_jose::jws::VerifyOptions::new().require_typ(TOKEN_INTROSPECTION_JWT_TYP);
+    komainu_jose::jws::verify(jwt, jwks.keys(), &options).unwrap();
+    (json_part(jwt, 0), json_part(jwt, 1))
+}
+
+/// An introspector with `alg` and a token to look up, in an environment signing with both.
+fn response_setup(alg: SigningAlgorithm) -> (Fixture, Registered, Registered, String) {
+    let fx = response_env(&[SigningAlgorithm::Es256, SigningAlgorithm::Rs256]);
+    let rs = register(&fx, introspector_with(alg));
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    let code = obtain_code(&fx, &client.id, "alice", &[("scope", "read")]);
+    let tokens = exchange(&fx, client.basic(), code_request(&code)).unwrap();
+    let access = access_of(&tokens);
+    (fx, rs, client, access)
+}
+
+#[test]
+fn jwt_response_for_an_active_token() {
+    let (fx, rs, _, access) = response_setup(SigningAlgorithm::Rs256);
+    let signed = introspect_jwt(&fx, rs.basic(), request(&access, None)).unwrap();
+    let plain = introspect(&fx, rs.basic(), request(&access, None)).unwrap();
+    assert_eq!(signed.introspection, plain);
+    let (header, payload) = verify_response(&fx, &signed.jwt);
+    assert_eq!(header["alg"], "RS256");
+    assert_eq!(header["typ"], "token-introspection+jwt");
+    assert!(header.contains_key("kid"));
+    assert_eq!(header.len(), 3, "{header:?}");
+    let mut keys: Vec<_> = payload.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["aud", "iat", "iss", "token_introspection"]);
+    assert_eq!(payload["aud"], rs.id.as_inner().as_str());
+    assert_eq!(payload["iss"], ISSUER);
+    assert!(payload["iat"].is_i64());
+    assert_eq!(
+        payload["token_introspection"],
+        serde_json::to_value(&plain).unwrap()
+    );
+    let payload_json = serde_json::to_string(&payload).unwrap();
+    assert!(!payload_json.contains(&access), "{payload_json}");
+}
+
+#[test]
+fn jwt_response_uses_the_clients_algorithm() {
+    let (fx, rs, _, access) = response_setup(SigningAlgorithm::Es256);
+    let signed = introspect_jwt(&fx, rs.basic(), request(&access, None)).unwrap();
+    let (header, _) = verify_response(&fx, &signed.jwt);
+    assert_eq!(header["alg"], "ES256");
+}
+
+#[test]
+fn jwt_response_for_an_unissued_token_is_inactive() {
+    let (fx, rs, _, _) = response_setup(SigningAlgorithm::Rs256);
+    let signed = introspect_jwt(&fx, rs.basic(), request(&"u".repeat(43), None)).unwrap();
+    assert_eq!(signed.introspection, Introspection::Inactive);
+    let (_, payload) = verify_response(&fx, &signed.jwt);
+    assert_eq!(
+        payload["token_introspection"],
+        serde_json::json!({ "active": false })
+    );
+}
+
+#[test]
+fn jwt_response_with_a_disabled_algorithm_is_a_server_error() {
+    let fx = response_env(&[SigningAlgorithm::Es256]);
+    let rs = register(&fx, introspector_with(SigningAlgorithm::Rs256));
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    let code = obtain_code(&fx, &client.id, "alice", &[("scope", "read")]);
+    let issued = access_of(&exchange(&fx, client.basic(), code_request(&code)).unwrap());
+    for token in ["u".repeat(43), "has a space".to_owned(), issued] {
+        let err = introspect_jwt(&fx, rs.basic(), request(&token, None)).unwrap_err();
+        match err {
+            IntrospectionError::Server(e) => {
+                let message = e.to_string();
+                assert!(message.contains("not enabled"), "{message}");
+                assert!(message.contains("RS256"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn jwt_response_without_signing_is_a_server_error() {
+    let (fx, rs, _, tokens) = setup();
+    let err = introspect_jwt(&fx, rs.basic(), request(&access_of(&tokens), None)).unwrap_err();
+    match err {
+        IntrospectionError::Server(e) => {
+            let message = e.to_string();
+            assert!(message.contains("not configured"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn jwt_response_for_a_client_not_allowed_to_introspect_is_invalid_client() {
+    let fx = Fixture::new();
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    let err = introspect_jwt(&fx, client.basic(), request(&"a".repeat(43), None)).unwrap_err();
+    assert!(
+        matches!(err, IntrospectionError::InvalidClient { .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn no_credentials_is_invalid_request_without_audit() {
+    let (fx, _, _, tokens) = setup();
+    let before = audit_count(&fx);
+    let access = access_of(&tokens);
+    let err = introspect(&fx, ClientAuthentication::None, request(&access, None)).unwrap_err();
+    assert!(matches!(err, IntrospectionError::InvalidRequest), "{err:?}");
+    let err = introspect_jwt(&fx, ClientAuthentication::None, request(&access, None)).unwrap_err();
+    assert!(matches!(err, IntrospectionError::InvalidRequest), "{err:?}");
+    assert_eq!(audit_count(&fx), before);
 }

@@ -18,7 +18,7 @@ use komainu_jose::{JwkSet, jwt};
 pub use error::{IntrospectionError, RevocationError, TokenError};
 pub use request::{
     AccessTokenInfo, ClientAuthentication, IntrospectedToken, Introspection, IntrospectionRequest,
-    RevocationRequest, TokenRequest, TokenResponse, TokenTypeHint,
+    RevocationRequest, SignedIntrospection, TokenRequest, TokenResponse, TokenTypeHint,
 };
 
 use crate::assertion::jwks::{Freshness, KeyResolveError};
@@ -29,7 +29,7 @@ use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
 use crate::port::{AssertionKind, RecordOutcome, StoreError, UnitOfWork, UsedAssertion};
-use crate::signing::SigningKeyService;
+use crate::signing::{SigningKeyError, SigningKeyService};
 use crate::support::{
     AuditEventExt, append_all, audit_event, code_events, grant_events, refresh_events,
     truncate_chars,
@@ -42,6 +42,15 @@ use access_jwt::{ACCESS_TOKEN_TYP, AccessTokenClaims, AccessTokenSigners, IssueA
 pub(crate) use auth::AuthMethodRegistry;
 use auth::presented_method;
 pub(crate) use grant::GrantRegistry;
+
+/// The `typ` header of a JWT introspection response (RFC 9701 §5).
+pub const TOKEN_INTROSPECTION_JWT_TYP: &str = "token-introspection+jwt";
+
+/// The `token_introspection` claim of a JWT introspection response.
+#[derive(serde::Serialize)]
+struct IntrospectionResponseClaims<'a> {
+    token_introspection: &'a Introspection,
+}
 
 #[derive(Clone)]
 pub struct TokenService {
@@ -305,11 +314,70 @@ impl TokenService {
         auth: ClientAuthentication,
         request: IntrospectionRequest,
     ) -> Result<Introspection, IntrospectionError> {
+        Ok(self.introspect_for(ctx, auth, request).await?.0)
+    }
+
+    /// Handles `POST /introspect` with `Accept: application/token-introspection+jwt` (RFC 9701).
+    /// Same checks and errors as `introspect`; the answer is signed with the calling client's
+    /// `introspection_signed_response_alg`.
+    pub async fn introspect_jwt(
+        &self,
+        ctx: &RequestContext,
+        auth: ClientAuthentication,
+        request: IntrospectionRequest,
+    ) -> Result<SignedIntrospection, IntrospectionError> {
+        let (introspection, client, now) = self.introspect_for(ctx, auth, request).await?;
+        // The unit of work is gone by now (N-1): signing may open its own connection.
+        let Some(service) = self.deps.signing_keys.as_deref() else {
+            return Err(IntrospectionError::Server(StoreError::Other(
+                "introspection response signing is not configured".to_owned(),
+            )));
+        };
+        let algorithm = client.introspection_signed_response_alg();
+        let claims = Claims {
+            registered: RegisteredClaims {
+                iss: Some(self.own_issuer().to_owned()),
+                aud: Some(Audience::One(client.id().as_inner().to_string())),
+                iat: Some(now),
+                ..Default::default()
+            },
+            custom: IntrospectionResponseClaims {
+                token_introspection: &introspection,
+            },
+        };
+        let jwt = service
+            .sign_jwt(algorithm, &claims, Some(TOKEN_INTROSPECTION_JWT_TYP))
+            .await
+            .map_err(|error| {
+                IntrospectionError::Server(StoreError::Other(match error {
+                    SigningKeyError::AlgorithmNotEnabled(_) => format!(
+                        "introspection response signing algorithm is not enabled: {}",
+                        algorithm.as_str()
+                    ),
+                    error => format!("introspection response signing failed: {error}"),
+                }))
+            })?;
+        Ok(SignedIntrospection { introspection, jwt })
+    }
+
+    /// The checks and the decision of `introspect`. Returns the authenticated caller and the
+    /// time the decision used. The unit of work is dropped before returning.
+    async fn introspect_for(
+        &self,
+        ctx: &RequestContext,
+        auth: ClientAuthentication,
+        request: IntrospectionRequest,
+    ) -> Result<(Introspection, Client, OffsetDateTime), IntrospectionError> {
         let deps = &self.deps;
         if !request.duplicated.is_empty() {
             return Err(IntrospectionError::InvalidRequest);
         }
         let raw = request.token.ok_or(IntrospectionError::InvalidRequest)?;
+        // No credentials at all is a malformed request, not a failed login (RFC 9701 §5): no audit.
+        if matches!(auth, ClientAuthentication::None) {
+            return Err(IntrospectionError::InvalidRequest);
+        }
+        let now = deps.clock.now();
         let (mut uow, client) = match self
             .authenticate_client(ctx, &auth, Endpoint::Introspection)
             .await
@@ -342,11 +410,10 @@ impl TokenService {
             });
         }
         let Some(token) = parse_token(&raw) else {
-            return Ok(Introspection::Inactive);
+            return Ok((Introspection::Inactive, client, now));
         };
-        let Some((access, _)) = find_active_access(uow.as_mut(), &token, deps.clock.now()).await?
-        else {
-            return Ok(Introspection::Inactive);
+        let Some((access, _)) = find_active_access(uow.as_mut(), &token, now).await? else {
+            return Ok((Introspection::Inactive, client, now));
         };
         let subject = match access.subject() {
             Some(subject) => subject.as_inner().to_string(),
@@ -363,7 +430,7 @@ impl TokenService {
             };
             jti = claims.jti;
         }
-        Ok(Introspection::Active(IntrospectedToken {
+        let introspection = Introspection::Active(IntrospectedToken {
             scope: access.scope().clone(),
             client_id: access.client_id().clone(),
             subject,
@@ -372,7 +439,8 @@ impl TokenService {
             issuer: self.own_issuer().to_owned(),
             audiences,
             jti,
-        }))
+        });
+        Ok((introspection, client, now))
     }
 
     /// Whether the token and revocation endpoints may send CORS headers for `origin`

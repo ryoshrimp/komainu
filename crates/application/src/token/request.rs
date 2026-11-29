@@ -1,6 +1,8 @@
 use std::fmt;
 
 use komainu_domain::{ClientId, GrantId, OpaqueToken, ScopeSet, Secret, Subject};
+use serde::Serialize;
+use serde::ser::{SerializeMap, Serializer};
 use time::OffsetDateTime;
 
 use crate::support::collect_params;
@@ -229,6 +231,51 @@ pub enum Introspection {
     Active(IntrospectedToken),
 }
 
+/// The answer of `TokenService::introspect_jwt` (RFC 9701).
+#[derive(Debug, Clone)]
+pub struct SignedIntrospection {
+    /// The same value `introspect` would return; the JWT's `token_introspection` claim is its
+    /// JSON form. Kept so the caller can count active and inactive answers.
+    pub introspection: Introspection,
+    /// The signed JWT (JWS Compact Serialization).
+    pub jwt: String,
+}
+
+/// The RFC 7662 §2.2 response members. Keys are written in this order; absent values are left out.
+impl Serialize for Introspection {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let token = match self {
+            Self::Inactive => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("active", &false)?;
+                return map.end();
+            }
+            Self::Active(token) => token,
+        };
+        let scope = token.scope.to_string();
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("active", &true)?;
+        if !scope.is_empty() {
+            map.serialize_entry("scope", &scope)?;
+        }
+        map.serialize_entry("client_id", token.client_id.as_inner())?;
+        map.serialize_entry("token_type", "Bearer")?;
+        map.serialize_entry("exp", &token.expires_at.unix_timestamp())?;
+        map.serialize_entry("iat", &token.issued_at.unix_timestamp())?;
+        map.serialize_entry("sub", &token.subject)?;
+        match token.audiences.as_slice() {
+            [] => {}
+            [one] => map.serialize_entry("aud", one)?,
+            many => map.serialize_entry("aud", many)?,
+        }
+        map.serialize_entry("iss", &token.issuer)?;
+        if let Some(jti) = &token.jti {
+            map.serialize_entry("jti", jti)?;
+        }
+        map.end()
+    }
+}
+
 /// What an active access token stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntrospectedToken {
@@ -244,4 +291,64 @@ pub struct IntrospectedToken {
     pub audiences: Vec<String>,
     /// The presented JWT's `jti`. `None` for an opaque token.
     pub jti: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn token(scope: &str, audiences: &[&str], jti: Option<&str>) -> Introspection {
+        Introspection::Active(IntrospectedToken {
+            scope: if scope.is_empty() {
+                ScopeSet::empty()
+            } else {
+                ScopeSet::parse(scope).unwrap()
+            },
+            client_id: ClientId::try_new("c1".to_owned()).unwrap(),
+            subject: "u1".to_owned(),
+            issued_at: OffsetDateTime::from_unix_timestamp(1_000).unwrap(),
+            expires_at: OffsetDateTime::from_unix_timestamp(2_000).unwrap(),
+            issuer: "https://as.example.com".to_owned(),
+            audiences: audiences.iter().map(|a| (*a).to_owned()).collect(),
+            jti: jti.map(str::to_owned),
+        })
+    }
+
+    fn json(introspection: &Introspection) -> String {
+        serde_json::to_string(introspection).unwrap()
+    }
+
+    #[test]
+    fn inactive_is_only_active_false() {
+        assert_eq!(json(&Introspection::Inactive), r#"{"active":false}"#);
+    }
+
+    #[test]
+    fn empty_scope_audience_and_missing_jti_are_left_out() {
+        assert_eq!(
+            json(&token("", &[], None)),
+            r#"{"active":true,"client_id":"c1","token_type":"Bearer","exp":2000,"iat":1000,"sub":"u1","iss":"https://as.example.com"}"#
+        );
+    }
+
+    #[test]
+    fn one_audience_is_a_string_and_keys_keep_their_order() {
+        assert_eq!(
+            json(&token("read write", &["https://api.example"], Some("j1"))),
+            r#"{"active":true,"scope":"read write","client_id":"c1","token_type":"Bearer","exp":2000,"iat":1000,"sub":"u1","aud":"https://api.example","iss":"https://as.example.com","jti":"j1"}"#
+        );
+    }
+
+    #[test]
+    fn several_audiences_are_an_array() {
+        let got = json(&token(
+            "read",
+            &["https://a.example", "https://b.example"],
+            None,
+        ));
+        assert_eq!(
+            got,
+            r#"{"active":true,"scope":"read","client_id":"c1","token_type":"Bearer","exp":2000,"iat":1000,"sub":"u1","aud":["https://a.example","https://b.example"],"iss":"https://as.example.com"}"#
+        );
+    }
 }
