@@ -1,6 +1,6 @@
 # JWT 形式の Introspection 応答（RFC 9701）設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-11-29
 - 関連: [RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT Response for OAuth Token Introspection）、[Issue #29](https://github.com/ryoshrimp/komainu/issues/29)（本書はその「RFC 9701」の項目を扱う）、[Issue #28](https://github.com/ryoshrimp/komainu/issues/28)（RFC 8707）、[トークン Introspection 設計書](../token-introspection/README.md)、[JWT アクセストークン設計書](../jwt-access-tokens/README.md)、[署名鍵の設計書](../signing-keys/README.md)
 
