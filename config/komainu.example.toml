@@ -25,6 +25,7 @@ ttl_secs = 28800
 authorization_code_ttl_secs = 60
 access_token_ttl_secs = 3600
 refresh_token_ttl_secs = 2592000
+# refresh_token_max_lifetime_secs = 7776000    # cap on refresh token life from grant creation; omit for no cap
 authorization_request_ttl_secs = 600
 require_state = false
 # disabled_grant_types = []    # "client_credentials", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"

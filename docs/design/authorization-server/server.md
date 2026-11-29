@@ -65,6 +65,7 @@ ttl_secs = 28800
 authorization_code_ttl_secs = 60
 access_token_ttl_secs = 3600
 refresh_token_ttl_secs = 2592000
+# refresh_token_max_lifetime_secs = 7776000    # 省略すると上限なし。グラントの作成からの上限（1 以上）
 authorization_request_ttl_secs = 600
 require_state = false
 
@@ -124,6 +125,7 @@ komainu client create --name NAME
     [--auth-method client_secret_basic|client_secret_post|private_key_jwt|none]
                                                   # default: client_secret_basic (confidential), none (public)
     [--redirect-uri URI]...                       # repeatable
+    [--allowed-origin ORIGIN]...                  # repeatable; CORS を許す Origin（公開クライアントだけ。最大 10）
     [--grant-type authorization_code|client_credentials|refresh_token|urn:ietf:params:oauth:grant-type:jwt-bearer]...
                                                   # repeatable; default authorization_code
     [--scope "a b"]                               # allowed_scopes; default empty
@@ -134,6 +136,7 @@ komainu client create --name NAME
 komainu client list [--limit N] [--after CLIENT_ID] [--output text|json]   # limit default 100
 komainu client show CLIENT_ID [--output text|json]
 komainu client update CLIENT_ID [--name NAME] [--redirect-uri URI]... [--grant-type G]...
+    [--allowed-origin ORIGIN]... [--clear-allowed-origins]
     [--scope "a b"] [--default-scope "a"] [--skip-consent true|false] [--auth-method M]
     [--jwks-file PATH | --jwks-uri URL] [--output text|json]
 komainu client rotate-secret CLIENT_ID [--output text|json]
@@ -164,6 +167,8 @@ komainu user enable USERNAME
 - パスワードは標準入力の最初の 1 行（末尾の `\n` と `\r\n` を除く）。`NewPassword::try_new` に通らなければ（空、8 文字未満、129 文字以上）終了コード 2。
 - `--scope` と `--default-scope` は 1 回だけ指定でき、値はスペース区切りの文字列（`ScopeSet::parse`）。空文字（`--scope ""`）は空の集合を表す（`ScopeSet::empty()`。`parse` は呼ばない）。
 - `client update` で `redirect_uris` を空にするには `--clear-redirect-uris` を付ける（`--redirect-uri` と同時には指定できない。clap の `conflicts_with`）。`grant_types` は空にできない（不変条件 1）。
+- `client update` で `--allowed-origin` を 1 つでも指定すると、`allowed_origins` をまるごと置き換える。空にするには `--clear-allowed-origins` を付ける（`--allowed-origin` と同時には指定できない）。機密クライアントに指定すると `ClientInvariant`（終了コード 2）。`show` の `text` に `allowed_origins:` の行が付き、`json` に `allowed_origins` の配列が入る。
+- `[oauth] refresh_token_max_lifetime_secs` は省略でき、省略すると上限なし。0 は設定の検証でエラーになる。
 - `serve` と `migrate` 以外のコマンドは、DB に接続して `AdminService` を呼ぶ。`RequestContext` の `request_id` は UUIDv7、`client_ip` は `None`。
 - 管理コマンドは、マイグレーション未適用の DB に対してはエラー（終了コード 1）になる。
 
@@ -181,7 +186,7 @@ client_secret: Zq3...(43 chars)
 
 ```json
 {"client_id":"...","client_secret":"...","name":"demo","client_type":"confidential",
- "auth_method":"client_secret_basic","redirect_uris":["https://app.example/cb"],
+ "auth_method":"client_secret_basic","redirect_uris":["https://app.example/cb"],"allowed_origins":[],
  "grant_types":["authorization_code","refresh_token"],"allowed_scopes":["read","write"],
  "default_scopes":[],"skip_consent":false,"active":true,
  "created_at":"2026-11-22T00:00:00Z","updated_at":"2026-11-22T00:00:00Z"}

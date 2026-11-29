@@ -82,6 +82,7 @@ pub fn client_record(id: &str) -> ClientRecord {
         default_scopes: scope("read"),
         skip_consent: true,
         keys: None,
+        allowed_origins: Vec::new(),
         status: ClientStatus::Active,
         created_at: t(0),
         updated_at: t(1),

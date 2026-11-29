@@ -57,6 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 default_scopes: ScopeSet::parse("read")?,
                 skip_consent: false,
                 keys: None,
+                allowed_origins: Vec::new(),
             },
         )
         .await?;

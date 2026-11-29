@@ -3,10 +3,11 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use komainu_application::{GRANT_TYPE_JWT_BEARER, TokenError, TokenRequest};
+use komainu_application::{GRANT_TYPE_JWT_BEARER, RequestContext, TokenError, TokenRequest};
 use serde::Serialize;
 
 use crate::client_auth::client_authentication;
+use crate::cors;
 use crate::form::{is_form_content_type, split_client_credentials};
 use crate::metrics::count_token_request;
 use crate::middleware::Ctx;
@@ -48,20 +49,34 @@ pub(crate) async fn token(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !is_form_content_type(&headers) {
-        return failure("other", &TokenError::InvalidRequest);
+    let origin = cors::request_origin(&headers);
+    let (mut response, client_id) = token_inner(&state, &ctx, &headers, &body).await;
+    cors::apply(&state.token, origin, client_id, &mut response).await;
+    response
+}
+
+/// The response and the client id the request named as a public client, if any.
+async fn token_inner(
+    state: &AppState,
+    ctx: &RequestContext,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> (Response, Option<String>) {
+    if !is_form_content_type(headers) {
+        return (failure("other", &TokenError::InvalidRequest), None);
     }
-    let (credentials, rest) = split_client_credentials(&body);
+    let (credentials, rest) = split_client_credentials(body);
     let request = TokenRequest::from_pairs(rest);
     let label = grant_type_label(request.grant_type.as_deref());
     let Some(credentials) = credentials else {
-        return failure(label, &TokenError::InvalidRequest);
+        return (failure(label, &TokenError::InvalidRequest), None);
     };
-    let authentication = match client_authentication(&headers, credentials) {
+    let authentication = match client_authentication(headers, credentials) {
         Ok(authentication) => authentication,
-        Err(error) => return failure(label, &error),
+        Err(error) => return (failure(label, &error), None),
     };
-    match state.token.exchange(&ctx, authentication, request).await {
+    let client_id = cors::public_client_id(&authentication);
+    let response = match state.token.exchange(ctx, authentication, request).await {
         Ok(response) => {
             count_token_request(label, "success");
             let body = TokenBody {
@@ -78,7 +93,8 @@ pub(crate) async fn token(
             http
         }
         Err(error) => failure(label, &error),
-    }
+    };
+    (response, client_id)
 }
 
 #[cfg(test)]

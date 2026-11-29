@@ -106,8 +106,22 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0005_signing_keys.sql").into_sql_str(),
         false,
     );
-    Migrator::with_migrations(vec![init, client_request, pkce, assertion, signing_keys])
-        .run(pool)
-        .await
-        .map_err(|e| StoreError::Other(format!("migration failed: {e}")))
+    let client_allowed_origins = Migration::new(
+        6,
+        Cow::Borrowed("client_allowed_origins"),
+        MigrationType::Simple,
+        include_str!("../migrations/0006_client_allowed_origins.sql").into_sql_str(),
+        false,
+    );
+    Migrator::with_migrations(vec![
+        init,
+        client_request,
+        pkce,
+        assertion,
+        signing_keys,
+        client_allowed_origins,
+    ])
+    .run(pool)
+    .await
+    .map_err(|e| StoreError::Other(format!("migration failed: {e}")))
 }

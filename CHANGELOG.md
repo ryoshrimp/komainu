@@ -11,6 +11,30 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- CORS for browser-based apps ([RFC 10017](https://www.rfc-editor.org/rfc/rfc10017) §6.3.3.4)
+  on `POST /token` and `POST /revoke`. A public client lists the origins of its pages in the new
+  `allowed_origins` (at most 10; `komainu client create|update --allowed-origin`, and
+  `komainu client update --clear-allowed-origins` to remove them all). A request whose `Origin`
+  is registered for its `client_id` gets `Access-Control-Allow-Origin`; other requests get no
+  CORS header and the same status and body as before. `Vary: Origin` is added when the request
+  has a valid `Origin`. `Access-Control-Allow-Credentials` is never sent.
+- Preflight requests: `OPTIONS /token` and `OPTIONS /revoke` answer `204` with
+  `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: Content-Type` and
+  `Access-Control-Max-Age: 600` for a valid `Origin`. The preflight cannot see the `client_id`,
+  so it sends `Access-Control-Allow-Origin` for any valid `Origin`, and the `POST` response decides.
+- `Origin` in `komainu-domain` (a validated `scheme://host[:port]`), `Client::allowed_origins`
+  and `Client::allows_origin`, and `TokenService::cors_allowed` in `komainu-application`.
+  `RegisterClient` and `ClientView` have an `allowed_origins` field, and `allowed_origins` is in
+  the JSON output of the `komainu client` commands.
+- Migration `0006` (applied automatically by `migrate`) adds the `allowed_origins` column to
+  `clients`.
+- `refresh_token_max_lifetime` in `ApplicationConfig`
+  (`ApplicationConfig::with_refresh_token_max_lifetime`; `[oauth] refresh_token_max_lifetime_secs`
+  in the server configuration, unset by default). A refresh token, the first one or a rotated one,
+  does not live beyond the creation of the grant plus this period. A refresh request after
+  that time is answered with `invalid_grant`.
+- [docs/security/rfc10017.md](docs/security/rfc10017.md), a checklist of what RFC 10017 asks of
+  an authorization server and whether komainu does it.
 - The `iss` parameter ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)) in authorization
   responses, both success and error, added to the query of the redirect. The metadata has
   `authorization_response_iss_parameter_supported: true`.
@@ -76,6 +100,14 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `NewClient`, `ClientUpdate`, `ClientRecord` and `RegisterClient` have a new `allowed_origins`
+  field. Code that builds them with a struct literal must set it: `allowed_origins: Vec::new()`
+  (`None` in `ClientUpdate`) keeps the behavior of before. `ClientView` has the same field.
+- `ApplicationConfigError::RefreshTokenMaxLifetime` was added, returned when
+  `refresh_token_max_lifetime` is zero or negative. The enum is exhaustive, so a `match` over it
+  without a wildcard arm no longer compiles.
+- `RefreshToken::issue` takes a new last argument `max_lifetime: Option<Duration>`. Pass `None` for
+  the behavior of before.
 - The redirect after a POST is now `303 See Other` instead of `302 Found`
   ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.12): `POST /authorize`, `POST /login`
   and `POST /authorize/decision`, including the redirect to the login screen when the session

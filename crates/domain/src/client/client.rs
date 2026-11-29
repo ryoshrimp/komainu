@@ -6,7 +6,9 @@ use time::OffsetDateTime;
 
 use super::event::ClientEvent;
 use crate::error::DomainError;
-use crate::{ClientId, ClientKeys, ClientName, OpaqueToken, RedirectUri, ScopeSet, TokenHash};
+use crate::{
+    ClientId, ClientKeys, ClientName, OpaqueToken, Origin, RedirectUri, ScopeSet, TokenHash,
+};
 
 /// Whether the client can keep a secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -146,6 +148,7 @@ pub struct NewClient {
     pub default_scopes: ScopeSet,
     pub skip_consent: bool,
     pub keys: Option<ClientKeys>,
+    pub allowed_origins: Vec<Origin>,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -160,6 +163,8 @@ pub struct ClientUpdate {
     pub auth_method: Option<TokenEndpointAuthMethod>,
     /// `Some` replaces the keys.
     pub keys: Option<ClientKeys>,
+    /// `Some` replaces the allowed origins.
+    pub allowed_origins: Option<Vec<Origin>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +194,7 @@ pub struct Client {
     default_scopes: ScopeSet,
     skip_consent: bool,
     keys: Option<ClientKeys>,
+    allowed_origins: Vec<Origin>,
     status: ClientStatus,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
@@ -210,6 +216,7 @@ pub struct ClientRecord {
     pub default_scopes: ScopeSet,
     pub skip_consent: bool,
     pub keys: Option<ClientKeys>,
+    pub allowed_origins: Vec<Origin>,
     pub status: ClientStatus,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -233,6 +240,7 @@ impl Client {
             default_scopes: new.default_scopes,
             skip_consent: new.skip_consent,
             keys: new.keys,
+            allowed_origins: new.allowed_origins,
             status: ClientStatus::Active,
             created_at: now,
             updated_at: now,
@@ -287,6 +295,9 @@ impl Client {
                 .unwrap_or_else(|| self.default_scopes.clone()),
             skip_consent: update.skip_consent.unwrap_or(self.skip_consent),
             keys: update.keys.or_else(|| self.keys.clone()),
+            allowed_origins: update
+                .allowed_origins
+                .unwrap_or_else(|| self.allowed_origins.clone()),
             status: self.status,
             created_at: self.created_at,
             updated_at: now,
@@ -382,6 +393,18 @@ impl Client {
         &self.redirect_uris
     }
 
+    pub fn allowed_origins(&self) -> &[Origin] {
+        &self.allowed_origins
+    }
+
+    /// Whether `origin` may call the token endpoints from a browser: the client must be
+    /// active, public and have registered the origin.
+    pub fn allows_origin(&self, origin: &Origin) -> bool {
+        self.is_active()
+            && self.client_type == ClientType::Public
+            && self.allowed_origins.contains(origin)
+    }
+
     pub fn grant_types(&self) -> &BTreeSet<GrantType> {
         &self.grant_types
     }
@@ -454,6 +477,7 @@ impl Client {
             default_scopes: self.default_scopes.clone(),
             skip_consent: self.skip_consent,
             keys: self.keys.clone(),
+            allowed_origins: self.allowed_origins.clone(),
             status: self.status,
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -474,6 +498,7 @@ impl Client {
             default_scopes: record.default_scopes,
             skip_consent: record.skip_consent,
             keys: record.keys,
+            allowed_origins: record.allowed_origins,
             status: record.status,
             created_at: record.created_at,
             updated_at: record.updated_at,
@@ -575,6 +600,18 @@ impl Client {
                 _ => return Err(violation("redirect_uri scheme or host is not allowed")),
             }
         }
+        if self.client_type == ClientType::Confidential && !self.allowed_origins.is_empty() {
+            return Err(violation(
+                "allowed_origins are only allowed for public clients",
+            ));
+        }
+        if self.allowed_origins.len() > 10 {
+            return Err(violation("allowed_origins must contain at most 10 entries"));
+        }
+        let unique: BTreeSet<&str> = self.allowed_origins.iter().map(Origin::as_str).collect();
+        if unique.len() != self.allowed_origins.len() {
+            return Err(violation("allowed_origins must not contain duplicates"));
+        }
         Ok(())
     }
 }
@@ -620,6 +657,7 @@ mod tests {
             default_scopes: scopes("read"),
             skip_consent: false,
             keys: None,
+            allowed_origins: Vec::new(),
         }
     }
 
@@ -1194,5 +1232,89 @@ mod tests {
         let client = confidential();
         let restored = Client::from_record(client.to_record());
         assert_eq!(restored.to_record(), client.to_record());
+    }
+
+    fn origin(s: &str) -> Origin {
+        Origin::try_new(s).unwrap()
+    }
+
+    fn public_with_origins(origins: &[&str]) -> Result<Client, DomainError> {
+        let mut new = new_client(ClientType::Public);
+        new.allowed_origins = origins.iter().map(|o| origin(o)).collect();
+        Client::register(new, None, now())
+    }
+
+    #[test]
+    fn allowed_origins_only_for_public_clients() {
+        let mut new = new_client(ClientType::Confidential);
+        new.allowed_origins = vec![origin("https://app.example")];
+        assert!(matches!(
+            Client::register(new, Some(secret("s3cret").hash()), now()),
+            Err(DomainError::ClientInvariant(_))
+        ));
+
+        let mut client = confidential();
+        client.pull_events();
+        let before = client.to_record();
+        let update = ClientUpdate {
+            allowed_origins: Some(vec![origin("https://app.example")]),
+            ..Default::default()
+        };
+        assert!(matches!(
+            client.update(update, now()),
+            Err(DomainError::ClientInvariant(_))
+        ));
+        assert_eq!(client.to_record(), before);
+        assert!(client.pull_events().is_empty());
+    }
+
+    #[test]
+    fn allowed_origins_count_and_duplicates() {
+        let ten: Vec<String> = (0..10).map(|i| format!("https://a{i}.example")).collect();
+        let ten: Vec<&str> = ten.iter().map(String::as_str).collect();
+        assert!(public_with_origins(&ten).is_ok());
+        let eleven: Vec<String> = (0..11).map(|i| format!("https://a{i}.example")).collect();
+        let eleven: Vec<&str> = eleven.iter().map(String::as_str).collect();
+        assert!(matches!(
+            public_with_origins(&eleven),
+            Err(DomainError::ClientInvariant(_))
+        ));
+        assert!(matches!(
+            public_with_origins(&["https://A.example", "https://a.example"]),
+            Err(DomainError::ClientInvariant(_))
+        ));
+        assert!(public_with_origins(&[]).is_ok());
+    }
+
+    #[test]
+    fn update_replaces_allowed_origins_and_keeps_state_on_violation() {
+        let mut client = public_with_origins(&["https://a.example"]).unwrap();
+        client.pull_events();
+        let before = client.to_record();
+        let dup = ClientUpdate {
+            allowed_origins: Some(vec![
+                origin("https://b.example"),
+                origin("https://b.example"),
+            ]),
+            ..Default::default()
+        };
+        assert!(client.update(dup, now()).is_err());
+        assert_eq!(client.to_record(), before);
+
+        let good = ClientUpdate {
+            allowed_origins: Some(vec![origin("https://b.example")]),
+            ..Default::default()
+        };
+        client.update(good, now()).unwrap();
+        assert_eq!(client.allowed_origins(), [origin("https://b.example")]);
+    }
+
+    #[test]
+    fn allows_origin_requires_active_public_registered() {
+        let mut client = public_with_origins(&["https://a.example"]).unwrap();
+        assert!(client.allows_origin(&origin("https://a.example")));
+        assert!(!client.allows_origin(&origin("https://b.example")));
+        client.disable(now());
+        assert!(!client.allows_origin(&origin("https://a.example")));
     }
 }

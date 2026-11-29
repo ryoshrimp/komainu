@@ -43,6 +43,13 @@ Grants and endpoints:
   (60 seconds of clock skew is tolerated), and must name the issuer URL or the token endpoint
   as `aud`. This limit is about the assertion only; access token lifetimes follow `[oauth]`
 - Refresh token rotation. Reusing a rotated refresh token revokes the whole token series
+- Optional maximum lifetime of refresh tokens, counted from the creation of the grant
+  (`[oauth] refresh_token_max_lifetime_secs`, no limit by default), as
+  [RFC 10017](https://www.rfc-editor.org/rfc/rfc10017) §6.3.2.3 asks for browser-based apps
+- CORS on `/token` and `/revoke` for browser-based apps (RFC 10017 §6.3.3.4): a public client
+  registers the origins of its pages (`--allowed-origin`), and only a `POST` from one of them
+  gets `Access-Control-Allow-Origin`. Preflight requests (`OPTIONS`) are answered for any valid
+  origin, since they carry no `client_id`; the `POST` response decides
 - PKCE ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), required for every client; only the
   `S256` method is supported
 - Reusing an authorization code revokes the tokens issued from it
@@ -69,7 +76,9 @@ Secrets (tokens, codes, client secrets, session IDs) are stored only as SHA-256 
 are stored with Argon2id, and none of these values is written to the logs.
 
 See [docs/security/rfc9700.md](docs/security/rfc9700.md) for how komainu measures up against
-RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not do yet.
+RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not do yet, and
+[docs/security/rfc10017.md](docs/security/rfc10017.md) for RFC 10017 (OAuth 2.0 for
+Browser-Based Applications).
 
 Not supported (yet): OpenID Connect, JWT access tokens, the token introspection endpoint, dynamic
 client registration, signed metadata, the implicit and password grants, external identity

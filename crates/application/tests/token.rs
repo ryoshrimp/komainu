@@ -2,9 +2,13 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::*;
-use komainu_application::{AuditKind, TokenError, TokenRequest};
-use komainu_domain::{ClientKeys, GrantType, ScopeSet, TokenEndpointAuthMethod};
+use komainu_application::{AuditKind, Clock, TokenError, TokenRequest, TokenService};
+use komainu_domain::{
+    ClientKeys, GrantStatus, GrantType, RefreshTokenStatus, ScopeSet, TokenEndpointAuthMethod,
+};
 use time::Duration;
 
 /// Registers a client with all grants, a user, and returns an authorization code.
@@ -420,6 +424,93 @@ fn refresh_rotation_and_replay_detection() {
     ));
 }
 
+fn max_lifetime_setup(max: Option<Duration>) -> (Fixture, Registered, String) {
+    let mut cfg = config().with_refresh_token_ttl(Duration::days(30));
+    if let Some(max) = max {
+        cfg = cfg.with_refresh_token_max_lifetime(max);
+    }
+    let fx = Fixture::with_config(cfg);
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    let code = obtain_code(&fx, &client.id, "alice", &[("scope", "read write")]);
+    (fx, client, code)
+}
+
+fn refresh_expiries(fx: &Fixture) -> Vec<time::OffsetDateTime> {
+    let state = fx.env.store.state();
+    let mut tokens: Vec<_> = state.refresh_tokens.values().collect();
+    tokens.sort_by_key(|t| t.issued_at);
+    tokens.iter().map(|t| t.expires_at).collect()
+}
+
+#[test]
+fn refresh_max_lifetime_caps_the_rotated_token_and_stops_refreshing() {
+    let (fx, client, code) = max_lifetime_setup(Some(Duration::days(45)));
+    let start = fx.env.clock.now();
+    let first = exchange(&fx, client.basic(), code_request(&code)).unwrap();
+    let rt = first.refresh_token.unwrap();
+    fx.env.clock.advance(Duration::days(20));
+    let second = exchange(&fx, client.basic(), refresh_request(rt.expose(), None)).unwrap();
+    let rt2 = second.refresh_token.unwrap();
+    let expiries = refresh_expiries(&fx);
+    assert_eq!(expiries[0], start + Duration::days(30));
+    // 20 + 30 = 50 days would exceed the cap; the cap is 45 days from the grant.
+    assert_eq!(expiries[1], start + Duration::days(45));
+    fx.env.clock.advance(Duration::days(26));
+    for _ in 0..2 {
+        assert!(matches!(
+            exchange(&fx, client.basic(), refresh_request(rt2.expose(), None)),
+            Err(TokenError::InvalidGrant)
+        ));
+    }
+    assert!(
+        fx.env
+            .store
+            .state()
+            .grants
+            .values()
+            .all(|g| g.status == GrantStatus::Active)
+    );
+}
+
+#[test]
+fn refresh_without_max_lifetime_is_not_capped() {
+    let (fx, client, code) = max_lifetime_setup(None);
+    let start = fx.env.clock.now();
+    let first = exchange(&fx, client.basic(), code_request(&code)).unwrap();
+    fx.env.clock.advance(Duration::days(20));
+    let rt = first.refresh_token.unwrap();
+    exchange(&fx, client.basic(), refresh_request(rt.expose(), None)).unwrap();
+    assert_eq!(refresh_expiries(&fx)[1], start + Duration::days(50));
+}
+
+#[test]
+fn token_issued_before_the_max_lifetime_was_set_is_refused_without_changes() {
+    let (fx, client, code) = max_lifetime_setup(None);
+    let first = exchange(&fx, client.basic(), code_request(&code)).unwrap();
+    let rt = first.refresh_token.unwrap();
+    let mut deps = fx.env.deps.clone();
+    deps.config = Arc::new(
+        (*deps.config)
+            .clone()
+            .with_refresh_token_max_lifetime(Duration::days(10)),
+    );
+    let capped = TokenService::new(deps);
+    fx.env.clock.advance(Duration::days(15));
+    let before = fx.env.store.state().refresh_tokens.clone();
+    let result =
+        block_on(capped.exchange(&ctx(), client.basic(), refresh_request(rt.expose(), None)));
+    assert!(matches!(result, Err(TokenError::InvalidGrant)));
+    let state = fx.env.store.state();
+    assert_eq!(state.refresh_tokens, before);
+    assert!(
+        state
+            .refresh_tokens
+            .values()
+            .all(|t| t.status == RefreshTokenStatus::Active)
+    );
+}
+
 #[test]
 fn refresh_scope_can_only_narrow_the_grant_scope() {
     let (fx, client, code) = setup();
@@ -791,10 +882,10 @@ fn private_key_jwt_disabled_is_not_accepted() {
     let jwt = assertion(&fx, &key, &id, "j");
     // Disabled after the client was registered: the token endpoint refuses it.
     let mut deps = fx.env.deps.clone();
-    deps.config = std::sync::Arc::new(
+    deps.config = Arc::new(
         config().with_disabled_auth_methods([TokenEndpointAuthMethod::PrivateKeyJwt].into()),
     );
-    let token = komainu_application::TokenService::new(deps.clone());
+    let token = TokenService::new(deps.clone());
     let err =
         block_on(token.exchange(&ctx(), assertion_auth(None, jwt), cc_request())).unwrap_err();
     assert!(matches!(err, TokenError::InvalidClient { .. }));
@@ -1056,13 +1147,13 @@ mod jwt_bearer {
 
     #[test]
     fn a_fake_subject_resolver_works_without_a_mapping_table() {
-        let test_env = komainu_testkit::TestEnv::new(config())
-            .with_subject_resolver(std::sync::Arc::new(AliceResolver));
+        let test_env =
+            komainu_testkit::TestEnv::new(config()).with_subject_resolver(Arc::new(AliceResolver));
         let deps = test_env.deps.clone();
         let fx = Fixture {
             admin: komainu_application::AdminService::new(deps.clone()),
             authz: komainu_application::AuthorizationService::new(deps.clone()),
-            token: komainu_application::TokenService::new(deps.clone()),
+            token: TokenService::new(deps.clone()),
             maintenance: komainu_application::MaintenanceService::new(deps),
             env: test_env,
         };
@@ -1306,5 +1397,66 @@ mod jwt_bearer {
                 .unwrap()
                 .is_none()
         );
+    }
+}
+
+mod cors_allowed {
+    use super::*;
+    use komainu_domain::Origin;
+
+    fn origin(value: &str) -> Origin {
+        Origin::try_new(value.to_owned()).unwrap()
+    }
+
+    fn allowed(fx: &Fixture, client_id: &str, value: &str) -> bool {
+        block_on(fx.token.cors_allowed(client_id, &origin(value))).unwrap()
+    }
+
+    fn fixture() -> Fixture {
+        let mut cfg = config();
+        cfg.allow_public_clients = true;
+        Fixture::with_config(cfg)
+    }
+
+    fn spa(fx: &Fixture) -> komainu_domain::ClientId {
+        let mut input = public(&[GrantType::AuthorizationCode]);
+        input.allowed_origins = vec![origin("https://app.example")];
+        register_public(fx, input)
+    }
+
+    #[test]
+    fn registered_origin_of_active_public_client_is_allowed() {
+        let fx = fixture();
+        let id = spa(&fx);
+        assert!(allowed(&fx, id.as_inner(), "https://app.example"));
+    }
+
+    #[test]
+    fn unregistered_origin_is_not_allowed() {
+        let fx = fixture();
+        let id = spa(&fx);
+        assert!(!allowed(&fx, id.as_inner(), "https://evil.example"));
+    }
+
+    #[test]
+    fn confidential_client_is_not_allowed() {
+        let fx = fixture();
+        let client = register(&fx, confidential(&ALL_GRANTS));
+        assert!(!allowed(&fx, client.id.as_inner(), "https://app.example"));
+    }
+
+    #[test]
+    fn unknown_and_malformed_client_ids_are_not_allowed() {
+        let fx = fixture();
+        assert!(!allowed(&fx, "no-such-client", "https://app.example"));
+        assert!(!allowed(&fx, "", "https://app.example"));
+    }
+
+    #[test]
+    fn disabled_client_is_not_allowed() {
+        let fx = fixture();
+        let id = spa(&fx);
+        block_on(fx.admin.disable_client(&ctx(), &id)).unwrap();
+        assert!(!allowed(&fx, id.as_inner(), "https://app.example"));
     }
 }

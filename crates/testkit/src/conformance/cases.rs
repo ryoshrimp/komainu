@@ -44,7 +44,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 18] = [
+pub(super) static CASES: [StoreCase; 19] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(grant_revoked_by_client_request_roundtrip),
@@ -52,6 +52,7 @@ pub(super) static CASES: [StoreCase; 18] = [
     case!(dropped_uow_is_rolled_back),
     case!(unique_violation_is_conflict),
     case!(client_duplicate_id_is_conflict),
+    case!(client_allowed_origins_roundtrip),
     case!(purge_expired_deletes_only_expired_rows),
     case!(purge_audit_events_deletes_old_events),
     case!(concurrent_code_redemption_has_one_winner),
@@ -469,6 +470,41 @@ async fn client_duplicate_id_is_conflict(store: Store) -> CaseResult {
             Err(StoreError::Conflict)
         ),
         "inserting a client with an existing id must return StoreError::Conflict"
+    );
+    Ok(())
+}
+
+async fn client_allowed_origins_roundtrip(store: Store) -> CaseResult {
+    let origin = |v: &str| Origin::try_new(v).unwrap();
+    let mut record = client_record("c1");
+    record.client_type = ClientType::Public;
+    record.auth_method = TokenEndpointAuthMethod::None;
+    record.secret_hash = None;
+    record.allowed_origins = vec![
+        origin("https://b.example"),
+        origin("https://a.example:8443"),
+    ];
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert with allowed_origins"
+    );
+    record.allowed_origins = vec![origin("https://c.example")];
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record),
+        "clients().find after update of allowed_origins"
     );
     Ok(())
 }

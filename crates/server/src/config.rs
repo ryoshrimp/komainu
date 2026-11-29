@@ -134,6 +134,9 @@ pub struct OauthConfig {
     pub authorization_code_ttl_secs: u64,
     pub access_token_ttl_secs: u64,
     pub refresh_token_ttl_secs: u64,
+    /// Upper bound on a refresh token's life from the grant's creation. Omitted: no bound.
+    #[serde(default)]
+    pub refresh_token_max_lifetime_secs: Option<u64>,
     pub authorization_request_ttl_secs: u64,
     pub require_state: bool,
     pub disabled_grant_types: Vec<String>,
@@ -297,6 +300,12 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
         if value == 0 {
             return Err(invalid(format!("{name} must be 1 or greater")));
         }
+    }
+
+    if let Some(0) = config.oauth.refresh_token_max_lifetime_secs {
+        return Err(invalid(
+            "oauth.refresh_token_max_lifetime_secs must be 1 or greater",
+        ));
     }
 
     let mut seen = BTreeSet::new();
@@ -631,6 +640,26 @@ mod tests {
                 assert!(error.contains("signing."), "{line}: {error}");
                 assert!(!error.contains("hunter2"), "{error}");
             }
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn refresh_token_max_lifetime_is_optional_and_positive() {
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", EXAMPLE)?;
+            let config = load_validated(jail).expect("valid");
+            assert_eq!(config.oauth.refresh_token_max_lifetime_secs, None);
+            let set = with_extra(jail, "[oauth]", "refresh_token_max_lifetime_secs = 3888000")
+                .expect("valid");
+            assert_eq!(set.oauth.refresh_token_max_lifetime_secs, Some(3_888_000));
+            let error = with_extra(jail, "[oauth]", "refresh_token_max_lifetime_secs = 0")
+                .expect_err("zero")
+                .to_string();
+            assert!(
+                error.contains("oauth.refresh_token_max_lifetime_secs must be 1 or greater"),
+                "{error}"
+            );
             Ok(())
         });
     }

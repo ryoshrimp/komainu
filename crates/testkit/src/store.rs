@@ -800,6 +800,7 @@ mod tests {
                 default_scopes: ScopeSet::empty(),
                 skip_consent: false,
                 keys: None,
+                allowed_origins: Vec::new(),
             },
             None,
             t0(),

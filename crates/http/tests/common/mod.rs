@@ -169,6 +169,7 @@ pub fn confidential(grants: &[GrantType]) -> RegisterClient {
         default_scopes: ScopeSet::parse("read").unwrap(),
         skip_consent: false,
         keys: None,
+        allowed_origins: Vec::new(),
     }
 }
 
