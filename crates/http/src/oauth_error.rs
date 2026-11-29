@@ -2,7 +2,7 @@ use axum::Json;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, PRAGMA, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use komainu_application::{RevocationError, TokenError};
+use komainu_application::{IntrospectionError, RevocationError, TokenError};
 use serde::Serialize;
 
 pub(crate) const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
@@ -86,6 +86,41 @@ pub(crate) fn revocation_error_response(error: &RevocationError) -> Response {
     if matches!(
         error,
         RevocationError::InvalidClient {
+            basic_attempted: true
+        }
+    ) {
+        headers.insert(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static(r#"Basic realm="komainu""#),
+        );
+    }
+    let body = ErrorBody {
+        error: error.code(),
+        error_description: description,
+    };
+    let mut response = (status, Json(body)).into_response();
+    apply_headers(&mut response, headers);
+    response
+}
+
+/// RFC 7662 section 2.3 error response (same shape as the token endpoint's).
+pub(crate) fn introspection_error_response(error: &IntrospectionError) -> Response {
+    let (status, description) = match error {
+        IntrospectionError::InvalidRequest => {
+            (StatusCode::BAD_REQUEST, "The request is malformed.")
+        }
+        IntrospectionError::InvalidClient { .. } => {
+            (StatusCode::UNAUTHORIZED, "Client authentication failed.")
+        }
+        IntrospectionError::Server(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Temporarily unavailable.",
+        ),
+    };
+    let mut headers = token_headers();
+    if matches!(
+        error,
+        IntrospectionError::InvalidClient {
             basic_attempted: true
         }
     ) {
