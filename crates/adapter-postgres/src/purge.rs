@@ -46,6 +46,12 @@ impl PurgeRepository for PgUnitOfWork {
                     cutoff,
                 )
                 .await?;
+            let deferred_authorization_errors = self
+                .delete_before(
+                    "DELETE FROM deferred_authorization_errors WHERE expires_at <= $1",
+                    cutoff,
+                )
+                .await?;
             let login_sessions = self
                 .delete_before("DELETE FROM login_sessions WHERE expires_at <= $1", cutoff)
                 .await?;
@@ -63,6 +69,7 @@ impl PurgeRepository for PgUnitOfWork {
                 .await?;
             Ok(PurgeCounts {
                 authorization_requests,
+                deferred_authorization_errors,
                 authorization_codes,
                 access_tokens,
                 refresh_tokens,

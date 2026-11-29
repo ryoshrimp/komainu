@@ -4,9 +4,9 @@
 
 use komainu_domain::{
     AccessToken, AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, Client, ClientId,
-    Consent, ExternalSubject, Grant, GrantId, IssuerId, LoginSession, RefreshToken,
-    ServerSigningKey, SigningKeyId, Subject, SubjectMapping, TokenHash, TrustedIssuer, User,
-    UserId, Username,
+    Consent, DeferredAuthorizationError, ExternalSubject, Grant, GrantId, IssuerId, LoginSession,
+    RefreshToken, ServerSigningKey, SigningKeyId, Subject, SubjectMapping, TokenHash,
+    TrustedIssuer, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -60,6 +60,21 @@ pub trait AuthorizationRequestRepository: Send {
     ) -> BoxFuture<'_, Result<Option<AuthorizationRequest>, StoreError>>;
     fn insert(&mut self, request: &AuthorizationRequest) -> BoxFuture<'_, Result<(), StoreError>>;
     fn update(&mut self, request: &AuthorizationRequest) -> BoxFuture<'_, Result<(), StoreError>>;
+}
+
+/// Redirectable authorization errors held until login (RFC 9700 §4.11.2).
+pub trait DeferredAuthorizationErrorRepository: Send {
+    fn find(
+        &mut self,
+        id: AuthorizationRequestId,
+    ) -> BoxFuture<'_, Result<Option<DeferredAuthorizationError>, StoreError>>;
+    /// A duplicate ID is `Conflict`.
+    fn insert(
+        &mut self,
+        error: &DeferredAuthorizationError,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// Returns whether a row was deleted.
+    fn delete(&mut self, id: AuthorizationRequestId) -> BoxFuture<'_, Result<bool, StoreError>>;
 }
 
 pub trait AuthorizationCodeRepository: Send {

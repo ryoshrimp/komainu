@@ -35,6 +35,29 @@ fn start(
     block_on(fx.authz.start(&ctx(), p, None))
 }
 
+/// Signs `alice` in through a deferred error (so no authorization request is stored).
+fn live_session(fx: &Fixture, client: &ClientId) -> OpaqueToken {
+    let s = start(fx, params(client, &[("scope", "no-such-scope")])).unwrap();
+    block_on(fx.authz.login(
+        &ctx(),
+        request_id(&s.outcome),
+        &s.csrf_token.unwrap(),
+        credentials("alice", PASSWORD),
+    ))
+    .unwrap()
+    .session_token
+}
+
+/// `start` with a valid login session: redirectable errors are redirected at once.
+fn start_signed_in(
+    fx: &Fixture,
+    p: AuthorizeParams,
+) -> Result<komainu_application::StartResult, AuthorizeError> {
+    let client = ClientId::try_new(p.client_id.clone().unwrap()).unwrap();
+    let session = live_session(fx, &client);
+    block_on(fx.authz.start(&ctx(), p, Some(&session)))
+}
+
 fn non_redirectable(
     r: Result<komainu_application::StartResult, AuthorizeError>,
 ) -> NonRedirectableError {
@@ -88,7 +111,7 @@ fn redirect_uri_must_match_exactly() {
 #[test]
 fn unsupported_response_type_redirects_with_error() {
     let (fx, client) = setup(false);
-    let location = redirect_location(start(
+    let location = redirect_location(start_signed_in(
         &fx,
         params(&client.id, &[("response_type", "token")]),
     ));
@@ -111,7 +134,10 @@ fn unsupported_response_type_redirects_with_error() {
 #[test]
 fn scope_not_allowed_redirects_with_invalid_scope() {
     let (fx, client) = setup(false);
-    let location = redirect_location(start(&fx, params(&client.id, &[("scope", "admin")])));
+    let location = redirect_location(start_signed_in(
+        &fx,
+        params(&client.id, &[("scope", "admin")]),
+    ));
     assert_eq!(
         query_param(&location, "error").as_deref(),
         Some("invalid_scope")
@@ -123,12 +149,13 @@ fn scope_not_allowed_redirects_with_invalid_scope() {
 fn missing_state_is_invalid_request_when_required() {
     let fx = Fixture::with_config(config().with_require_state(true));
     let client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
     let p = AuthorizeParams::from_pairs([
         ("response_type".to_owned(), "code".to_owned()),
         ("client_id".to_owned(), client.id.as_inner().to_string()),
         ("redirect_uri".to_owned(), REDIRECT.to_owned()),
     ]);
-    let location = redirect_location(start(&fx, p));
+    let location = redirect_location(start_signed_in(&fx, p));
     assert_eq!(
         query_param(&location, "error").as_deref(),
         Some("invalid_request")
@@ -150,7 +177,7 @@ fn duplicate_parameters_are_rejected() {
     ));
     let mut dup_scope = params(&client.id, &[("scope", "read")]);
     dup_scope.duplicated.push("scope");
-    let location = redirect_location(start(&fx, dup_scope));
+    let location = redirect_location(start_signed_in(&fx, dup_scope));
     assert_eq!(
         query_param(&location, "error").as_deref(),
         Some("invalid_request")
@@ -179,7 +206,7 @@ fn duplicate_parameters_are_rejected() {
 
 /// The `error_description` of the redirect an invalid PKCE request produces (P-1 to P-4).
 fn pkce_error(fx: &Fixture, p: AuthorizeParams) -> String {
-    let location = redirect_location(start(fx, p));
+    let location = redirect_location(start_signed_in(fx, p));
     assert_eq!(
         query_param(&location, "error").as_deref(),
         Some("invalid_request")
@@ -206,6 +233,7 @@ fn missing_code_challenge_is_rejected_for_public_clients() {
     input.client_type = komainu_domain::ClientType::Public;
     input.auth_method = komainu_domain::TokenEndpointAuthMethod::None;
     let public = block_on(fx.admin.register_client(&ctx(), input)).unwrap();
+    create_user(&fx, "alice");
     let p = params(&public.client.id, &[("code_challenge", "")]);
     assert_eq!(pkce_error(&fx, p), "code_challenge+is+required");
 }
@@ -750,7 +778,8 @@ fn invalid_or_disallowed_resource_redirects_with_invalid_target() {
     ];
     for (resources, description) in cases {
         let (fx, client) = resource_setup();
-        let location = redirect_location(start(&fx, with_resources(&client.id, resources)));
+        let location =
+            redirect_location(start_signed_in(&fx, with_resources(&client.id, resources)));
         assert_eq!(
             query_param(&location, "error").as_deref(),
             Some("invalid_target"),
@@ -848,5 +877,147 @@ fn stored_consent_skips_the_prompt_only_when_it_covers_the_resources() {
     assert!(matches!(
         again(&[RES_A, RES_B]),
         AuthorizeOutcome::Redirect { .. }
+    ));
+}
+
+fn deferred_count(fx: &Fixture) -> usize {
+    fx.env.store.state().deferred_authorization_errors.len()
+}
+
+#[test]
+fn error_without_session_is_deferred_to_the_login_screen() {
+    let (fx, client) = setup(false);
+    let result = start(&fx, params(&client.id, &[("scope", "admin")])).unwrap();
+    assert!(matches!(
+        result.outcome,
+        AuthorizeOutcome::LoginRequired { .. }
+    ));
+    assert!(result.csrf_token.is_some());
+    assert_eq!(deferred_count(&fx), 1);
+    assert!(fx.env.store.state().authorization_requests.is_empty());
+    let view = block_on(fx.authz.login_form(&ctx(), request_id(&result.outcome))).unwrap();
+    assert_eq!(view.client_name, "Example App");
+}
+
+#[test]
+fn deferred_error_is_redirected_after_login_and_consumed() {
+    let (fx, client) = setup(false);
+    let s = start(&fx, params(&client.id, &[("scope", "admin")])).unwrap();
+    let rid = request_id(&s.outcome);
+    // Not signed in yet: resume goes back to the login screen and keeps the row.
+    let outcome = block_on(fx.authz.resume(&ctx(), rid, None)).unwrap();
+    assert!(matches!(outcome, AuthorizeOutcome::LoginRequired { .. }));
+    assert_eq!(deferred_count(&fx), 1);
+
+    let logged = block_on(fx.authz.login(
+        &ctx(),
+        rid,
+        &s.csrf_token.unwrap(),
+        credentials("alice", PASSWORD),
+    ))
+    .unwrap();
+    assert_eq!(count_events(&fx, "login.succeeded"), 1);
+    let outcome = block_on(fx.authz.resume(&ctx(), rid, Some(&logged.session_token))).unwrap();
+    let AuthorizeOutcome::Redirect { location } = outcome else {
+        panic!("expected redirect, got {outcome:?}");
+    };
+    assert!(location.starts_with(REDIRECT), "{location}");
+    assert_eq!(
+        query_param(&location, "error").as_deref(),
+        Some("invalid_scope")
+    );
+    assert_eq!(query_param(&location, "state").as_deref(), Some("xyz"));
+    assert!(location.ends_with(&format!("&iss={ISS}")), "{location}");
+    assert_eq!(deferred_count(&fx), 0);
+    assert!(fx.env.store.state().authorization_requests.is_empty());
+}
+
+#[test]
+fn deferred_error_login_checks_csrf_and_audits_failures() {
+    let (fx, client) = setup(false);
+    let s = start(&fx, params(&client.id, &[("scope", "admin")])).unwrap();
+    let rid = request_id(&s.outcome);
+    let other = start(&fx, params(&client.id, &[]))
+        .unwrap()
+        .csrf_token
+        .unwrap();
+    let r = block_on(
+        fx.authz
+            .login(&ctx(), rid, &other, credentials("alice", PASSWORD)),
+    );
+    assert!(matches!(
+        r,
+        Err(LoginError::Authorize(AuthorizeError::NonRedirectable(
+            NonRedirectableError::CsrfMismatch
+        )))
+    ));
+    let r = block_on(fx.authz.login(
+        &ctx(),
+        rid,
+        &s.csrf_token.unwrap(),
+        credentials("alice", "wrong"),
+    ));
+    assert!(matches!(r, Err(LoginError::InvalidCredentials)));
+    assert_eq!(count_events(&fx, "login.failed"), 1);
+    assert_eq!(deferred_count(&fx), 1);
+}
+
+#[test]
+fn error_with_a_valid_session_is_redirected_immediately() {
+    let (fx, client) = setup(false);
+    let session = live_session(&fx, &client.id);
+    let before = deferred_count(&fx);
+    let r = block_on(fx.authz.start(
+        &ctx(),
+        params(&client.id, &[("scope", "admin")]),
+        Some(&session),
+    ));
+    let location = redirect_location(r);
+    assert_eq!(
+        query_param(&location, "error").as_deref(),
+        Some("invalid_scope")
+    );
+    assert_eq!(deferred_count(&fx), before);
+}
+
+#[test]
+fn decide_rejects_a_deferred_error_id() {
+    let (fx, client) = setup(false);
+    let session = live_session(&fx, &client.id);
+    let s = start(&fx, params(&client.id, &[("scope", "admin")])).unwrap();
+    let r = block_on(fx.authz.decide(
+        &ctx(),
+        request_id(&s.outcome),
+        &s.csrf_token.unwrap(),
+        Some(&session),
+        true,
+    ));
+    assert!(matches!(
+        r,
+        Err(AuthorizeError::NonRedirectable(
+            NonRedirectableError::RequestNotFound
+        ))
+    ));
+}
+
+#[test]
+fn expired_deferred_error_is_not_found() {
+    let (fx, client) = setup(false);
+    let s = start(&fx, params(&client.id, &[("scope", "admin")])).unwrap();
+    let rid = request_id(&s.outcome);
+    fx.env.clock.advance(time::Duration::seconds(600));
+    let r = block_on(fx.authz.login_form(&ctx(), rid));
+    assert!(matches!(
+        r,
+        Err(AuthorizeError::NonRedirectable(
+            NonRedirectableError::RequestNotFound
+        ))
+    ));
+    let r = block_on(fx.authz.resume(&ctx(), rid, None));
+    assert!(matches!(
+        r,
+        Err(AuthorizeError::NonRedirectable(
+            NonRedirectableError::RequestNotFound
+        ))
     ));
 }

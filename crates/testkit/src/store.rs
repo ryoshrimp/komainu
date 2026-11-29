@@ -14,6 +14,8 @@ pub struct InMemoryState {
     pub users: BTreeMap<UserId, UserRecord>,
     pub login_sessions: BTreeMap<TokenHash, LoginSessionRecord>,
     pub authorization_requests: BTreeMap<AuthorizationRequestId, AuthorizationRequestRecord>,
+    pub deferred_authorization_errors:
+        BTreeMap<AuthorizationRequestId, DeferredAuthorizationErrorRecord>,
     pub authorization_codes: BTreeMap<TokenHash, AuthorizationCodeRecord>,
     pub consents: BTreeMap<ConsentId, ConsentRecord>,
     pub grants: BTreeMap<GrantId, GrantRecord>,
@@ -137,6 +139,9 @@ impl UnitOfWork for InMemoryUnitOfWork {
         self
     }
     fn authorization_requests(&mut self) -> &mut dyn AuthorizationRequestRepository {
+        self
+    }
+    fn deferred_authorization_errors(&mut self) -> &mut dyn DeferredAuthorizationErrorRepository {
         self
     }
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository {
@@ -366,6 +371,41 @@ impl AuthorizationRequestRepository for InMemoryUnitOfWork {
             record,
             "authorization request",
         ))
+    }
+}
+
+impl DeferredAuthorizationErrorRepository for InMemoryUnitOfWork {
+    fn find(
+        &mut self,
+        id: AuthorizationRequestId,
+    ) -> BoxFuture<'_, Result<Option<DeferredAuthorizationError>, StoreError>> {
+        let found = self
+            .working
+            .deferred_authorization_errors
+            .get(&id)
+            .cloned()
+            .map(DeferredAuthorizationError::from_record);
+        ready(Ok(found))
+    }
+
+    fn insert(
+        &mut self,
+        error: &DeferredAuthorizationError,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = error.to_record();
+        ready(insert_unique(
+            &mut self.working.deferred_authorization_errors,
+            record.id,
+            record,
+        ))
+    }
+
+    fn delete(&mut self, id: AuthorizationRequestId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        ready(Ok(self
+            .working
+            .deferred_authorization_errors
+            .remove(&id)
+            .is_some()))
     }
 }
 
@@ -724,6 +764,10 @@ impl PurgeRepository for InMemoryUnitOfWork {
         let refresh_tokens = delete_where(&mut s.refresh_tokens, |r| r.expires_at <= cutoff);
         let authorization_requests =
             delete_where(&mut s.authorization_requests, |r| r.expires_at <= cutoff);
+        let deferred_authorization_errors =
+            delete_where(&mut s.deferred_authorization_errors, |r| {
+                r.expires_at <= cutoff
+            });
         let login_sessions = delete_where(&mut s.login_sessions, |r| r.expires_at <= cutoff);
 
         let mut referenced: BTreeSet<GrantId> = BTreeSet::new();
@@ -746,6 +790,7 @@ impl PurgeRepository for InMemoryUnitOfWork {
 
         ready(Ok(PurgeCounts {
             authorization_requests,
+            deferred_authorization_errors,
             authorization_codes,
             access_tokens,
             refresh_tokens,

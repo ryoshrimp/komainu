@@ -44,7 +44,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 24] = [
+pub(super) static CASES: [StoreCase; 25] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -58,6 +58,7 @@ pub(super) static CASES: [StoreCase; 24] = [
     case!(client_introspection_allowed_roundtrip),
     case!(client_introspection_signed_response_alg_roundtrip),
     case!(client_introspection_resources_roundtrip),
+    case!(deferred_authorization_error_roundtrip),
     case!(purge_expired_deletes_only_expired_rows),
     case!(purge_audit_events_deletes_old_events),
     case!(concurrent_code_redemption_has_one_winner),
@@ -380,6 +381,65 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
             .map(|c| c.to_record()),
         Some(changed),
         "consents().find after upsert"
+    );
+    Ok(())
+}
+
+async fn deferred_authorization_error_roundtrip(store: Store) -> CaseResult {
+    seed_client(&store, "c1").await?;
+    let record = DeferredAuthorizationErrorRecord {
+        id: AuthorizationRequestId::new(uuid::Uuid::from_u128(21)),
+        client_id: cid("c1"),
+        redirect_uri: uri("https://a.example/cb"),
+        state: Some(State::try_new("xyz".to_owned()).unwrap()),
+        error: "invalid_scope".to_owned(),
+        error_description: "scope is not allowed".to_owned(),
+        csrf_token_hash: hash(2),
+        created_at: t(0),
+        expires_at: t(600),
+    };
+    let id = record.id;
+    let error = DeferredAuthorizationError::from_record(record.clone());
+    let mut uow = store.begin().await?;
+    ensure!(
+        uow.deferred_authorization_errors()
+            .find(id)
+            .await?
+            .is_none(),
+        "find returned a row before insert"
+    );
+    uow.deferred_authorization_errors().insert(&error).await?;
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    let found = uow.deferred_authorization_errors().find(id).await?;
+    ensure_eq!(
+        found.map(|e| e.to_record()),
+        Some(record),
+        "deferred error after roundtrip"
+    );
+    let duplicate = uow.deferred_authorization_errors().insert(&error).await;
+    ensure!(
+        matches!(duplicate, Err(StoreError::Conflict)),
+        "duplicate insert: expected Conflict, got {duplicate:?}"
+    );
+    drop(uow);
+
+    let mut uow = store.begin().await?;
+    ensure!(
+        uow.deferred_authorization_errors().delete(id).await?,
+        "delete of an existing row returned false"
+    );
+    ensure!(
+        !uow.deferred_authorization_errors().delete(id).await?,
+        "second delete returned true"
+    );
+    ensure!(
+        uow.deferred_authorization_errors()
+            .find(id)
+            .await?
+            .is_none(),
+        "find returned a row after delete"
     );
     Ok(())
 }
@@ -852,6 +912,19 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             expires_at: t(expires),
         })
     };
+    let deferred = |n: u128, expires: i64| {
+        DeferredAuthorizationError::from_record(DeferredAuthorizationErrorRecord {
+            id: AuthorizationRequestId::new(uuid::Uuid::from_u128(n)),
+            client_id: cid("c1"),
+            redirect_uri: uri("https://a.example/cb"),
+            state: None,
+            error: "invalid_scope".to_owned(),
+            error_description: "scope is not allowed".to_owned(),
+            csrf_token_hash: hash(9),
+            created_at: t(0),
+            expires_at: t(expires),
+        })
+    };
     let mut uow = store.begin().await?;
     // Each table gets one row expiring exactly at the cutoff (deleted) and one just after
     // (kept).
@@ -873,6 +946,12 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     uow.authorization_requests()
         .insert(&request(2, 1001))
         .await?;
+    uow.deferred_authorization_errors()
+        .insert(&deferred(11, 1000))
+        .await?;
+    uow.deferred_authorization_errors()
+        .insert(&deferred(12, 1001))
+        .await?;
     // Used assertions are purged only when strictly older than the cutoff.
     for (jti, expires) in [("old", 999), ("edge", 1000), ("new", 1001)] {
         uow.used_assertions()
@@ -888,6 +967,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
         counts,
         PurgeCounts {
             authorization_requests: 1,
+            deferred_authorization_errors: 1,
             authorization_codes: 1,
             access_tokens: 1,
             refresh_tokens: 1,
@@ -959,6 +1039,20 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             .await?
             .is_some(),
         "authorization request expiring after the cutoff was purged"
+    );
+    ensure!(
+        uow.deferred_authorization_errors()
+            .find(req_id(11))
+            .await?
+            .is_none(),
+        "deferred error expiring at the cutoff was kept"
+    );
+    ensure!(
+        uow.deferred_authorization_errors()
+            .find(req_id(12))
+            .await?
+            .is_some(),
+        "deferred error expiring after the cutoff was purged"
     );
     for (jti, kept) in [("old", false), ("edge", true), ("new", true)] {
         let outcome = uow
