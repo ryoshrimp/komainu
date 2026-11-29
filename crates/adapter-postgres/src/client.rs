@@ -81,6 +81,7 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         )?)
         .map_err(|_| corrupted("clients.access_token_signing_alg"))?,
         introspection_allowed: col(row, "introspection_allowed")?,
+        introspection_signed_response_alg: SigningAlgorithm::Rs256,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
         created_at: col(row, "created_at")?,

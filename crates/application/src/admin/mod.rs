@@ -292,6 +292,7 @@ impl AdminService {
                 access_token_audiences: input.access_token_audiences,
                 access_token_signing_alg: input.access_token_signing_alg,
                 introspection_allowed: input.introspection_allowed,
+                introspection_signed_response_alg: SigningAlgorithm::Rs256,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

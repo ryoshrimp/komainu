@@ -349,6 +349,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     .map(parse::<SigningAlgorithm>)
                     .transpose()?,
                 introspection_allowed: args.introspection_allowed,
+                introspection_signed_response_alg: None,
             };
             let view = admin
                 .update_client(&ctx, &id, update)
