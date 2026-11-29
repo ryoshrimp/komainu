@@ -508,7 +508,7 @@ impl komainu_bearer::TokenVerifier for TokenServiceVerifier { /* §5.5 */ }
 | `resource_metadata` | `with_resource_metadata` を設定したとき（全エラー） | `Url::as_str()` |
 
 - 例: `Bearer realm="api", error="insufficient_scope", error_description="The access token does not have the required scope.", scope="read write", resource_metadata="https://api.example/.well-known/oauth-protected-resource"`
-- `realm` は `with_realm` で、`resource_metadata` は `Url` の直列化で、`"` と `\` を含まないことが保証されるので、エスケープはしない。
+- `realm` と `resource_metadata` は、それぞれ `with_realm` と `with_resource_metadata` で `"` と `\` を含まないことを確かめるので、エスケープはしない（`Url` の直列化は query と fragment の `\` を残すため、`with_resource_metadata` は `as_str()` に `"` か `\` があれば `InvalidResourceMetadata` を返す）。
 
 ### 5.3 エラーと応答
 
