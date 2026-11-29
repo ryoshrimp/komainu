@@ -1,0 +1,8 @@
+// Cloudflare Workers の設定。site/ を静的アセットとしてそのまま配信する。
+{
+  "name": "komainu",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./site"
+  }
+}
