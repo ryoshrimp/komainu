@@ -63,6 +63,8 @@ pub enum ClientCommand {
     Disable { client_id: String },
     /// Enable a client.
     Enable { client_id: String },
+    /// Delete a client logically and revoke its grants. This cannot be undone.
+    Delete { client_id: String },
 }
 
 #[derive(Debug, Args)]
@@ -414,6 +416,10 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
             .enable_client(&ctx, &client_id(&id)?)
             .await
             .map(drop)
+            .map_err(admin_exit),
+        ClientCommand::Delete { client_id: id } => admin
+            .delete_client(&ctx, &client_id(&id)?)
+            .await
             .map_err(admin_exit),
     }
 }

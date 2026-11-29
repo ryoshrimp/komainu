@@ -535,6 +535,7 @@ mod issuers {
             id: issuer_id(id),
             jwks: komainu_domain::JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
             allowed_clients: [client.id].into(),
+            software_statements_allowed: false,
         }
     }
 

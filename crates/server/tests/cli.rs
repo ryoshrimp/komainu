@@ -891,3 +891,189 @@ async fn cli_issuer_lifecycle_and_exit_codes() {
     assert_eq!(env.audit("issuer.subject_mapped").await.0, 2);
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_access_token_create_list_revoke() {
+    let env = env().await;
+    let created = env.run(&["access-token", "create", "--label", "ci", "--max-uses", "3"]);
+    assert_eq!(created.status.code(), Some(0));
+    let out = common::stdout(&created);
+    let id = field(&out, "id").to_owned();
+    let token = field(&out, "initial_access_token").to_owned();
+    assert!(!token.is_empty());
+    assert_eq!(env.audit("initial_access_token.issued").await.0, 1);
+    // The database holds the hash, not the token.
+    let (stored,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM initial_access_tokens WHERE token_hash::text LIKE '%' || $1 || '%'",
+    )
+    .bind(&token)
+    .fetch_one(&env.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, 0);
+
+    for format in [&[][..], &["--output", "json"][..]] {
+        let mut args = vec!["access-token", "list"];
+        args.extend(format);
+        let list = common::stdout(&env.run(&args));
+        assert!(list.contains(&id) && list.contains("ci"), "{list}");
+        assert!(!list.contains(&token), "{list}");
+    }
+    let json =
+        common::stdout(&env.run(&["access-token", "create", "--label", "j", "--output", "json"]));
+    assert!(json.contains("\"initial_access_token\""), "{json}");
+
+    assert_eq!(
+        env.run(&["access-token", "revoke", &id]).status.code(),
+        Some(0)
+    );
+    let list = common::stdout(&env.run(&["access-token", "list"]));
+    assert!(list.contains("revoked"), "{list}");
+    assert_eq!(
+        env.run(&["access-token", "revoke", &id]).status.code(),
+        Some(4)
+    );
+    let unknown = "00000000-0000-7000-8000-000000000000";
+    assert_eq!(
+        env.run(&["access-token", "revoke", unknown]).status.code(),
+        Some(3)
+    );
+    assert_eq!(
+        env.run(&["access-token", "revoke", "nonsense"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(env.audit("initial_access_token.revoked").await.0, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_client_delete_revokes_grants_and_audits() {
+    let env = env().await;
+    let created = env.run(&create_args("read"));
+    let out = common::stdout(&created);
+    let id = field(&out, "client_id").to_owned();
+    let secret = field(&out, "client_secret").to_owned();
+    let issue = |secret: &str| {
+        let services = env.services();
+        let id = id.clone();
+        let secret = secret.to_owned();
+        async move {
+            services
+                .komainu
+                .token()
+                .exchange(
+                    &wiring::background_context(),
+                    ClientAuthentication::Basic {
+                        client_id: id,
+                        secret: Secret::new(secret),
+                    },
+                    TokenRequest {
+                        grant_type: Some("client_credentials".into()),
+                        scope: Some("read".into()),
+                        ..TokenRequest::default()
+                    },
+                )
+                .await
+        }
+    };
+    assert!(issue(&secret).await.is_ok());
+    // Issuing a token marks the client as used.
+    let (used,): (bool,) =
+        sqlx::query_as("SELECT first_used_at IS NOT NULL FROM clients WHERE id = $1")
+            .bind(&id)
+            .fetch_one(&env.db.pool)
+            .await
+            .unwrap();
+    assert!(used);
+
+    assert_eq!(env.run(&["client", "delete", &id]).status.code(), Some(0));
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&shown, "origin"), "admin");
+    assert!(shown.contains("deleted_at: "), "{shown}");
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM clients WHERE id = $1")
+        .bind(&id)
+        .fetch_one(&env.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "deleted");
+    let (revoked,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM audit_events WHERE kind = 'grant.revoked' AND details->>'reason' = 'client_deleted'",
+    )
+    .fetch_one(&env.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(revoked, 1);
+    assert_eq!(env.audit("client.deleted").await, (1, Some("admin".into())));
+    assert!(issue(&secret).await.is_err());
+    // Deleting again, or changing a deleted client, is refused.
+    assert_eq!(env.run(&["client", "delete", &id]).status.code(), Some(4));
+    assert_eq!(env.run(&["client", "disable", &id]).status.code(), Some(4));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_issuer_software_statements_option() {
+    let env = env().await;
+    let dir = std::env::temp_dir().join(format!("komainu-ss-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let jwks = dir.join("jwks.json");
+    std::fs::write(&jwks, JWKS).unwrap();
+    let path = jwks.to_str().unwrap();
+    let created = env.run(&[
+        "client",
+        "create",
+        "--name",
+        "bearer",
+        "--grant-type",
+        "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        "--scope",
+        "read",
+    ]);
+    let client = field(&common::stdout(&created), "client_id").to_owned();
+    let create = |idp: &str, extra: &[&str]| {
+        let mut args = vec![
+            "issuer",
+            "create",
+            "--issuer",
+            idp,
+            "--jwks-file",
+            path,
+            "--client",
+            &client,
+        ];
+        args.extend(extra);
+        env.run(&args)
+    };
+    let shown = |idp: &str| common::stdout(&env.run(&["issuer", "show", idp]));
+    let default = "https://default.example.org";
+    let allowed = "https://allow.example.org";
+    assert_eq!(create(default, &[]).status.code(), Some(0));
+    assert_eq!(field(&shown(default), "software_statements"), "deny");
+    assert_eq!(
+        create(allowed, &["--software-statements", "allow"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(field(&shown(allowed), "software_statements"), "allow");
+    assert_eq!(
+        env.run(&["issuer", "update", allowed, "--software-statements", "deny"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(field(&shown(allowed), "software_statements"), "deny");
+    assert_eq!(
+        env.run(&[
+            "issuer",
+            "update",
+            allowed,
+            "--software-statements",
+            "maybe"
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
+    std::fs::remove_dir_all(dir).ok();
+}

@@ -1067,6 +1067,7 @@ mod jwt_bearer {
                 id: IssuerId::try_new(IDP.to_owned()).unwrap(),
                 jwks: jwks_document(&key),
                 allowed_clients: [client.id.clone()].into(),
+                software_statements_allowed: false,
             },
         ))
         .unwrap();
@@ -1164,6 +1165,7 @@ mod jwt_bearer {
                 id: IssuerId::try_new(IDP.to_owned()).unwrap(),
                 jwks: jwks_document(&key),
                 allowed_clients: [client.id.clone()].into(),
+                software_statements_allowed: false,
             },
         ))
         .unwrap();
@@ -1353,6 +1355,7 @@ mod jwt_bearer {
                 id: IssuerId::try_new(IDP.to_owned()).unwrap(),
                 jwks: jwks_document(&idp_key),
                 allowed_clients: [client_id.clone()].into(),
+                software_statements_allowed: false,
             },
         ))
         .unwrap();

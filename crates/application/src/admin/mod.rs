@@ -1,19 +1,23 @@
 //! Administration use cases for clients and users (used by the CLI).
 
+mod checks;
 mod error;
+mod initial_access_token;
 mod issuer;
 
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientId, ClientKeys, ClientName, ClientType, ClientUpdate,
-    GrantType, JwksDocument, NewClient, NewPassword, OpaqueToken, Origin, RedirectUri, ResourceUri,
+    AccessTokenFormat, Client, ClientId, ClientKeys, ClientName, ClientOrigin, ClientType,
+    ClientUpdate, GrantType, NewClient, NewPassword, OpaqueToken, Origin, RedirectUri, ResourceUri,
     RevocationReason, ScopeSet, SigningAlgorithm, TokenEndpointAuthMethod, User, UserId, Username,
 };
-use komainu_jose::JwkSet;
 use time::OffsetDateTime;
 
 pub use error::AdminError;
+pub use initial_access_token::{
+    InitialAccessTokenView, IssueInitialAccessToken, IssuedInitialAccessToken,
+};
 pub use issuer::{IssuerView, RegisterIssuer, SubjectMappingView};
 
 use crate::audit::AuditActor;
@@ -66,6 +70,13 @@ pub struct ClientView {
     pub introspection_signed_response_alg: SigningAlgorithm,
     pub introspection_resources: Vec<ResourceUri>,
     pub active: bool,
+    pub origin: ClientOrigin,
+    /// Set once the client is logically deleted.
+    pub deleted_at: Option<OffsetDateTime>,
+    /// `software_id` of a dynamically registered client.
+    pub software_id: Option<String>,
+    /// `software_version` of a dynamically registered client.
+    pub software_version: Option<String>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -91,6 +102,14 @@ impl ClientView {
             introspection_signed_response_alg: client.introspection_signed_response_alg(),
             introspection_resources: client.introspection_resources().to_vec(),
             active: client.is_active(),
+            origin: client.origin(),
+            deleted_at: client.deleted_at(),
+            software_id: client
+                .registration_metadata()
+                .and_then(|m| m.software_id.clone()),
+            software_version: client
+                .registration_metadata()
+                .and_then(|m| m.software_version.clone()),
             created_at: client.created_at(),
             updated_at: client.updated_at(),
         }
@@ -127,6 +146,33 @@ impl UserView {
     }
 }
 
+/// Deletes the client logically in the unit of work: changes its status, revokes its active
+/// grants with `ClientDeleted` and appends the audit events with `actor`. The caller commits.
+///
+/// Shared by [`AdminService::delete_client`] and the registration service.
+pub(crate) async fn delete_client_in(
+    deps: &Dependencies,
+    ctx: &RequestContext,
+    uow: &mut dyn UnitOfWork,
+    client: &mut Client,
+    actor: AuditActor,
+    now: OffsetDateTime,
+) -> Result<(), AdminError> {
+    if client.is_deleted() {
+        return Err(AdminError::ClientDeleted);
+    }
+    client.delete(now)?;
+    uow.clients().update(client).await?;
+    let mut events = client_events(deps, ctx, client, actor);
+    for mut grant in uow.grants().list_active_by_client(client.id()).await? {
+        grant.revoke(RevocationReason::ClientDeleted, now);
+        uow.grants().update(&grant).await?;
+        events.extend(grant_events(deps, ctx, &mut grant, actor));
+    }
+    append_all(uow, events).await?;
+    Ok(())
+}
+
 /// Client and user administration. Every audit event has actor `admin`.
 #[derive(Clone)]
 pub struct AdminService {
@@ -136,63 +182,6 @@ pub struct AdminService {
 impl AdminService {
     pub fn new(deps: Dependencies) -> Self {
         Self { deps }
-    }
-
-    fn check_enabled(
-        &self,
-        auth_method: Option<TokenEndpointAuthMethod>,
-        grant_types: Option<&BTreeSet<GrantType>>,
-    ) -> Result<(), AdminError> {
-        let config = &self.deps.config;
-        if let Some(method) = auth_method
-            && config.disabled_auth_methods.contains(&method)
-        {
-            return Err(AdminError::AuthMethodDisabled(method));
-        }
-        if let Some(grant) = grant_types
-            .into_iter()
-            .flatten()
-            .find(|g| config.disabled_grant_types.contains(g))
-        {
-            return Err(AdminError::GrantTypeDisabled(*grant));
-        }
-        Ok(())
-    }
-
-    fn check_scopes(&self, scopes: &ScopeSet) -> Result<(), AdminError> {
-        for scope in scopes.iter() {
-            if !self.deps.config.scopes.iter().any(|d| d.name == *scope) {
-                return Err(AdminError::UnknownScope(scope.as_str().to_owned()));
-            }
-        }
-        Ok(())
-    }
-
-    /// A `jwks` document must hold 1 to 10 usable public keys. `jwks_uri` is not fetched here.
-    fn check_keys(&self, keys: Option<&ClientKeys>) -> Result<(), AdminError> {
-        match keys {
-            Some(ClientKeys::Jwks(doc)) => Self::check_jwks(doc)?,
-            // Without a fetcher such a client could never authenticate.
-            Some(ClientKeys::JwksUri(_)) if !self.deps.jwks.has_fetcher() => {
-                return Err(AdminError::InvalidJwks(
-                    "jwks_uri needs a JWKS fetcher, and none is configured".to_owned(),
-                ));
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn check_jwks(doc: &JwksDocument) -> Result<(), AdminError> {
-        let set =
-            JwkSet::from_json(doc.as_str()).map_err(|e| AdminError::InvalidJwks(e.to_string()))?;
-        let count = set.keys().len();
-        if !(1..=10).contains(&count) {
-            return Err(AdminError::InvalidJwks(format!(
-                "expected 1 to 10 usable keys, found {count}"
-            )));
-        }
-        Ok(())
     }
 
     /// Whether the client can be issued tokens in its format: a jwt-format client needs its
@@ -269,11 +258,17 @@ impl AdminService {
         }
     }
 
+    /// Loads the client for update. A deleted client is [`AdminError::ClientDeleted`].
     async fn load_client(uow: &mut dyn UnitOfWork, id: &ClientId) -> Result<Client, AdminError> {
-        uow.clients()
+        let client = uow
+            .clients()
             .find_for_update(id)
             .await?
-            .ok_or(AdminError::NotFound)
+            .ok_or(AdminError::NotFound)?;
+        if client.is_deleted() {
+            return Err(AdminError::ClientDeleted);
+        }
+        Ok(client)
     }
 
     async fn load_user(uow: &mut dyn UnitOfWork, username: &Username) -> Result<User, AdminError> {
@@ -295,12 +290,10 @@ impl AdminService {
         input: RegisterClient,
     ) -> Result<RegisteredClient, AdminError> {
         let deps = &self.deps;
-        self.check_enabled(Some(input.auth_method), Some(&input.grant_types))?;
-        if input.client_type == ClientType::Public && !deps.config.allow_public_clients {
-            return Err(AdminError::PublicClientsDisabled);
-        }
-        self.check_scopes(&input.allowed_scopes)?;
-        self.check_keys(input.keys.as_ref())?;
+        checks::check_enabled(deps, Some(input.auth_method), Some(&input.grant_types))?;
+        checks::check_public_allowed(deps, input.client_type)?;
+        checks::check_scopes(deps, &input.allowed_scopes)?;
+        checks::check_keys(deps, input.keys.as_ref())?;
         let secret = matches!(
             input.auth_method,
             TokenEndpointAuthMethod::ClientSecretBasic | TokenEndpointAuthMethod::ClientSecretPost
@@ -334,7 +327,11 @@ impl AdminService {
         self.check_access_token_alg(&client)?;
         let mut uow = deps.store.begin().await?;
         uow.clients().insert(&client).await?;
-        append_all(uow.as_mut(), client_events(deps, ctx, &mut client)).await?;
+        append_all(
+            uow.as_mut(),
+            client_events(deps, ctx, &mut client, AuditActor::Admin),
+        )
+        .await?;
         uow.commit().await?;
         Ok(RegisteredClient {
             client: ClientView::of(&client),
@@ -349,17 +346,21 @@ impl AdminService {
         update: ClientUpdate,
     ) -> Result<ClientView, AdminError> {
         let deps = &self.deps;
-        self.check_enabled(update.auth_method, update.grant_types.as_ref())?;
+        checks::check_enabled(deps, update.auth_method, update.grant_types.as_ref())?;
         if let Some(scopes) = &update.allowed_scopes {
-            self.check_scopes(scopes)?;
+            checks::check_scopes(deps, scopes)?;
         }
-        self.check_keys(update.keys.as_ref())?;
+        checks::check_keys(deps, update.keys.as_ref())?;
         let mut uow = deps.store.begin().await?;
         let mut client = Self::load_client(uow.as_mut(), id).await?;
         client.update(update, deps.clock.now())?;
         self.check_access_token_alg(&client)?;
         uow.clients().update(&client).await?;
-        append_all(uow.as_mut(), client_events(deps, ctx, &mut client)).await?;
+        append_all(
+            uow.as_mut(),
+            client_events(deps, ctx, &mut client, AuditActor::Admin),
+        )
+        .await?;
         uow.commit().await?;
         Ok(ClientView::of(&client))
     }
@@ -376,7 +377,11 @@ impl AdminService {
         let mut client = Self::load_client(uow.as_mut(), id).await?;
         client.rotate_secret(secret.hash(), deps.clock.now())?;
         uow.clients().update(&client).await?;
-        append_all(uow.as_mut(), client_events(deps, ctx, &mut client)).await?;
+        append_all(
+            uow.as_mut(),
+            client_events(deps, ctx, &mut client, AuditActor::Admin),
+        )
+        .await?;
         uow.commit().await?;
         Ok(secret)
     }
@@ -393,7 +398,7 @@ impl AdminService {
         let mut client = Self::load_client(uow.as_mut(), id).await?;
         client.disable(now)?;
         uow.clients().update(&client).await?;
-        let mut events = client_events(deps, ctx, &mut client);
+        let mut events = client_events(deps, ctx, &mut client, AuditActor::Admin);
         for mut grant in uow.grants().list_active_by_client(id).await? {
             grant.revoke(RevocationReason::ClientDisabled, now);
             uow.grants().update(&grant).await?;
@@ -402,6 +407,22 @@ impl AdminService {
         append_all(uow.as_mut(), events).await?;
         uow.commit().await?;
         Ok(ClientView::of(&client))
+    }
+
+    /// Logically deletes the client and revokes all its active grants (reason `ClientDeleted`).
+    /// Audit actor is `admin`. An already deleted client is [`AdminError::ClientDeleted`].
+    pub async fn delete_client(
+        &self,
+        ctx: &RequestContext,
+        id: &ClientId,
+    ) -> Result<(), AdminError> {
+        let deps = &self.deps;
+        let now = deps.clock.now();
+        let mut uow = deps.store.begin().await?;
+        let mut client = Self::load_client(uow.as_mut(), id).await?;
+        delete_client_in(deps, ctx, uow.as_mut(), &mut client, AuditActor::Admin, now).await?;
+        uow.commit().await?;
+        Ok(())
     }
 
     pub async fn enable_client(
@@ -414,7 +435,11 @@ impl AdminService {
         let mut client = Self::load_client(uow.as_mut(), id).await?;
         client.enable(deps.clock.now())?;
         uow.clients().update(&client).await?;
-        append_all(uow.as_mut(), client_events(deps, ctx, &mut client)).await?;
+        append_all(
+            uow.as_mut(),
+            client_events(deps, ctx, &mut client, AuditActor::Admin),
+        )
+        .await?;
         uow.commit().await?;
         Ok(ClientView::of(&client))
     }

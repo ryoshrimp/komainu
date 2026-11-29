@@ -594,6 +594,7 @@ impl AuthorizationService {
             let (mut code, location) = self.issue_code(&request, now)?;
             uow.authorization_requests().update(&request).await?;
             uow.authorization_codes().insert(&code).await?;
+            uow.clients().mark_used(request.client_id(), now).await?;
             events.extend(request_events(deps, ctx, &mut request));
             events.extend(code_events(deps, ctx, &mut code));
             location
@@ -772,6 +773,7 @@ impl AuthorizationService {
                 uow.authorization_requests().update(&request).await?;
             }
             uow.authorization_codes().insert(&code).await?;
+            uow.clients().mark_used(client.id(), now).await?;
             let mut events = request_events(deps, ctx, &mut request);
             events.extend(code_events(deps, ctx, &mut code));
             append_all(uow.as_mut(), events).await?;

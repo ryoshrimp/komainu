@@ -22,8 +22,9 @@ mod support;
 pub mod token;
 
 pub use admin::{
-    AdminError, AdminService, ClientView, IssuerView, RegisterClient, RegisterIssuer,
-    RegisteredClient, SubjectMappingView, UserView,
+    AdminError, AdminService, ClientView, InitialAccessTokenView, IssueInitialAccessToken,
+    IssuedInitialAccessToken, IssuerView, RegisterClient, RegisterIssuer, RegisteredClient,
+    SubjectMappingView, UserView,
 };
 pub use assertion::{
     ASSERTION_LEEWAY, ASSERTION_MAX_LEN, ASSERTION_MAX_LIFETIME, CLIENT_ASSERTION_TYPE_JWT_BEARER,
@@ -37,7 +38,10 @@ pub use authorization::{
     StartResult,
 };
 pub use capabilities::{ResponseMode, ResponseType, ServerCapabilities};
-pub use config::{ApplicationConfig, ApplicationConfigError, ScopeDefinition};
+pub use config::{
+    ApplicationConfig, ApplicationConfigError, RegistrationMode, RegistrationPolicy,
+    ScopeDefinition,
+};
 pub use context::RequestContext;
 pub use deps::Dependencies;
 pub use ids::{new_opaque_token, new_uuid_v7};

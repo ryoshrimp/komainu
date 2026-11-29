@@ -245,6 +245,7 @@ fn jwt_bearer_subject_is_the_mapped_user() {
             id: IssuerId::try_new(IDP.to_owned()).unwrap(),
             jwks: komainu_domain::JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
             allowed_clients: [client.id.clone()].into(),
+            software_statements_allowed: false,
         },
     ))
     .unwrap();

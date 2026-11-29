@@ -32,7 +32,10 @@ pub enum AdminError {
     AccessTokenAlgorithmNotEnabled(SigningAlgorithm),
     #[error("not found")]
     NotFound,
-    /// Duplicate username.
+    /// The client is logically deleted and cannot be changed.
+    #[error("client is deleted")]
+    ClientDeleted,
+    /// Duplicate username, or an initial access token that is already revoked.
     #[error("already exists")]
     Conflict,
     #[error("password hashing failed: {0}")]

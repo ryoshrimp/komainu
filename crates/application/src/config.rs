@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use komainu_domain::{GrantType, ScopeToken, TokenEndpointAuthMethod};
+use komainu_domain::{GrantType, ResourceUri, ScopeToken, TokenEndpointAuthMethod};
 use time::Duration;
 
 use crate::signing::SigningConfig;
@@ -13,6 +13,84 @@ pub struct ScopeDefinition {
     /// Shown on the consent screen. 1..=200 chars, validated by komainu-server when loading config
     /// (application does not re-validate).
     pub description: String,
+}
+
+/// Who may register clients dynamically (RFC 7591).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RegistrationMode {
+    /// The registration endpoint does not exist.
+    #[default]
+    Disabled,
+    /// Registration needs an initial access token.
+    InitialAccessToken,
+    /// Anyone may register.
+    Open,
+}
+
+/// Settings of dynamic client registration.
+///
+/// Start from [`RegistrationPolicy::new`] and adjust with the `with_*` methods; the struct is
+/// `#[non_exhaustive]`.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct RegistrationPolicy {
+    pub mode: RegistrationMode,
+    /// Scopes a dynamic client may request. `None` means every configured scope.
+    pub allowed_scopes: Option<Vec<ScopeToken>>,
+    /// `access_token_audiences` given to every dynamic client.
+    pub access_token_audiences: Vec<ResourceUri>,
+    /// Unused dynamic clients older than this are deleted by `purge_expired`. `None` turns the
+    /// automatic deletion off. Must be at least one hour. Defaults to 24 hours.
+    pub unused_client_ttl: Option<Duration>,
+    /// Registrations must carry a software statement.
+    pub require_software_statement: bool,
+}
+
+impl RegistrationPolicy {
+    /// Creates a policy with the given mode and the defaults of every other field.
+    pub fn new(mode: RegistrationMode) -> Self {
+        Self {
+            mode,
+            allowed_scopes: None,
+            access_token_audiences: Vec::new(),
+            unused_client_ttl: Some(Duration::hours(24)),
+            require_software_statement: false,
+        }
+    }
+
+    /// Sets `allowed_scopes`.
+    #[must_use]
+    pub fn with_allowed_scopes(mut self, value: Vec<ScopeToken>) -> Self {
+        self.allowed_scopes = Some(value);
+        self
+    }
+
+    /// Sets `access_token_audiences`.
+    #[must_use]
+    pub fn with_access_token_audiences(mut self, value: Vec<ResourceUri>) -> Self {
+        self.access_token_audiences = value;
+        self
+    }
+
+    /// Sets `unused_client_ttl`. `None` turns the automatic deletion off.
+    #[must_use]
+    pub fn with_unused_client_ttl(mut self, value: Option<Duration>) -> Self {
+        self.unused_client_ttl = value;
+        self
+    }
+
+    /// Sets `require_software_statement`.
+    #[must_use]
+    pub fn with_require_software_statement(mut self, value: bool) -> Self {
+        self.require_software_statement = value;
+        self
+    }
+}
+
+impl Default for RegistrationPolicy {
+    fn default() -> Self {
+        Self::new(RegistrationMode::Disabled)
+    }
 }
 
 /// Settings of the use cases.
@@ -49,6 +127,8 @@ pub struct ApplicationConfig {
     pub disabled_grant_types: BTreeSet<GrantType>,
     /// Client authentication methods turned off. Defaults to empty.
     pub disabled_auth_methods: BTreeSet<TokenEndpointAuthMethod>,
+    /// Dynamic client registration. Defaults to [`RegistrationMode::Disabled`].
+    pub registration: RegistrationPolicy,
 }
 
 impl ApplicationConfig {
@@ -150,6 +230,13 @@ impl ApplicationConfig {
         self
     }
 
+    /// Sets `registration`.
+    #[must_use]
+    pub fn with_registration(mut self, value: RegistrationPolicy) -> Self {
+        self.registration = value;
+        self
+    }
+
     /// Checks combinations of settings that cannot work together. Returns the first
     /// violation.
     pub fn validate(&self) -> Result<(), ApplicationConfigError> {
@@ -176,6 +263,21 @@ impl ApplicationConfig {
         {
             return Err(ApplicationConfigError::RetireOverlapTooShort);
         }
+        let registration = &self.registration;
+        if registration
+            .allowed_scopes
+            .iter()
+            .flatten()
+            .any(|scope| !self.scopes.iter().any(|d| d.name == *scope))
+        {
+            return Err(ApplicationConfigError::RegistrationScopeUndefined);
+        }
+        if registration
+            .unused_client_ttl
+            .is_some_and(|ttl| ttl < Duration::hours(1))
+        {
+            return Err(ApplicationConfigError::UnusedClientTtlTooShort);
+        }
         Ok(())
     }
 
@@ -197,6 +299,7 @@ impl ApplicationConfig {
             signing: None,
             disabled_grant_types: BTreeSet::new(),
             disabled_auth_methods: BTreeSet::new(),
+            registration: RegistrationPolicy::default(),
         }
     }
 }
@@ -219,4 +322,10 @@ pub enum ApplicationConfigError {
     /// `refresh_token_max_lifetime` is zero or negative.
     #[error("refresh token max lifetime must be positive")]
     RefreshTokenMaxLifetime,
+    /// `registration.allowed_scopes` names a scope that is not in `scopes`.
+    #[error("registration allowed_scopes must be defined in scopes")]
+    RegistrationScopeUndefined,
+    /// `registration.unused_client_ttl` is shorter than one hour.
+    #[error("registration unused_client_ttl must be at least one hour")]
+    UnusedClientTtlTooShort,
 }

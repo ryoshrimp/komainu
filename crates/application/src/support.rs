@@ -93,6 +93,7 @@ pub(crate) fn client_events(
     deps: &Dependencies,
     ctx: &RequestContext,
     client: &mut Client,
+    actor: AuditActor,
 ) -> Vec<AuditEvent> {
     let client_type = client.client_type().as_str();
     client
@@ -111,8 +112,7 @@ pub(crate) fn client_events(
                 ClientEvent::Enabled { client_id, .. } => (AuditKind::ClientEnabled, client_id),
                 ClientEvent::Deleted { client_id, .. } => (AuditKind::ClientDeleted, client_id),
             };
-            let mut out =
-                audit_event(deps, ctx, kind, AuditOutcome::Success, AuditActor::Admin).client(id);
+            let mut out = audit_event(deps, ctx, kind, AuditOutcome::Success, actor).client(id);
             if matches!(event, ClientEvent::Registered { .. }) {
                 out = out.detail("client_type", client_type);
             }

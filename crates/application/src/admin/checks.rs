@@ -1,0 +1,81 @@
+//! Checks shared by [`AdminService`](super::AdminService) and the registration service.
+
+use std::collections::BTreeSet;
+
+use komainu_domain::{
+    ClientKeys, ClientType, GrantType, JwksDocument, ScopeSet, TokenEndpointAuthMethod,
+};
+use komainu_jose::JwkSet;
+
+use super::AdminError;
+use crate::deps::Dependencies;
+
+/// The auth method and grant types must not be in `disabled_auth_methods` / `disabled_grant_types`.
+pub(crate) fn check_enabled(
+    deps: &Dependencies,
+    auth_method: Option<TokenEndpointAuthMethod>,
+    grant_types: Option<&BTreeSet<GrantType>>,
+) -> Result<(), AdminError> {
+    let config = &deps.config;
+    if let Some(method) = auth_method
+        && config.disabled_auth_methods.contains(&method)
+    {
+        return Err(AdminError::AuthMethodDisabled(method));
+    }
+    if let Some(grant) = grant_types
+        .into_iter()
+        .flatten()
+        .find(|g| config.disabled_grant_types.contains(g))
+    {
+        return Err(AdminError::GrantTypeDisabled(*grant));
+    }
+    Ok(())
+}
+
+/// Every scope must be defined in `ApplicationConfig::scopes`.
+pub(crate) fn check_scopes(deps: &Dependencies, scopes: &ScopeSet) -> Result<(), AdminError> {
+    for scope in scopes.iter() {
+        if !deps.config.scopes.iter().any(|d| d.name == *scope) {
+            return Err(AdminError::UnknownScope(scope.as_str().to_owned()));
+        }
+    }
+    Ok(())
+}
+
+/// A `jwks` document must hold 1 to 10 usable public keys. `jwks_uri` is not fetched here.
+pub(crate) fn check_keys(deps: &Dependencies, keys: Option<&ClientKeys>) -> Result<(), AdminError> {
+    match keys {
+        Some(ClientKeys::Jwks(doc)) => check_jwks(doc)?,
+        // Without a fetcher such a client could never authenticate.
+        Some(ClientKeys::JwksUri(_)) if !deps.jwks.has_fetcher() => {
+            return Err(AdminError::InvalidJwks(
+                "jwks_uri needs a JWKS fetcher, and none is configured".to_owned(),
+            ));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(crate) fn check_jwks(doc: &JwksDocument) -> Result<(), AdminError> {
+    let set =
+        JwkSet::from_json(doc.as_str()).map_err(|e| AdminError::InvalidJwks(e.to_string()))?;
+    let count = set.keys().len();
+    if !(1..=10).contains(&count) {
+        return Err(AdminError::InvalidJwks(format!(
+            "expected 1 to 10 usable keys, found {count}"
+        )));
+    }
+    Ok(())
+}
+
+/// Public clients need `allow_public_clients`.
+pub(crate) fn check_public_allowed(
+    deps: &Dependencies,
+    client_type: ClientType,
+) -> Result<(), AdminError> {
+    if client_type == ClientType::Public && !deps.config.allow_public_clients {
+        return Err(AdminError::PublicClientsDisabled);
+    }
+    Ok(())
+}

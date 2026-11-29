@@ -1,7 +1,10 @@
 //! Rendering of views as text or JSON.
 
 use clap::ValueEnum;
-use komainu::application::{ClientView, IssuerView, SubjectMappingView, UserView};
+use komainu::application::{
+    ClientView, InitialAccessTokenView, IssuedInitialAccessToken, IssuerView, SubjectMappingView,
+    UserView,
+};
 use komainu::domain::{ClientKeys, JwksDocument, OpaqueToken};
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -22,6 +25,15 @@ pub(super) fn rfc3339(at: OffsetDateTime) -> String {
 
 fn status(active: bool) -> &'static str {
     if active { "active" } else { "disabled" }
+}
+
+/// `deleted` wins over `disabled`: a deleted client is never active.
+fn client_status(view: &ClientView) -> &'static str {
+    if view.deleted_at.is_some() {
+        "deleted"
+    } else {
+        status(view.active)
+    }
 }
 
 #[derive(Serialize)]
@@ -90,6 +102,8 @@ struct ClientJson<'a> {
     introspection_resources: Vec<&'a str>,
     keys: Option<KeysJson>,
     active: bool,
+    origin: &'static str,
+    deleted_at: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -124,6 +138,8 @@ impl<'a> ClientJson<'a> {
                 .collect(),
             keys: view.keys.as_ref().map(KeysJson::new),
             active: view.active,
+            origin: view.origin.as_str(),
+            deleted_at: view.deleted_at.map(rfc3339),
             created_at: rfc3339(view.created_at),
             updated_at: rfc3339(view.updated_at),
         }
@@ -156,6 +172,7 @@ struct IssuerJson<'a> {
     id: &'a str,
     status: &'static str,
     allowed_clients: Vec<&'a str>,
+    software_statements_allowed: bool,
     jwks: serde_json::Value,
     created_at: String,
     updated_at: String,
@@ -171,6 +188,7 @@ impl<'a> IssuerJson<'a> {
                 .iter()
                 .map(|c| c.as_inner().as_str())
                 .collect(),
+            software_statements_allowed: view.software_statements_allowed,
             jwks: jwks_value(&view.jwks),
             created_at: rfc3339(view.created_at),
             updated_at: rfc3339(view.updated_at),
@@ -289,7 +307,12 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
             if let Some(keys) = &view.keys {
                 println!("{}", keys_line(keys));
             }
+            println!("status: {}", client_status(view));
             println!("active: {}", view.active);
+            println!("origin: {}", view.origin.as_str());
+            if let Some(deleted_at) = view.deleted_at {
+                println!("deleted_at: {}", rfc3339(deleted_at));
+            }
             println!("created_at: {}", rfc3339(view.created_at));
             println!("updated_at: {}", rfc3339(view.updated_at));
         }
@@ -307,11 +330,13 @@ pub fn print_client_list(format: OutputFormat, views: &[ClientView]) -> Result<(
         OutputFormat::Text => {
             for view in views {
                 println!(
-                    "{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}\t{}\t{}",
                     view.id.as_inner(),
                     view.name.as_inner(),
                     view.client_type.as_str(),
-                    status(view.active)
+                    client_status(view),
+                    view.origin.as_str(),
+                    view.deleted_at.map(rfc3339).unwrap_or_default()
                 );
             }
         }
@@ -363,6 +388,14 @@ pub fn print_issuer_details(format: OutputFormat, view: &IssuerView) -> Result<(
             println!("id: {}", view.id.as_inner());
             println!("status: {}", view.status.as_str());
             println!("clients: {}", clients.join(","));
+            println!(
+                "software_statements: {}",
+                if view.software_statements_allowed {
+                    "allow"
+                } else {
+                    "deny"
+                }
+            );
             println!("keys: {}", jwks_key_count(&view.jwks));
             println!("created_at: {}", rfc3339(view.created_at));
             println!("updated_at: {}", rfc3339(view.updated_at));
@@ -380,7 +413,16 @@ pub fn print_issuer_list(format: OutputFormat, views: &[IssuerView]) -> Result<(
         }
         OutputFormat::Text => {
             for view in views {
-                println!("{}\t{}", view.id.as_inner(), view.status.as_str());
+                println!(
+                    "{}\t{}\t{}",
+                    view.id.as_inner(),
+                    view.status.as_str(),
+                    if view.software_statements_allowed {
+                        "allow"
+                    } else {
+                        "deny"
+                    }
+                );
             }
         }
     }
@@ -419,6 +461,89 @@ pub fn print_subject_mapping_list(
                     view.username.as_str(),
                     view.user_id.as_inner().hyphenated(),
                     rfc3339(view.updated_at)
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct AccessTokenJson<'a> {
+    id: String,
+    /// Only `create` sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initial_access_token: Option<&'a str>,
+    label: &'a str,
+    uses: u32,
+    max_uses: Option<u32>,
+    expires_at: Option<String>,
+    status: &'static str,
+    created_at: String,
+    revoked_at: Option<String>,
+}
+
+impl<'a> AccessTokenJson<'a> {
+    fn new(view: &'a InitialAccessTokenView, token: Option<&'a OpaqueToken>) -> Self {
+        Self {
+            id: view.id.to_string(),
+            initial_access_token: token.map(OpaqueToken::expose),
+            label: &view.label,
+            uses: view.uses,
+            max_uses: view.max_uses,
+            expires_at: view.expires_at.map(rfc3339),
+            status: view.status.as_str(),
+            created_at: rfc3339(view.created_at),
+            revoked_at: view.revoked_at.map(rfc3339),
+        }
+    }
+}
+
+/// Prints the id and the plaintext token of `access-token create`. This is the only place the
+/// plaintext appears.
+pub fn print_issued_access_token(
+    format: OutputFormat,
+    issued: &IssuedInitialAccessToken,
+) -> Result<(), Exit> {
+    match format {
+        OutputFormat::Json => println!(
+            "{}",
+            to_json(&AccessTokenJson::new(&issued.view, Some(&issued.token)))?
+        ),
+        OutputFormat::Text => {
+            println!("id: {}", issued.view.id);
+            println!("initial_access_token: {}", issued.token.expose());
+            eprintln!("Store the initial access token now. It cannot be shown again.");
+        }
+    }
+    Ok(())
+}
+
+/// Prints a list of initial access tokens: a JSON array, or one tab-separated line per token.
+/// The tokens themselves are never printed.
+pub fn print_access_token_list(
+    format: OutputFormat,
+    views: &[InitialAccessTokenView],
+) -> Result<(), Exit> {
+    match format {
+        OutputFormat::Json => {
+            let items: Vec<_> = views
+                .iter()
+                .map(|v| AccessTokenJson::new(v, None))
+                .collect();
+            println!("{}", to_json(&items)?);
+        }
+        OutputFormat::Text => {
+            for view in views {
+                println!(
+                    "{}\t{}\t{}\t{}/{}\t{}",
+                    view.id,
+                    view.label,
+                    view.status.as_str(),
+                    view.uses,
+                    view.max_uses
+                        .map_or("unlimited".to_owned(), |n| n.to_string()),
+                    view.expires_at.map(rfc3339).unwrap_or_default()
                 );
             }
         }
