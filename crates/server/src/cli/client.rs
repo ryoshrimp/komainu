@@ -7,7 +7,7 @@ use clap::{Args, Subcommand};
 use komainu::application::{AdminService, ListPage, RegisterClient};
 use komainu::domain::{
     ClientId, ClientKeys, ClientName, ClientType, ClientUpdate, GrantType, JwksDocument, JwksUri,
-    RedirectUri, ScopeSet, TokenEndpointAuthMethod,
+    Origin, RedirectUri, ScopeSet, TokenEndpointAuthMethod,
 };
 
 use super::admin_exit;
@@ -73,6 +73,8 @@ pub struct CreateArgs {
     auth_method: Option<String>,
     #[arg(long = "redirect-uri", value_name = "URI")]
     redirect_uris: Vec<String>,
+    #[arg(long = "allowed-origin", value_name = "ORIGIN")]
+    allowed_origins: Vec<String>,
     /// Default: authorization_code.
     #[arg(long = "grant-type", value_parser = GRANT_TYPES)]
     grant_types: Vec<String>,
@@ -108,6 +110,15 @@ pub struct UpdateArgs {
     /// Remove all redirect URIs.
     #[arg(long)]
     clear_redirect_uris: bool,
+    #[arg(
+        long = "allowed-origin",
+        value_name = "ORIGIN",
+        conflicts_with = "clear_allowed_origins"
+    )]
+    allowed_origins: Vec<String>,
+    /// Remove all allowed origins.
+    #[arg(long)]
+    clear_allowed_origins: bool,
     #[arg(long = "grant-type", value_parser = GRANT_TYPES)]
     grant_types: Vec<String>,
     #[arg(long, value_name = "SCOPES")]
@@ -171,6 +182,13 @@ fn redirect_uris(values: &[String]) -> Result<Vec<RedirectUri>, Exit> {
         .collect()
 }
 
+fn origins(values: &[String]) -> Result<Vec<Origin>, Exit> {
+    values
+        .iter()
+        .map(|value| Origin::try_new(value.clone()).map_err(Exit::usage))
+        .collect()
+}
+
 fn grant_types(values: &[String]) -> Result<BTreeSet<GrantType>, Exit> {
     values.iter().map(|value| parse(value)).collect()
 }
@@ -210,6 +228,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 default_scopes: scopes(args.default_scope.as_deref().unwrap_or(""))?,
                 skip_consent: args.skip_consent,
                 keys,
+                allowed_origins: origins(&args.allowed_origins)?,
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -263,7 +282,13 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 skip_consent: args.skip_consent,
                 auth_method: args.auth_method.as_deref().map(parse).transpose()?,
                 keys: client_keys(args.jwks_file.as_ref(), args.jwks_uri.as_ref())?,
-                allowed_origins: None,
+                allowed_origins: if args.clear_allowed_origins {
+                    Some(Vec::new())
+                } else if args.allowed_origins.is_empty() {
+                    None
+                } else {
+                    Some(origins(&args.allowed_origins)?)
+                },
             };
             let view = admin
                 .update_client(&ctx, &id, update)

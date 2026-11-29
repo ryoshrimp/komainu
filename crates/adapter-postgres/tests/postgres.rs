@@ -352,6 +352,7 @@ async fn tokens_are_stored_hashed_only() {
                 default_scopes: scope("read"),
                 skip_consent: true,
                 keys: None,
+                allowed_origins: Vec::new(),
             },
         )
         .await

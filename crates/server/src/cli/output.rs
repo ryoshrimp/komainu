@@ -77,6 +77,7 @@ struct ClientJson<'a> {
     client_type: &'static str,
     auth_method: &'static str,
     redirect_uris: Vec<&'a str>,
+    allowed_origins: Vec<&'a str>,
     grant_types: Vec<&'static str>,
     allowed_scopes: Vec<&'a str>,
     default_scopes: Vec<&'a str>,
@@ -96,6 +97,7 @@ impl<'a> ClientJson<'a> {
             client_type: view.client_type.as_str(),
             auth_method: view.auth_method.as_str(),
             redirect_uris: view.redirect_uris.iter().map(|u| u.as_str()).collect(),
+            allowed_origins: view.allowed_origins.iter().map(|o| o.as_str()).collect(),
             grant_types: view.grant_types.iter().map(|g| g.as_str()).collect(),
             allowed_scopes: view.allowed_scopes.iter().map(|s| s.as_str()).collect(),
             default_scopes: view.default_scopes.iter().map(|s| s.as_str()).collect(),
@@ -224,6 +226,10 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
             println!(
                 "redirect_uris: {}",
                 join(view.redirect_uris.iter().map(|u| u.as_str()).collect())
+            );
+            println!(
+                "allowed_origins: {}",
+                join(view.allowed_origins.iter().map(|o| o.as_str()).collect())
             );
             println!(
                 "grant_types: {}",

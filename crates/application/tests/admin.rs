@@ -7,7 +7,8 @@ use komainu_application::{
     AdminError, AuditActor, AuditKind, ClientAuthentication, ListPage, TokenError,
 };
 use komainu_domain::{
-    ClientType, GrantType, NewPassword, ScopeSet, Secret, TokenEndpointAuthMethod, Username,
+    ClientType, ClientUpdate, GrantType, NewPassword, Origin, ScopeSet, Secret,
+    TokenEndpointAuthMethod, Username,
 };
 
 fn user(name: &str) -> Username {
@@ -158,6 +159,54 @@ fn disable_user_deletes_sessions_and_invalidates_tokens() {
         .find(|e| e.kind == AuditKind::GrantRevoked)
         .unwrap();
     assert_eq!(revoked.details["reason"], "user_disabled");
+}
+
+fn origin(value: &str) -> Origin {
+    Origin::try_new(value).unwrap()
+}
+
+fn public_input(origins: Vec<Origin>) -> komainu_application::RegisterClient {
+    let mut input = confidential(&[GrantType::AuthorizationCode]);
+    input.client_type = ClientType::Public;
+    input.auth_method = TokenEndpointAuthMethod::None;
+    input.allowed_origins = origins;
+    input
+}
+
+#[test]
+fn allowed_origins_are_registered_read_back_replaced_and_cleared() {
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let origins = vec![
+        origin("https://app.example"),
+        origin("https://b.example:8443"),
+    ];
+    let id = block_on(
+        fx.admin
+            .register_client(&ctx(), public_input(origins.clone())),
+    )
+    .unwrap()
+    .client
+    .id;
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(view.allowed_origins, origins);
+    let update = |allowed_origins| ClientUpdate {
+        allowed_origins: Some(allowed_origins),
+        ..ClientUpdate::default()
+    };
+    let next = vec![origin("https://c.example")];
+    let view = block_on(fx.admin.update_client(&ctx(), &id, update(next.clone()))).unwrap();
+    assert_eq!(view.allowed_origins, next);
+    let view = block_on(fx.admin.update_client(&ctx(), &id, update(Vec::new()))).unwrap();
+    assert!(view.allowed_origins.is_empty());
+}
+
+#[test]
+fn allowed_origins_on_a_confidential_client_are_rejected() {
+    let fx = Fixture::new();
+    let mut input = confidential(&[GrantType::AuthorizationCode]);
+    input.allowed_origins = vec![origin("https://app.example")];
+    let err = block_on(fx.admin.register_client(&ctx(), input)).unwrap_err();
+    assert!(matches!(err, AdminError::Invalid(_)), "{err:?}");
 }
 
 #[test]

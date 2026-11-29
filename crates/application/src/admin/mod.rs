@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use komainu_domain::{
     Client, ClientId, ClientKeys, ClientName, ClientType, ClientUpdate, GrantType, JwksDocument,
-    NewClient, NewPassword, OpaqueToken, RedirectUri, RevocationReason, ScopeSet,
+    NewClient, NewPassword, OpaqueToken, Origin, RedirectUri, RevocationReason, ScopeSet,
     TokenEndpointAuthMethod, User, UserId, Username,
 };
 use komainu_jose::JwkSet;
@@ -36,6 +36,7 @@ pub struct RegisterClient {
     pub skip_consent: bool,
     /// Required for `private_key_jwt`, forbidden otherwise.
     pub keys: Option<ClientKeys>,
+    pub allowed_origins: Vec<Origin>,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -51,6 +52,7 @@ pub struct ClientView {
     pub default_scopes: ScopeSet,
     pub skip_consent: bool,
     pub keys: Option<ClientKeys>,
+    pub allowed_origins: Vec<Origin>,
     pub active: bool,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -69,6 +71,7 @@ impl ClientView {
             default_scopes: client.default_scopes().clone(),
             skip_consent: client.skip_consent(),
             keys: client.keys().cloned(),
+            allowed_origins: client.allowed_origins().to_vec(),
             active: client.is_active(),
             created_at: client.created_at(),
             updated_at: client.updated_at(),
@@ -225,7 +228,7 @@ impl AdminService {
                 default_scopes: input.default_scopes,
                 skip_consent: input.skip_consent,
                 keys: input.keys,
-                allowed_origins: Vec::new(),
+                allowed_origins: input.allowed_origins,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

@@ -147,6 +147,48 @@ async fn cli_invalid_redirect_uri_and_unknown_scope_exit_2() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn cli_allowed_origins_are_created_cleared_and_exclusive() {
+    let env = env().await;
+    let mut config = std::fs::read_to_string(&env.config).unwrap();
+    config.push_str("\n[clients]\nallow_public = true\n");
+    std::fs::write(&env.config, config).unwrap();
+    let out = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "spa",
+        "--type",
+        "public",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--allowed-origin",
+        "https://app.example",
+        "--allowed-origin",
+        "https://b.example:8443",
+    ]));
+    let id = field(&out, "client_id").to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "allowed_origins"),
+        "https://app.example https://b.example:8443"
+    );
+    let json = common::stdout(&env.run(&["client", "show", &id, "--output", "json"]));
+    assert!(json.contains("\"allowed_origins\""), "{json}");
+    let both = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--allowed-origin",
+        "https://c.example",
+        "--clear-allowed-origins",
+    ]);
+    assert_eq!(both.status.code(), Some(2));
+    let cleared = env.run(&["client", "update", &id, "--clear-allowed-origins"]);
+    assert_eq!(cleared.status.code(), Some(0));
+    assert_eq!(field(&common::stdout(&cleared), "allowed_origins"), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cli_confidential_client_with_http_loopback_redirect_uri_exits_2() {
     // RFC 9700 §2.6: `--type` defaults to confidential, which cannot use `http`.
     let env = env().await;

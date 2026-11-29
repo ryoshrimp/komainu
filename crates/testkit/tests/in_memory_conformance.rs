@@ -17,7 +17,7 @@ async fn in_memory_store_passes() {
 }
 
 #[test]
-fn eighteen_cases_with_the_documented_names() {
+fn nineteen_cases_with_the_documented_names() {
     let names: Vec<_> = store_cases().iter().map(|case| case.name).collect();
     assert_eq!(
         names,
@@ -29,6 +29,7 @@ fn eighteen_cases_with_the_documented_names() {
             "dropped_uow_is_rolled_back",
             "unique_violation_is_conflict",
             "client_duplicate_id_is_conflict",
+            "client_allowed_origins_roundtrip",
             "purge_expired_deletes_only_expired_rows",
             "purge_audit_events_deletes_old_events",
             "concurrent_code_redemption_has_one_winner",

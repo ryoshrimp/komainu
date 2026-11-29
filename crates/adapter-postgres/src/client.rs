@@ -14,7 +14,7 @@ macro_rules! columns {
     () => {
         "id, name, client_type, auth_method, secret_hash, redirect_uris, grant_types, \
          allowed_scopes, default_scopes, skip_consent, jwks, jwks_uri, status, created_at, \
-         updated_at"
+         updated_at, allowed_origins"
     };
 }
 
@@ -25,6 +25,10 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
     let redirect_uris = col::<Vec<String>>(row, "redirect_uris")?
         .into_iter()
         .map(|u| valid(RedirectUri::try_new(u), "clients.redirect_uris"))
+        .collect::<Result<_, _>>()?;
+    let allowed_origins = col::<Vec<String>>(row, "allowed_origins")?
+        .into_iter()
+        .map(|o| valid(Origin::try_new(o), "clients.allowed_origins"))
         .collect::<Result<_, _>>()?;
     let grant_types = col::<Vec<String>>(row, "grant_types")?
         .iter()
@@ -59,7 +63,7 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         default_scopes: scope_from_db(col(row, "default_scopes")?, "clients.default_scopes")?,
         skip_consent: col(row, "skip_consent")?,
         keys,
-        allowed_origins: Vec::new(),
+        allowed_origins,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
         created_at: col(row, "created_at")?,
@@ -111,8 +115,8 @@ impl ClientRepository for PgUnitOfWork {
             sqlx::query(
                 "INSERT INTO clients (id, name, client_type, auth_method, secret_hash, \
                  redirect_uris, grant_types, allowed_scopes, default_scopes, skip_consent, \
-                 jwks, jwks_uri, status, created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+                 jwks, jwks_uri, status, created_at, updated_at, allowed_origins) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -129,6 +133,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.status.as_str())
             .bind(r.created_at)
             .bind(r.updated_at)
+            .bind(allowed_origins_to_db(&r))
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -143,7 +148,8 @@ impl ClientRepository for PgUnitOfWork {
                 "UPDATE clients SET name = $2, client_type = $3, auth_method = $4, \
                  secret_hash = $5, redirect_uris = $6, grant_types = $7, allowed_scopes = $8, \
                  default_scopes = $9, skip_consent = $10, jwks = $11, jwks_uri = $12, \
-                 status = $13, created_at = $14, updated_at = $15 WHERE id = $1",
+                 status = $13, created_at = $14, updated_at = $15, \
+                 allowed_origins = $16 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -160,6 +166,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.status.as_str())
             .bind(r.created_at)
             .bind(r.updated_at)
+            .bind(allowed_origins_to_db(&r))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -198,6 +205,13 @@ fn redirect_uris_to_db(r: &ClientRecord) -> Vec<String> {
     r.redirect_uris
         .iter()
         .map(|u| u.as_str().to_owned())
+        .collect()
+}
+
+fn allowed_origins_to_db(r: &ClientRecord) -> Vec<String> {
+    r.allowed_origins
+        .iter()
+        .map(|o| o.as_str().to_owned())
         .collect()
 }
 
