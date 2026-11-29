@@ -72,6 +72,12 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- The redirect after a POST is now `303 See Other` instead of `302 Found`
+  ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.12): `POST /authorize`, `POST /login`
+  and `POST /authorize/decision`, including the redirect to the login screen when the session
+  has expired. The redirect after a GET (`GET /authorize`, `GET /authorize/resume`) stays `302`.
+  `Location` and `Set-Cookie` are the same as before. A client that checks for a `302` after
+  these POSTs must accept `303`.
 - A confidential client can no longer have an `http` redirect URI, loopback or not
   ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §2.6). Only a public client may use `http`,
   and only with a loopback URI. `komainu client create`, `komainu client update` and
