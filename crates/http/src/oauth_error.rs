@@ -22,6 +22,16 @@ pub(crate) fn token_headers() -> HeaderMap {
     headers
 }
 
+/// Headers of an RFC 9701 JWT introspection response.
+pub(crate) fn token_introspection_jwt_headers() -> HeaderMap {
+    let mut headers = token_headers();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/token-introspection+jwt"),
+    );
+    headers
+}
+
 fn description(error: &TokenError) -> &'static str {
     match error {
         TokenError::InvalidRequest => "The request is malformed.",

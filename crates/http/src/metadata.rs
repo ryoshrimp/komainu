@@ -12,9 +12,9 @@ use crate::state::{AppState, HttpConfig};
 
 /// RFC 8414 authorization server metadata, serialized as the response body.
 ///
-/// Field names are the RFC 8414 / RFC 7009 / RFC 7636 / RFC 7662 member names. It implements
-/// [`IntoResponse`], so an embedder can return it from its own route (for example when the
-/// issuer has a path, see `komainu::Komainu::metadata`).
+/// Field names are the RFC 8414 / RFC 7009 / RFC 7636 / RFC 7662 / RFC 9701 member names. It
+/// implements [`IntoResponse`], so an embedder can return it from its own route (for example when
+/// the issuer has a path, see `komainu::Komainu::metadata`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct AuthorizationServerMetadata {
@@ -38,6 +38,9 @@ pub struct AuthorizationServerMetadata {
     pub introspection_endpoint_auth_methods_supported: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub introspection_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
+    /// RFC 9701 §7. The `[signing]` algorithms; empty (and omitted) when signing is off.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub introspection_signing_alg_values_supported: Vec<&'static str>,
     pub code_challenge_methods_supported: Vec<&'static str>,
     /// Always `true` (RFC 9207). Serialized after `code_challenge_methods_supported`.
     pub authorization_response_iss_parameter_supported: bool,
@@ -102,6 +105,7 @@ impl AuthorizationServerMetadata {
                 .iter()
                 .map(|v| v.as_str())
                 .collect(),
+            introspection_signing_alg_values_supported: Vec::new(),
             code_challenge_methods_supported: capabilities
                 .code_challenge_methods
                 .iter()

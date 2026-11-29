@@ -11,14 +11,20 @@ use komainu_testkit::TestEnv;
 use serde_json::Value;
 
 fn signing_env() -> TestEnv {
-    let config =
-        SigningConfig::new(vec![SigningAlgorithm::Es256], SigningPolicy::default()).unwrap();
+    signing_env_with(vec![SigningAlgorithm::Es256])
+}
+
+fn signing_env_with(algorithms: Vec<SigningAlgorithm>) -> TestEnv {
+    let config = SigningConfig::new(algorithms, SigningPolicy::default()).unwrap();
     TestEnv::new(app_config()).with_signing(config)
 }
 
 /// A harness whose state got the signing key service, like `komainu::KomainuBuilder` does.
 fn signing_harness() -> Harness {
-    let env = signing_env();
+    signing_harness_with(signing_env())
+}
+
+fn signing_harness_with(env: TestEnv) -> Harness {
     let service = env.deps.signing_keys.clone().unwrap();
     let harness = Harness::from_config(env, HttpConfig::new(BASE).unwrap());
     let state = harness.state.clone().with_signing_keys(service);
@@ -88,6 +94,21 @@ async fn metadata_has_jwks_uri_with_signing_keys() {
     assert_eq!(
         harness.state.metadata().jwks_uri.as_deref(),
         Some("https://auth.example.com/jwks")
+    );
+}
+
+#[tokio::test]
+async fn metadata_lists_introspection_signing_algs_in_config_order() {
+    let harness = signing_harness_with(signing_env_with(vec![
+        SigningAlgorithm::Es256,
+        SigningAlgorithm::Rs256,
+    ]));
+    let reply = harness
+        .send(get("/.well-known/oauth-authorization-server", ""))
+        .await;
+    assert_eq!(
+        json(&reply.body)["introspection_signing_alg_values_supported"],
+        serde_json::json!(["ES256", "RS256"])
     );
 }
 
