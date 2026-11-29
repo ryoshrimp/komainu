@@ -80,6 +80,8 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
             "access_token_signing_alg",
         )?)
         .map_err(|_| corrupted("clients.access_token_signing_alg"))?,
+        // Placeholder until T2 reads the column.
+        introspection_allowed: false,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
         created_at: col(row, "created_at")?,

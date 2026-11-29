@@ -288,6 +288,8 @@ impl AdminService {
                 access_token_format: input.access_token_format,
                 access_token_audiences: input.access_token_audiences,
                 access_token_signing_alg: input.access_token_signing_alg,
+                // Placeholder until T2 wires it through `RegisterClient`.
+                introspection_allowed: false,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),
