@@ -25,15 +25,21 @@ Grants and endpoints:
   grant
 - Token introspection endpoint (`POST /introspect`,
   [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)). Only a confidential client registered
-  with `--introspection-allowed` (a resource server) may call it, and it can look at every access
-  token, opaque or JWT. A revoked JWT is `active: false` at once. A refresh token is always
-  `active: false`. A resource server that sends `Accept: application/token-introspection+jwt`
+  with `--introspection-allowed` and at least one `--introspection-resource` (a resource server)
+  may call it. It can get `active: true` only for an access token, opaque or JWT, whose audience
+  has one of its resources; any other token is `active: false`. A revoked JWT is `active: false`
+  at once. A refresh token is always `active: false`. A resource server that sends `Accept: application/token-introspection+jwt`
   gets the answer as a signed JWT
   ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)), verifiable with `GET /jwks`. The
   algorithm is the client's `introspection_signed_response_alg` (default `RS256`, so
   `[signing].algorithms` must contain `RS256`, or register the client with
   `--introspection-signed-response-alg ES256`; otherwise the request gets a `500`). The answer is
-  not encrypted, and it is not narrowed by audience yet (#28)
+  not encrypted
+- Resource indicators ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)): `resource` on
+  `/authorize` and `/token`, which can be repeated. Each value must be in the client's
+  `--access-token-audience` list, else `invalid_target`; the requested values are the audience
+  (`aud`) of the access token, opaque or JWT, and the consent screen lists them. A client with two
+  or more allowed resources must send `resource` on `POST /token`
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
   also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
   `private_key_jwt`, the jwt-bearer grant and the signing algorithms
@@ -98,12 +104,13 @@ RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not 
 Browser-Based Applications), [docs/security/rfc9068.md](docs/security/rfc9068.md) for
 RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens), and
 [docs/security/rfc7662.md](docs/security/rfc7662.md) for RFC 7662 (OAuth 2.0 Token
-Introspection), and [docs/security/rfc9701.md](docs/security/rfc9701.md) for RFC 9701 (JWT
-Response for OAuth Token Introspection).
+Introspection), [docs/security/rfc8707.md](docs/security/rfc8707.md) for RFC 8707 (Resource
+Indicators, with what to do when upgrading), and
+[docs/security/rfc9701.md](docs/security/rfc9701.md) for RFC 9701 (JWT Response for OAuth Token
+Introspection).
 
-Not supported (yet): OpenID Connect, the `resource` parameter
-(RFC 8707), dynamic client registration, signed metadata, the implicit and password grants,
-external identity providers, rate limiting of logins, TLS termination (use a reverse proxy),
+Not supported (yet): OpenID Connect, dynamic client registration, signed metadata, the implicit
+and password grants, external identity providers, rate limiting of logins, TLS termination (use a reverse proxy),
 translations of the built-in screens (they are English only; see
 [Embedding](#embedding-as-a-library) to replace them), and a REST/UI for administration.
 
@@ -186,6 +193,7 @@ komainu migrate
 komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--redirect-uri URI]... [--grant-type G]... [--scope "a b"]
                       [--default-scope "a"] [--skip-consent] [--introspection-allowed]
+                      [--introspection-resource URI]...
                       [--output text|json]
                       [--access-token-format opaque|jwt] [--access-token-audience URI]...
                       [--access-token-signing-alg RS256|ES256]
@@ -222,8 +230,10 @@ komainu client create --name api-client --grant-type client_credentials --scope 
   --access-token-format jwt --access-token-audience https://api.example
 ```
 
-`--access-token-audience` (1 to 10 times) is the identifier of the resource server, an `https` URI
-(`http` for loopback), and becomes `aud` as given: a string for one value, an array for several.
+`--access-token-audience` (1 to 10 times) is the list of resource servers (`https` URIs, `http` for
+loopback) the client may ask for with `resource` ([RFC 8707](docs/security/rfc8707.md)). `aud` is
+the values the client asked for, as given: a string for one value, an array for several. A client
+with two or more must send `resource` on `POST /token`; with one, it is the default `aud`.
 `komainu client update` can change the format later; tokens issued before the change work until
 they expire. The token holds `iss`, `sub` (the user, or the `client_id` for the client credentials
 grant), `aud`, `exp`, `iat`, `jti`, `client_id` and `scope`, and is stored by hash, so `/revoke` and
@@ -259,10 +269,28 @@ let decoded = jwt::decode::<MyClaims>(token, jwks.keys(), &validation, now)?;
 authorization code and disabling a client revoke the grant in komainu, but a resource server that
 only verifies the signature accepts the token until `exp` (`oauth.access_token_ttl_secs`). Use a
 short TTL, or let the resource server ask komainu with `POST /introspect` (RFC 7662): register it
-with `komainu client create ... --introspection-allowed` and send the token with `curl -u
+with `komainu client create ... --introspection-allowed --introspection-resource URI` and send the token with `curl -u
 <id>:<secret> -d token=... http://localhost:8080/introspect`. The answer is `active: false` as soon
 as the grant is revoked. Details: [docs/security/rfc9068.md](docs/security/rfc9068.md) and
 [docs/security/rfc7662.md](docs/security/rfc7662.md).
+
+### Upgrading to Resource Indicators (RFC 8707)
+
+Run `komainu migrate` (migration `0010`; existing grants get the audience of their client). Then:
+
+- Every existing introspection client has no `introspection_resources` and sees every token as
+  `active: false` until you run
+  `komainu client update CLIENT_ID --introspection-resource https://api.example`. `komainu serve` logs a
+  warning for each one. Until then any other `client update` of it fails too, and
+  `--introspection-allowed false` needs `--clear-introspection-resources` in the same command.
+- A client with two or more `--access-token-audience` values must send `resource` on
+  `POST /token`; without it the answer is `400 invalid_target`.
+- Tokens issued before the upgrade, and tokens with no audience (a client with no
+  `--access-token-audience`), are `active: false` at `/introspect`.
+- A remembered consent of a client with an allow list does not cover the new request, so the
+  consent screen shows once more.
+
+The full list is in [docs/security/rfc8707.md](docs/security/rfc8707.md#upgrading).
 
 ## Embedding as a library
 

@@ -1,6 +1,6 @@
 # Resource Indicators（RFC 8707）設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-11-29
 - 関連: [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)（Resource Indicators for OAuth 2.0）、[Issue #28](https://github.com/ryoshrimp/komainu/issues/28)、[Issue #29](https://github.com/ryoshrimp/komainu/issues/29)（申し送り: Introspection の audience による絞り込み、RFC 9701 §5）、[RFC 9700 §2.3・§4.10.2・§4.14.2](https://www.rfc-editor.org/rfc/rfc9700)、[JWT アクセストークン設計書](../jwt-access-tokens/README.md)、[トークン Introspection 設計書](../token-introspection/README.md)、[JWT 形式の Introspection 応答設計書](../jwt-introspection-response/README.md)、[認可サーバー設計書 §8 ロードマップ](../authorization-server/README.md#8-ロードマップ)
 

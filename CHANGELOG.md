@@ -50,6 +50,12 @@ a breaking change bumps the minor version.
   `TokenRequest::resources`, `TokenResponse::audiences`, `TokenError::InvalidTarget` and
   `InvalidTargetReason`. The `token.issued` audit event has an `audience` detail (space
   separated). `komainu-testkit` and other `TokenError` matches need an `InvalidTarget` arm.
+- Resource Indicators ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)) as a whole: the
+  `resource` parameter picks the audience of access tokens, and `POST /introspect` shows a token
+  only to a resource server it is meant for. [docs/security/rfc8707.md](docs/security/rfc8707.md)
+  is a checklist of what RFC 8707 asks of an authorization server, with the steps for upgrading;
+  the checklists for RFC 9068, 9700, 9701 and 7662 are updated, and the narrowing of `scope` for
+  an introspecting resource server (RFC 9701 §5 SHOULD) is left as a gap with no issue yet.
 - JWT response for token introspection ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)).
   `POST /introspect` with `Accept: application/token-introspection+jwt` answers `200` with
   `Content-Type: application/token-introspection+jwt` and a JWT (`typ: token-introspection+jwt`,
@@ -57,8 +63,9 @@ a breaking change bumps the minor version.
   `token_introspection` (the RFC 7662 answer; `{"active":false}` for an inactive token), verifiable
   with `GET /jwks`. Other `Accept` values get JSON as before. If komainu cannot sign (`[signing]`
   off, the client's algorithm not in `[signing].algorithms`, no active key, or a signing failure)
-  the answer is `500 server_error` (JSON). The response is not encrypted (no JWE), and it is not
-  narrowed by audience yet (#28).
+  the answer is `500 server_error` (JSON). The response is not encrypted (no JWE). Like the JSON
+  answer, it is `active: false` for a token that is not meant for the caller (see "Introspection
+  is now narrowed by audience" under `### Changed`).
 - `TokenService::introspect_jwt`, `SignedIntrospection` and `TOKEN_INTROSPECTION_JWT_TYP` in
   `komainu-application`, and `impl Serialize for Introspection`, which the JSON answer and the
   `token_introspection` claim share.
@@ -79,10 +86,11 @@ a breaking change bumps the minor version.
 - Token introspection ([RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)): `POST /introspect`
   (`application/x-www-form-urlencoded`, `token` required, `token_type_hint` ignored). A resource
   server is registered as a confidential client with `introspection_allowed`, authenticates as on
-  `/token` (`client_secret_basic`, `client_secret_post` or `private_key_jwt`), and can look at
-  every access token, opaque or JWT. The answer is `{"active":true,...}` with `scope`,
-  `client_id`, `token_type`, `exp`, `iat`, `sub`, `iss` and, for a JWT, the `aud` and `jti` of the
-  presented token, or `{"active":false}` and nothing else for an unknown, expired, revoked or
+  `/token` (`client_secret_basic`, `client_secret_post` or `private_key_jwt`), and can get
+  `active: true` only for an access token, opaque or JWT, whose audience has one of its
+  `introspection_resources` (RFC 8707). The answer is `{"active":true,...}` with `scope`,
+  `client_id`, `token_type`, `exp`, `iat`, `sub`, `iss`, the stored `aud` and, for a JWT, the
+  `jti`, or `{"active":false}` and nothing else for an unknown, expired, revoked or
   refresh token. A revoked JWT is inactive at once. A client without `introspection_allowed` gets
   `401 invalid_client`. There is no CORS.
 - `TokenService::introspect`, with `IntrospectionRequest`, `Introspection`, `IntrospectedToken`
@@ -120,7 +128,7 @@ a breaking change bumps the minor version.
 - `ResourceUri` (a validated resource server identifier) and `AccessTokenFormat` (`opaque` or
   `jwt`) in `komainu-domain`. `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and
   `ClientView` have the new fields `access_token_format` (default `opaque`),
-  `access_token_audiences` (1 to 10 for `jwt`, empty for `opaque`) and `access_token_signing_alg`
+  `access_token_audiences` (1 to 10 for `jwt`, 0 to 10 for `opaque`) and `access_token_signing_alg`
   (default `RS256`, kept but not used for `opaque`). `Client` has the accessors
   `access_token_format()`, `access_token_audiences()` and `access_token_signing_alg()`.
 - `AdminService::clients_with_disabled_access_token_alg`, and a warning at `komainu serve` start
