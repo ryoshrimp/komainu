@@ -11,6 +11,7 @@ mod cookies;
 mod cors;
 mod csp;
 mod form;
+mod introspect;
 mod jwks;
 mod login;
 mod metadata;
@@ -54,6 +55,7 @@ pub fn router(state: AppState) -> Router {
         .route("/logout", post(login::logout))
         .route("/token", post(token::token).options(cors::preflight))
         .route("/revoke", post(revoke::revoke).options(cors::preflight))
+        .route("/introspect", post(introspect::introspect))
         .route("/jwks", get(jwks::serve))
         .route(
             "/.well-known/oauth-authorization-server",

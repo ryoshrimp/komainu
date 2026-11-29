@@ -185,3 +185,63 @@ impl fmt::Debug for RevocationRequest {
             .finish()
     }
 }
+
+/// Parameters of `POST /introspect` (RFC 7662 §2.1), without client credentials.
+/// `Debug` is written by hand, as for `RevocationRequest`: `token` is shown as `Redacted`.
+#[derive(Clone, Default)]
+pub struct IntrospectionRequest {
+    pub token: Option<String>,
+    /// Accepted and ignored (RFC 7662 §2.1: the server may ignore the hint).
+    pub token_type_hint: Option<String>,
+    /// Names of parameters that appeared more than once.
+    pub duplicated: Vec<&'static str>,
+}
+
+impl IntrospectionRequest {
+    /// Same rules as [`RevocationRequest::from_pairs`]: unknown parameters are ignored,
+    /// an empty value counts as absent.
+    pub fn from_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Self {
+        let ([token, token_type_hint], duplicated) =
+            collect_params(pairs, ["token", "token_type_hint"]);
+        Self {
+            token,
+            token_type_hint,
+            duplicated,
+        }
+    }
+}
+
+impl fmt::Debug for IntrospectionRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IntrospectionRequest")
+            .field("token", &Redacted(&self.token))
+            .field("token_type_hint", &self.token_type_hint)
+            .field("duplicated", &self.duplicated)
+            .finish()
+    }
+}
+
+/// The answer of `TokenService::introspect` (RFC 7662 §2.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Introspection {
+    /// `{"active": false}`.
+    Inactive,
+    Active(IntrospectedToken),
+}
+
+/// What an active access token stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntrospectedToken {
+    pub scope: ScopeSet,
+    pub client_id: ClientId,
+    /// The user's id, or the client id when the grant has no user (client_credentials).
+    pub subject: String,
+    pub issued_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
+    /// `ApplicationConfig::issuer` without a trailing `/`.
+    pub issuer: String,
+    /// The presented JWT's `aud`, in its order. Empty for an opaque token.
+    pub audiences: Vec<String>,
+    /// The presented JWT's `jti`. `None` for an opaque token.
+    pub jti: Option<String>,
+}

@@ -12,7 +12,7 @@ use crate::state::{AppState, HttpConfig};
 
 /// RFC 8414 authorization server metadata, serialized as the response body.
 ///
-/// Field names are the RFC 8414 / RFC 7009 / RFC 7636 member names. It implements
+/// Field names are the RFC 8414 / RFC 7009 / RFC 7636 / RFC 7662 member names. It implements
 /// [`IntoResponse`], so an embedder can return it from its own route (for example when the
 /// issuer has a path, see `komainu::Komainu::metadata`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -25,6 +25,7 @@ pub struct AuthorizationServerMetadata {
     pub authorization_endpoint: String,
     pub token_endpoint: String,
     pub revocation_endpoint: String,
+    pub introspection_endpoint: String,
     pub response_types_supported: Vec<&'static str>,
     pub response_modes_supported: Vec<&'static str>,
     pub grant_types_supported: Vec<&'static str>,
@@ -34,6 +35,9 @@ pub struct AuthorizationServerMetadata {
     pub token_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub revocation_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
+    pub introspection_endpoint_auth_methods_supported: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub introspection_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
     pub code_challenge_methods_supported: Vec<&'static str>,
     /// Always `true` (RFC 9207). Serialized after `code_challenge_methods_supported`.
     pub authorization_response_iss_parameter_supported: bool,
@@ -43,13 +47,14 @@ pub struct AuthorizationServerMetadata {
 
 impl AuthorizationServerMetadata {
     /// Builds the metadata. The issuer is `config.public_base_url()` and the endpoints are
-    /// that URL followed by `/authorize`, `/token` and `/revoke`.
+    /// that URL followed by `/authorize`, `/token`, `/revoke` and `/introspect`.
     pub fn new(config: &HttpConfig, capabilities: &ServerCapabilities) -> Self {
         let issuer = config.public_base_url().to_owned();
         Self {
             authorization_endpoint: format!("{issuer}/authorize"),
             token_endpoint: format!("{issuer}/token"),
             revocation_endpoint: format!("{issuer}/revoke"),
+            introspection_endpoint: format!("{issuer}/introspect"),
             issuer,
             jwks_uri: None,
             response_types_supported: capabilities
@@ -84,6 +89,16 @@ impl AuthorizationServerMetadata {
                 .collect(),
             revocation_endpoint_auth_signing_alg_values_supported: capabilities
                 .revocation_endpoint_auth_signing_algs
+                .iter()
+                .map(|v| v.as_str())
+                .collect(),
+            introspection_endpoint_auth_methods_supported: capabilities
+                .introspection_endpoint_auth_methods
+                .iter()
+                .map(|v| v.as_str())
+                .collect(),
+            introspection_endpoint_auth_signing_alg_values_supported: capabilities
+                .introspection_endpoint_auth_signing_algs
                 .iter()
                 .map(|v| v.as_str())
                 .collect(),

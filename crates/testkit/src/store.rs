@@ -804,6 +804,7 @@ mod tests {
                 access_token_format: AccessTokenFormat::Opaque,
                 access_token_audiences: Vec::new(),
                 access_token_signing_alg: SigningAlgorithm::Rs256,
+                introspection_allowed: false,
             },
             None,
             t0(),

@@ -213,6 +213,37 @@ fn allowed_origins_on_a_confidential_client_are_rejected() {
 }
 
 #[test]
+fn introspection_allowed_is_registered_updated_and_refused_for_public_clients() {
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let mut input = confidential(&[GrantType::AuthorizationCode]);
+    input.introspection_allowed = true;
+    let id = block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client
+        .id;
+    assert!(
+        block_on(fx.admin.get_client(&ctx(), &id))
+            .unwrap()
+            .introspection_allowed
+    );
+    let update = |value| ClientUpdate {
+        introspection_allowed: Some(value),
+        ..ClientUpdate::default()
+    };
+    let view = block_on(fx.admin.update_client(&ctx(), &id, update(false))).unwrap();
+    assert!(!view.introspection_allowed);
+    let view = block_on(fx.admin.update_client(&ctx(), &id, update(true))).unwrap();
+    assert!(view.introspection_allowed);
+    let view = block_on(fx.admin.update_client(&ctx(), &id, update(false))).unwrap();
+    assert!(!view.introspection_allowed);
+
+    let mut public = public_input(Vec::new());
+    public.introspection_allowed = true;
+    let err = block_on(fx.admin.register_client(&ctx(), public)).unwrap_err();
+    assert!(matches!(err, AdminError::Invalid(_)), "{err:?}");
+}
+
+#[test]
 fn user_and_client_crud_and_listing() {
     let fx = Fixture::new();
     create_user(&fx, "alice");

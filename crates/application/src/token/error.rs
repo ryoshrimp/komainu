@@ -75,3 +75,33 @@ impl From<StoreError> for RevocationError {
         Self::Server(error)
     }
 }
+
+/// Errors of the introspection endpoint (RFC 7662 §2.3, RFC 6749 §5.2).
+#[derive(Debug, thiserror::Error)]
+pub enum IntrospectionError {
+    #[error("invalid_request")]
+    InvalidRequest,
+    /// Authentication failed, or the client may not introspect. Same meaning of
+    /// `basic_attempted` as [`TokenError::InvalidClient`].
+    #[error("invalid_client")]
+    InvalidClient { basic_attempted: bool },
+    #[error("store error: {0}")]
+    Server(StoreError),
+}
+
+impl IntrospectionError {
+    /// "invalid_request", "invalid_client" or "server_error".
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidRequest => "invalid_request",
+            Self::InvalidClient { .. } => "invalid_client",
+            Self::Server(_) => "server_error",
+        }
+    }
+}
+
+impl From<StoreError> for IntrospectionError {
+    fn from(error: StoreError) -> Self {
+        Self::Server(error)
+    }
+}

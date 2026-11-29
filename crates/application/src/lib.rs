@@ -48,6 +48,7 @@ pub use signing::{
     SigningKeyService, SigningKeySummary,
 };
 pub use token::{
-    AccessTokenInfo, ClientAuthentication, RevocationError, RevocationRequest, TokenError,
-    TokenRequest, TokenResponse, TokenService, TokenTypeHint,
+    AccessTokenInfo, ClientAuthentication, IntrospectedToken, Introspection, IntrospectionError,
+    IntrospectionRequest, RevocationError, RevocationRequest, TokenError, TokenRequest,
+    TokenResponse, TokenService, TokenTypeHint,
 };

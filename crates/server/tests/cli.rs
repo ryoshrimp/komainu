@@ -275,6 +275,77 @@ async fn cli_access_token_format_is_created_shown_and_reset() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn cli_introspection_allowed_is_created_updated_and_refused_for_public() {
+    let env = env().await;
+    let text = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "rs",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--introspection-allowed",
+    ]));
+    // `create` prints only the id and secret in text; the flag shows in `show`.
+    let shown = common::stdout(&env.run(&["client", "show", field(&text, "client_id")]));
+    assert_eq!(field(&shown, "introspection_allowed"), "true");
+    let json = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "rs2",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--introspection-allowed",
+        "--output",
+        "json",
+    ]));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["introspection_allowed"], true);
+    let id = json["client_id"].as_str().unwrap().to_owned();
+    let plain = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "plain",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--output",
+        "json",
+    ]));
+    let plain: serde_json::Value = serde_json::from_str(&plain).unwrap();
+    assert_eq!(plain["introspection_allowed"], false);
+
+    let updated = env.run(&["client", "update", &id, "--introspection-allowed", "false"]);
+    assert_eq!(updated.status.code(), Some(0), "{updated:?}");
+    assert_eq!(
+        field(&common::stdout(&updated), "introspection_allowed"),
+        "false"
+    );
+
+    let mut config = std::fs::read_to_string(&env.config).unwrap();
+    config.push_str("\n[clients]\nallow_public = true\n");
+    std::fs::write(&env.config, config).unwrap();
+    let public = env.run(&[
+        "client",
+        "create",
+        "--name",
+        "spa",
+        "--type",
+        "public",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--introspection-allowed",
+    ]);
+    assert_eq!(public.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&public.stderr);
+    assert!(
+        stderr.contains("introspection_allowed requires a confidential client"),
+        "{stderr}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cli_jwt_client_without_signing_exits_2() {
     let env = env().await;
     let output = env.run(&[

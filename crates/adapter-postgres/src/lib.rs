@@ -120,6 +120,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0007_client_access_token_format.sql").into_sql_str(),
         false,
     );
+    let client_introspection = Migration::new(
+        8,
+        Cow::Borrowed("client_introspection"),
+        MigrationType::Simple,
+        include_str!("../migrations/0008_client_introspection.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -128,6 +135,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         signing_keys,
         client_allowed_origins,
         client_access_token_format,
+        client_introspection,
     ])
     .run(pool)
     .await

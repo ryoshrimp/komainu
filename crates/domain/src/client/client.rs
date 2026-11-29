@@ -185,6 +185,7 @@ pub struct NewClient {
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
+    pub introspection_allowed: bool,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -207,6 +208,8 @@ pub struct ClientUpdate {
     pub access_token_audiences: Option<Vec<ResourceUri>>,
     /// `Some` replaces the access token signing algorithm.
     pub access_token_signing_alg: Option<SigningAlgorithm>,
+    /// `Some` replaces the introspection permission.
+    pub introspection_allowed: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,6 +243,7 @@ pub struct Client {
     access_token_format: AccessTokenFormat,
     access_token_audiences: Vec<ResourceUri>,
     access_token_signing_alg: SigningAlgorithm,
+    introspection_allowed: bool,
     status: ClientStatus,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
@@ -265,6 +269,7 @@ pub struct ClientRecord {
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
+    pub introspection_allowed: bool,
     pub status: ClientStatus,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -292,6 +297,7 @@ impl Client {
             access_token_format: new.access_token_format,
             access_token_audiences: new.access_token_audiences,
             access_token_signing_alg: new.access_token_signing_alg,
+            introspection_allowed: new.introspection_allowed,
             status: ClientStatus::Active,
             created_at: now,
             updated_at: now,
@@ -358,6 +364,9 @@ impl Client {
             access_token_signing_alg: update
                 .access_token_signing_alg
                 .unwrap_or(self.access_token_signing_alg),
+            introspection_allowed: update
+                .introspection_allowed
+                .unwrap_or(self.introspection_allowed),
             status: self.status,
             created_at: self.created_at,
             updated_at: now,
@@ -469,6 +478,10 @@ impl Client {
         self.access_token_signing_alg
     }
 
+    pub fn introspection_allowed(&self) -> bool {
+        self.introspection_allowed
+    }
+
     /// Whether `origin` may call the token endpoints from a browser: the client must be
     /// active, public and have registered the origin.
     pub fn allows_origin(&self, origin: &Origin) -> bool {
@@ -553,6 +566,7 @@ impl Client {
             access_token_format: self.access_token_format,
             access_token_audiences: self.access_token_audiences.clone(),
             access_token_signing_alg: self.access_token_signing_alg,
+            introspection_allowed: self.introspection_allowed,
             status: self.status,
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -577,6 +591,7 @@ impl Client {
             access_token_format: record.access_token_format,
             access_token_audiences: record.access_token_audiences,
             access_token_signing_alg: record.access_token_signing_alg,
+            introspection_allowed: record.introspection_allowed,
             status: record.status,
             created_at: record.created_at,
             updated_at: record.updated_at,
@@ -713,6 +728,11 @@ impl Client {
                 "access_token_audiences must not contain duplicates",
             ));
         }
+        if self.introspection_allowed && self.client_type == ClientType::Public {
+            return Err(violation(
+                "introspection_allowed requires a confidential client",
+            ));
+        }
         Ok(())
     }
 }
@@ -762,6 +782,7 @@ mod tests {
             access_token_format: AccessTokenFormat::Opaque,
             access_token_audiences: Vec::new(),
             access_token_signing_alg: SigningAlgorithm::Rs256,
+            introspection_allowed: false,
         }
     }
 
@@ -1437,6 +1458,37 @@ mod tests {
         new.access_token_format = AccessTokenFormat::Jwt;
         new.access_token_audiences = audiences;
         new
+    }
+
+    #[test]
+    fn introspection_allowed_rules() {
+        let mut new = new_client(ClientType::Confidential);
+        new.introspection_allowed = true;
+        let mut client = Client::register(new, Some(secret("s3cret").hash()), now()).unwrap();
+        assert!(client.introspection_allowed());
+        assert!(Client::from_record(client.to_record()).introspection_allowed());
+
+        let set = |v| ClientUpdate {
+            introspection_allowed: Some(v),
+            ..Default::default()
+        };
+        client.update(set(false), now()).unwrap();
+        assert!(!client.introspection_allowed());
+        client.update(ClientUpdate::default(), now()).unwrap();
+        assert!(!client.introspection_allowed());
+        client.update(set(true), now()).unwrap();
+        assert!(client.introspection_allowed());
+        client.update(ClientUpdate::default(), now()).unwrap();
+        assert!(client.introspection_allowed());
+
+        let err =
+            DomainError::ClientInvariant("introspection_allowed requires a confidential client");
+        let mut public = new_client(ClientType::Public);
+        public.introspection_allowed = true;
+        assert_eq!(Client::register(public, None, now()).unwrap_err(), err);
+        let mut public = Client::register(new_client(ClientType::Public), None, now()).unwrap();
+        assert_eq!(public.update(set(true), now()), Err(err));
+        assert!(!public.introspection_allowed());
     }
 
     #[test]

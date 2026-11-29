@@ -75,6 +75,16 @@ async fn serve_health_metrics_and_sigterm() {
         .await
         .unwrap();
     assert_eq!(revoked.status(), 200);
+    let introspected = http
+        .post(format!("http://{listen}/introspect"))
+        .basic_auth(field("client_id"), Some(field("client_secret")))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(format!("token={access_token}"))
+        .send()
+        .await
+        .unwrap();
+    // This client may not introspect (the default), so the call is rejected and counted.
+    assert_eq!(introspected.status(), 401);
     let metrics = http
         .get(format!("http://{ops}/metrics"))
         .send()
@@ -90,6 +100,10 @@ async fn serve_health_metrics_and_sigterm() {
     );
     assert!(
         metrics.contains("komainu_revocation_requests_total"),
+        "{metrics}"
+    );
+    assert!(
+        metrics.contains("komainu_introspection_requests_total"),
         "{metrics}"
     );
 

@@ -481,8 +481,24 @@ impl TokenService {
     /// (RFC 10017 §6.3.3.4). Ok(false) for an unknown or malformed client id, a disabled or confidential
     /// client, or an origin the client has not registered. Reads only.
     pub async fn cors_allowed(&self, client_id: &str, origin: &Origin) -> Result<bool, StoreError>;
+    /// `POST /introspect`（RFC 7662）。クライアント認証（`Endpoint::Introspection`）の後、`introspection_allowed`
+    /// でなければ監査 `token_introspection.not_allowed` を commit して `InvalidClient`。許されていれば
+    /// `verify_access_token` と同じ条件でアクセストークンだけを引き、成功時は何も書かない。
+    pub async fn introspect(&self, ctx: &RequestContext, auth: ClientAuthentication, request: IntrospectionRequest)
+        -> Result<Introspection, IntrospectionError>;
 }
+
+pub enum Introspection { Inactive, Active(IntrospectedToken) }
+pub struct IntrospectedToken {
+    pub scope: ScopeSet, pub client_id: ClientId, pub subject: String,
+    pub issued_at: OffsetDateTime, pub expires_at: OffsetDateTime, pub issuer: String,
+    pub audiences: Vec<String>,   // 提示された JWT の aud。不透明トークンは空
+    pub jti: Option<String>,      // 提示された JWT の jti。不透明トークンは None
+}
+pub enum IntrospectionError { InvalidRequest, InvalidClient { basic_attempted: bool }, Server(StoreError) }
 ```
+
+`introspect` の `private_key_jwt` の `aud` は、issuer・`{issuer}/token`・`{issuer}/introspect` のいずれかを含めばよい（`/revoke` は不可）。詳細は[トークン Introspection 設計書](../token-introspection/README.md) §4.4。
 
 #### exchange の処理順
 
@@ -570,6 +586,7 @@ pub struct RegisterClient {
     pub allowed_scopes: ScopeSet,
     pub default_scopes: ScopeSet,
     pub skip_consent: bool,
+    pub introspection_allowed: bool,
 }
 
 pub struct ClientView {
@@ -579,7 +596,7 @@ pub struct ClientView {
     pub access_token_format: AccessTokenFormat, pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub grant_types: BTreeSet<GrantType>, pub allowed_scopes: ScopeSet, pub default_scopes: ScopeSet,
-    pub skip_consent: bool, pub active: bool,
+    pub skip_consent: bool, pub introspection_allowed: bool, pub active: bool,
     pub created_at: OffsetDateTime, pub updated_at: OffsetDateTime,
 }
 
@@ -703,6 +720,7 @@ impl AuditActor { pub fn as_str(&self) -> &'static str; }   // "client" / "user"
 | `RefreshTokenReplayDetected`（`refresh_token.replay_detected`） | `RefreshTokenEvent::ReplayDetected` | failure | client | `grant_id` |
 | `GrantRevoked`（`grant.revoked`） | `GrantEvent::Revoked` | success | 原因の操作に合わせる（再利用なら client、無効化なら admin） | `grant_id`、`reason`（`code_replay` など snake_case） |
 | `TokenIssued`（`token.issued`） | `exchange` の成功 | success | client | `grant_type`、`grant_id`、`scope`、`refresh_token_issued`（`true`/`false`） |
+| `TokenIntrospectionNotAllowed`（`token_introspection.not_allowed`） | `introspect` で、認証に成功したが `introspection_allowed = false` のクライアント | failure | client | — |
 | `ClientAuthenticationFailed`（`client_authentication.failed`） | `exchange` のクライアント認証失敗 | failure | client | `method`（`Basic` → `client_secret_basic`、`Post` → `client_secret_post`、`PublicId` → `none`、`None`（資格情報なし）→ `missing`）、`client_id_presented`（64 文字まで。`None` のときは `null`） |
 
 - ドメインイベントのうち、上の表にないもの（`AuthorizationCodeEvent::Redeemed`、`GrantEvent::Created`、`AccessTokenEvent::Issued`、`RefreshTokenEvent::Issued` / `Rotated`）は、`token.issued` 1 件にまとめて記録し、個別には書かない。

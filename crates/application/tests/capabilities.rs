@@ -114,3 +114,25 @@ fn private_key_jwt_and_algs_are_advertised_unless_disabled() {
     assert!(plain.token_endpoint_auth_signing_algs.is_empty());
     assert!(!plain.grant_types.contains(&GrantType::JwtBearer));
 }
+
+#[test]
+fn introspection_lists_follow_revocation_without_none() {
+    let caps = ServerCapabilities::from_config(&config().with_allow_public_clients(true));
+    assert_eq!(
+        caps.introspection_endpoint_auth_methods,
+        [
+            TokenEndpointAuthMethod::ClientSecretBasic,
+            TokenEndpointAuthMethod::ClientSecretPost,
+            TokenEndpointAuthMethod::PrivateKeyJwt,
+        ]
+    );
+    assert!(
+        caps.revocation_endpoint_auth_methods
+            .contains(&TokenEndpointAuthMethod::None)
+    );
+    assert_eq!(
+        caps.introspection_endpoint_auth_signing_algs,
+        caps.revocation_endpoint_auth_signing_algs
+    );
+    assert!(!caps.introspection_endpoint_auth_signing_algs.is_empty());
+}

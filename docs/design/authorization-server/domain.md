@@ -164,6 +164,7 @@ pub struct NewClient {
     pub allowed_scopes: ScopeSet,
     pub default_scopes: ScopeSet,
     pub skip_consent: bool,
+    pub introspection_allowed: bool,                     // 既定 false。Introspection（RFC 7662）の呼び出しを許す。機密クライアントだけ
 }
 
 pub struct ClientUpdate {           // None means "leave unchanged"
@@ -177,6 +178,7 @@ pub struct ClientUpdate {           // None means "leave unchanged"
     pub allowed_scopes: Option<ScopeSet>,
     pub default_scopes: Option<ScopeSet>,
     pub skip_consent: Option<bool>,
+    pub introspection_allowed: Option<bool>,
     pub auth_method: Option<TokenEndpointAuthMethod>,
 }
 
@@ -197,6 +199,7 @@ impl Client {
     pub fn auth_method(&self) -> TokenEndpointAuthMethod;
     pub fn is_active(&self) -> bool;
     pub fn skip_consent(&self) -> bool;
+    pub fn introspection_allowed(&self) -> bool;
     pub fn supports_grant(&self, grant: GrantType) -> bool;
     pub fn redirect_uris(&self) -> &[RedirectUri];
     pub fn allowed_origins(&self) -> &[Origin];
@@ -239,6 +242,7 @@ pub enum ScopeError { NotAllowed, NoDefault }
 8. `allowed_origins` は 10 個以下で重複がなく、`Confidential` なら空。
 9. `access_token_format` が `Opaque` なら `access_token_audiences` は空（`"access_token_audiences require the jwt access token format"`）。`Jwt` なら 1〜10 件（`"access_token_audiences must contain 1 to 10 entries"`）。どちらも重複（文字列の比較）がない（`"access_token_audiences must not contain duplicates"`）。
 10. `update` では `client_type` を変えられない。`rotate_secret` は `Public` なら `InvalidState` を返す。
+11. `introspection_allowed` が `true` なら `Confidential`（`"introspection_allowed requires a confidential client"`）。[トークン Introspection 設計書](../token-introspection/README.md) F-2。
 
 イベント（`ClientEvent`、各バリアントに `client_id` と `occurred_at` を含む）: `Registered`、`Updated`、`SecretRotated`、`Disabled`、`Enabled`。`disable` と `enable` は、すでにその状態なら何もせず、イベントも積まない。
 

@@ -26,12 +26,16 @@ pub struct ServerCapabilities {
     pub token_endpoint_auth_methods: Vec<TokenEndpointAuthMethod>,
     /// Same as `token_endpoint_auth_methods`.
     pub revocation_endpoint_auth_methods: Vec<TokenEndpointAuthMethod>,
+    /// `revocation_endpoint_auth_methods` without `None` (a public client cannot introspect).
+    pub introspection_endpoint_auth_methods: Vec<TokenEndpointAuthMethod>,
     /// `[CodeChallengeMethod::S256]`.
     pub code_challenge_methods: Vec<CodeChallengeMethod>,
     /// `[Rs256, Es256]` while `private_key_jwt` is advertised, else empty.
     pub token_endpoint_auth_signing_algs: Vec<Algorithm>,
     /// Same as `token_endpoint_auth_signing_algs`.
     pub revocation_endpoint_auth_signing_algs: Vec<Algorithm>,
+    /// Same as `revocation_endpoint_auth_signing_algs`.
+    pub introspection_endpoint_auth_signing_algs: Vec<Algorithm>,
     /// `ApplicationConfig::scopes` names, in configuration order. May be empty.
     pub scopes: Vec<ScopeToken>,
 }
@@ -48,9 +52,15 @@ impl ServerCapabilities {
             response_modes: vec![ResponseMode::Query],
             grant_types: grants.available(config),
             token_endpoint_auth_methods: methods.clone(),
+            introspection_endpoint_auth_methods: methods
+                .iter()
+                .copied()
+                .filter(|m| *m != TokenEndpointAuthMethod::None)
+                .collect(),
             revocation_endpoint_auth_methods: methods,
             code_challenge_methods: vec![CodeChallengeMethod::S256],
             token_endpoint_auth_signing_algs: algs.clone(),
+            introspection_endpoint_auth_signing_algs: algs.clone(),
             revocation_endpoint_auth_signing_algs: algs,
             scopes: config.scopes.iter().map(|s| s.name.clone()).collect(),
         }

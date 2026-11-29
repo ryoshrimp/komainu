@@ -52,6 +52,7 @@ pub fn router(state: AppState) -> axum::Router;
 | `POST /logout` | ログアウト |
 | `POST /token` | トークンエンドポイント（§3.2） |
 | `POST /revoke` | トークン失効エンドポイント（[token-revocation](../token-revocation/README.md)） |
+| `POST /introspect` | トークン Introspection エンドポイント（RFC 7662、[token-introspection](../token-introspection/README.md)）。`OPTIONS` と CORS は対象外。メトリクス `komainu_introspection_requests_total{result}`（`active`、`inactive`、エラーの `code()`） |
 | `OPTIONS /token`、`OPTIONS /revoke` | CORS のプリフライト（[browser-based-apps](../browser-based-apps/README.md)） |
 
 ほかのメソッドは axum の既定どおり `405`。
