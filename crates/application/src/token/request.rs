@@ -296,7 +296,8 @@ pub struct IntrospectedToken {
     pub expires_at: OffsetDateTime,
     /// `ApplicationConfig::issuer` without a trailing `/`.
     pub issuer: String,
-    /// The presented JWT's `aud`, in its order. Empty for an opaque token.
+    /// The stored audiences of the token, in their stored order. A token with no audience is
+    /// inactive, so this is never empty in an active answer.
     pub audiences: Vec<String>,
     /// The presented JWT's `jti`. `None` for an opaque token.
     pub jti: Option<String>,

@@ -250,6 +250,13 @@ a breaking change bumps the minor version.
   `client update` of it that does not also pass `--introspection-resource` fails with an invariant
   error, and `--introspection-allowed false` needs `--clear-introspection-resources` in the same
   command (as `access_token_format` and `access_token_audiences`).
+- Introspection is now narrowed by audience (RFC 9701 §5). A token is `active: true` only when
+  one of its stored audiences is in the caller's `introspection_resources`; otherwise the answer
+  is `active: false`, in the JSON and the JWT response alike. So an existing introspection client
+  sees every token as inactive until it has `introspection_resources`, and a token issued before
+  this change, or with no audience (a client with an empty `access_token_audiences`), is always
+  inactive. The `aud` of an active answer is the stored audiences, for opaque tokens too, and
+  `IntrospectedToken::audiences` is never empty there.
 - `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView` have the new field
   `introspection_resources`.
 - A store adapter outside this repository must save and read `introspection_resources` of a

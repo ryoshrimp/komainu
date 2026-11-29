@@ -418,19 +418,28 @@ impl TokenService {
         let Some((access, _)) = find_active_access(uow.as_mut(), &token, now).await? else {
             return Ok((Introspection::Inactive, client, now));
         };
+        // Only a token meant for one of the caller's resource identifiers is active for it
+        // (RFC 9701 §5). A token with no audience, or a caller with no identifiers, never matches.
+        if !access
+            .audiences()
+            .iter()
+            .any(|a| client.introspection_resources().contains(a))
+        {
+            return Ok((Introspection::Inactive, client, now));
+        }
         let subject = match access.subject() {
             Some(subject) => subject.as_inner().to_string(),
             None => access.client_id().as_inner().clone(),
         };
-        let (mut audiences, mut jti) = (Vec::new(), None);
+        let audiences = access
+            .audiences()
+            .iter()
+            .map(|a| a.as_str().to_owned())
+            .collect();
+        let mut jti = None;
         if raw.contains('.')
             && let Ok(claims) = jwt::peek_unverified(&raw, 8192)
         {
-            audiences = match claims.aud {
-                Some(Audience::One(a)) => vec![a],
-                Some(Audience::Many(v)) => v,
-                None => Vec::new(),
-            };
             jti = claims.jti;
         }
         let introspection = Introspection::Active(IntrospectedToken {

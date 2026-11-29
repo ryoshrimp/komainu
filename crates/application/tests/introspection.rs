@@ -9,8 +9,11 @@ use komainu_application::{
     AuditActor, AuditEvent, AuditKind, AuditOutcome, ClientAuthentication, Introspection,
     IntrospectionError, IntrospectionRequest, RegisterClient, RevocationRequest,
     SignedIntrospection, SigningConfig, TOKEN_INTROSPECTION_JWT_TYP, TokenResponse,
+    UnitOfWorkFactory,
 };
-use komainu_domain::{AccessTokenFormat, GrantType, ResourceUri, SigningAlgorithm, SigningPolicy};
+use komainu_domain::{
+    AccessTokenFormat, Client, GrantType, ResourceUri, SigningAlgorithm, SigningPolicy,
+};
 use komainu_jose::jwt::{self, Audience};
 use komainu_testkit::{StaticJwksFetcher, TestEnv};
 
@@ -53,7 +56,15 @@ fn access_of(tokens: &TokenResponse) -> String {
 fn introspector() -> RegisterClient {
     RegisterClient {
         introspection_allowed: true,
-        introspection_resources: vec![ResourceUri::try_new("https://api.example").unwrap()],
+        introspection_resources: vec![ResourceUri::try_new(API).unwrap()],
+        ..confidential(&ALL_GRANTS)
+    }
+}
+
+/// A target client whose tokens are meant for `API`.
+fn target() -> RegisterClient {
+    RegisterClient {
+        access_token_audiences: vec![ResourceUri::try_new(API).unwrap()],
         ..confidential(&ALL_GRANTS)
     }
 }
@@ -63,7 +74,7 @@ fn introspector() -> RegisterClient {
 fn setup() -> (Fixture, Registered, Registered, TokenResponse) {
     let fx = Fixture::new();
     let rs = register(&fx, introspector());
-    let client = register(&fx, confidential(&ALL_GRANTS));
+    let client = register(&fx, target());
     create_user(&fx, "alice");
     let code = obtain_code(&fx, &client.id, "alice", &[("scope", "read")]);
     let tokens = exchange(&fx, client.basic(), code_request(&code)).unwrap();
@@ -97,8 +108,87 @@ fn opaque_access_token_is_active() {
     assert_eq!(got.issued_at, info.issued_at);
     assert_eq!(got.expires_at, info.expires_at);
     assert_eq!(got.issuer, ISSUER);
-    assert!(got.audiences.is_empty());
+    assert_eq!(got.audiences, [API]);
     assert_eq!(got.jti, None);
+}
+
+#[test]
+fn only_a_token_for_the_callers_resources_is_active() {
+    let fx = Fixture::new();
+    let both = |resources: &[&str]| RegisterClient {
+        introspection_resources: resources
+            .iter()
+            .map(|r| ResourceUri::try_new(*r).unwrap())
+            .collect(),
+        ..introspector()
+    };
+    let rs_a = register(&fx, both(&[API]));
+    let rs_b = register(&fx, both(&[API2]));
+    let client = register(
+        &fx,
+        RegisterClient {
+            access_token_audiences: vec![
+                ResourceUri::try_new(API).unwrap(),
+                ResourceUri::try_new(API2).unwrap(),
+            ],
+            ..confidential(&ALL_GRANTS)
+        },
+    );
+    let issue = |resources: &[&str]| {
+        let tokens = exchange(
+            &fx,
+            client.basic(),
+            with_resources(grant_request("client_credentials", Some("read")), resources),
+        )
+        .unwrap();
+        access_of(&tokens)
+    };
+    let both_token = issue(&[API, API2]);
+    let b_only = issue(&[API2]);
+    let got = active(introspect(&fx, rs_a.basic(), request(&both_token, None)));
+    assert_eq!(got.audiences, [API, API2]);
+    assert_inactive(introspect(&fx, rs_a.basic(), request(&b_only, None)));
+    active(introspect(&fx, rs_b.basic(), request(&b_only, None)));
+}
+
+#[test]
+fn a_token_without_audience_is_inactive() {
+    let fx = Fixture::new();
+    let rs = register(&fx, introspector());
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    let tokens = exchange(
+        &fx,
+        client.basic(),
+        grant_request("client_credentials", Some("read")),
+    )
+    .unwrap();
+    assert_inactive(introspect(
+        &fx,
+        rs.basic(),
+        request(&access_of(&tokens), None),
+    ));
+}
+
+#[test]
+fn a_caller_without_resources_sees_every_token_inactive() {
+    let (fx, _, _, tokens) = setup();
+    let rs = register(&fx, introspector());
+    // A pre-feature client: introspection_allowed without resources, stored as is.
+    let mut record = fx.env.store.state().clients[&rs.id].clone();
+    record.introspection_resources = Vec::new();
+    block_on(async {
+        let mut uow = fx.env.store.begin().await.unwrap();
+        uow.clients()
+            .update(&Client::from_record(record))
+            .await
+            .unwrap();
+        uow.commit().await.unwrap();
+    });
+    assert_inactive(introspect(
+        &fx,
+        rs.basic(),
+        request(&access_of(&tokens), None),
+    ));
 }
 
 #[test]
@@ -350,6 +440,14 @@ fn jwt_audiences_and_jti() {
 }
 
 #[test]
+fn jwt_for_another_resource_is_inactive() {
+    let fx = jwt_fixture();
+    let rs = register(&fx, introspector());
+    let (_, token) = jwt_token(&fx, &[API2]);
+    assert_inactive(introspect(&fx, rs.basic(), request(&token, None)));
+}
+
+#[test]
 fn revoked_jwt_is_inactive() {
     let fx = jwt_fixture();
     let rs = register(&fx, introspector());
@@ -377,14 +475,14 @@ fn assertion_aud_must_include_the_introspection_endpoint() {
         &ctx(),
         RegisterClient {
             introspection_allowed: true,
-            introspection_resources: vec![ResourceUri::try_new("https://api.example").unwrap()],
+            introspection_resources: vec![ResourceUri::try_new(API).unwrap()],
             ..private_key_jwt(jwks_keys(&[&key]))
         },
     ))
     .unwrap()
     .client
     .id;
-    let target = register(&fx, confidential(&ALL_GRANTS));
+    let target = register(&fx, target());
     let tokens = exchange(
         &fx,
         target.basic(),
@@ -475,7 +573,7 @@ fn verify_response(
 fn response_setup(alg: SigningAlgorithm) -> (Fixture, Registered, Registered, String) {
     let fx = response_env(&[SigningAlgorithm::Es256, SigningAlgorithm::Rs256]);
     let rs = register(&fx, introspector_with(alg));
-    let client = register(&fx, confidential(&ALL_GRANTS));
+    let client = register(&fx, target());
     create_user(&fx, "alice");
     let code = obtain_code(&fx, &client.id, "alice", &[("scope", "read")]);
     let tokens = exchange(&fx, client.basic(), code_request(&code)).unwrap();
@@ -509,6 +607,20 @@ fn jwt_response_for_an_active_token() {
 }
 
 #[test]
+fn jwt_response_for_a_token_of_another_resource_is_inactive() {
+    let (fx, _, _, access) = response_setup(SigningAlgorithm::Rs256);
+    let other = register(
+        &fx,
+        RegisterClient {
+            introspection_resources: vec![ResourceUri::try_new(API2).unwrap()],
+            ..introspector_with(SigningAlgorithm::Rs256)
+        },
+    );
+    let signed = introspect_jwt(&fx, other.basic(), request(&access, None)).unwrap();
+    assert_eq!(signed.introspection, Introspection::Inactive);
+}
+
+#[test]
 fn jwt_response_uses_the_clients_algorithm() {
     let (fx, rs, _, access) = response_setup(SigningAlgorithm::Es256);
     let signed = introspect_jwt(&fx, rs.basic(), request(&access, None)).unwrap();
@@ -532,7 +644,7 @@ fn jwt_response_for_an_unissued_token_is_inactive() {
 fn jwt_response_with_a_disabled_algorithm_is_a_server_error() {
     let fx = response_env(&[SigningAlgorithm::Es256]);
     let rs = register(&fx, introspector_with(SigningAlgorithm::Rs256));
-    let client = register(&fx, confidential(&ALL_GRANTS));
+    let client = register(&fx, target());
     create_user(&fx, "alice");
     let code = obtain_code(&fx, &client.id, "alice", &[("scope", "read")]);
     let issued = access_of(&exchange(&fx, client.basic(), code_request(&code)).unwrap());

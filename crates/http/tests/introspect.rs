@@ -51,7 +51,9 @@ fn cc(allowed: bool) -> komainu_application::RegisterClient {
     input.redirect_uris.clear();
     input.introspection_allowed = allowed;
     if allowed {
-        input.introspection_resources = vec![ResourceUri::try_new("https://api.example").unwrap()];
+        input.introspection_resources = vec![ResourceUri::try_new(AUD).unwrap()];
+    } else {
+        input.access_token_audiences = vec![ResourceUri::try_new(AUD).unwrap()];
     }
     input
 }
@@ -111,6 +113,7 @@ async fn active_token_of_another_client_with_basic() {
         keys,
         [
             "active",
+            "aud",
             "client_id",
             "exp",
             "iat",
@@ -122,6 +125,7 @@ async fn active_token_of_another_client_with_basic() {
     );
     assert_eq!(body["active"], true);
     assert_eq!(body["token_type"], "Bearer");
+    assert_eq!(body["aud"], AUD);
     assert_eq!(body["client_id"], owner.id());
     assert_eq!(body["sub"], owner.id());
     assert_eq!(body["iss"], BASE);
