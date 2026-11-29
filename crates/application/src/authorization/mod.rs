@@ -265,6 +265,7 @@ impl AuthorizationService {
                 redirect_uri,
                 redirect_uri_provided: presented.is_some(),
                 scope,
+                resources: client.access_token_audiences().to_vec(),
                 state,
                 csrf_token_hash: csrf.hash(),
                 pkce: PkceChallenge::new(challenge, method),
@@ -412,12 +413,19 @@ impl AuthorizationService {
         let mut events = Vec::new();
         let location = if approve {
             let scope = request.scope().clone();
+            let resources = request.resources().to_vec();
             let mut consent = match uow.consents().find(&subject, request.client_id()).await? {
                 Some(mut existing) => {
-                    existing.extend(&scope, now);
+                    existing.extend(&scope, &resources, now);
                     existing
                 }
-                None => Consent::grant(subject.clone(), request.client_id().clone(), scope, now),
+                None => Consent::grant(
+                    subject.clone(),
+                    request.client_id().clone(),
+                    scope,
+                    resources,
+                    now,
+                ),
             };
             uow.consents().upsert(&consent).await?;
             events.extend(consent_events(deps, ctx, &mut consent));
@@ -564,7 +572,7 @@ impl AuthorizationService {
         // consent never skips the prompt for it.
         let covered = match client.client_type() {
             ClientType::Confidential => match uow.consents().find(&subject, client.id()).await? {
-                Some(consent) => consent.covers(request.scope()),
+                Some(consent) => consent.covers(request.scope(), &[]),
                 None => false,
             },
             ClientType::Public => false,

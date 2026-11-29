@@ -5,7 +5,8 @@ use super::event::AuthorizationCodeEvent;
 use super::request::{AuthorizationRequest, AuthorizationRequestStatus};
 use crate::error::DomainError;
 use crate::{
-    ClientId, CodeVerifier, GrantId, PkceChallenge, RedirectUri, ScopeSet, Subject, TokenHash,
+    ClientId, CodeVerifier, GrantId, PkceChallenge, RedirectUri, ResourceUri, ScopeSet, Subject,
+    TokenHash,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,7 @@ pub struct AuthorizationCode {
     redirect_uri: RedirectUri,
     redirect_uri_provided: bool,
     scope: ScopeSet,
+    resources: Vec<ResourceUri>,
     pkce: PkceChallenge,
     status: AuthorizationCodeStatus,
     issued_at: OffsetDateTime,
@@ -57,6 +59,7 @@ pub struct AuthorizationCodeRecord {
     pub redirect_uri: RedirectUri,
     pub redirect_uri_provided: bool,
     pub scope: ScopeSet,
+    pub resources: Vec<ResourceUri>,
     pub pkce: PkceChallenge,
     pub status: AuthorizationCodeStatus,
     pub issued_at: OffsetDateTime,
@@ -85,6 +88,7 @@ impl AuthorizationCode {
             redirect_uri: request.redirect_uri().clone(),
             redirect_uri_provided: request.redirect_uri_provided(),
             scope: request.scope().clone(),
+            resources: request.resources().to_vec(),
             pkce: request.pkce().clone(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: now,
@@ -110,6 +114,10 @@ impl AuthorizationCode {
 
     pub fn scope(&self) -> &ScopeSet {
         &self.scope
+    }
+
+    pub fn resources(&self) -> &[ResourceUri] {
+        &self.resources
     }
 
     pub fn pkce(&self) -> &PkceChallenge {
@@ -182,6 +190,7 @@ impl AuthorizationCode {
             redirect_uri: self.redirect_uri.clone(),
             redirect_uri_provided: self.redirect_uri_provided,
             scope: self.scope.clone(),
+            resources: self.resources.clone(),
             pkce: self.pkce.clone(),
             status: self.status,
             issued_at: self.issued_at,
@@ -198,6 +207,7 @@ impl AuthorizationCode {
             redirect_uri: record.redirect_uri,
             redirect_uri_provided: record.redirect_uri_provided,
             scope: record.scope,
+            resources: record.resources,
             pkce: record.pkce,
             status: record.status,
             issued_at: record.issued_at,

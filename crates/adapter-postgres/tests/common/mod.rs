@@ -116,6 +116,7 @@ pub fn grant_record(n: u128, client: &str) -> GrantRecord {
         client_id: cid(client),
         subject: Some(subject("alice")),
         scope: scope("read"),
+        resources: Vec::new(),
         origin: GrantOrigin::AuthorizationCode { code_hash: hash(1) },
         status: GrantStatus::Active,
         created_at: t(0),

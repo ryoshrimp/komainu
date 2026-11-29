@@ -3,7 +3,7 @@ use time::{Duration, OffsetDateTime};
 
 use super::event::AccessTokenEvent;
 use crate::error::DomainError;
-use crate::{ClientId, Grant, GrantId, ScopeSet, Subject, TokenHash};
+use crate::{ClientId, Grant, GrantId, ResourceUri, ScopeSet, Subject, TokenHash};
 
 /// An access token. Its id is the SHA-256 of the token.
 #[derive(Debug, Entity, AggregateRoot)]
@@ -14,6 +14,7 @@ pub struct AccessToken {
     client_id: ClientId,
     subject: Option<Subject>,
     scope: ScopeSet,
+    audiences: Vec<ResourceUri>,
     issued_at: OffsetDateTime,
     expires_at: OffsetDateTime,
     #[aggregate(events)]
@@ -28,17 +29,19 @@ pub struct AccessTokenRecord {
     pub client_id: ClientId,
     pub subject: Option<Subject>,
     pub scope: ScopeSet,
+    pub audiences: Vec<ResourceUri>,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
 
 impl AccessToken {
-    /// `scope` must be a subset of `grant.scope()` and the grant must be active;
-    /// otherwise `InvalidState`.
+    /// `scope` must be a subset of `grant.scope()`, `audiences` a subset of
+    /// `grant.resources()`, and the grant must be active; otherwise `InvalidState`.
     pub fn issue(
         token_hash: TokenHash,
         grant: &Grant,
         scope: ScopeSet,
+        audiences: Vec<ResourceUri>,
         now: OffsetDateTime,
         ttl: Duration,
     ) -> Result<AccessToken, DomainError> {
@@ -48,12 +51,16 @@ impl AccessToken {
         if !scope.is_subset(grant.scope()) {
             return Err(DomainError::InvalidState("scope exceeds the grant"));
         }
+        if !audiences.iter().all(|a| grant.resources().contains(a)) {
+            return Err(DomainError::InvalidState("audiences exceed the grant"));
+        }
         let mut token = AccessToken {
             id: token_hash,
             grant_id: *grant.id(),
             client_id: grant.client_id().clone(),
             subject: grant.subject().cloned(),
             scope,
+            audiences,
             issued_at: now,
             expires_at: now + ttl,
             events: Vec::new(),
@@ -84,6 +91,10 @@ impl AccessToken {
         &self.scope
     }
 
+    pub fn audiences(&self) -> &[ResourceUri] {
+        &self.audiences
+    }
+
     pub fn issued_at(&self) -> OffsetDateTime {
         self.issued_at
     }
@@ -104,6 +115,7 @@ impl AccessToken {
             client_id: self.client_id.clone(),
             subject: self.subject.clone(),
             scope: self.scope.clone(),
+            audiences: self.audiences.clone(),
             issued_at: self.issued_at,
             expires_at: self.expires_at,
         }
@@ -117,6 +129,7 @@ impl AccessToken {
             client_id: record.client_id,
             subject: record.subject,
             scope: record.scope,
+            audiences: record.audiences,
             issued_at: record.issued_at,
             expires_at: record.expires_at,
             events: Vec::new(),
@@ -135,9 +148,16 @@ mod tests {
     #[test]
     fn issue_and_validity_boundary() {
         let grant = code_grant();
-        let mut token =
-            AccessToken::issue(HASH, &grant, scopes("read"), t0(), Duration::seconds(3600))
-                .unwrap();
+        let mut token = AccessToken::issue(
+            HASH,
+            &grant,
+            scopes("read"),
+            vec![res("https://b.example")],
+            t0(),
+            Duration::seconds(3600),
+        )
+        .unwrap();
+        assert_eq!(token.audiences(), [res("https://b.example")]);
         assert!(token.is_valid_at(t0() + Duration::seconds(3599)));
         assert!(!token.is_valid_at(t0() + Duration::seconds(3600)));
         assert_eq!(token.grant_id(), gid(1));
@@ -156,14 +176,58 @@ mod tests {
     fn revoked_grant_is_rejected() {
         let mut grant = code_grant();
         grant.revoke(RevocationReason::ClientDisabled, t0());
-        let result = AccessToken::issue(HASH, &grant, scopes("read"), t0(), Duration::seconds(60));
+        let result = AccessToken::issue(
+            HASH,
+            &grant,
+            scopes("read"),
+            Vec::new(),
+            t0(),
+            Duration::seconds(60),
+        );
         assert!(matches!(result, Err(DomainError::InvalidState(_))));
     }
 
     #[test]
     fn scope_must_be_subset_of_grant() {
         let grant = code_grant();
-        let result = AccessToken::issue(HASH, &grant, scopes("admin"), t0(), Duration::seconds(60));
+        let result = AccessToken::issue(
+            HASH,
+            &grant,
+            scopes("admin"),
+            Vec::new(),
+            t0(),
+            Duration::seconds(60),
+        );
         assert!(matches!(result, Err(DomainError::InvalidState(_))));
+    }
+
+    #[test]
+    fn audiences_must_be_subset_of_grant_resources() {
+        let grant = code_grant();
+        let result = AccessToken::issue(
+            HASH,
+            &grant,
+            scopes("read"),
+            vec![res("https://a.example"), res("https://c.example")],
+            t0(),
+            Duration::seconds(60),
+        );
+        assert!(matches!(
+            result,
+            Err(DomainError::InvalidState("audiences exceed the grant"))
+        ));
+        let ok = AccessToken::issue(
+            HASH,
+            &grant,
+            scopes("read"),
+            vec![res("https://b.example"), res("https://a.example")],
+            t0(),
+            Duration::seconds(60),
+        )
+        .unwrap();
+        assert_eq!(
+            ok.audiences(),
+            [res("https://b.example"), res("https://a.example")]
+        );
     }
 }

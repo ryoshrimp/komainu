@@ -9,8 +9,8 @@ mod request;
 use komainu_domain::{
     AccessToken, AccessTokenFormat, Client, ClientId, ClientKeys, CodeVerifier, ExternalSubject,
     Grant, GrantId, GrantType, IssuerId, OpaqueToken, Origin, RedeemCodeError, RedirectUri,
-    RefreshToken, RevocationReason, RotateRefreshTokenError, ScopeSet, Secret, Subject,
-    TokenEndpointAuthMethod, UserId,
+    RefreshToken, ResourceUri, RevocationReason, RotateRefreshTokenError, ScopeSet, Secret,
+    Subject, TokenEndpointAuthMethod, UserId,
 };
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
 use komainu_jose::{JwkSet, jwt};
@@ -897,8 +897,13 @@ impl TokenService {
             .resolve_scope(requested.as_ref())
             .map_err(|_| TokenError::InvalidScope)?;
         let grant_id = GrantId::new(new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()));
-        let grant =
-            Grant::for_client_credentials(grant_id, client.id().clone(), scope.clone(), now);
+        let grant = Grant::for_client_credentials(
+            grant_id,
+            client.id().clone(),
+            scope.clone(),
+            client.access_token_audiences().to_vec(),
+            now,
+        );
         uow.grants().insert(&grant).await?;
         let response = self
             .issue_tokens(uow, client, &grant, scope, false, IssueAt { now, signers })
@@ -964,6 +969,7 @@ impl TokenService {
             client.id().clone(),
             Subject::from(verified.user_id),
             scope.clone(),
+            client.access_token_audiences().to_vec(),
             now,
         );
         uow.grants().insert(&grant).await?;
@@ -1124,14 +1130,24 @@ impl TokenService {
     ) -> Result<TokenResponse, TokenError> {
         let deps = &self.deps;
         let now = at.now;
+        // Provisional: every registered audience the grant covers, in registration order.
+        let audiences: Vec<ResourceUri> = client
+            .access_token_audiences()
+            .iter()
+            .filter(|a| grant.resources().contains(a))
+            .cloned()
+            .collect();
         let access = match client.access_token_format() {
             AccessTokenFormat::Opaque => new_opaque_token(deps.random.as_ref()),
-            AccessTokenFormat::Jwt => self.issue_access_jwt(client, grant, &scope, at)?,
+            AccessTokenFormat::Jwt => {
+                self.issue_access_jwt(client, grant, &scope, &audiences, at)?
+            }
         };
         let record = AccessToken::issue(
             access.hash(),
             grant,
             scope.clone(),
+            audiences,
             now,
             deps.config.access_token_ttl,
         )
@@ -1170,10 +1186,11 @@ impl TokenService {
         client: &Client,
         grant: &Grant,
         scope: &ScopeSet,
+        audiences: &[ResourceUri],
         at: IssueAt<'_>,
     ) -> Result<OpaqueToken, TokenError> {
         let deps = &self.deps;
-        let aud = match client.access_token_audiences() {
+        let aud = match audiences {
             [] => {
                 return Err(TokenError::Server(StoreError::Other(
                     "jwt access token client has no audience".to_owned(),

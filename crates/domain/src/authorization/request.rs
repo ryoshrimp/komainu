@@ -6,8 +6,8 @@ use time::{Duration, OffsetDateTime};
 use super::event::AuthorizationRequestEvent;
 use crate::error::DomainError;
 use crate::{
-    AuthorizationRequestId, ClientId, OpaqueToken, PkceChallenge, RedirectUri, ScopeSet, State,
-    Subject, TokenHash,
+    AuthorizationRequestId, ClientId, OpaqueToken, PkceChallenge, RedirectUri, ResourceUri,
+    ScopeSet, State, Subject, TokenHash,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -54,6 +54,8 @@ pub struct NewAuthorizationRequest {
     pub redirect_uri_provided: bool,
     /// Resolved by `Client::resolve_scope`.
     pub scope: ScopeSet,
+    /// Target resources (RFC 8707); unique, in order.
+    pub resources: Vec<ResourceUri>,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -74,6 +76,7 @@ pub struct AuthorizationRequest {
     redirect_uri: RedirectUri,
     redirect_uri_provided: bool,
     scope: ScopeSet,
+    resources: Vec<ResourceUri>,
     state: Option<State>,
     csrf_token_hash: TokenHash,
     pkce: PkceChallenge,
@@ -94,6 +97,7 @@ pub struct AuthorizationRequestRecord {
     pub redirect_uri: RedirectUri,
     pub redirect_uri_provided: bool,
     pub scope: ScopeSet,
+    pub resources: Vec<ResourceUri>,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -116,6 +120,7 @@ impl AuthorizationRequest {
             redirect_uri: new.redirect_uri,
             redirect_uri_provided: new.redirect_uri_provided,
             scope: new.scope,
+            resources: new.resources,
             state: new.state,
             csrf_token_hash: new.csrf_token_hash,
             pkce: new.pkce,
@@ -138,6 +143,10 @@ impl AuthorizationRequest {
 
     pub fn scope(&self) -> &ScopeSet {
         &self.scope
+    }
+
+    pub fn resources(&self) -> &[ResourceUri] {
+        &self.resources
     }
 
     pub fn state(&self) -> Option<&State> {
@@ -231,6 +240,7 @@ impl AuthorizationRequest {
             redirect_uri: self.redirect_uri.clone(),
             redirect_uri_provided: self.redirect_uri_provided,
             scope: self.scope.clone(),
+            resources: self.resources.clone(),
             state: self.state.clone(),
             csrf_token_hash: self.csrf_token_hash,
             pkce: self.pkce.clone(),
@@ -250,6 +260,7 @@ impl AuthorizationRequest {
             redirect_uri: record.redirect_uri,
             redirect_uri_provided: record.redirect_uri_provided,
             scope: record.scope,
+            resources: record.resources,
             state: record.state,
             csrf_token_hash: record.csrf_token_hash,
             pkce: record.pkce,
@@ -292,6 +303,7 @@ pub(super) mod tests {
                 redirect_uri: RedirectUri::try_new("https://a.example/cb".to_owned()).unwrap(),
                 redirect_uri_provided: provided,
                 scope: ScopeSet::parse("read").unwrap(),
+                resources: Vec::new(),
                 state: Some(State::try_new("xyz".to_owned()).unwrap()),
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),

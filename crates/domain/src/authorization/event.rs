@@ -1,7 +1,7 @@
 use ddd_toolkit::DomainEvent;
 use time::OffsetDateTime;
 
-use crate::{AuthorizationRequestId, ClientId, GrantId, ScopeSet, Subject};
+use crate::{AuthorizationRequestId, ClientId, GrantId, ResourceUri, ScopeSet, Subject};
 
 /// Events recorded by the `AuthorizationRequest` aggregate.
 #[derive(Debug, Clone, PartialEq, Eq, DomainEvent)]
@@ -52,6 +52,7 @@ pub enum ConsentEvent {
         subject: Subject,
         client_id: ClientId,
         scope: ScopeSet,
+        resources: Vec<ResourceUri>,
         occurred_at: OffsetDateTime,
     },
 }

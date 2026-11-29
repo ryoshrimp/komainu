@@ -1,7 +1,7 @@
 //! Conversions between domain values and database column values.
 
 use komainu_application::StoreError;
-use komainu_domain::{DomainError, ScopeSet, ScopeToken, TokenHash};
+use komainu_domain::{DomainError, ResourceUri, ScopeSet, ScopeToken, TokenHash};
 use sqlx::postgres::PgRow;
 use sqlx::{Decode, Row, Type};
 
@@ -30,6 +30,20 @@ pub(crate) fn scope_from_db(values: Vec<String>, column: &str) -> Result<ScopeSe
         .map(|v| ScopeToken::try_new(v).map_err(|_| corrupted(column)))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(ScopeSet::from_tokens(tokens))
+}
+
+pub(crate) fn resources_to_db(resources: &[ResourceUri]) -> Vec<String> {
+    resources.iter().map(|u| u.as_str().to_owned()).collect()
+}
+
+pub(crate) fn resources_from_db(
+    values: Vec<String>,
+    column: &str,
+) -> Result<Vec<ResourceUri>, StoreError> {
+    values
+        .into_iter()
+        .map(|u| valid(ResourceUri::try_new(u), column))
+        .collect()
 }
 
 pub(crate) fn hash_to_db(hash: &TokenHash) -> &[u8] {

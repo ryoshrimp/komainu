@@ -4,7 +4,10 @@ use komainu_application::{AuthorizationCodeRepository, BoxFuture, StoreError};
 use komainu_domain::*;
 use sqlx::postgres::PgRow;
 
-use crate::codec::{col, hash_from_db, hash_to_db, scope_from_db, scope_to_db, valid};
+use crate::codec::{
+    col, hash_from_db, hash_to_db, resources_from_db, resources_to_db, scope_from_db, scope_to_db,
+    valid,
+};
 use crate::error::{corrupted, map_sqlx, not_found};
 use crate::uow::PgUnitOfWork;
 
@@ -56,6 +59,7 @@ fn from_row(row: &PgRow) -> Result<AuthorizationCode, StoreError> {
         )?,
         redirect_uri_provided: col(row, "redirect_uri_provided")?,
         scope: scope_from_db(col(row, "scope")?, "authorization_codes.scope")?,
+        resources: resources_from_db(col(row, "resources")?, "authorization_codes.resources")?,
         pkce: PkceChallenge::new(
             valid(
                 CodeChallenge::try_new(col(row, "code_challenge")?),
@@ -80,7 +84,7 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
         let id = *id;
         Box::pin(async move {
             let row = sqlx::query(
-                "SELECT id, client_id, subject, redirect_uri, redirect_uri_provided, scope, \
+                "SELECT id, client_id, subject, redirect_uri, redirect_uri_provided, scope, resources, \
                  code_challenge, code_challenge_method, status, grant_id, redeemed_at, issued_at, expires_at \
                  FROM authorization_codes WHERE id = $1 FOR UPDATE",
             )
@@ -99,8 +103,8 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
             sqlx::query(
                 "INSERT INTO authorization_codes (id, client_id, subject, redirect_uri, \
                  redirect_uri_provided, scope, code_challenge, code_challenge_method, status, \
-                 grant_id, redeemed_at, issued_at, expires_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+                 grant_id, redeemed_at, issued_at, expires_at, resources) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
             )
             .bind(hash_to_db(&r.id))
             .bind(r.client_id.as_inner())
@@ -115,6 +119,7 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
             .bind(redeemed_at)
             .bind(r.issued_at)
             .bind(r.expires_at)
+            .bind(resources_to_db(&r.resources))
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -130,7 +135,7 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
                 "UPDATE authorization_codes SET client_id = $2, subject = $3, redirect_uri = $4, \
                  redirect_uri_provided = $5, scope = $6, \
                  code_challenge = $7, code_challenge_method = $8, status = $9, grant_id = $10, \
-                 redeemed_at = $11, issued_at = $12, expires_at = $13 WHERE id = $1",
+                 redeemed_at = $11, issued_at = $12, expires_at = $13, resources = $14 WHERE id = $1",
             )
             .bind(hash_to_db(&r.id))
             .bind(r.client_id.as_inner())
@@ -145,6 +150,7 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
             .bind(redeemed_at)
             .bind(r.issued_at)
             .bind(r.expires_at)
+            .bind(resources_to_db(&r.resources))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;

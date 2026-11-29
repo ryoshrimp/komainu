@@ -3,7 +3,10 @@
 use komainu_application::{AccessTokenRepository, BoxFuture, StoreError};
 use komainu_domain::*;
 
-use crate::codec::{col, hash_from_db, hash_to_db, scope_from_db, scope_to_db, valid};
+use crate::codec::{
+    col, hash_from_db, hash_to_db, resources_from_db, resources_to_db, scope_from_db, scope_to_db,
+    valid,
+};
 use crate::error::map_sqlx;
 use crate::uow::PgUnitOfWork;
 
@@ -12,7 +15,7 @@ impl AccessTokenRepository for PgUnitOfWork {
         let id = *id;
         Box::pin(async move {
             let row = sqlx::query(
-                "SELECT id, grant_id, client_id, subject, scope, issued_at, expires_at \
+                "SELECT id, grant_id, client_id, subject, scope, audiences, issued_at, expires_at \
                  FROM access_tokens WHERE id = $1",
             )
             .bind(hash_to_db(&id))
@@ -32,6 +35,10 @@ impl AccessTokenRepository for PgUnitOfWork {
                     )?,
                     subject,
                     scope: scope_from_db(col(&row, "scope")?, "access_tokens.scope")?,
+                    audiences: resources_from_db(
+                        col(&row, "audiences")?,
+                        "access_tokens.audiences",
+                    )?,
                     issued_at: col(&row, "issued_at")?,
                     expires_at: col(&row, "expires_at")?,
                 }))
@@ -45,7 +52,7 @@ impl AccessTokenRepository for PgUnitOfWork {
         Box::pin(async move {
             sqlx::query(
                 "INSERT INTO access_tokens (id, grant_id, client_id, subject, scope, issued_at, \
-                 expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                 expires_at, audiences) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )
             .bind(hash_to_db(&r.id))
             .bind(r.grant_id.as_inner())
@@ -54,6 +61,7 @@ impl AccessTokenRepository for PgUnitOfWork {
             .bind(scope_to_db(&r.scope))
             .bind(r.issued_at)
             .bind(r.expires_at)
+            .bind(resources_to_db(&r.audiences))
             .execute(&mut *self.tx)
             .await
             .map(|_| ())

@@ -30,6 +30,10 @@ mod test_support {
         ScopeSet::parse(s).unwrap()
     }
 
+    pub fn res(s: &str) -> ResourceUri {
+        ResourceUri::try_new(s).unwrap()
+    }
+
     pub fn cid() -> ClientId {
         ClientId::try_new("c1".to_owned()).unwrap()
     }
@@ -43,6 +47,7 @@ mod test_support {
                 redirect_uri: RedirectUri::try_new("https://a.example/cb".to_owned()).unwrap(),
                 redirect_uri_provided: true,
                 scope: scopes("read write"),
+                resources: vec![res("https://a.example"), res("https://b.example")],
                 state: None,
                 csrf_token_hash: TokenHash::from_bytes([1; 32]),
                 pkce: PkceChallenge::new(

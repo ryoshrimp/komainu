@@ -303,6 +303,7 @@ pub(crate) fn consent_events(
                 subject,
                 client_id,
                 scope,
+                resources,
                 ..
             } = event;
             audit_event(
@@ -315,6 +316,14 @@ pub(crate) fn consent_events(
             .client(&client_id)
             .subject(&subject)
             .detail("scope", scope.to_string())
+            .detail(
+                "resources",
+                resources
+                    .iter()
+                    .map(|r| r.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
         })
         .collect()
 }
