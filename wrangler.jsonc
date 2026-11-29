@@ -4,5 +4,8 @@
   "compatibility_date": "2026-11-01",
   "assets": {
     "directory": "./site"
-  }
+  },
+  // `wrangler preview`（ブランチごとのプレビュー）には previews ブロックが必要。
+  // 本番の設定は継承されないが、今は個別設定が不要なので空にしている。
+  "previews": {}
 }
