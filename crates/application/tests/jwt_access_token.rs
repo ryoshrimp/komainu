@@ -281,7 +281,7 @@ impl WithGrants for RegisterClient {
 }
 
 #[test]
-fn several_audiences_are_an_array_in_registration_order() {
+fn several_audiences_are_an_array_in_request_order() {
     let fx = rs_fixture();
     let client = register(
         &fx,
@@ -293,7 +293,10 @@ fn several_audiences_are_an_array_in_registration_order() {
     let tokens = exchange(
         &fx,
         client.basic(),
-        grant_request("client_credentials", None),
+        with_resources(
+            grant_request("client_credentials", None),
+            &["https://b.example", API, "https://a.example"],
+        ),
     )
     .unwrap();
     let claims = part(&access_of(&tokens), 1);
@@ -302,6 +305,33 @@ fn several_audiences_are_an_array_in_registration_order() {
         serde_json::json!(["https://b.example", API, "https://a.example"])
     );
     verify(&fx, &access_of(&tokens), API);
+}
+
+#[test]
+fn the_aud_follows_the_requested_resources() {
+    let fx = rs_fixture();
+    let client = register(
+        &fx,
+        jwt_client(
+            &["https://b.example", API, "https://a.example"],
+            SigningAlgorithm::Rs256,
+        ),
+    );
+    let get = |resources: &[&str]| {
+        let tokens = exchange(
+            &fx,
+            client.basic(),
+            with_resources(grant_request("client_credentials", None), resources),
+        )
+        .unwrap();
+        part(&access_of(&tokens), 1)["aud"].clone()
+    };
+    // One value is a string, several are an array in request order.
+    assert_eq!(get(&[API]), serde_json::json!(API));
+    assert_eq!(
+        get(&["https://a.example", "https://b.example"]),
+        serde_json::json!(["https://a.example", "https://b.example"])
+    );
 }
 
 #[test]
@@ -487,7 +517,7 @@ fn the_documented_maximal_configuration_fits_in_8192_bytes() {
     let tokens = exchange(
         &fx,
         client.basic(),
-        grant_request("client_credentials", Some("read")),
+        with_resources(grant_request("client_credentials", Some("read")), &refs),
     )
     .unwrap();
     let len = access_of(&tokens).len();

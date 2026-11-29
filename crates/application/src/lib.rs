@@ -49,7 +49,7 @@ pub use signing::{
 };
 pub use token::{
     AccessTokenInfo, ClientAuthentication, IntrospectedToken, Introspection, IntrospectionError,
-    IntrospectionRequest, RevocationError, RevocationRequest, SignedIntrospection,
-    TOKEN_INTROSPECTION_JWT_TYP, TokenError, TokenRequest, TokenResponse, TokenService,
-    TokenTypeHint,
+    IntrospectionRequest, InvalidTargetReason, RevocationError, RevocationRequest,
+    SignedIntrospection, TOKEN_INTROSPECTION_JWT_TYP, TokenError, TokenRequest, TokenResponse,
+    TokenService, TokenTypeHint,
 };

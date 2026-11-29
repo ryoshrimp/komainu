@@ -2,7 +2,7 @@ use axum::Json;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, PRAGMA, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use komainu_application::{IntrospectionError, RevocationError, TokenError};
+use komainu_application::{IntrospectionError, InvalidTargetReason, RevocationError, TokenError};
 use serde::Serialize;
 
 pub(crate) const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
@@ -40,6 +40,13 @@ fn description(error: &TokenError) -> &'static str {
         TokenError::UnauthorizedClient => "The client may not use this grant type.",
         TokenError::UnsupportedGrantType => "The grant type is not supported.",
         TokenError::InvalidScope => "The requested scope is invalid.",
+        TokenError::InvalidTarget(reason) => match reason {
+            InvalidTargetReason::InvalidUri => "resource is not a valid resource uri",
+            InvalidTargetReason::NotAllowedForGrant => "resource is not allowed for this grant",
+            InvalidTargetReason::Required => "resource is required for this client",
+            InvalidTargetReason::NoLongerAllowed => "resource is no longer allowed for this client",
+            InvalidTargetReason::JwtRequiresResource => "a jwt access token requires a resource",
+        },
         TokenError::Server(_) => "Temporarily unavailable.",
     }
 }
@@ -153,5 +160,35 @@ pub(crate) fn introspection_error_response(error: &IntrospectionError) -> Respon
 pub(crate) fn apply_headers(response: &mut Response, headers: HeaderMap) {
     for (name, value) in &headers {
         response.headers_mut().insert(name, value.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_invalid_target_reason_has_its_own_description() {
+        let text = |reason| description(&TokenError::InvalidTarget(reason));
+        assert_eq!(
+            text(InvalidTargetReason::InvalidUri),
+            "resource is not a valid resource uri"
+        );
+        assert_eq!(
+            text(InvalidTargetReason::NotAllowedForGrant),
+            "resource is not allowed for this grant"
+        );
+        assert_eq!(
+            text(InvalidTargetReason::Required),
+            "resource is required for this client"
+        );
+        assert_eq!(
+            text(InvalidTargetReason::NoLongerAllowed),
+            "resource is no longer allowed for this client"
+        );
+        assert_eq!(
+            text(InvalidTargetReason::JwtRequiresResource),
+            "a jwt access token requires a resource"
+        );
     }
 }

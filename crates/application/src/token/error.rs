@@ -17,8 +17,27 @@ pub enum TokenError {
     UnsupportedGrantType,
     #[error("invalid_scope")]
     InvalidScope,
+    /// A `resource` (RFC 8707) was invalid, not allowed, missing or no longer allowed.
+    #[error("invalid_target")]
+    InvalidTarget(InvalidTargetReason),
     #[error("store error: {0}")]
     Server(StoreError),
+}
+
+/// Why a token request got `invalid_target`. The HTTP layer maps each to a fixed
+/// `error_description`; none of them shows the client's allow list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidTargetReason {
+    /// A `resource` is not a valid resource URI (an empty value included).
+    InvalidUri,
+    /// A `resource` is not one the grant covers.
+    NotAllowedForGrant,
+    /// `resource` was omitted but the grant covers more than one.
+    Required,
+    /// The audience has a value that is no longer in the client's allow list.
+    NoLongerAllowed,
+    /// The client gets JWT access tokens, which need an audience, and there is none.
+    JwtRequiresResource,
 }
 
 impl TokenError {
@@ -31,6 +50,7 @@ impl TokenError {
             Self::UnauthorizedClient => "unauthorized_client",
             Self::UnsupportedGrantType => "unsupported_grant_type",
             Self::InvalidScope => "invalid_scope",
+            Self::InvalidTarget(_) => "invalid_target",
             Self::Server(_) => "server_error",
         }
     }

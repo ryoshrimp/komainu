@@ -38,6 +38,18 @@ a breaking change bumps the minor version.
   "Resource servers" (nothing when empty), and `consent.granted` records them.
   `AuthorizeParams::resources`, `AuthorizeErrorCode::InvalidTarget`, `ConsentPrompt::resources` and
   `ConsentScreen::resources`.
+- `resource` (RFC 8707) on `POST /token`. It can be repeated; the audience of the access token is
+  the requested values (without duplicates, in request order) or, when omitted, the only target
+  resource. For `authorization_code` and `refresh_token` the values must be among the grant's
+  target resources, for `client_credentials` and jwt-bearer among the client's
+  `access_token_audiences`; every value must also still be in `access_token_audiences`. A refresh
+  can pick a different subset each time. When omitted with more than one target resource, or when
+  a value is invalid or not allowed, the answer is `400 invalid_target` (with a reason in
+  `error_description`), before anything is stored (an authorization code stays unused).
+  `client_credentials` and jwt-bearer grants now keep the decided audience as their `resources`.
+  `TokenRequest::resources`, `TokenResponse::audiences`, `TokenError::InvalidTarget` and
+  `InvalidTargetReason`. The `token.issued` audit event has an `audience` detail (space
+  separated). `komainu-testkit` and other `TokenError` matches need an `InvalidTarget` arm.
 - JWT response for token introspection ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)).
   `POST /introspect` with `Accept: application/token-introspection+jwt` answers `200` with
   `Content-Type: application/token-introspection+jwt` and a JWT (`typ: token-introspection+jwt`,
@@ -212,6 +224,14 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- A client with two or more `access_token_audiences` must send `resource` on `POST /token`; when
+  it is omitted the answer is `400 invalid_target` (the grant's target resources decide for
+  `authorization_code` and `refresh_token`). `client_credentials` and jwt-bearer used to put every
+  registered audience in the token; now they put the requested `resource` values (or the only
+  registered one).
+- `TokenError` has a new variant `InvalidTarget(InvalidTargetReason)`, so an exhaustive `match`
+  on it no longer compiles. `InvalidTargetReason` is new, and `TokenResponse` has a new public
+  field `audiences`.
 - `AuthorizeParams`, `ConsentPrompt` and `ConsentScreen` have a new `resources` field, and
   `AuthorizeErrorCode` has the new variant `InvalidTarget` (a `match` over the enum must handle it;
   a struct literal of the others must set `resources`). A custom `Screens` implementation can show
@@ -222,9 +242,7 @@ a breaking change bumps the minor version.
 - `Consent::grant`, `Consent::extend`, `Consent::covers`, `Grant::for_client_credentials`,
   `Grant::for_jwt_bearer` and `AccessToken::issue` take the target resources (or audiences) as an
   extra argument, `ConsentEvent::Granted` has a `resources` field, and the `*Record` structs of
-  the authorization and token entities have a new field. Until `resource` is accepted, the
-  authorization server passes every `access_token_audiences` of the client, so behaviour is
-  unchanged for grants whose client's `access_token_audiences` have not changed.
+  the authorization and token entities have a new field.
 - `access_token_audiences` can now be set on `opaque` clients too (0 to 10 entries, no
   duplicates); `jwt` clients still need 1 to 10. It is the list of resource servers the client may
   request.

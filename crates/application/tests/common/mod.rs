@@ -209,7 +209,13 @@ pub fn request_id(outcome: &AuthorizeOutcome) -> AuthorizationRequestId {
 
 /// Runs the whole flow (start, login, resume, decide) and returns the authorization code.
 pub fn obtain_code(fx: &Fixture, client: &ClientId, user: &str, extra: &[(&str, &str)]) -> String {
-    let started = block_on(fx.authz.start(&ctx(), params(client, extra), None)).unwrap();
+    obtain_code_with(fx, user, params(client, extra))
+}
+
+/// Like `obtain_code`, with the authorization parameters given as they are (so `resources` can
+/// be set).
+pub fn obtain_code_with(fx: &Fixture, user: &str, params: AuthorizeParams) -> String {
+    let started = block_on(fx.authz.start(&ctx(), params, None)).unwrap();
     let rid = request_id(&started.outcome);
     let csrf = started.csrf_token.unwrap();
     let logged_in = block_on(
@@ -257,6 +263,12 @@ pub fn grant_request(grant_type: &str, scope: Option<&str>) -> TokenRequest {
         scope: scope.map(str::to_owned),
         ..TokenRequest::default()
     }
+}
+
+/// `request` with the given `resource` values (RFC 8707), in this order.
+pub fn with_resources(mut request: TokenRequest, resources: &[&str]) -> TokenRequest {
+    request.resources = resources.iter().map(|r| (*r).to_owned()).collect();
+    request
 }
 
 pub fn exchange(

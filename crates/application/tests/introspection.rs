@@ -323,7 +323,7 @@ fn jwt_token(fx: &Fixture, audiences: &[&str]) -> (Registered, String) {
     let tokens = exchange(
         fx,
         client.basic(),
-        grant_request("client_credentials", Some("read")),
+        with_resources(grant_request("client_credentials", Some("read")), audiences),
     )
     .unwrap();
     let token = access_of(&tokens);

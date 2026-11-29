@@ -292,3 +292,57 @@ async fn oversized_body_is_rejected_with_413() {
     let reply = h.send(token_request(None, &body)).await;
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+/// A client credentials client whose allow list is `[a, b]`.
+async fn resource_client(h: &Harness) -> Registered {
+    let mut input = confidential(&[GrantType::ClientCredentials]);
+    input.redirect_uris.clear();
+    input.access_token_audiences = ["https://a.example", "https://b.example"]
+        .map(|r| komainu_domain::ResourceUri::try_new(r).unwrap())
+        .to_vec();
+    h.register(input).await
+}
+
+#[tokio::test]
+async fn resource_errors_are_400_invalid_target_with_a_reason_each() {
+    let h = Harness::new();
+    let c = resource_client(&h).await;
+    let cases = [
+        // omitted with two candidates
+        ("", "resource is required for this client"),
+        ("&resource=", "resource is not a valid resource uri"),
+        (
+            "&resource=https%3A%2F%2Fa.example%2F%3Fq%3D1",
+            "resource is not a valid resource uri",
+        ),
+        (
+            "&resource=https%3A%2F%2Fc.example",
+            "resource is not allowed for this grant",
+        ),
+    ];
+    for (extra, description) in cases {
+        let body = format!("grant_type=client_credentials&scope=read{extra}");
+        let reply = h
+            .send(token_request(Some(&basic(&c.id(), &c.secret())), &body))
+            .await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{extra}");
+        let json: serde_json::Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(json["error"], "invalid_target", "{extra}");
+        assert_eq!(json["error_description"], description, "{extra}");
+        assert_eq!(reply.header("cache-control"), Some("no-store"));
+    }
+}
+
+#[tokio::test]
+async fn repeated_resource_parameters_are_accepted() {
+    let h = Harness::new();
+    let c = resource_client(&h).await;
+    let reply = h
+        .send(token_request(
+            Some(&basic(&c.id(), &c.secret())),
+            "grant_type=client_credentials&resource=https%3A%2F%2Fa.example&resource=https%3A%2F%2Fb.example",
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert!(!reply.body.contains("audience"));
+}

@@ -106,7 +106,8 @@ async fn introspect_inner(
             | TokenError::InvalidGrant
             | TokenError::UnauthorizedClient
             | TokenError::UnsupportedGrantType
-            | TokenError::InvalidScope,
+            | TokenError::InvalidScope
+            | TokenError::InvalidTarget(_),
         ) => return failure(&IntrospectionError::InvalidRequest),
     };
     if wants_jwt(headers) {
