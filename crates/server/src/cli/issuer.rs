@@ -88,8 +88,9 @@ pub struct CreateArgs {
     /// JWK Set file with the issuer's public keys.
     #[arg(long, value_name = "PATH")]
     jwks_file: PathBuf,
-    /// A client allowed to use the issuer's assertions (1 to 100).
-    #[arg(long = "client", value_name = "CLIENT_ID", required = true)]
+    /// A client allowed to use the issuer's assertions (1 to 100; may be omitted when
+    /// `--software-statements allow`).
+    #[arg(long = "client", value_name = "CLIENT_ID")]
     clients: Vec<String>,
     /// Whether software statements signed by the issuer are accepted (RFC 7591).
     #[arg(long, value_enum, default_value = "deny")]

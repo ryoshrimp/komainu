@@ -119,11 +119,21 @@ pub struct TrustedIssuerRecord {
     pub updated_at: OffsetDateTime,
 }
 
-fn check_allowed_clients(clients: &BTreeSet<ClientId>) -> Result<(), DomainError> {
-    if !(1..=100).contains(&clients.len()) {
+/// 1 to 100 clients; 0 is allowed only for an issuer that is used for software statements
+/// alone (no jwt-bearer client can use it).
+fn check_allowed_clients(
+    clients: &BTreeSet<ClientId>,
+    software_statements_allowed: bool,
+) -> Result<(), DomainError> {
+    let min = usize::from(!software_statements_allowed);
+    if !(min..=100).contains(&clients.len()) {
         return Err(DomainError::invalid(
             "allowed_clients",
-            "must contain 1 to 100 clients",
+            if software_statements_allowed {
+                "must contain at most 100 clients"
+            } else {
+                "must contain 1 to 100 clients"
+            },
         ));
     }
     Ok(())
@@ -131,7 +141,7 @@ fn check_allowed_clients(clients: &BTreeSet<ClientId>) -> Result<(), DomainError
 
 impl TrustedIssuer {
     pub fn register(new: NewTrustedIssuer, now: OffsetDateTime) -> Result<Self, DomainError> {
-        check_allowed_clients(&new.allowed_clients)?;
+        check_allowed_clients(&new.allowed_clients, new.software_statements_allowed)?;
         let mut issuer = TrustedIssuer {
             id: new.id,
             jwks: new.jwks,
@@ -155,9 +165,15 @@ impl TrustedIssuer {
         update: TrustedIssuerUpdate,
         now: OffsetDateTime,
     ) -> Result<(), DomainError> {
-        if let Some(clients) = &update.allowed_clients {
-            check_allowed_clients(clients)?;
-        }
+        check_allowed_clients(
+            update
+                .allowed_clients
+                .as_ref()
+                .unwrap_or(&self.allowed_clients),
+            update
+                .software_statements_allowed
+                .unwrap_or(self.software_statements_allowed),
+        )?;
         if let Some(jwks) = update.jwks {
             self.jwks = jwks;
         }
@@ -305,8 +321,42 @@ mod tests {
     fn register_checks_allowed_clients_count() {
         assert!(TrustedIssuer::register(new_issuer(0), now()).is_err());
         assert!(TrustedIssuer::register(new_issuer(101), now()).is_err());
+        let ssa_only = |n| NewTrustedIssuer {
+            software_statements_allowed: true,
+            ..new_issuer(n)
+        };
+        let issuer = TrustedIssuer::register(ssa_only(0), now()).unwrap();
+        assert!(!issuer.allows_client(&cid(0)));
+        assert!(TrustedIssuer::register(ssa_only(100), now()).is_ok());
+        assert!(TrustedIssuer::register(ssa_only(101), now()).is_err());
         assert!(TrustedIssuer::register(new_issuer(1), now()).is_ok());
         assert!(TrustedIssuer::register(new_issuer(100), now()).is_ok());
+    }
+
+    #[test]
+    fn update_keeps_the_client_rule_for_the_resulting_state() {
+        let new = NewTrustedIssuer {
+            software_statements_allowed: true,
+            ..new_issuer(0)
+        };
+        let mut issuer = TrustedIssuer::register(new, now()).unwrap();
+        let off = TrustedIssuerUpdate {
+            software_statements_allowed: Some(false),
+            ..Default::default()
+        };
+        assert!(issuer.update(off, now()).is_err());
+        assert!(issuer.software_statements_allowed());
+        let off_with_client = TrustedIssuerUpdate {
+            software_statements_allowed: Some(false),
+            allowed_clients: Some([cid(0)].into()),
+            ..Default::default()
+        };
+        assert!(issuer.update(off_with_client, now()).is_ok());
+        let empty_while_off = TrustedIssuerUpdate {
+            allowed_clients: Some(BTreeSet::new()),
+            ..Default::default()
+        };
+        assert!(issuer.update(empty_while_off, now()).is_err());
     }
 
     #[test]

@@ -837,6 +837,28 @@ async fn cli_issuer_lifecycle_and_exit_codes() {
     }
     assert_eq!(env.run(&many).status.code(), Some(2));
 
+    // An issuer used for software statements alone needs no client; without them it does.
+    let ssa_only = |id: &str, mode: &str| {
+        env.run(&[
+            "issuer",
+            "create",
+            "--issuer",
+            id,
+            "--jwks-file",
+            path,
+            "--software-statements",
+            mode,
+        ])
+    };
+    assert_eq!(
+        ssa_only("https://ssa.example.org", "allow").status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        ssa_only("https://ssa2.example.org", "deny").status.code(),
+        Some(2)
+    );
+
     // show / list.
     let shown = common::stdout(&env.run(&["issuer", "show", idp]));
     assert_eq!(field(&shown, "status"), "active");

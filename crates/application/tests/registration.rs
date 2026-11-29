@@ -584,29 +584,383 @@ fn delete_revokes_grants_and_the_token() {
     ));
 }
 
-#[test]
-fn software_statement_is_refused_until_verified() {
-    let (fx, service) = open_fixture();
-    let err = register(
-        &service,
-        json!({ "redirect_uris": [REDIRECT], "software_statement": "a.b.c" }),
-    )
-    .unwrap_err();
-    assert_eq!(
-        code_of(err),
-        RegistrationErrorCode::InvalidSoftwareStatement
-    );
-    assert_eq!(rejection_reasons(&fx), vec!["software_statement_invalid"]);
+mod software_statement {
+    use std::collections::BTreeSet;
 
-    let (_fx, service) = fixture_with(
-        RegistrationPolicy::new(RegistrationMode::Open).with_require_software_statement(true),
-        config(),
-    );
-    let err = register(&service, minimal()).unwrap_err();
-    assert_eq!(
-        code_of(err),
-        RegistrationErrorCode::InvalidSoftwareStatement
-    );
+    use komainu_application::{Clock, RegisterClient, RegisterIssuer};
+    use komainu_domain::GrantType;
+    use komainu_domain::{IssuerId, JwksDocument};
+    use komainu_jose::SigningKey;
+    use komainu_jose::jws::{self, SignOptions};
+
+    use super::*;
+
+    const IDP: &str = "https://idp.example.com";
+
+    struct Env {
+        fx: Fixture,
+        service: RegistrationService,
+        key: SigningKey,
+    }
+
+    fn setup_with(allowed: bool) -> Env {
+        let (fx, service) = open_fixture();
+        let key = key_with_kid("ssa-1");
+        // Without software statements, an issuer needs at least one allowed client.
+        let allowed_clients = if allowed {
+            BTreeSet::new()
+        } else {
+            BTreeSet::from([common::register(
+                &fx,
+                RegisterClient {
+                    redirect_uris: vec![],
+                    ..confidential(&[GrantType::JwtBearer])
+                },
+            )
+            .id])
+        };
+        block_on(fx.admin.register_issuer(
+            &ctx(),
+            RegisterIssuer {
+                id: IssuerId::try_new(IDP.to_owned()).unwrap(),
+                jwks: JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
+                allowed_clients,
+                software_statements_allowed: allowed,
+            },
+        ))
+        .unwrap();
+        Env { fx, service, key }
+    }
+
+    fn setup() -> Env {
+        setup_with(true)
+    }
+
+    /// Signs `claims` (an object) with `iss` added unless it is already there.
+    fn sign_with(key: &SigningKey, mut claims: Value) -> String {
+        let map = claims.as_object_mut().unwrap();
+        map.entry("iss").or_insert(json!(IDP));
+        map.entry("software_id").or_insert(json!("app-1"));
+        jws::sign(claims.to_string().as_bytes(), key, &SignOptions::new()).unwrap()
+    }
+
+    fn sign_typ(key: &SigningKey, typ: &str) -> String {
+        let claims = json!({ "iss": IDP, "software_id": "app-1" });
+        jws::sign(
+            claims.to_string().as_bytes(),
+            key,
+            &SignOptions::new().typ(typ),
+        )
+        .unwrap()
+    }
+
+    fn now(env: &Env) -> i64 {
+        env.fx.env.clock.now().unix_timestamp()
+    }
+
+    fn with_statement(statement: &str) -> Value {
+        json!({ "redirect_uris": [REDIRECT], "client_name": "From request", "software_statement": statement })
+    }
+
+    fn assert_code(
+        result: Result<ClientInformation, RegistrationError>,
+        want: RegistrationErrorCode,
+        reason: &str,
+        env: &Env,
+    ) {
+        assert_eq!(code_of(result.unwrap_err()), want);
+        assert_eq!(rejection_reasons(&env.fx), vec![reason]);
+    }
+
+    fn assert_invalid(env: &Env, statement: &str) {
+        assert_code(
+            register(&env.service, with_statement(statement)),
+            RegistrationErrorCode::InvalidSoftwareStatement,
+            "software_statement_invalid",
+            env,
+        );
+    }
+
+    #[test]
+    fn claims_override_request_members_and_the_statement_is_returned() {
+        let env = setup();
+        let statement = sign_with(
+            &env.key,
+            json!({
+                "client_name": "From SSA",
+                "redirect_uris": ["https://ssa.example/cb"],
+                "exp": now(&env) + 600,
+                "nbf": now(&env) - 10,
+                "jti": "x",
+            }),
+        );
+        let info = register(&env.service, with_statement(&statement)).unwrap();
+        assert_eq!(string(&info, "client_name"), "From SSA");
+        assert_eq!(
+            info.body["redirect_uris"],
+            json!(["https://ssa.example/cb"])
+        );
+        assert_eq!(string(&info, "software_statement"), statement);
+        assert!(rejection_reasons(&env.fx).is_empty());
+    }
+
+    #[test]
+    fn base_name_claim_drops_request_language_variants() {
+        let env = setup();
+        let statement = sign_with(&env.key, json!({ "client_name": "From SSA" }));
+        let info = register(
+            &env.service,
+            json!({
+                "redirect_uris": [REDIRECT],
+                "client_name#ja": "request",
+                "software_statement": statement,
+            }),
+        )
+        .unwrap();
+        assert_eq!(string(&info, "client_name"), "From SSA");
+        assert!(info.body.get("client_name#ja").is_none());
+    }
+
+    #[test]
+    fn unknown_disabled_or_not_allowed_issuer_is_unapproved() {
+        let unapproved = |env: &Env, statement: &str| {
+            assert_code(
+                register(&env.service, with_statement(statement)),
+                RegistrationErrorCode::UnapprovedSoftwareStatement,
+                "software_statement_unapproved",
+                env,
+            );
+        };
+        let env = setup();
+        let other = key_with_kid("other");
+        unapproved(
+            &env,
+            &sign_with(&other, json!({ "iss": "https://unknown.example" })),
+        );
+
+        let env = setup_with(false);
+        unapproved(&env, &sign_with(&env.key, json!({})));
+
+        let env = setup();
+        block_on(
+            env.fx
+                .admin
+                .disable_issuer(&ctx(), &IssuerId::try_new(IDP.to_owned()).unwrap()),
+        )
+        .unwrap();
+        unapproved(&env, &sign_with(&env.key, json!({})));
+    }
+
+    #[test]
+    fn bad_signature_is_refused() {
+        let env = setup();
+        assert_invalid(&env, &sign_with(&key_with_kid("ssa-1"), json!({})));
+    }
+
+    #[test]
+    fn alg_none_is_refused() {
+        use base64::Engine;
+        let env = setup();
+        let b64 = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
+        let statement = format!(
+            "{}.{}.{}",
+            b64(r#"{"alg":"none"}"#),
+            b64(&json!({ "iss": IDP, "client_name": "x" }).to_string()),
+            b64("sig")
+        );
+        assert_invalid(&env, &statement);
+    }
+
+    #[test]
+    fn time_claims_are_checked() {
+        for claim in [
+            json!({ "exp": 1 }),
+            json!({ "nbf": i64::from(i32::MAX) * 100 }),
+            json!({ "iat": i64::from(i32::MAX) * 100 }),
+            json!({ "exp": "soon" }),
+        ] {
+            let env = setup();
+            let t = now(&env);
+            let mut claim = claim;
+            // Relative to the fixture clock.
+            if let Some(v) = claim.get_mut("exp").filter(|v| v.is_i64()) {
+                *v = json!(t - 1);
+            }
+            for name in ["nbf", "iat"] {
+                if let Some(v) = claim.get_mut(name) {
+                    *v = json!(t + 3600);
+                }
+            }
+            assert_invalid(&env, &sign_with(&env.key, claim));
+        }
+    }
+
+    #[test]
+    fn statements_must_look_like_software_statements() {
+        for claims in [
+            json!({ "software_id": "" }),
+            json!({ "software_id": 1 }),
+            json!({ "sub": "alice" }),
+            json!({ "aud": "https://as.example.com" }),
+        ] {
+            let env = setup();
+            assert_invalid(&env, &sign_with(&env.key, claims));
+        }
+        // No `software_id` at all.
+        let env = setup();
+        let statement = jws::sign(
+            json!({ "iss": IDP }).to_string().as_bytes(),
+            &env.key,
+            &SignOptions::new(),
+        )
+        .unwrap();
+        assert_invalid(&env, &statement);
+        // Another `typ`.
+        let env = setup();
+        assert_invalid(&env, &sign_typ(&env.key, "at+jwt"));
+    }
+
+    #[test]
+    fn typ_jwt_and_software_statement_are_accepted() {
+        for typ in [
+            "JWT",
+            "jwt",
+            "software-statement+jwt",
+            "Software-Statement+JWT",
+        ] {
+            let env = setup();
+            let statement = sign_typ(&env.key, typ);
+            register(&env.service, with_statement(&statement)).unwrap();
+        }
+    }
+
+    #[test]
+    fn time_boundaries() {
+        let env = setup();
+        let t = now(&env);
+        let ok =
+            |claims: Value| register(&env.service, with_statement(&sign_with(&env.key, claims)));
+        // `nbf` and `iat` up to now + 60 s are accepted; `exp` must be after now.
+        ok(json!({ "nbf": t + 60, "iat": t + 60, "exp": t + 1 })).unwrap();
+        assert_eq!(
+            code_of(ok(json!({ "exp": t })).unwrap_err()),
+            RegistrationErrorCode::InvalidSoftwareStatement
+        );
+        assert_eq!(
+            code_of(ok(json!({ "nbf": t + 61 })).unwrap_err()),
+            RegistrationErrorCode::InvalidSoftwareStatement
+        );
+        assert_eq!(
+            code_of(ok(json!({ "iat": t + 61 })).unwrap_err()),
+            RegistrationErrorCode::InvalidSoftwareStatement
+        );
+    }
+
+    #[test]
+    fn the_largest_statement_within_16_kib_is_accepted() {
+        let env = setup();
+        let build = |pad: usize| sign_with(&env.key, json!({ "x": "a".repeat(pad) }));
+        // Grow until the next step would exceed the limit (a length of exactly 16384 may not
+        // be reachable with unpadded base64).
+        let mut pad = 16 * 1024 * 3 / 4 - 200;
+        while build(pad + 1).len() <= 16 * 1024 {
+            pad += 1;
+        }
+        let statement = build(pad);
+        assert!((16 * 1024 - 2..=16 * 1024).contains(&statement.len()));
+        register(&env.service, with_statement(&statement)).unwrap();
+        assert_invalid(&env, &build(pad + 3));
+    }
+
+    #[test]
+    fn oversized_statement_is_refused() {
+        let env = setup();
+        let statement = sign_with(&env.key, json!({ "client_name": "x".repeat(17 * 1024) }));
+        assert!(statement.len() > 16 * 1024);
+        assert_invalid(&env, &statement);
+    }
+
+    #[test]
+    fn server_decided_claims_are_refused() {
+        for name in [
+            "client_id",
+            "registration_access_token",
+            "software_statement",
+        ] {
+            let env = setup();
+            assert_invalid(&env, &sign_with(&env.key, json!({ name: "x" })));
+        }
+    }
+
+    #[test]
+    fn non_jws_members_are_refused() {
+        let env = setup();
+        assert_invalid(&env, "a.b.c");
+        let result = register(
+            &env.service,
+            json!({ "redirect_uris": [REDIRECT], "software_statement": 1 }),
+        );
+        assert_eq!(
+            code_of(result.unwrap_err()),
+            RegistrationErrorCode::InvalidSoftwareStatement
+        );
+        assert_eq!(rejection_reasons(&env.fx).len(), 2);
+    }
+
+    #[test]
+    fn update_verifies_again_and_drops_a_missing_statement() {
+        let env = setup();
+        let statement = sign_with(&env.key, json!({ "client_name": "From SSA" }));
+        let info = register(&env.service, with_statement(&statement)).unwrap();
+        let id = client_id(&info);
+        let rat = token(&info);
+        let body = |extra: Value| {
+            let mut v = json!({ "client_id": id, "redirect_uris": [REDIRECT] });
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+        let info = update(
+            &env.service,
+            &id,
+            &rat,
+            body(json!({ "software_statement": statement })),
+        )
+        .unwrap();
+        assert_eq!(string(&info, "software_statement"), statement);
+        // The registration access token is rotated on every update.
+        let rat = token(&info);
+        let bad = sign_with(&key_with_kid("x"), json!({}));
+        let err = update(
+            &env.service,
+            &id,
+            &rat,
+            body(json!({ "software_statement": bad })),
+        )
+        .unwrap_err();
+        assert_eq!(
+            code_of(err),
+            RegistrationErrorCode::InvalidSoftwareStatement
+        );
+        // A rejected update leaves the token usable.
+        let info = update(&env.service, &id, &rat, body(json!({}))).unwrap();
+        assert!(info.body.get("software_statement").is_none());
+    }
+
+    #[test]
+    fn missing_statement_is_refused_when_required() {
+        let (fx, service) = fixture_with(
+            RegistrationPolicy::new(RegistrationMode::Open).with_require_software_statement(true),
+            config(),
+        );
+        let err = register(&service, minimal()).unwrap_err();
+        assert_eq!(
+            code_of(err),
+            RegistrationErrorCode::InvalidSoftwareStatement
+        );
+        assert_eq!(rejection_reasons(&fx), vec!["software_statement_invalid"]);
+    }
 }
 
 #[test]

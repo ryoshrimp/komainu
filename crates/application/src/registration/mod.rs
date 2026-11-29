@@ -2,15 +2,17 @@
 
 mod error;
 mod metadata;
+mod software_statement;
 mod validate;
 
 use komainu_domain::{
-    Client, ClientId, ClientOrigin, DynamicRegistration, InitialAccessToken, OpaqueToken, Secret,
-    TokenEndpointAuthMethod, TokenHash,
+    Client, ClientId, ClientOrigin, DynamicRegistration, InitialAccessToken, OpaqueToken,
+    RegistrationMetadata, Secret, TokenEndpointAuthMethod, TokenHash,
 };
 use serde_json::{Map, Value};
 
 pub use error::{RegistrationError, RegistrationErrorCode};
+use software_statement::Rejection;
 
 use crate::admin::{AdminError, checks, delete_client_in};
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
@@ -49,19 +51,15 @@ impl From<AdminError> for RegistrationError {
     }
 }
 
-/// The software statement members in the request. Verification is not implemented yet, so a
-/// statement is always refused.
-fn check_software_statement(
-    deps: &Dependencies,
-    members: &Map<String, Value>,
-) -> Result<(), &'static str> {
-    if members.contains_key("software_statement") {
-        return Err("software_statement_invalid");
+/// Records the verified software statement in the metadata.
+fn set_statement(
+    metadata: &mut RegistrationMetadata,
+    statement: Option<software_statement::Verified>,
+) {
+    if let Some(s) = statement {
+        metadata.software_statement = Some(s.token);
+        metadata.software_statement_issuer = Some(s.issuer);
     }
-    if deps.config.registration.require_software_statement {
-        return Err("software_statement_invalid");
-    }
-    Ok(())
 }
 
 impl RegistrationService {
@@ -109,14 +107,17 @@ impl RegistrationService {
         &self,
         ctx: &RequestContext,
         client_id: Option<&ClientId>,
-        reason: &str,
+        rejection: Rejection,
     ) -> RegistrationError {
-        if let Err(e) = self.audit_rejection(ctx, client_id, reason).await {
+        if let Err(e) = self
+            .audit_rejection(ctx, client_id, rejection.reason())
+            .await
+        {
             return e;
         }
         RegistrationError::Invalid {
-            code: RegistrationErrorCode::InvalidSoftwareStatement,
-            description: "software statement is missing or invalid".to_owned(),
+            code: rejection.code(),
+            description: rejection.description().to_owned(),
         }
     }
 
@@ -162,16 +163,24 @@ impl RegistrationService {
             }
         }
 
-        if let Err(reason) = check_software_statement(deps, &request.members) {
-            drop(uow);
-            return Err(self.reject_software_statement(ctx, None, reason).await);
-        }
+        let (members, statement) =
+            match software_statement::apply(deps, uow.as_mut(), &request.members, deps.clock.now())
+                .await
+            {
+                Ok(applied) => applied,
+                Err(software_statement::Error::Rejected(rejection)) => {
+                    drop(uow);
+                    return Err(self.reject_software_statement(ctx, None, rejection).await);
+                }
+                Err(software_statement::Error::Store(e)) => return Err(e.into()),
+            };
 
         let id = ClientId::try_new(
             crate::ids::new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()).to_string(),
         )
         .map_err(validate::domain_error)?;
-        let (new, metadata) = validate::validate(deps, &request.members, &id)?;
+        let (new, mut metadata) = validate::validate(deps, &members, &id)?;
+        set_statement(&mut metadata, statement);
         checks::check_enabled(deps, Some(new.auth_method), Some(&new.grant_types))?;
         checks::check_public_allowed(deps, new.client_type)?;
         checks::check_scopes(deps, &new.allowed_scopes)?;
@@ -279,12 +288,20 @@ impl RegistrationService {
                 return Err(RegistrationError::metadata("client_secret does not match"));
             }
         }
-        if let Err(reason) = check_software_statement(deps, members) {
-            drop(uow);
-            return Err(self.reject_software_statement(ctx, Some(&id), reason).await);
-        }
+        let (members, statement) =
+            match software_statement::apply(deps, uow.as_mut(), members, deps.clock.now()).await {
+                Ok(applied) => applied,
+                Err(software_statement::Error::Rejected(rejection)) => {
+                    drop(uow);
+                    return Err(self
+                        .reject_software_statement(ctx, Some(&id), rejection)
+                        .await);
+                }
+                Err(software_statement::Error::Store(e)) => return Err(e.into()),
+            };
 
-        let (new, metadata) = validate::validate(deps, members, &id)?;
+        let (new, mut metadata) = validate::validate(deps, &members, &id)?;
+        set_statement(&mut metadata, statement);
         checks::check_enabled(deps, Some(new.auth_method), Some(&new.grant_types))?;
         checks::check_public_allowed(deps, new.client_type)?;
         checks::check_scopes(deps, &new.allowed_scopes)?;

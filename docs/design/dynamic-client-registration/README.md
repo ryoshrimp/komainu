@@ -346,7 +346,7 @@ impl InitialAccessToken {
 
 ### 4.4 ドメイン: TrustedIssuer の拡張
 
-`crates/domain/src/issuer/issuer.rs` の `NewTrustedIssuer` と `TrustedIssuerRecord` に `software_statements_allowed: bool`、`TrustedIssuerUpdate` に `software_statements_allowed: Option<bool>`（`None` は変えない。既存の項目と同じ流儀）を足し、`TrustedIssuer::software_statements_allowed(&self) -> bool` を足す。
+`crates/domain/src/issuer/issuer.rs` の `NewTrustedIssuer` と `TrustedIssuerRecord` に `software_statements_allowed: bool`、`TrustedIssuerUpdate` に `software_statements_allowed: Option<bool>`（`None` は変えない。既存の項目と同じ流儀）を足し、`TrustedIssuer::software_statements_allowed(&self) -> bool` を足す。`allowed_clients` は、`software_statements_allowed = false` なら従来どおり 1〜100 件、`true` なら 0〜100 件にする（SSA だけを出す発行者を、使わない jwt-bearer クライアントなしで登録できるようにするため）。登録時と更新後の両方で確かめる。
 
 ### 4.5 ポート（`crates/application/src/port/repository.rs`、`store.rs`）
 
@@ -662,9 +662,10 @@ ALTER TABLE trusted_issuers ADD COLUMN software_statements_allowed boolean NOT N
 3. ペイロードの `iss` を `IssuerId` として読み、`trusted_issuers().find` する。見つからない、無効、`software_statements_allowed = false` のどれかなら `UnapprovedSoftwareStatement`。
 4. その発行者の JWKS で署名を確かめる（`kid` があれば一致する鍵、なければ `alg` が合う全部の鍵を試す。既存のアサーション検証と同じ選び方）。失敗は `InvalidSoftwareStatement`。
 5. `exp` があり `now >= exp` なら、`iat` があり `iat > now + 60 秒` なら、`nbf` があり `nbf > now + 60 秒` なら `InvalidSoftwareStatement`。`exp`、`iat`、`nbf` はなくてよい。
-6. クレームにサーバーが決めるメンバー（§5.3）か `software_statement` があれば `InvalidSoftwareStatement`。`iss`、`exp`、`iat`、`nbf`、`jti`、`aud` 以外のクレームでリクエストのメンバーを上書きする（同じ名前のメンバーはクレームの値が勝つ）。言語タグ付きにできる項目は、クレームに基本名か `#tag` 付きの名前が 1 つでもあれば、リクエスト側のその項目（基本名と全部の `#tag`）を捨ててから上書きする。
-7. `RegistrationMetadata` に元の JWT と `iss` を入れる。
-8. PUT で `software_statement` を送ってきたら、同じ規則でもう一度検証する。送ってこなければ、保存してある SSA はなくなる（丸ごと置き換えの意味どおり）。`require_software_statement = true` なら PUT でも SSA が必須。
+6. クレームに空でない文字列の `software_id` がない、`sub` か `aud` がある、ヘッダーに `typ` があり `JWT` でも `software-statement+jwt` でもない（大文字小文字は区別しない）、のどれかなら `InvalidSoftwareStatement`。同じ発行者が署名した JWT Bearer アサーションなど別用途の JWT を SSA として通さないため。
+7. クレームにサーバーが決めるメンバー（§5.3）か `software_statement` があれば `InvalidSoftwareStatement`。`iss`、`exp`、`iat`、`nbf`、`jti` 以外のクレームでリクエストのメンバーを上書きする（同じ名前のメンバーはクレームの値が勝つ）。言語タグ付きにできる項目は、クレームに基本名か `#tag` 付きの名前が 1 つでもあれば、リクエスト側のその項目（基本名と全部の `#tag`）を捨ててから上書きする。
+8. `RegistrationMetadata` に元の JWT と `iss` を入れる。
+9. PUT で `software_statement` を送ってきたら、同じ規則でもう一度検証する。送ってこなければ、保存してある SSA はなくなる（丸ごと置き換えの意味どおり）。`require_software_statement = true` なら PUT でも SSA が必須。
 
 ### 5.6 RAT の扱い
 
@@ -769,7 +770,7 @@ flowchart TD
 ### T5. software statement の検証
 
 - 依存: T4
-- 対象: `crates/application/src/registration/software_statement.rs`、`crates/application/src/registration/mod.rs`、`crates/application/src/assertion/verify.rs`（共通部分を `pub(crate)` で切り出す場合だけ）
+- 対象: `crates/application/src/registration/software_statement.rs`、`crates/application/src/registration/mod.rs`、`crates/application/src/assertion/verify.rs`（共通部分を `pub(crate)` で切り出す場合だけ）、`crates/domain/src/issuer/issuer.rs`、`crates/server/src/cli/issuer.rs`（SSA 専用の発行者を許すため）
 - 内容: §5.5、§5.2 の手順 3
 - 完了条件:
   - 信頼する発行者の鍵で署名した SSA の `client_name` と `redirect_uris` が、リクエストの値より優先される
@@ -778,6 +779,8 @@ flowchart TD
   - 署名不正、`alg: none`、`exp` 切れ、未来の `nbf`、16 KiB 超え、クレームに `client_id` があるときに `InvalidSoftwareStatement` になる
   - SSA に `client_name` があり、リクエストに `client_name#ja` があるとき、応答に `client_name#ja` が残らない
   - `require_software_statement = true` で SSA がないとき `InvalidSoftwareStatement` になる
+  - `software_id` がない、`sub` か `aud` がある、`typ` が `JWT` でも `software-statement+jwt` でもない SSA で `InvalidSoftwareStatement` になる
+  - `software_statements_allowed = true` なら許可クライアント 0 件の発行者を登録でき、`false` なら 0 件は拒否される
 - 検証: `cargo test -p komainu-application`、N-6 の品質ゲート
 
 ### T6. HTTP エンドポイント・メタデータ・ファサード・サーバーの設定
@@ -812,7 +815,7 @@ flowchart TD
 ### T8. ドキュメント
 
 - 依存: T7
-- 対象: `docs/security/rfc7591.md`（新規）、`docs/security/rfc7592.md`（新規）、`docs/security/rfc9700.md`（§2.6/§4.15.1 の行、§4.11.2 を Met に、Notes）、`docs/security/rfc9068.md`、`docs/security/rfc8414.md`（あれば `registration_endpoint`）、`README.md`、`docs/getting-started.md`、`docs/design/authorization-server/README.md` §8 のロードマップ、`CHANGELOG.md`、本書の状態を「実装済み」に
+- 対象: `docs/security/rfc7591.md`（新規）、`docs/security/rfc7592.md`（新規）、`docs/security/rfc9700.md`（§2.6/§4.15.1 の行、§4.11.2 を Met に、Notes）、`docs/security/rfc9068.md`、`docs/security/rfc8414.md`（あれば `registration_endpoint`）、`README.md`、`docs/getting-started.md`、`docs/design/authorization-server/README.md` §8 のロードマップ、`CHANGELOG.md`、`docs/design/authorization-server/server.md` と `docs/design/assertion/README.md`（F-8）の「`--client` は必須」の記述（SSA 専用の発行者は 0 件でよい）、本書の状態を「実装済み」に
 - 内容: チェックリストは既存の `docs/security/*.md` の書式（節ごとに Met / Partially met / Not applicable と根拠）に合わせる。レート制限は前段に任せることを README とチェックリストに書く
 - 完了条件:
   - RFC 7591 と RFC 7592 の MUST / SHOULD がすべてチェックリストに載り、根拠のコードかテストを指している
