@@ -1,6 +1,6 @@
 # ネイティブアプリ対応（RFC 8252 / BCP 212）設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-11-29
 - 関連: [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252)、[Issue #28](https://github.com/ryoshrimp/komainu/issues/28)（本書はその 3 項目目「RFC 8252」だけを扱う）、[RFC 9700 §2.1](https://www.rfc-editor.org/rfc/rfc9700#section-2.1)、[認可サーバー設計書 §8 ロードマップ](../authorization-server/README.md#8-ロードマップ)
 

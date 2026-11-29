@@ -86,7 +86,7 @@ impl std::fmt::Display for ScopeSet { /* 辞書順にスペース 1 つで連結
 `RedirectUri` の検証と公開メソッド:
 
 - 検証: `url::Url::parse` が成功する絶対 URI であること、フラグメント（`#`）を含まないこと、2000 バイト以下であること（§3.1.2）。スキームの制限はクライアントの種類で変わるため、`Client` が検証する。
-- 等しさは、元の文字列のバイト列が完全一致するかで判断する（§3.1.2.3 の単純な文字列比較）。正規化はしない。
+- 等しさ（`PartialEq` / `Hash`）は、元の文字列のバイト列が完全一致するかで判断する（§3.1.2.3 の単純な文字列比較）。正規化はしない。登録値との照合（`accepts`）は、ループバック URI（`http` の `localhost`・`127.0.0.1`・`[::1]`）だけポートを除いて行い、それ以外は完全一致のまま（RFC 8252 §7.3、§8.4。[ネイティブアプリ設計書](../native-apps/README.md)）。
 
 ```rust
 impl RedirectUri {
@@ -94,6 +94,11 @@ impl RedirectUri {
     pub fn scheme(&self) -> &str;
     /// Host for http/https URIs; None otherwise.
     pub fn host(&self) -> Option<&str>;
+    /// Loopback URI (`http` written out; `localhost`, `127.0.0.1` or `[::1]`; no backslash).
+    pub fn is_loopback(&self) -> bool;
+    /// Whether this registered URI accepts `presented`: loopback URIs are compared without the
+    /// port, all others by exact match.
+    pub fn accepts(&self, presented: &RedirectUri) -> bool;
     /// Appends params to the existing query component, keeping existing params (§3.1.2, §4.1.2).
     /// Values are application/x-www-form-urlencoded.
     pub fn with_query_params(&self, params: &[(&str, &str)]) -> String;
@@ -188,8 +193,9 @@ impl Client {
     pub fn updated_at(&self) -> OffsetDateTime;
     /// Constant-time. Always false for public clients.
     pub fn verify_secret(&self, presented: &OpaqueToken) -> bool;
-    /// §3.1.2.3: requested must exactly match a registered URI;
-    /// when omitted, succeeds only if exactly one URI is registered.
+    /// §3.1.2.3: a registered URI must accept `requested` (exact match; loopback URIs ignore the
+    /// port, RFC 8252 §7.3) and the requested URI is returned; when omitted, succeeds only if
+    /// exactly one URI is registered.
     pub fn resolve_redirect_uri(&self, requested: Option<&RedirectUri>) -> Result<RedirectUri, RedirectUriError>;
     /// §3.3: None -> default_scopes (error if empty); Some -> must be a subset of allowed_scopes.
     pub fn resolve_scope(&self, requested: Option<&ScopeSet>) -> Result<ScopeSet, ScopeError>;
@@ -204,13 +210,13 @@ pub enum ScopeError { NotAllowed, NoDefault }
 1. `grant_types` は空でない。
 2. `Confidential` なら `secret_hash` は `Some`、`auth_method` は `ClientSecretBasic` か `ClientSecretPost`。
 3. `Public` なら `secret_hash` は `None`、`auth_method` は `None`、`grant_types` に `ClientCredentials` を含まない。
-4. `grant_types` に `AuthorizationCode` を含むなら、`redirect_uris` は 1〜10 個で重複がない。含まないなら `redirect_uris` は空。
+4. `grant_types` に `AuthorizationCode` を含むなら、`redirect_uris` は 1〜10 個で重複がない（ループバック URI はポートを除いた形で比べるので、ポートだけが違う登録値は重複）。含まないなら `redirect_uris` は空。
 5. `grant_types` に `RefreshToken` を含むなら `AuthorizationCode` も含む。
 6. `default_scopes ⊆ allowed_scopes`。
 7. 各 `redirect_uri` のスキームが次のどれかに当てはまる。
    - `https`
-   - `http` で、ホストが `localhost`、`127.0.0.1`、`[::1]` のどれか
-   - `Public` クライアントの場合だけ、`http`・`https` 以外のスキーム（ネイティブアプリ用）
+   - `http` で、ループバック URI（`is_loopback()`。ホストが `localhost`、`127.0.0.1`、`[::1]` のどれかで、別表記や `\` を含まない）
+   - `Public` クライアントの場合だけ、`http`・`https` 以外のスキームで、スキームに `.` を含むもの（逆ドメイン形式。RFC 8252 §7.1。ネイティブアプリ用）
 8. `update` では `client_type` を変えられない。`rotate_secret` は `Public` なら `InvalidState` を返す。
 
 イベント（`ClientEvent`、各バリアントに `client_id` と `occurred_at` を含む）: `Registered`、`Updated`、`SecretRotated`、`Disabled`、`Enabled`。`disable` と `enable` は、すでにその状態なら何もせず、イベントも積まない。
@@ -463,10 +469,11 @@ Grant の失効は、アクセストークンとリフレッシュトークン�
 - `RedirectUri::try_new("https://a.example/cb#x")` はエラー、`try_new("/cb")` もエラーになる。
 - `RedirectUri("https://a.example/cb?x=1").with_query_params(&[("code","abc"),("state","s t")])` は `https://a.example/cb?x=1&code=abc&state=s+t` を返す。
 - `https://a.example/cb` を登録した Client で、`resolve_redirect_uri(Some("https://a.example/cb/"))` は `NotRegistered` を返す。
+- `http://127.0.0.1/cb` を登録した Client で、`resolve_redirect_uri(Some("http://127.0.0.1:51234/cb"))` は要求値（ポート付き）を返す。`http://localhost:51234/cb` は `NotRegistered` を返す。
 - 2 つの URI を登録した Client で、`resolve_redirect_uri(None)` は `Missing` を返す。1 つだけなら、その URI を返す。
 - `allowed_scopes={read,write}`、`default_scopes={}` の Client で、`resolve_scope(None)` は `NoDefault`、`resolve_scope(Some({admin}))` は `NotAllowed` を返す。
 - `Confidential` で `secret_hash=None` の `register` は `ClientInvariant` を返す。
-- `Confidential` クライアントの `redirect_uris` に `http://example.com/cb` を入れると `ClientInvariant` を返す。`http://127.0.0.1:8080/cb` は成功する。
+- `Confidential` クライアントの `redirect_uris` に `http://example.com/cb` を入れると `ClientInvariant` を返す。`http://127.0.0.1:8080/cb` は成功する。`http://127.0.0.1:3000/cb` と `http://127.0.0.1:4000/cb` の両方を登録すると重複で `ClientInvariant` を返す。`Public` で `myapp:/cb` は `ClientInvariant`、`com.example.app:/cb` は成功する。
 - `Public` クライアントに `ClientCredentials` を入れると `ClientInvariant` を返す。
 - `verify_secret` は、正しいシークレットなら `true`、1 文字違えば `false` を返す。`Public` では常に `false` を返す。
 - `Username::try_new("Alice")` は `"alice"` になる。`"al"` と `"a b c"` はエラーになる。

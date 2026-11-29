@@ -50,14 +50,14 @@ RFC の節番号は RFC 6749 のもの。
 | ID | 要件 | 受け入れ条件 |
 |---|---|---|
 | F-1 | 認可コードを発行できる | 有効なクライアントの `GET /authorize?response_type=code&client_id=..&redirect_uri=..&scope=..&state=xyz` に対し、ログインと同意を経ると、`302` で `redirect_uri?code=<43文字>&state=xyz` にリダイレクトされる |
-| F-2 | 認可リクエストの誤りを §4.1.2.1 に従って返す | `client_id` が不明、または `redirect_uri` が登録値と一致しないときは、リダイレクトせず `400` のエラー画面を返す。それ以外の誤り（例: 未登録スコープ）では `redirect_uri?error=invalid_scope&state=xyz` へ `302` でリダイレクトする |
+| F-2 | 認可リクエストの誤りを §4.1.2.1 に従って返す | `client_id` が不明、または `redirect_uri` が登録値と一致しない（ループバックの URI ではポートを除いて照合する）ときは、リダイレクトせず `400` のエラー画面を返す。それ以外の誤り（例: 未登録スコープ）では `redirect_uri?error=invalid_scope&state=xyz` へ `302` でリダイレクトする |
 | F-3 | 認可コードをトークンに交換できる | 発行から 60 秒以内のコードを `grant_type=authorization_code` で送ると、`200` で `access_token`、`token_type=Bearer`、`expires_in=3600`、`scope` を返し、クライアントが `refresh_token` グラントを持つときは `refresh_token` も返す。レスポンスには `Cache-Control: no-store` と `Pragma: no-cache` が付く |
 | F-4 | 認可コードは 1 回しか使えない | 交換済みのコードをもう一度送ると `400 invalid_grant` になり、1 回目の交換で発行したアクセストークンとリフレッシュトークンは検証で無効になる |
 | F-5 | クライアントクレデンシャルでトークンを発行できる | `client_credentials` グラントを持つ confidential クライアントが正しく認証すると、`200` でアクセストークンを返す。`refresh_token` は含まない（§4.4.3） |
 | F-6 | リフレッシュトークンでトークンを再発行できる | 有効なリフレッシュトークンを送ると、新しいアクセストークンと新しいリフレッシュトークンを返し、古いリフレッシュトークンは使えなくなる |
 | F-7 | リフレッシュトークンの再利用を検知できる | ローテーション済みのリフレッシュトークンを送ると `400 invalid_grant` になり、同じ系列のトークンはすべて無効になる |
 | F-8 | クライアントを認証できる | Basic 認証の誤りは `401 invalid_client` と `WWW-Authenticate: Basic realm="komainu"` を返す。Basic とボディの両方に資格情報があるときは `400 invalid_request` を返す |
-| F-9 | 同意を記憶できる | 一度同意したスコープの範囲内で再度認可を求めたときは、同意画面を出さずにコードを発行する。`skip_consent=true` のクライアントでは同意画面を一度も出さない |
+| F-9 | 同意を記憶できる | 機密クライアントでは、一度同意したスコープの範囲内で再度認可を求めたときに同意画面を出さずにコードを発行する（公開クライアントでは記憶した同意を使わず、毎回同意画面を出す。RFC 8252 §8.6、[ネイティブアプリ設計書](../native-apps/README.md)）。`skip_consent=true` のクライアントでは同意画面を一度も出さない |
 | F-10 | アクセストークンを検証できる | `TokenService::verify_access_token` は、有効なトークンなら `Ok(Some(AccessTokenInfo))` を返し、期限切れ・失効済み・未知のトークンなら `Ok(None)` を返す |
 | F-11 | 管理 CLI でクライアントとユーザーを管理できる | `komainu client create ...` はクライアント ID とシークレットを一度だけ表示する。`client disable` を実行すると、そのクライアントのトークンはすべて検証で無効になる |
 | F-12 | 監査ログを残せる | コード発行、トークン発行、再利用の検知、ログインの成功と失敗、クライアント認証の失敗、管理操作が、`audit_events` テーブルに 1 件ずつ記録される |
@@ -181,7 +181,7 @@ sequenceDiagram
   H-->>UA: 302 redirect_uri?code=..&state=..
 ```
 
-ログイン済みで同意も記憶されていれば、`start` がそのまま `Redirect` を返し、`/authorize` が直接 `302` でクライアントに戻す。
+機密クライアントで、ログイン済みで同意も記憶されていれば、`start` がそのまま `Redirect` を返し、`/authorize` が直接 `302` でクライアントに戻す。
 
 #### トークン交換（authorization_code）
 
@@ -416,5 +416,6 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | 済 | JWT アサーションによるクライアント認証（`private_key_jwt`）と認可グラント（RFC 7521 / 7523）。[設計書](../assertion/README.md)、[#19](https://github.com/ryoshrimp/komainu/issues/19) | 次のリリースで実装済み（Unreleased） |
 | 済 | AS 署名鍵・JWKS・グラントと認証方式の拡張ポイント（[#27](https://github.com/ryoshrimp/komainu/issues/27)）。[設計書](../signing-keys/README.md) | 次のリリースで実装済み（Unreleased） |
 | 済 | 認可応答の `iss` パラメータ（RFC 9207）と `authorization_response_iss_parameter_supported`。[設計書](../authorization-response-iss/README.md) | 次のリリースで実装済み（Unreleased） |
+| 済 | ネイティブアプリ対応（RFC 8252）。[設計書](../native-apps/README.md) | 次のリリースで実装済み（Unreleased） |
 | 未定 | JWT アクセストークン（RFC 9068）、OIDC、Introspection（RFC 7662）、Dynamic Client Registration（RFC 7591） | 順番は未定 |
 | 保留 | SAML 2.0 アサーション（RFC 7522） | 保留。XML 署名の検証が要るため。需要が出たら RFC 7521 の共通部分に足す |

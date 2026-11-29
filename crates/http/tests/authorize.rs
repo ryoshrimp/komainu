@@ -470,3 +470,80 @@ async fn omitted_scope_uses_the_client_default_scopes() {
     assert!(consent.body.contains("Write your data"));
     assert!(!consent.body.contains("Read your data"));
 }
+
+/// A loopback redirect URI registered without a port accepts any port (RFC 8252 §7.3; native
+/// apps design F-1, F-3, F-5).
+#[tokio::test]
+async fn loopback_redirect_uri_ignores_the_port_for_public_clients() {
+    let h = Harness::with_public_clients();
+    h.create_user("alice").await;
+    let client = h
+        .register(public(
+            &[GrantType::AuthorizationCode],
+            "http://127.0.0.1/cb",
+        ))
+        .await;
+    let id = client.id();
+    let uri = |port: &str| format!("http%3A%2F%2F{port}%2Fcb");
+    let authorize = |host: &str| {
+        format!(
+            "/authorize?response_type=code&client_id={id}&redirect_uri={}&scope=read&state=xyz&code_challenge={CODE_CHALLENGE}&code_challenge_method=S256",
+            uri(host)
+        )
+    };
+
+    let started = h.send(get(&authorize("127.0.0.1%3A51234"), "")).await;
+    assert_eq!(started.status, StatusCode::FOUND);
+    let request_id = query_param(started.location(), "request_id").expect("request_id");
+    let csrf = started.cookie_value("komainu_csrf").unwrap();
+    let csrf_cookie = format!("komainu_csrf={csrf}");
+    let login = h
+        .send(post_form(
+            "/login",
+            &csrf_cookie,
+            &format!(
+                "request_id={request_id}&csrf_token={csrf}&username=alice&password=correct+horse"
+            ),
+        ))
+        .await;
+    let session = login.cookie_value("komainu_session").unwrap();
+    let cookies = format!("{csrf_cookie}; komainu_session={session}");
+    let consent = h
+        .send(get(
+            &format!("/authorize/resume?request_id={request_id}"),
+            &cookies,
+        ))
+        .await;
+    assert_eq!(consent.status, StatusCode::OK);
+    let decision = h
+        .send(post_form(
+            "/authorize/decision",
+            &cookies,
+            &format!("request_id={request_id}&csrf_token={csrf}&decision=approve"),
+        ))
+        .await;
+    assert_eq!(decision.status, StatusCode::FOUND);
+    assert!(
+        decision
+            .location()
+            .starts_with("http://127.0.0.1:51234/cb?code=")
+    );
+    let code = query_param(decision.location(), "code").unwrap();
+
+    let exchange = |redirect: &str| {
+        let body = format!(
+            "grant_type=authorization_code&code={code}&client_id={id}&redirect_uri={redirect}&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        );
+        post_form("/token", "", &body)
+    };
+    let wrong = h.send(exchange(&uri("127.0.0.1%3A51235"))).await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+    assert!(wrong.body.contains("\"error\":\"invalid_grant\""));
+    let ok = h.send(exchange(&uri("127.0.0.1%3A51234"))).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.body);
+
+    // A different host is not the registered URI.
+    let mismatch = h.send(get(&authorize("localhost%3A51234"), "")).await;
+    assert_eq!(mismatch.status, StatusCode::BAD_REQUEST);
+    assert!(mismatch.header("location").is_none());
+}

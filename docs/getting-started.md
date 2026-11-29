@@ -170,6 +170,39 @@ curl http://localhost:8080/jwks
 names an algorithm that is not in `signing.algorithms`, and when the `KID` is malformed. An unknown
 `KID` exits with code 3.
 
+## Native apps
+
+CLI tools and desktop apps are public clients. Enable them in `komainu.toml` first:
+
+```toml
+[clients]
+allow_public = true
+```
+
+Register the client with a loopback redirect URI without a port. Prefer the IP literal
+`127.0.0.1` (or `[::1]`) to `localhost`:
+
+```sh
+komainu client create --name cli --type public --grant-type authorization_code \
+  --redirect-uri http://127.0.0.1/callback --scope read
+```
+
+komainu ignores the port of a loopback redirect URI ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252)
+§7.3). The app listens on any free port and must always send the `redirect_uri` with that port in
+the authorization request, for example `http://127.0.0.1:51234/callback`. Without `redirect_uri`,
+the browser is sent to the registered URI, which has no port. Use the same `redirect_uri` in the
+token request. PKCE is required as usual.
+
+The token request sends `client_id` and `code_verifier`, and no client authentication:
+
+```sh
+curl -d grant_type=authorization_code -d client_id=CLI_ID -d code=CODE -d code_verifier="$VERIFIER" \
+  --data-urlencode redirect_uri=http://127.0.0.1:51234/callback http://localhost:8080/token
+```
+
+For public clients the consent screen appears on every authorization, even if the user has
+approved the same scopes before.
+
 ## Operations notes
 
 - `GET /.well-known/oauth-authorization-server` serves the authorization server metadata

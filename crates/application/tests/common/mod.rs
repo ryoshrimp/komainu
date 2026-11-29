@@ -102,6 +102,15 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
     }
 }
 
+/// Registration input of a public client (no secret, `none` authentication).
+pub fn public(grant_types: &[GrantType]) -> RegisterClient {
+    RegisterClient {
+        client_type: ClientType::Public,
+        auth_method: TokenEndpointAuthMethod::None,
+        ..confidential(grant_types)
+    }
+}
+
 pub struct Registered {
     pub id: ClientId,
     pub secret: OpaqueToken,
@@ -129,6 +138,13 @@ pub fn register(fx: &Fixture, input: RegisterClient) -> Registered {
         id: registered.client.id,
         secret: registered.secret.expect("confidential client has a secret"),
     }
+}
+
+pub fn register_public(fx: &Fixture, input: RegisterClient) -> ClientId {
+    block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client
+        .id
 }
 
 pub fn create_user(fx: &Fixture, name: &str) {

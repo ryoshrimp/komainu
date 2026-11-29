@@ -560,9 +560,14 @@ impl AuthorizationService {
             uow.commit().await?;
             return Ok(AuthorizeOutcome::LoginRequired { request_id });
         };
-        let covered = match uow.consents().find(&subject, client.id()).await? {
-            Some(consent) => consent.covers(request.scope()),
-            None => false,
+        // RFC 8252 §8.6: a public client cannot be told apart from an impostor, so a remembered
+        // consent never skips the prompt for it.
+        let covered = match client.client_type() {
+            ClientType::Confidential => match uow.consents().find(&subject, client.id()).await? {
+                Some(consent) => consent.covers(request.scope()),
+                None => false,
+            },
+            ClientType::Public => false,
         };
         if client.skip_consent() || covered {
             request

@@ -59,6 +59,17 @@ impl Harness {
         Self::with(false, 16 * 1024)
     }
 
+    /// A harness that accepts public clients.
+    pub fn with_public_clients() -> Self {
+        let env = TestEnv::new(app_config().with_allow_public_clients(true));
+        let deps = env.deps.clone();
+        let config = HttpConfig::new(BASE)
+            .unwrap()
+            .with_cookie_secure(false)
+            .with_csrf_cookie_ttl(deps.config.authorization_request_ttl);
+        Self::from_config(env, config)
+    }
+
     pub fn with(cookie_secure: bool, max_body_bytes: usize) -> Self {
         let env = TestEnv::new(app_config());
         let deps = env.deps.clone();
@@ -158,6 +169,16 @@ pub fn confidential(grants: &[GrantType]) -> RegisterClient {
         default_scopes: ScopeSet::parse("read").unwrap(),
         skip_consent: false,
         keys: None,
+    }
+}
+
+/// A public client that has `redirect_uri` registered.
+pub fn public(grants: &[GrantType], redirect_uri: &str) -> RegisterClient {
+    RegisterClient {
+        client_type: ClientType::Public,
+        auth_method: TokenEndpointAuthMethod::None,
+        redirect_uris: vec![RedirectUri::try_new(redirect_uri.to_owned()).unwrap()],
+        ..confidential(grants)
     }
 }
 
