@@ -47,6 +47,14 @@ require_state = false
 [clients]
 allow_public = false
 
+# Dynamic client registration (RFC 7591 / 7592). Off by default.
+# [registration]
+# mode = "disabled"               # "disabled" | "initial_access_token" | "open"
+# allowed_scopes = ["read"]       # omit to allow every scope defined below
+# access_token_audiences = []     # resource URIs given to every dynamic client
+# unused_client_ttl_secs = 86400  # delete never-used dynamic clients after this; 0 turns it off
+# require_software_statement = false
+
 [[scopes]]
 name = "read"
 description = "Read your data"

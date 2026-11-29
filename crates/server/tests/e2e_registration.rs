@@ -1,0 +1,233 @@
+#![cfg(feature = "pg-tests")]
+//! End-to-end dynamic client registration: a public client registers itself over HTTP, runs
+//! the PKCE authorization code flow, and stops working once it is deleted (RFC 7591 / 7592).
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use reqwest::header::{CACHE_CONTROL, LOCATION};
+use reqwest::{Client, redirect::Policy};
+use serde_json::{Value, json};
+use url::Url;
+
+const CODE_VERIFIER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const CODE_CHALLENGE: &str = "ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA";
+const REDIRECT_URI: &str = "https://app.example/cb";
+const PASSWORD: &str = "e2e-correct-horse-battery";
+
+async fn json(response: reqwest::Response) -> Value {
+    serde_json::from_str(&response.text().await.unwrap()).unwrap()
+}
+
+fn form(pairs: &[(&str, &str)]) -> String {
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    for (key, value) in pairs {
+        serializer.append_pair(key, value);
+    }
+    serializer.finish()
+}
+
+fn hidden(html: &str, name: &str) -> String {
+    let marker = format!("name=\"{name}\" value=\"");
+    let start = html.find(&marker).expect("hidden input") + marker.len();
+    let end = html[start..].find('"').expect("closing quote") + start;
+    html[start..end].to_owned()
+}
+
+fn location(response: &reqwest::Response) -> Url {
+    Url::parse(response.headers()[LOCATION].to_str().unwrap()).unwrap()
+}
+
+fn query(url: &Url, key: &str) -> Option<String> {
+    url.query_pairs()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.into_owned())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn registered_public_client_runs_the_code_flow_until_it_is_deleted() {
+    let db = common::start_db().await;
+    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let config_path = common::write_config(&db.url, listen, ops);
+    let mut file = std::fs::read_to_string(&config_path).unwrap();
+    file.push_str("\n[clients]\nallow_public = true\n\n[registration]\nmode = \"open\"\n");
+    std::fs::write(&config_path, file).unwrap();
+    let output = common::run(&config_path, &["user", "create", "alice"], Some(PASSWORD));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    let mut server = common::ServeProcess::spawn(&config_path);
+    let http = Client::builder()
+        .cookie_store(true)
+        .redirect(Policy::none())
+        .build()
+        .unwrap();
+    let base = format!("http://{listen}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok(response) = http.get(format!("http://{ops}/readyz")).send().await
+            && response.status() == 200
+        {
+            break;
+        }
+        server.assert_running();
+        assert!(Instant::now() < deadline, "server did not start");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // The metadata advertises the endpoint.
+    let metadata = http
+        .get(format!("{base}/.well-known/oauth-authorization-server"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let metadata: Value = serde_json::from_str(&metadata).unwrap();
+    assert_eq!(
+        metadata["registration_endpoint"],
+        format!("{base}/register")
+    );
+
+    // RFC 7591: register a public client.
+    let response = http
+        .post(format!("{base}/register"))
+        .header("content-type", "application/json")
+        .body(
+            json!({
+                "client_name": "dynamic app",
+                "redirect_uris": [REDIRECT_URI],
+                "token_endpoint_auth_method": "none",
+                "grant_types": ["authorization_code"],
+                "response_types": ["code"],
+                "scope": "read"
+            })
+            .to_string(),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 201);
+    assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+    let registered: Value = json(response).await;
+    let client_id = registered["client_id"].as_str().unwrap().to_owned();
+    let rat = registered["registration_access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        registered["registration_client_uri"],
+        format!("{base}/register/{client_id}")
+    );
+    assert!(registered.get("client_secret").is_none());
+
+    // PKCE authorization code flow.
+    let authorize = format!(
+        "{base}/authorize?{}",
+        form(&[
+            ("response_type", "code"),
+            ("client_id", &client_id),
+            ("redirect_uri", REDIRECT_URI),
+            ("scope", "read"),
+            ("state", "xyz"),
+            ("code_challenge", CODE_CHALLENGE),
+            ("code_challenge_method", "S256"),
+        ])
+    );
+    let response = http.get(authorize).send().await.unwrap();
+    assert_eq!(response.status(), 302);
+    let login_url = location(&response);
+    assert_eq!(login_url.path(), "/login");
+    let request_id = query(&login_url, "request_id").unwrap();
+    let page = http
+        .get(login_url)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let response = http
+        .post(format!("{base}/login"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(form(&[
+            ("request_id", &request_id),
+            ("csrf_token", &hidden(&page, "csrf_token")),
+            ("username", "alice"),
+            ("password", PASSWORD),
+        ]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 303);
+    let response = http.get(location(&response)).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let page = response.text().await.unwrap();
+    let response = http
+        .post(format!("{base}/authorize/decision"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(form(&[
+            ("request_id", &hidden(&page, "request_id")),
+            ("csrf_token", &hidden(&page, "csrf_token")),
+            ("decision", "approve"),
+        ]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 303);
+    let to = location(&response);
+    assert_eq!(to.as_str().split('?').next(), Some(REDIRECT_URI));
+    let code = query(&to, "code").expect("code");
+
+    let token = |code: String| {
+        let http = http.clone();
+        let (base, client_id) = (base.clone(), client_id.clone());
+        async move {
+            http.post(format!("{base}/token"))
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(form(&[
+                    ("grant_type", "authorization_code"),
+                    ("client_id", &client_id),
+                    ("code", &code),
+                    ("redirect_uri", REDIRECT_URI),
+                    ("code_verifier", CODE_VERIFIER),
+                ]))
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    let response = token(code).await;
+    assert_eq!(response.status(), 200);
+    let tokens: Value = json(response).await;
+    assert_eq!(tokens["token_type"], "Bearer");
+    assert_eq!(tokens["scope"], "read");
+
+    // RFC 7592: read, then delete. The client no longer authenticates afterwards.
+    let response = http
+        .get(format!("{base}/register/{client_id}"))
+        .bearer_auth(&rat)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let response = http
+        .delete(format!("{base}/register/{client_id}"))
+        .bearer_auth(&rat)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 204);
+    let response = token("anything".to_owned()).await;
+    assert_eq!(response.status(), 401);
+    let body: Value = json(response).await;
+    assert_eq!(body["error"], "invalid_client");
+    let response = http
+        .get(format!("{base}/register/{client_id}"))
+        .bearer_auth(&rat)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+}

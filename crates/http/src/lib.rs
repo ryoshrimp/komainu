@@ -19,6 +19,7 @@ mod metadata;
 mod metrics;
 mod middleware;
 mod oauth_error;
+mod registration;
 mod revoke;
 mod screens;
 mod security_headers;
@@ -46,7 +47,9 @@ pub use state::{AppState, AppStateError, HttpConfig, HttpConfigError};
 pub fn router(state: AppState) -> Router {
     let max_body_bytes = state.config.max_body_bytes();
     let config = state.config.clone();
-    Router::new()
+    // The form endpoints share the small body limit. Registration takes JSON of up to 64 KiB
+    // and reads its own body, so that it can answer 413 with the RFC 7591 error body.
+    let forms = Router::new()
         .route(
             "/authorize",
             get(authorize::authorize_get).post(authorize::authorize_post),
@@ -63,13 +66,23 @@ pub fn router(state: AppState) -> Router {
             "/.well-known/oauth-authorization-server",
             get(metadata::serve),
         )
+        .layer(RequestBodyLimitLayer::new(max_body_bytes));
+    let registration = Router::new()
+        .route("/register", post(registration::register))
+        .route(
+            "/register/{client_id}",
+            get(registration::read)
+                .put(registration::update)
+                .delete(registration::delete),
+        );
+    forms
+        .merge(registration)
         .with_state(state)
         // Layers run from the last one added (outermost) to the first (innermost).
         .layer(axum::middleware::from_fn_with_state(
             config,
             security_headers::add_security_headers,
         ))
-        .layer(RequestBodyLimitLayer::new(max_body_bytes))
         .layer(axum::middleware::from_fn(metrics::record_http_metrics))
         .layer(
             TraceLayer::new_for_http()

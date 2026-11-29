@@ -538,7 +538,7 @@ impl AdminService {
 
 ### 4.11 ファサードとサーバー
 
-- `Komainu` に `pub registration: RegistrationService` を足す。
+- `Komainu` に、既存の `admin()` などと同じ形のアクセサー `registration() -> &RegistrationService` を足す。
 - サーバーの設定（`crates/server/src/config.rs`）に `[registration]` 節を足す:
 
 ```toml

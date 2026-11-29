@@ -25,6 +25,7 @@ pub async fn run_once(service: &MaintenanceService) -> Result<PurgeReport, Store
                 ("grants", counts.grants),
                 ("used_assertions", counts.used_assertions),
                 ("audit_events", report.audit_events),
+                ("unused_clients", report.unused_clients_deleted),
             ];
             for (kind, deleted) in kinds {
                 counter!("komainu_cleanup_deleted_total", "kind" => kind).increment(deleted);
@@ -40,6 +41,7 @@ pub async fn run_once(service: &MaintenanceService) -> Result<PurgeReport, Store
                 grants = counts.grants,
                 used_assertions = counts.used_assertions,
                 audit_events = report.audit_events,
+                unused_clients = report.unused_clients_deleted,
                 "cleanup finished"
             );
             Ok(report)

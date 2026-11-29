@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use komainu_application::{AuthorizationService, SigningKeyService, TokenService};
+use komainu_application::{
+    AuthorizationService, RegistrationMode, RegistrationService, SigningKeyService, TokenService,
+};
 
 use crate::csp::ContentSecurityPolicy;
 use crate::metadata::AuthorizationServerMetadata;
@@ -174,6 +176,7 @@ pub struct AppState {
     pub(crate) screens: Arc<dyn ScreenRenderer>,
     pub(crate) metadata: Arc<AuthorizationServerMetadata>,
     pub(crate) signing_keys: Option<Arc<SigningKeyService>>,
+    pub(crate) registration: Option<RegistrationService>,
 }
 
 impl AppState {
@@ -206,6 +209,7 @@ impl AppState {
             screens: Arc::new(DefaultScreens),
             metadata: Arc::new(metadata),
             signing_keys: None,
+            registration: None,
         })
     }
 
@@ -229,6 +233,21 @@ impl AppState {
             .collect();
         self.metadata = Arc::new(metadata);
         self.signing_keys = Some(service);
+        self
+    }
+
+    /// Passes the registration service. The registration endpoints then work, and unless the
+    /// mode is [`RegistrationMode::Disabled`] the metadata gets a `registration_endpoint`
+    /// (`{public_base_url}/register`); the metadata is derived again.
+    #[must_use]
+    pub fn with_registration(mut self, service: RegistrationService) -> Self {
+        if service.mode() != RegistrationMode::Disabled {
+            let mut metadata = (*self.metadata).clone();
+            metadata.registration_endpoint =
+                Some(format!("{}/register", self.config.public_base_url()));
+            self.metadata = Arc::new(metadata);
+        }
+        self.registration = Some(service);
         self
     }
 
