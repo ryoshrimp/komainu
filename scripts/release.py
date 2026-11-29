@@ -16,6 +16,7 @@ ORDER = (
     "komainu-adapter-std",
     "komainu-testkit",
     "komainu-adapter-postgres",
+    "komainu-bearer",
     "komainu-http",
     "komainu",
     "komainu-server",
