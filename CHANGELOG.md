@@ -11,6 +11,39 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- Token introspection ([RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)): `POST /introspect`
+  (`application/x-www-form-urlencoded`, `token` required, `token_type_hint` ignored). A resource
+  server is registered as a confidential client with `introspection_allowed`, authenticates as on
+  `/token` (`client_secret_basic`, `client_secret_post` or `private_key_jwt`), and can look at
+  every access token, opaque or JWT. The answer is `{"active":true,...}` with `scope`,
+  `client_id`, `token_type`, `exp`, `iat`, `sub`, `iss` and, for a JWT, the `aud` and `jti` of the
+  presented token, or `{"active":false}` and nothing else for an unknown, expired, revoked or
+  refresh token. A revoked JWT is inactive at once. A client without `introspection_allowed` gets
+  `401 invalid_client`. There is no CORS, and `Accept: application/token-introspection+jwt`
+  (RFC 9701) is ignored.
+- `TokenService::introspect`, with `IntrospectionRequest`, `Introspection`, `IntrospectedToken`
+  and `IntrospectionError` in `komainu-application`. A
+  `private_key_jwt` assertion for `/introspect` may name the issuer, the token endpoint or
+  `{issuer}/introspect` as `aud`.
+- `introspection_allowed` (default `false`, confidential clients only; otherwise
+  `ClientInvariant("introspection_allowed requires a confidential client")`) in `Client`,
+  `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView`, with the accessor
+  `Client::introspection_allowed()`. `komainu client create --introspection-allowed` and
+  `komainu client update --introspection-allowed <true|false>`; the field is in the output of the
+  `komainu client` commands.
+- Migration `0008` (applied automatically by `migrate`) adds the `introspection_allowed` column to
+  `clients`. Existing clients keep `false`.
+- `introspection_endpoint`, `introspection_endpoint_auth_methods_supported` and
+  `introspection_endpoint_auth_signing_alg_values_supported` in the authorization server
+  metadata, and the matching fields of `ServerCapabilities` and `AuthorizationServerMetadata`.
+- The audit event `token_introspection.not_allowed` (`AuditKind::TokenIntrospectionNotAllowed`)
+  for a client that authenticated but may not introspect. A successful introspection is not
+  audited.
+- The metric `komainu_introspection_requests_total{result}` (`active`, `inactive`,
+  `invalid_request`, `invalid_client` or `server_error`).
+- The conformance case `client_introspection_allowed_roundtrip` in `komainu-testkit`.
+- [docs/security/rfc7662.md](docs/security/rfc7662.md), a checklist of what RFC 7662 asks of an
+  authorization server and whether komainu does it.
 - JWT access tokens ([RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)), chosen per client. A
   client with `access_token_format = jwt` gets an access token that is a JWS (`typ: at+jwt`,
   `kid` of the signing key) with `iss`, `sub`, `aud`, `exp`, `iat`, `jti`, `client_id` and `scope`,
@@ -127,6 +160,13 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView` have a new
+  `introspection_allowed` field. Code that builds them with a struct literal must set it:
+  `introspection_allowed: false` (`None` in `ClientUpdate`) keeps the behavior of before.
+- `AuditKind::TokenIntrospectionNotAllowed` was added. The enum is exhaustive, so a `match` over it
+  without a wildcard arm no longer compiles.
+- A store adapter outside this repository must save and read `introspection_allowed` of a client.
+  The conformance suite of `komainu-testkit` (`client_introspection_allowed_roundtrip`) checks it.
 - `NewClient`, `ClientRecord`, `ClientUpdate`, `RegisterClient` and `ClientView` have three new
   fields: `access_token_format`, `access_token_audiences` and `access_token_signing_alg`. Code
   that builds them with a struct literal must set them: `access_token_format:

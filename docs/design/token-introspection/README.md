@@ -1,6 +1,6 @@
 # トークン Introspection（RFC 7662）設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-11-29
 - 関連: [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（OAuth 2.0 Token Introspection）、[Issue #29](https://github.com/ryoshrimp/komainu/issues/29)（本書はその「RFC 7662」の項目だけを扱う）、[Issue #28](https://github.com/ryoshrimp/komainu/issues/28)（RFC 8707）、[JWT アクセストークン設計書](../jwt-access-tokens/README.md)、[トークン失効設計書](../token-revocation/README.md)、[認可サーバーメタデータ設計書](../authorization-server-metadata/README.md)、[認可サーバー設計書 §8 ロードマップ](../authorization-server/README.md#8-ロードマップ)
 

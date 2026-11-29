@@ -17,7 +17,7 @@ komainu は Rust で書く OAuth 2.0 認可サーバーである。今回の段�
 | 運用者 | `komainu` バイナリを設定ファイルで起動し、CLI でクライアントとユーザーを登録して、自分のシステムの認可サーバーとして使う |
 | 組み込み利用者（Rust 開発者） | `komainu-application` / `komainu-http` を自分の axum アプリに組み込む。port を実装して DB や認証方式を差し替える |
 | クライアント開発者 | RFC 6749 に従ってアクセストークンを取得する |
-| リソースサーバー開発者 | ライブラリ API `TokenService::verify_access_token` でアクセストークンを検証する（HTTP での検証は RFC 7662 を実装するステップで用意する） |
+| リソースサーバー開発者 | ライブラリ API `TokenService::verify_access_token` でアクセストークンを検証する（HTTP での検証は `POST /introspect`（RFC 7662、[設計書](../token-introspection/README.md)）で用意した） |
 
 ### 2.2 スコープ
 
@@ -420,5 +420,6 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | 済 | OAuth 2.0 セキュリティ BCP（RFC 9700）の点検と対応。[設計書](../security-bcp/README.md)、[チェックリスト](../../security/rfc9700.md) | 次のリリースで実装済み（Unreleased） |
 | 済 | ブラウザベースのアプリ対応（RFC 10017）: `/token`・`/revoke` の CORS とリフレッシュトークンの最大寿命。[設計書](../browser-based-apps/README.md)、[チェックリスト](../../security/rfc10017.md) | 次のリリースで実装済み（Unreleased） |
 | 済 | JWT アクセストークン（RFC 9068）。クライアントごとの形式・audience・署名アルゴリズム。[設計書](../jwt-access-tokens/README.md)、[チェックリスト](../../security/rfc9068.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
-| 未定 | OIDC、Introspection（RFC 7662）、Dynamic Client Registration（RFC 7591） | 順番は未定 |
+| 済 | トークン Introspection（RFC 7662）。`POST /introspect`、クライアントの `introspection_allowed`。[設計書](../token-introspection/README.md)、[チェックリスト](../../security/rfc7662.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
+| 未定 | OIDC、Dynamic Client Registration（RFC 7591） | 順番は未定 |
 | 保留 | SAML 2.0 アサーション（RFC 7522） | 保留。XML 署名の検証が要るため。需要が出たら RFC 7521 の共通部分に足す |

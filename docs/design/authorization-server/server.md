@@ -134,6 +134,7 @@ komainu client create --name NAME
     [--scope "a b"]                               # allowed_scopes; default empty
     [--default-scope "a"]                         # default_scopes; default empty
     [--skip-consent]
+    [--introspection-allowed]                     # POST /introspect の呼び出しを許す（機密クライアントだけ）
     [--jwks-file PATH | --jwks-uri URL]           # private_key_jwt のときだけ必須、ほかでは指定不可
     [--output text|json]                          # default text
 komainu client list [--limit N] [--after CLIENT_ID] [--output text|json]   # limit default 100
@@ -142,7 +143,8 @@ komainu client update CLIENT_ID [--name NAME] [--redirect-uri URI]... [--grant-t
     [--allowed-origin ORIGIN]... [--clear-allowed-origins]
     [--access-token-format opaque|jwt] [--access-token-audience URI]... [--clear-access-token-audiences]
     [--access-token-signing-alg RS256|ES256]    # --access-token-audience は全件を置き換える
-    [--scope "a b"] [--default-scope "a"] [--skip-consent true|false] [--auth-method M]
+    [--scope "a b"] [--default-scope "a"] [--skip-consent true|false]
+    [--introspection-allowed true|false] [--auth-method M]
     [--jwks-file PATH | --jwks-uri URL] [--output text|json]
 komainu client rotate-secret CLIENT_ID [--output text|json]
 komainu client disable CLIENT_ID
@@ -176,6 +178,7 @@ komainu user enable USERNAME
 - `[oauth] refresh_token_max_lifetime_secs` は省略でき、省略すると上限なし。0 は設定の検証でエラーになる。
 - `serve` と `migrate` 以外のコマンドは、DB に接続して `AdminService` を呼ぶ。`RequestContext` の `request_id` は UUIDv7、`client_ip` は `None`。
 - `--access-token-format jwt` のクライアントは、`--access-token-audience`（`ResourceUri`。1〜10 件）が要り、`opaque` に audience は付けられない。`access_token_signing_alg` が `[signing] algorithms` で有効でない（`[signing]` 自体が無効を含む）JWT クライアントの `create` / `update` は `AccessTokenAlgorithmNotEnabled` で終了コード 2。`update` で `--access-token-audience` を 1 つでも指定すると全件を置き換え、空にするには `--clear-access-token-audiences`（同時には指定できない）。`show` の `text` に `access_token_format:`・`access_token_audiences:`（空白区切り）・`access_token_signing_alg:` の行が付き、`json` に同名のキーが入る。
+- `client create --introspection-allowed` は、そのクライアントに `POST /introspect` の呼び出しを許す（フラグ。既定は許さない）。`client update --introspection-allowed <true|false>` で変える（`skip_consent` と同じ形）。公開クライアントに `true` を付けると `ClientInvariant`（終了コード 2）。`show` の `text` に `introspection_allowed:` の行が付き、`json` に同名のキーが入る。
 - 管理コマンドは、マイグレーション未適用の DB に対してはエラー（終了コード 1）になる。
 
 出力（`text`）:
@@ -194,7 +197,7 @@ client_secret: Zq3...(43 chars)
 {"client_id":"...","client_secret":"...","name":"demo","client_type":"confidential",
  "auth_method":"client_secret_basic","redirect_uris":["https://app.example/cb"],"allowed_origins":[],
  "grant_types":["authorization_code","refresh_token"],"allowed_scopes":["read","write"],
- "default_scopes":[],"skip_consent":false,"active":true,
+ "default_scopes":[],"skip_consent":false,"introspection_allowed":false,"active":true,
  "created_at":"2026-11-22T00:00:00Z","updated_at":"2026-11-22T00:00:00Z"}
 ```
 

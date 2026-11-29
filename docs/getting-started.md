@@ -206,14 +206,54 @@ with the keys of `GET /jwks`.
    the future. The [README](../README.md#jwt-access-tokens) has the full list and an example.
 
 4. Revocation does not reach a resource server that checks the JWT itself. It accepts a revoked
-   token until `exp`, so keep `oauth.access_token_ttl_secs` short (introspection is not
-   implemented yet).
+   token until `exp`, so keep `oauth.access_token_ttl_secs` short, or have it call
+   `POST /introspect` (see Token introspection below).
 
 5. If you later remove an algorithm from `algorithms`, the token requests of the clients that use
    it fail with `server_error`, and `komainu serve` logs a warning for each such client at start
    (`jwt access token client uses a signing algorithm that is not enabled`). The server still
    starts. `komainu client update CLIENT_ID --access-token-signing-alg ...` or putting the
    algorithm back fixes it. Registering or updating such a client is refused (exit code 2).
+
+## Token introspection
+
+A resource server can ask komainu whether an access token is active with `POST /introspect`
+([RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)). It works for opaque tokens and JWTs, and a
+revoked token is `active: false` at once, which a resource server that only verifies a JWT cannot
+see before `exp`.
+
+1. Register the resource server as a confidential client with `--introspection-allowed`.
+   The default grant type, `authorization_code`, needs a redirect URI, so name
+   `client_credentials` here:
+
+   ```sh
+   komainu client create --name api --grant-type client_credentials --introspection-allowed
+   ```
+
+   `komainu client update CLIENT_ID --introspection-allowed false` takes the permission away.
+
+2. Send the token with the client's credentials (`client_secret_basic`, `client_secret_post` or
+   `private_key_jwt`):
+
+   ```sh
+   curl -u "$API_ID:$API_SECRET" -d token="$ACCESS_TOKEN" http://localhost:8080/introspect
+   ```
+
+   ```json
+   {"active":true,"scope":"read","client_id":"0193...","token_type":"Bearer","exp":1764400000,"iat":1764399400,"sub":"0193...","iss":"http://localhost:8080"}
+   ```
+
+   A JWT also has `aud` and `jti`:
+
+   ```json
+   {"active":true,"scope":"read","client_id":"0193...","token_type":"Bearer","exp":1764400000,"iat":1764399400,"sub":"0193...","aud":"https://api.example","iss":"http://localhost:8080","jti":"6f1c..."}
+   ```
+
+   An unknown, expired or revoked token, or a refresh token, gives `{"active":false}`. A client
+   without `introspection_allowed` gets `401 invalid_client`.
+
+3. An introspecting client can look at every access token, whoever it was issued to, so allow only
+   resource servers you trust. See the [RFC 7662 checklist](security/rfc7662.md).
 
 ## Native apps
 

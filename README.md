@@ -23,8 +23,14 @@ Grants and endpoints:
   `refresh_token` and `urn:ietf:params:oauth:grant-type:jwt-bearer` grants
 - Token revocation endpoint (`POST /revoke`, RFC 7009). Revoking either token revokes the whole
   grant
+- Token introspection endpoint (`POST /introspect`,
+  [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)). Only a confidential client registered
+  with `--introspection-allowed` (a resource server) may call it, and it can look at every access
+  token, opaque or JWT. A revoked JWT is `active: false` at once. A refresh token is always
+  `active: false`. The JWT response of RFC 9701 is not supported
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
-  also advertises `private_key_jwt`, the jwt-bearer grant and the signing algorithms
+  also advertises `introspection_endpoint`, `private_key_jwt`, the jwt-bearer grant and the
+  signing algorithms
 - The `iss` parameter in authorization responses
   ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), advertised as
   `authorization_response_iss_parameter_supported`
@@ -34,7 +40,7 @@ Grants and endpoints:
   ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) §2.2): the client signs a JWT assertion
   (RS256 or ES256) with its private key, and komainu verifies it with the public keys registered
   for the client, either as an inline JWK Set (`--jwks-file`) or as a `jwks_uri` that komainu
-  fetches and caches (`--jwks-uri`). Used on `/token` and `/revoke`
+  fetches and caches (`--jwks-uri`). Used on `/token`, `/revoke` and `/introspect`
 - JWT bearer authorization grant ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) §2.1,
   [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)): a client exchanges an assertion signed by a
   trusted external issuer (`komainu issuer`) for an access token. The assertion's `sub` is mapped
@@ -83,10 +89,12 @@ are stored with Argon2id, and none of these values is written to the logs.
 See [docs/security/rfc9700.md](docs/security/rfc9700.md) for how komainu measures up against
 RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not do yet,
 [docs/security/rfc10017.md](docs/security/rfc10017.md) for RFC 10017 (OAuth 2.0 for
-Browser-Based Applications), and [docs/security/rfc9068.md](docs/security/rfc9068.md) for
-RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens).
+Browser-Based Applications), [docs/security/rfc9068.md](docs/security/rfc9068.md) for
+RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens), and
+[docs/security/rfc7662.md](docs/security/rfc7662.md) for RFC 7662 (OAuth 2.0 Token
+Introspection).
 
-Not supported (yet): OpenID Connect, the token introspection endpoint, the `resource` parameter
+Not supported (yet): OpenID Connect, the `resource` parameter
 (RFC 8707), dynamic client registration, signed metadata, the implicit and password grants,
 external identity providers, rate limiting of logins, TLS termination (use a reverse proxy),
 translations of the built-in screens (they are English only; see
@@ -170,7 +178,8 @@ komainu serve [--migrate]
 komainu migrate
 komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--redirect-uri URI]... [--grant-type G]... [--scope "a b"]
-                      [--default-scope "a"] [--skip-consent] [--output text|json]
+                      [--default-scope "a"] [--skip-consent] [--introspection-allowed]
+                      [--output text|json]
                       [--access-token-format opaque|jwt] [--access-token-audience URI]...
                       [--access-token-signing-alg RS256|ES256]
 komainu client create --name NAME --auth-method private_key_jwt --grant-type client_credentials
@@ -242,8 +251,11 @@ let decoded = jwt::decode::<MyClaims>(token, jwks.keys(), &validation, now)?;
 **Revocation does not reach a resource server that checks the JWT itself.** `/revoke`, a reused
 authorization code and disabling a client revoke the grant in komainu, but a resource server that
 only verifies the signature accepts the token until `exp` (`oauth.access_token_ttl_secs`). Use a
-short TTL. Introspection, which would let a resource server ask, is not implemented yet. Details:
-[docs/security/rfc9068.md](docs/security/rfc9068.md).
+short TTL, or let the resource server ask komainu with `POST /introspect` (RFC 7662): register it
+with `komainu client create ... --introspection-allowed` and send the token with `curl -u
+<id>:<secret> -d token=... http://localhost:8080/introspect`. The answer is `active: false` as soon
+as the grant is revoked. Details: [docs/security/rfc9068.md](docs/security/rfc9068.md) and
+[docs/security/rfc7662.md](docs/security/rfc7662.md).
 
 ## Embedding as a library
 
