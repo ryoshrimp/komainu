@@ -25,6 +25,9 @@ pub enum KeyCommand {
     },
     /// Delete a key. A replacement is made active if the algorithm would have none.
     Revoke {
+        /// ID of the key to revoke.
+        // Generated kids are base64url and may start with `-`.
+        #[arg(allow_hyphen_values = true)]
         kid: String,
         #[arg(long, value_enum, default_value = "text")]
         format: OutputFormat,
@@ -120,4 +123,37 @@ pub(crate) async fn run(service: &SigningKeyService, command: KeyCommand) -> Res
 fn println_json(value: &serde_json::Value) -> Result<(), Exit> {
     println!("{}", to_json(value)?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::KeyCommand;
+    use crate::cli::output::OutputFormat;
+    use crate::cli::{Cli, Command};
+
+    fn revoke(args: &[&str]) -> (String, OutputFormat) {
+        let argv = ["komainu", "key", "revoke"]
+            .into_iter()
+            .chain(args.iter().copied());
+        match Cli::try_parse_from(argv).unwrap().command {
+            Command::Key(KeyCommand::Revoke { kid, format }) => (kid, format),
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn revoke_accepts_a_kid_starting_with_a_hyphen() {
+        assert_eq!(revoke(&["-Cabc_def-ghi"]).0, "-Cabc_def-ghi");
+    }
+
+    #[test]
+    fn revoke_format_works_before_and_after_a_hyphen_kid() {
+        for args in [["--format", "json", "-Cabc"], ["-Cabc", "--format", "json"]] {
+            let (kid, format) = revoke(&args);
+            assert_eq!(kid, "-Cabc");
+            assert!(matches!(format, OutputFormat::Json));
+        }
+    }
 }
