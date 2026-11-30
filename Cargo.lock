@@ -2259,6 +2259,7 @@ dependencies = [
  "http-body-util",
  "komainu-application",
  "komainu-bearer",
+ "komainu-bearer-jwt",
  "komainu-domain",
  "komainu-jose",
  "komainu-testkit",
