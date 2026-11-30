@@ -13,7 +13,6 @@ categories = ["authentication", "web-programming::http-server"]
 komainu-bearer.workspace = true
 komainu-jose.workspace = true
 reqwest.workspace = true
-url.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 time.workspace = true

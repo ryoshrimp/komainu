@@ -1,7 +1,5 @@
 //! The mapping from JWT claims to `VerifiedToken` (§5.3).
 
-use std::collections::BTreeSet;
-
 use komainu_bearer::VerifiedToken;
 use komainu_jose::jwt::{Audience, Decoded};
 
@@ -23,7 +21,7 @@ pub(crate) fn to_verified(decoded: Decoded<AccessTokenClaims>) -> Option<Verifie
         return None;
     }
     let sub = registered.sub.filter(|s| !s.is_empty())?;
-    let scopes = parse_scopes(custom.scope.as_deref())?;
+    let scopes = komainu_bearer::parse_scope(custom.scope.as_deref())?;
     let audiences = match registered.aud? {
         Audience::One(s) => vec![s],
         Audience::Many(v) => v,
@@ -36,21 +34,4 @@ pub(crate) fn to_verified(decoded: Decoded<AccessTokenClaims>) -> Option<Verifie
         token = token.with_subject(subject);
     }
     Some(token)
-}
-
-fn parse_scopes(scope: Option<&str>) -> Option<BTreeSet<String>> {
-    let Some(scope) = scope else {
-        return Some(BTreeSet::new());
-    };
-    scope
-        .split(' ')
-        .map(|s| is_scope_token(s).then(|| s.to_owned()))
-        .collect()
-}
-
-/// RFC 6749 §3.3: `1*( %x21 / %x23-5B / %x5D-7E )`.
-fn is_scope_token(s: &str) -> bool {
-    !s.is_empty()
-        && s.bytes()
-            .all(|b| matches!(b, 0x21 | 0x23..=0x5B | 0x5D..=0x7E))
 }

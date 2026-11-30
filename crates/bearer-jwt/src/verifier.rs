@@ -2,16 +2,16 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use komainu_bearer::{BearerToken, BoxFuture, TokenVerifier, VerifiedToken, VerifyError};
+use komainu_bearer::{
+    BearerToken, BoxFuture, Clock, ServerUrlKind, SystemClock, TokenVerifier, VerifiedToken,
+    VerifyError, authorization_server_metadata_url, check_server_url,
+};
 use komainu_jose::jwt::{self, DEFAULT_LEEWAY, MAX_LEEWAY, Validation};
 use komainu_jose::{Algorithm, JoseError, JwkSet, VerifyingKey, jws};
 
 use crate::claims::{AccessTokenClaims, to_verified};
-use crate::clock::{Clock, SystemClock};
 use crate::error::{BuildError, KeyFetchError};
-use crate::fetch;
 use crate::keys::{KeyStore, KeysOutcome, Remote, State, Target};
-use crate::url_rules;
 
 const ONE_SECOND: Duration = Duration::from_secs(1);
 
@@ -278,21 +278,24 @@ impl JwtVerifierBuilder {
         let source_kind = self.source.kind();
         let prepared = match &self.source {
             KeySource::Discover => {
-                let issuer = url_rules::check(&self.issuer, true).map_err(|reason| {
-                    BuildError::InvalidUrl {
-                        field: "issuer",
-                        reason,
-                    }
-                })?;
+                let issuer =
+                    check_server_url(&self.issuer, ServerUrlKind::Issuer).map_err(|reason| {
+                        BuildError::InvalidUrl {
+                            field: "issuer",
+                            reason,
+                        }
+                    })?;
                 Err(Target::Discover {
-                    metadata_url: fetch::metadata_url(&issuer),
+                    metadata_url: authorization_server_metadata_url(&issuer),
                     issuer: self.issuer.clone(),
                 })
             }
             KeySource::JwksUri(uri) => {
-                url_rules::check(uri, false).map_err(|reason| BuildError::InvalidUrl {
-                    field: "jwks_uri",
-                    reason,
+                check_server_url(uri, ServerUrlKind::Endpoint).map_err(|reason| {
+                    BuildError::InvalidUrl {
+                        field: "jwks_uri",
+                        reason,
+                    }
                 })?;
                 Err(Target::Fixed(uri.clone()))
             }

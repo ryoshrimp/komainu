@@ -1,23 +1,11 @@
 //! HTTP fetching of the metadata and the JWKS, and the parsing of both.
 
+use komainu_bearer::{ServerUrlKind, check_server_url};
 use komainu_jose::{Algorithm, JwkSet};
 use reqwest::header::ACCEPT;
 use serde_json::Value;
-use url::Url;
 
 use crate::error::KeyFetchError;
-use crate::url_rules;
-
-/// The metadata URL of `issuer` (RFC 8414 §3.1). `issuer` has passed [`url_rules::check`].
-pub(crate) fn metadata_url(issuer: &Url) -> String {
-    let path = issuer.path().trim_end_matches('/');
-    let host = issuer.host_str().unwrap_or_default();
-    let port = issuer.port().map(|p| format!(":{p}")).unwrap_or_default();
-    format!(
-        "{}://{host}{port}/.well-known/oauth-authorization-server{path}",
-        issuer.scheme()
-    )
-}
 
 fn transport(url: &str, e: &reqwest::Error) -> KeyFetchError {
     if e.is_timeout() {
@@ -88,7 +76,7 @@ pub(crate) fn parse_metadata(
     let Some(jwks_uri) = object.get("jwks_uri").and_then(Value::as_str) else {
         return Err(invalid("missing jwks_uri"));
     };
-    if url_rules::check(jwks_uri, false).is_err() {
+    if check_server_url(jwks_uri, ServerUrlKind::Endpoint).is_err() {
         return Err(invalid("jwks_uri is not allowed"));
     }
     Ok(jwks_uri.to_owned())
