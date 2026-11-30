@@ -4,13 +4,13 @@ mod common;
 
 use common::*;
 use komainu_application::{
-    AuditActor, AuditKind, ClientInformation, IssueInitialAccessToken, RegistrationError,
-    RegistrationErrorCode, RegistrationMode, RegistrationPolicy, RegistrationRequest,
-    RegistrationService,
+    AuditActor, AuditKind, ClientAuthentication, ClientInformation, IssueInitialAccessToken,
+    RegistrationError, RegistrationErrorCode, RegistrationMode, RegistrationPolicy,
+    RegistrationRequest, RegistrationService, TokenResponse,
 };
 use komainu_domain::{
-    ClientId, ClientKeys, ClientOrigin, ClientStatus, GrantStatus, OpaqueToken, Secret,
-    TokenEndpointAuthMethod,
+    AccessTokenFormat, ClientId, ClientKeys, ClientOrigin, ClientStatus, GrantStatus, OpaqueToken,
+    ResourceUri, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::{Value, json};
 
@@ -1081,4 +1081,126 @@ fn update_and_delete_refuse_other_tokens_and_unusable_clients() {
         block_on(service.delete(&ctx(), &id_b, &token(&b))),
         Err(RegistrationError::InvalidToken)
     ));
+}
+
+// ---- JWT access tokens (jwt-access-token-for-dcr-cimd F-1, F-3, F-4, F-5) ----
+
+fn jwt_policy(alg: SigningAlgorithm) -> RegistrationPolicy {
+    RegistrationPolicy::new(RegistrationMode::Open)
+        .with_access_token_audiences(vec![ResourceUri::try_new("https://api.example").unwrap()])
+        .with_access_token_format(AccessTokenFormat::Jwt)
+        .with_access_token_signing_alg(alg)
+}
+
+fn signing_fixture(policy: RegistrationPolicy) -> (Fixture, RegistrationService) {
+    let fx = Fixture::with_env(rotated_signing_env(config().with_registration(policy)));
+    let service = RegistrationService::new(fx.env.deps.clone());
+    (fx, service)
+}
+
+fn with_refresh() -> Value {
+    json!({
+        "redirect_uris": [REDIRECT],
+        "grant_types": ["authorization_code", "refresh_token"],
+    })
+}
+
+fn row_format(fx: &Fixture, info: &ClientInformation) -> (AccessTokenFormat, SigningAlgorithm) {
+    let id = ClientId::try_new(client_id(info)).unwrap();
+    let record = fx.env.store.state().clients[&id].clone();
+    (record.access_token_format, record.access_token_signing_alg)
+}
+
+fn authentication(info: &ClientInformation) -> ClientAuthentication {
+    ClientAuthentication::Basic {
+        client_id: client_id(info),
+        secret: Secret::new(string(info, "client_secret")),
+    }
+}
+
+fn first_tokens(fx: &Fixture, info: &ClientInformation) -> TokenResponse {
+    create_user(fx, "alice");
+    let id = ClientId::try_new(client_id(info)).unwrap();
+    let code = obtain_code(fx, &id, "alice", &[]);
+    exchange(fx, authentication(info), code_request(&code)).unwrap()
+}
+
+#[test]
+fn a_jwt_policy_issues_jwt_access_tokens_to_dynamic_clients() {
+    let (fx, service) = signing_fixture(jwt_policy(SigningAlgorithm::Es256));
+    let info = register(&service, with_refresh()).unwrap();
+    assert_eq!(
+        row_format(&fx, &info),
+        (AccessTokenFormat::Jwt, SigningAlgorithm::Es256)
+    );
+    let tokens = first_tokens(&fx, &info);
+    let token = tokens.access_token.expose().to_string();
+    let header = jws_part(&token, 0);
+    assert_eq!(header["typ"], "at+jwt");
+    assert_eq!(header["alg"], "ES256");
+    assert_eq!(jws_part(&token, 1)["aud"], "https://api.example");
+}
+
+#[test]
+fn the_jwt_algorithm_follows_the_policy() {
+    let (fx, service) = signing_fixture(jwt_policy(SigningAlgorithm::Rs256));
+    let info = register(&service, with_refresh()).unwrap();
+    let tokens = first_tokens(&fx, &info);
+    let token = tokens.access_token.expose().to_string();
+    assert_eq!(jws_part(&token, 0)["alg"], "RS256");
+}
+
+#[test]
+fn the_default_policy_registers_opaque_rs256_clients() {
+    let (fx, service) = open_fixture();
+    let info = register(&service, minimal()).unwrap();
+    assert_eq!(
+        row_format(&fx, &info),
+        (AccessTokenFormat::Opaque, SigningAlgorithm::Rs256)
+    );
+    let policy = RegistrationPolicy::new(RegistrationMode::Open);
+    assert_eq!(policy.access_token_format, AccessTokenFormat::Opaque);
+    assert_eq!(policy.access_token_signing_alg, SigningAlgorithm::Es256);
+}
+
+#[test]
+fn an_opaque_policy_fixes_the_algorithm_to_rs256() {
+    let policy =
+        jwt_policy(SigningAlgorithm::Es256).with_access_token_format(AccessTokenFormat::Opaque);
+    let (fx, service) = fixture_with(policy, config());
+    let info = register(&service, minimal()).unwrap();
+    assert_eq!(
+        row_format(&fx, &info),
+        (AccessTokenFormat::Opaque, SigningAlgorithm::Rs256)
+    );
+}
+
+#[test]
+fn put_switches_the_format_and_keeps_the_grant() {
+    // Opaque first.
+    let opaque = RegistrationPolicy::new(RegistrationMode::Open)
+        .with_access_token_audiences(vec![ResourceUri::try_new("https://api.example").unwrap()]);
+    let (fx, service) = signing_fixture(opaque);
+    let info = register(&service, with_refresh()).unwrap();
+    let first = first_tokens(&fx, &info);
+    assert_eq!(first.access_token.expose().matches('.').count(), 0);
+    let refresh = first.refresh_token.as_ref().unwrap().expose().to_string();
+
+    // The policy changes; the store stays.
+    let new_config = (*fx.env.deps.config)
+        .clone()
+        .with_registration(jwt_policy(SigningAlgorithm::Es256));
+    let service = RegistrationService::new(reconfigured(&fx, new_config));
+    let id = client_id(&info);
+    let echoed = read(&service, &id, &token(&info)).unwrap();
+    let updated = update(&service, &id, &token(&info), Value::Object(echoed.body)).unwrap();
+    assert_eq!(
+        row_format(&fx, &updated),
+        (AccessTokenFormat::Jwt, SigningAlgorithm::Es256)
+    );
+
+    // The old refresh token still works and now yields a JWT.
+    let next = exchange(&fx, authentication(&info), refresh_request(&refresh, None)).unwrap();
+    let header = jws_part(next.access_token.expose(), 0);
+    assert_eq!(header["typ"], "at+jwt");
 }

@@ -11,7 +11,7 @@ use komainu_application::{
     ClientMetadataDocumentPolicy, FetchedMetadataDocument, IntrospectionRequest,
     MetadataDocumentFetchError, NonRedirectableError, RevocationRequest, TokenError, TokenResponse,
 };
-use komainu_domain::{ClientId, Secret};
+use komainu_domain::{AccessTokenFormat, ClientId, ResourceUri, Secret, SigningAlgorithm};
 use komainu_testkit::{StaticMetadataDocumentFetcher, TestEnv};
 use serde_json::{Value, json};
 
@@ -195,6 +195,27 @@ fn public_cimd_client_runs_the_code_flow_and_refreshes() {
     )
     .unwrap();
     assert!(refreshed.refresh_token.is_some());
+}
+
+#[test]
+fn a_jwt_policy_issues_jwt_access_tokens_to_metadata_document_clients() {
+    let policy = ClientMetadataDocumentPolicy::new(true)
+        .with_access_token_audiences(vec![ResourceUri::try_new("https://api.example").unwrap()])
+        .with_access_token_format(AccessTokenFormat::Jwt)
+        .with_access_token_signing_alg(SigningAlgorithm::Es256);
+    let config = base_config().with_client_metadata_document(policy);
+    let fetcher = StaticMetadataDocumentFetcher::new();
+    let env = rotated_signing_env(config).with_metadata_document_fetcher(Arc::new(fetcher.clone()));
+    let fx = Fixture::with_env(env);
+    create_user(&fx, "alice");
+    let f = Flow { fx, fetcher };
+    f.set(ok(doc(json!({}))));
+    let tokens = f.tokens(f.public());
+    let token = tokens.access_token.expose().to_string();
+    let header = jws_part(&token, 0);
+    assert_eq!(header["typ"], "at+jwt");
+    assert_eq!(header["alg"], "ES256");
+    assert_eq!(jws_part(&token, 1)["aud"], "https://api.example");
 }
 
 #[test]

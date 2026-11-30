@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
-use komainu_domain::{GrantType, ResourceUri, ScopeToken, SigningPolicy, TokenEndpointAuthMethod};
+use komainu_domain::{
+    AccessTokenFormat, GrantType, ResourceUri, ScopeToken, SigningAlgorithm, SigningPolicy,
+    TokenEndpointAuthMethod,
+};
 use time::Duration;
 
 use crate::signing::SigningConfig;
@@ -39,6 +42,12 @@ pub struct RegistrationPolicy {
     pub allowed_scopes: Option<Vec<ScopeToken>>,
     /// `access_token_audiences` given to every dynamic client.
     pub access_token_audiences: Vec<ResourceUri>,
+    /// Format of the access tokens of the clients this policy creates. Defaults to
+    /// [`AccessTokenFormat::Opaque`].
+    pub access_token_format: AccessTokenFormat,
+    /// Signing algorithm of their JWT access tokens. Used only when `access_token_format` is
+    /// [`AccessTokenFormat::Jwt`]. Defaults to [`SigningAlgorithm::Es256`].
+    pub access_token_signing_alg: SigningAlgorithm,
     /// Unused dynamic clients older than this are deleted by `purge_expired`. `None` turns the
     /// automatic deletion off. Must be at least one hour. Defaults to 24 hours.
     pub unused_client_ttl: Option<Duration>,
@@ -53,6 +62,8 @@ impl RegistrationPolicy {
             mode,
             allowed_scopes: None,
             access_token_audiences: Vec::new(),
+            access_token_format: AccessTokenFormat::Opaque,
+            access_token_signing_alg: SigningAlgorithm::Es256,
             unused_client_ttl: Some(Duration::hours(24)),
             require_software_statement: false,
         }
@@ -69,6 +80,20 @@ impl RegistrationPolicy {
     #[must_use]
     pub fn with_access_token_audiences(mut self, value: Vec<ResourceUri>) -> Self {
         self.access_token_audiences = value;
+        self
+    }
+
+    /// Sets `access_token_format`.
+    #[must_use]
+    pub fn with_access_token_format(mut self, value: AccessTokenFormat) -> Self {
+        self.access_token_format = value;
+        self
+    }
+
+    /// Sets `access_token_signing_alg`.
+    #[must_use]
+    pub fn with_access_token_signing_alg(mut self, value: SigningAlgorithm) -> Self {
+        self.access_token_signing_alg = value;
         self
     }
 
@@ -109,6 +134,12 @@ pub struct ClientMetadataDocumentPolicy {
     pub allowed_scopes: Option<Vec<ScopeToken>>,
     /// `access_token_audiences` given to every metadata document client.
     pub access_token_audiences: Vec<ResourceUri>,
+    /// Format of the access tokens of the clients this policy creates. Defaults to
+    /// [`AccessTokenFormat::Opaque`].
+    pub access_token_format: AccessTokenFormat,
+    /// Signing algorithm of their JWT access tokens. Used only when `access_token_format` is
+    /// [`AccessTokenFormat::Jwt`]. Defaults to [`SigningAlgorithm::Es256`].
+    pub access_token_signing_alg: SigningAlgorithm,
     /// Never-used metadata document clients older than this are deleted by
     /// `MaintenanceService::purge_expired`. `None`: never. Default 24 hours, at least 1 hour.
     /// Independent of [`RegistrationPolicy::unused_client_ttl`].
@@ -124,6 +155,8 @@ impl ClientMetadataDocumentPolicy {
             allowed_hosts: Vec::new(),
             allowed_scopes: None,
             access_token_audiences: Vec::new(),
+            access_token_format: AccessTokenFormat::Opaque,
+            access_token_signing_alg: SigningAlgorithm::Es256,
             unused_client_ttl: Some(Duration::hours(24)),
         }
     }
@@ -146,6 +179,20 @@ impl ClientMetadataDocumentPolicy {
     #[must_use]
     pub fn with_access_token_audiences(mut self, value: Vec<ResourceUri>) -> Self {
         self.access_token_audiences = value;
+        self
+    }
+
+    /// Sets `access_token_format`.
+    #[must_use]
+    pub fn with_access_token_format(mut self, value: AccessTokenFormat) -> Self {
+        self.access_token_format = value;
+        self
+    }
+
+    /// Sets `access_token_signing_alg`.
+    #[must_use]
+    pub fn with_access_token_signing_alg(mut self, value: SigningAlgorithm) -> Self {
+        self.access_token_signing_alg = value;
         self
     }
 
@@ -436,6 +483,22 @@ impl ApplicationConfig {
         {
             return Err(ApplicationConfigError::ClientMetadataUnusedTtlTooShort);
         }
+        if registration.mode != RegistrationMode::Disabled {
+            self.check_jwt_access_token(
+                "registration",
+                registration.access_token_format,
+                &registration.access_token_audiences,
+                registration.access_token_signing_alg,
+            )?;
+        }
+        if metadata.enabled {
+            self.check_jwt_access_token(
+                "client_metadata_document",
+                metadata.access_token_format,
+                &metadata.access_token_audiences,
+                metadata.access_token_signing_alg,
+            )?;
+        }
         let signing = self.signing.as_ref().map(SigningConfig::policy);
         let durations = [
             ("authorization_code_ttl", Some(self.authorization_code_ttl)),
@@ -475,6 +538,39 @@ impl ApplicationConfig {
             }
         }
         Ok(())
+    }
+
+    /// Checks a policy that issues JWT access tokens: it needs an audience, signing, and an
+    /// enabled algorithm. Does nothing for `Opaque`.
+    fn check_jwt_access_token(
+        &self,
+        section: &'static str,
+        format: AccessTokenFormat,
+        audiences: &[ResourceUri],
+        alg: SigningAlgorithm,
+    ) -> Result<(), ApplicationConfigError> {
+        match format {
+            AccessTokenFormat::Opaque => Ok(()),
+            AccessTokenFormat::Jwt => {
+                if audiences.is_empty() {
+                    return Err(ApplicationConfigError::JwtAccessTokenWithoutAudience(
+                        section,
+                    ));
+                }
+                let Some(signing) = &self.signing else {
+                    return Err(ApplicationConfigError::JwtAccessTokenWithoutSigning(
+                        section,
+                    ));
+                };
+                if !signing.algorithms().contains(&alg) {
+                    return Err(ApplicationConfigError::JwtAccessTokenAlgorithmDisabled {
+                        section,
+                        alg,
+                    });
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Creates the configuration with the given issuer and the defaults of every other field.
@@ -534,6 +630,22 @@ pub enum ApplicationConfigError {
     /// An `allowed_hosts` entry is not `host` or `*.host`.
     #[error("invalid client_metadata_document host pattern: {0:?}")]
     ClientMetadataHostPatternInvalid(String),
+    /// A policy with `access_token_format = "jwt"` has no `access_token_audiences`. Holds the
+    /// section name.
+    #[error("{0}.access_token_format = \"jwt\" requires {0}.access_token_audiences")]
+    JwtAccessTokenWithoutAudience(&'static str),
+    /// A policy with `access_token_format = "jwt"` while signing is not enabled. Holds the
+    /// section name.
+    #[error(
+        "{0}.access_token_format = \"jwt\" requires signing to be enabled (set signing.encryption_key)"
+    )]
+    JwtAccessTokenWithoutSigning(&'static str),
+    /// `access_token_signing_alg` of a JWT policy is not in `signing.algorithms`.
+    #[error("{section}.access_token_signing_alg {} is not in signing.algorithms", .alg.as_str())]
+    JwtAccessTokenAlgorithmDisabled {
+        section: &'static str,
+        alg: SigningAlgorithm,
+    },
     /// A duration setting is longer than [`ApplicationConfig::MAX_DURATION`]. Holds the
     /// setting's name.
     #[error("{0} must be at most 100 years")]
@@ -625,7 +737,7 @@ mod tests {
 
     fn signing(active: Duration, overlap: Duration) -> SigningConfig {
         SigningConfig::new(
-            vec![komainu_domain::SigningAlgorithm::Es256],
+            vec![SigningAlgorithm::Es256],
             SigningPolicy::new(active, Duration::days(7), overlap).unwrap(),
         )
         .unwrap()
@@ -675,6 +787,181 @@ mod tests {
                 "{name} over max"
             );
         }
+    }
+
+    fn jwt_signing(algorithms: Vec<SigningAlgorithm>) -> SigningConfig {
+        SigningConfig::new(algorithms, SigningPolicy::default()).unwrap()
+    }
+
+    fn audience() -> Vec<ResourceUri> {
+        vec![ResourceUri::try_new("https://api.example").unwrap()]
+    }
+
+    #[test]
+    fn jwt_access_token_defaults_and_builders() {
+        let registration = RegistrationPolicy::default();
+        assert_eq!(registration.access_token_format, AccessTokenFormat::Opaque);
+        assert_eq!(
+            registration.access_token_signing_alg,
+            SigningAlgorithm::Es256
+        );
+        let metadata = ClientMetadataDocumentPolicy::default();
+        assert_eq!(metadata.access_token_format, AccessTokenFormat::Opaque);
+        assert_eq!(metadata.access_token_signing_alg, SigningAlgorithm::Es256);
+
+        let registration = registration
+            .with_access_token_format(AccessTokenFormat::Jwt)
+            .with_access_token_signing_alg(SigningAlgorithm::Rs256);
+        assert_eq!(registration.access_token_format, AccessTokenFormat::Jwt);
+        assert_eq!(
+            registration.access_token_signing_alg,
+            SigningAlgorithm::Rs256
+        );
+        let metadata = metadata
+            .with_access_token_format(AccessTokenFormat::Jwt)
+            .with_access_token_signing_alg(SigningAlgorithm::Rs256);
+        assert_eq!(metadata.access_token_format, AccessTokenFormat::Jwt);
+        assert_eq!(metadata.access_token_signing_alg, SigningAlgorithm::Rs256);
+    }
+
+    #[test]
+    fn validate_checks_jwt_registration_policy_in_order() {
+        let jwt = || {
+            RegistrationPolicy::new(RegistrationMode::Open)
+                .with_access_token_format(AccessTokenFormat::Jwt)
+        };
+        let base = ApplicationConfig::new("https://as.example.com");
+        let section = "registration";
+        assert_eq!(
+            base.clone().with_registration(jwt()).validate(),
+            Err(ApplicationConfigError::JwtAccessTokenWithoutAudience(
+                section
+            ))
+        );
+        let with_audience = jwt().with_access_token_audiences(audience());
+        assert_eq!(
+            base.clone()
+                .with_registration(with_audience.clone())
+                .validate(),
+            Err(ApplicationConfigError::JwtAccessTokenWithoutSigning(
+                section
+            ))
+        );
+        let rs_only = base
+            .clone()
+            .with_signing(jwt_signing(vec![SigningAlgorithm::Rs256]));
+        assert_eq!(
+            rs_only
+                .clone()
+                .with_registration(with_audience.clone())
+                .validate(),
+            Err(ApplicationConfigError::JwtAccessTokenAlgorithmDisabled {
+                section,
+                alg: SigningAlgorithm::Es256
+            })
+        );
+        assert_eq!(
+            rs_only
+                .with_registration(
+                    with_audience
+                        .clone()
+                        .with_access_token_signing_alg(SigningAlgorithm::Rs256)
+                )
+                .validate(),
+            Ok(())
+        );
+        // Policies that are not used are not checked.
+        let disabled = RegistrationPolicy::new(RegistrationMode::Disabled)
+            .with_access_token_format(AccessTokenFormat::Jwt);
+        assert_eq!(base.clone().with_registration(disabled).validate(), Ok(()));
+        let opaque = RegistrationPolicy::new(RegistrationMode::Open);
+        assert_eq!(base.clone().with_registration(opaque).validate(), Ok(()));
+        let metadata_off = ClientMetadataDocumentPolicy::new(false)
+            .with_access_token_format(AccessTokenFormat::Jwt);
+        assert_eq!(
+            base.with_client_metadata_document(metadata_off).validate(),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn validate_checks_jwt_client_metadata_policy_in_order() {
+        let jwt = |policy: ClientMetadataDocumentPolicy| {
+            ApplicationConfig::new("https://as.example.com").with_client_metadata_document(
+                policy.with_access_token_format(AccessTokenFormat::Jwt),
+            )
+        };
+        let section = "client_metadata_document";
+        assert_eq!(
+            jwt(ClientMetadataDocumentPolicy::new(true)).validate(),
+            Err(ApplicationConfigError::JwtAccessTokenWithoutAudience(
+                section
+            ))
+        );
+        let with_audience =
+            ClientMetadataDocumentPolicy::new(true).with_access_token_audiences(audience());
+        assert_eq!(
+            jwt(with_audience.clone()).validate(),
+            Err(ApplicationConfigError::JwtAccessTokenWithoutSigning(
+                section
+            ))
+        );
+        let rs_only = jwt_signing(vec![SigningAlgorithm::Rs256]);
+        assert_eq!(
+            jwt(with_audience.clone())
+                .with_signing(rs_only.clone())
+                .validate(),
+            Err(ApplicationConfigError::JwtAccessTokenAlgorithmDisabled {
+                section,
+                alg: SigningAlgorithm::Es256
+            })
+        );
+        assert_eq!(
+            jwt(with_audience.with_access_token_signing_alg(SigningAlgorithm::Rs256))
+                .with_signing(rs_only)
+                .validate(),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn validate_checks_the_registration_policy_before_the_metadata_one() {
+        let config = ApplicationConfig::new("https://as.example.com")
+            .with_registration(
+                RegistrationPolicy::new(RegistrationMode::Open)
+                    .with_access_token_format(AccessTokenFormat::Jwt),
+            )
+            .with_client_metadata_document(
+                ClientMetadataDocumentPolicy::new(true)
+                    .with_access_token_format(AccessTokenFormat::Jwt),
+            );
+        assert_eq!(
+            config.validate(),
+            Err(ApplicationConfigError::JwtAccessTokenWithoutAudience(
+                "registration"
+            ))
+        );
+    }
+
+    #[test]
+    fn jwt_access_token_error_messages() {
+        assert_eq!(
+            ApplicationConfigError::JwtAccessTokenWithoutAudience("registration").to_string(),
+            "registration.access_token_format = \"jwt\" requires registration.access_token_audiences"
+        );
+        assert_eq!(
+            ApplicationConfigError::JwtAccessTokenWithoutSigning("client_metadata_document")
+                .to_string(),
+            "client_metadata_document.access_token_format = \"jwt\" requires signing to be enabled (set signing.encryption_key)"
+        );
+        assert_eq!(
+            ApplicationConfigError::JwtAccessTokenAlgorithmDisabled {
+                section: "registration",
+                alg: SigningAlgorithm::Es256
+            }
+            .to_string(),
+            "registration.access_token_signing_alg ES256 is not in signing.algorithms"
+        );
     }
 
     #[test]

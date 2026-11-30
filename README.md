@@ -108,7 +108,9 @@ Grants and endpoints:
   client registered with `--access-token-format jwt` gets an access token that is a signed JWT
   (`typ: at+jwt`), with the audience (`--access-token-audience`) and signing algorithm
   (`--access-token-signing-alg`, RS256 by default) set on the client. The default is still the
-  opaque token. See [JWT access tokens](#jwt-access-tokens)
+  opaque token. A DCR or CIMD client gets a JWT when `[registration]` or
+  `[client_metadata_document]` sets `access_token_format = "jwt"`. See
+  [JWT access tokens](#jwt-access-tokens)
 - A library API to verify access tokens (`TokenService::verify_access_token`)
 
 Operations:
@@ -210,8 +212,8 @@ Environment variables override the file: `KOMAINU_<SECTION>__<KEY>`, for example
 | `[session]` | `cookie_secure`, `ttl_secs` |
 | `[oauth]` | lifetimes of codes, access tokens, refresh tokens and authorization requests, `require_state` |
 | `[clients]` | `allow_public` |
-| `[registration]` | `mode` (`disabled`, `initial_access_token` or `open`), `allowed_scopes`, `access_token_audiences`, `unused_client_ttl_secs`, `require_software_statement` |
-| `[client_metadata_document]` | `enabled`, `allowed_hosts`, `allowed_scopes`, `access_token_audiences`, `max_document_bytes`, `unused_client_ttl_secs` |
+| `[registration]` | `mode` (`disabled`, `initial_access_token` or `open`), `allowed_scopes`, `access_token_audiences`, `access_token_format`, `access_token_signing_alg`, `unused_client_ttl_secs`, `require_software_statement` |
+| `[client_metadata_document]` | `enabled`, `allowed_hosts`, `allowed_scopes`, `access_token_audiences`, `access_token_format`, `access_token_signing_alg`, `max_document_bytes`, `unused_client_ttl_secs` |
 | `[metadata]` | `service_documentation`, `op_policy_uri`, `op_tos_uri`, `ui_locales_supported`, `publish_scopes`, `signed_metadata` |
 | `[[scopes]]` | `name` and `description` of every scope clients may use |
 | `[cleanup]` | `enabled`, `interval_secs`, `grace_secs`, `audit_retention_days` |
@@ -278,8 +280,10 @@ turn it on:
 ```toml
 [registration]
 mode = "initial_access_token"
-allowed_scopes = ["read"]        # omitted: every scope of [[scopes]]
-unused_client_ttl_secs = 86400   # delete a dynamic client that was never used; 0 turns it off
+allowed_scopes = ["read"]           # omitted: every scope of [[scopes]]
+access_token_format = "opaque"      # "opaque" | "jwt"; jwt needs access_token_audiences and [signing]
+access_token_signing_alg = "ES256"  # "ES256" | "RS256"; used only for jwt
+unused_client_ttl_secs = 86400      # delete a dynamic client that was never used; 0 turns it off
 ```
 
 ```sh
@@ -294,10 +298,11 @@ komainu access-token revoke ID
 The `201` response has `client_id`, the `client_secret` (for a secret method; shown only then),
 `registration_access_token` and `registration_client_uri`. The client reads, replaces and deletes
 its registration with `GET`, `PUT` and `DELETE` on `registration_client_uri`, using the
-registration access token. A dynamic client gets no consent skipping, no introspection rights and
-opaque access tokens only; the consent and login screens call it an unverified application and
-show the host of its redirect URI. Software statements signed by an issuer created with
-`--software-statements allow` are accepted (`require_software_statement` makes them mandatory).
+registration access token. A dynamic client gets no consent skipping and no introspection rights,
+and opaque access tokens unless `access_token_format = "jwt"`; the consent and login screens call
+it an unverified application and show the host of its redirect URI. Software statements signed by
+an issuer created with `--software-statements allow` are accepted (`require_software_statement`
+makes them mandatory).
 `komainu client delete CLIENT_ID` deletes any client. The metadata advertises
 `registration_endpoint` when registration is on. See
 [docs/security/rfc7591.md](docs/security/rfc7591.md) and
@@ -326,9 +331,11 @@ To turn it on:
 [client_metadata_document]
 enabled = true
 allowed_hosts = ["*.example.com"]
-allowed_scopes = ["read"]        # empty: every scope of [[scopes]] (unlike [registration])
-max_document_bytes = 5120        # 1 to 65536
-unused_client_ttl_secs = 86400   # delete a client never used; 0 turns it off, else at least 3600
+allowed_scopes = ["read"]           # empty: every scope of [[scopes]] (unlike [registration])
+access_token_format = "opaque"      # "opaque" | "jwt"; jwt needs access_token_audiences and [signing]
+access_token_signing_alg = "ES256"  # "ES256" | "RS256"; used only for jwt
+max_document_bytes = 5120           # 1 to 65536
+unused_client_ttl_secs = 86400      # delete a client never used; 0 turns it off, else at least 3600
 ```
 
 The document is fetched with SSRF protection (`https` only, no redirects, no proxy, global
@@ -353,7 +360,9 @@ By default the access token is a random opaque string. A client registered with
 `--access-token-format jwt` gets an [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) JWT instead,
 so a resource server can check it with the public keys at `GET /jwks`, without calling komainu.
 Signing must be on (`[signing]`, see [docs/getting-started.md](docs/getting-started.md)), and
-`algorithms` must contain the client's `--access-token-signing-alg` (RS256 by default).
+`algorithms` must contain the client's `--access-token-signing-alg` (RS256 by default). Clients
+that register through DCR or CIMD get JWTs with `access_token_format = "jwt"` in `[registration]`
+or `[client_metadata_document]` (`access_token_signing_alg` is `ES256` by default there).
 
 ```sh
 komainu client create --name api-client --grant-type client_credentials --scope read \

@@ -11,6 +11,14 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- JWT access tokens for DCR and CIMD clients ([#101](https://github.com/ryoshrimp/komainu/issues/101)).
+  `RegistrationPolicy` and `ClientMetadataDocumentPolicy` have the fields `access_token_format`
+  (default `Opaque`) and `access_token_signing_alg` (default `Es256`, used only for `Jwt`) and the
+  builders `with_access_token_format` and `with_access_token_signing_alg`. The server
+  configuration has the keys `access_token_format` and `access_token_signing_alg` in
+  `[registration]` and `[client_metadata_document]`. The example `jwt_mcp_server` in
+  `komainu-bearer-jwt` (`cargo run -p komainu-bearer-jwt --example jwt_mcp_server`) is new, and
+  `scripts/mcp-e2e/run.sh [opaque|jwt|all]` runs a scenario for each format (CI runs both).
 - The login screen and the consent screen show an extra warning when a DCR or CIMD client's redirect
   URI is an `http` URI on loopback (`http://localhost`, `http://127.0.0.1` or `http://[::1]`). New fields: `LoginScreen::loopback_redirect`
   and `ConsentScreen::loopback_redirect` in `komainu-http`, `ConsentPrompt::loopback_redirect` and
@@ -359,6 +367,9 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- Breaking (new values): `ApplicationConfigError::JwtAccessTokenWithoutAudience`,
+  `JwtAccessTokenWithoutSigning` and `JwtAccessTokenAlgorithmDisabled`. An exhaustive `match` on
+  `ApplicationConfigError` no longer compiles.
 - `AccessTokenInfo` (from `TokenService::verify_access_token`) has a new public field `audiences`;
   code that builds `AccessTokenInfo` with a struct literal must set it.
 - A client with two or more `access_token_audiences` must send `resource` on `POST /token`; when

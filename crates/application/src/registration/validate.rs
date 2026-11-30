@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use komainu_domain::{
-    Client, ClientId, ClientKeys, ClientName, ClientType, DomainError, GrantType, HttpsUrl,
-    JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata, ScopeSet, ScopeToken,
-    SigningAlgorithm, TokenEndpointAuthMethod,
+    AccessTokenFormat, Client, ClientId, ClientKeys, ClientName, ClientType, DomainError,
+    GrantType, HttpsUrl, JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata,
+    ScopeSet, ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::Value;
 
@@ -139,9 +139,12 @@ pub(super) fn validate(
         keys,
         allowed_origins: Vec::new(),
         frame_ancestors: Vec::new(),
-        access_token_format: komainu_domain::AccessTokenFormat::Opaque,
+        access_token_format: policy.access_token_format,
         access_token_audiences: policy.access_token_audiences.clone(),
-        access_token_signing_alg: SigningAlgorithm::Rs256,
+        access_token_signing_alg: match policy.access_token_format {
+            AccessTokenFormat::Jwt => policy.access_token_signing_alg,
+            AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
+        },
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
         introspection_resources: Vec::new(),

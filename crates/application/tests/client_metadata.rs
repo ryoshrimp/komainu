@@ -16,8 +16,8 @@ use komainu_application::{
     MetadataDocumentFetcher, ScopeDefinition,
 };
 use komainu_domain::{
-    Client, ClientId, ClientOrigin, GrantId, IssuerId, NewTrustedIssuer, ResourceUri, ScopeSet,
-    ScopeToken, TokenEndpointAuthMethod, TrustedIssuer,
+    AccessTokenFormat, Client, ClientId, ClientOrigin, GrantId, IssuerId, NewTrustedIssuer,
+    ResourceUri, ScopeSet, ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod, TrustedIssuer,
 };
 use komainu_testkit::{StaticMetadataDocumentFetcher, TestEnv};
 use serde_json::{Value, json};
@@ -920,6 +920,131 @@ fn a_dropped_request_leaves_no_state() {
         assert_eq!(deps.client_metadata_documents.tracked_urls(), 1);
     }
     assert_eq!(deps.client_metadata_documents.tracked_urls(), 0);
+}
+
+// ---- JWT access tokens (jwt-access-token-for-dcr-cimd F-2..F-5, N-2) ---------------------
+
+fn jwt_config(alg: SigningAlgorithm) -> ApplicationConfig {
+    let policy = ClientMetadataDocumentPolicy::new(true)
+        .with_access_token_audiences(vec![ResourceUri::try_new("https://api.example").unwrap()])
+        .with_access_token_format(AccessTokenFormat::Jwt)
+        .with_access_token_signing_alg(alg);
+    base_config().with_client_metadata_document(policy)
+}
+
+fn format_of(s: &Setup) -> (AccessTokenFormat, SigningAlgorithm) {
+    let client = s.client(URL).unwrap();
+    (
+        client.access_token_format(),
+        client.access_token_signing_alg(),
+    )
+}
+
+#[test]
+fn the_default_policy_stores_opaque_rs256_clients() {
+    let policy = ClientMetadataDocumentPolicy::new(true);
+    assert_eq!(policy.access_token_format, AccessTokenFormat::Opaque);
+    assert_eq!(policy.access_token_signing_alg, SigningAlgorithm::Es256);
+    let s = setup();
+    s.set(ok(doc(json!({}))));
+    s.authorize().unwrap();
+    assert_eq!(
+        format_of(&s),
+        (AccessTokenFormat::Opaque, SigningAlgorithm::Rs256)
+    );
+}
+
+#[test]
+fn a_jwt_policy_stores_jwt_clients_with_the_policy_algorithm() {
+    for alg in [SigningAlgorithm::Es256, SigningAlgorithm::Rs256] {
+        let s = setup_with(jwt_config(alg));
+        s.set(ok(doc(json!({}))));
+        s.authorize().unwrap();
+        assert_eq!(format_of(&s), (AccessTokenFormat::Jwt, alg));
+    }
+}
+
+#[test]
+fn an_opaque_policy_fixes_the_algorithm_and_refetch_is_not_audited() {
+    let policy = ClientMetadataDocumentPolicy::new(true)
+        .with_access_token_signing_alg(SigningAlgorithm::Es256);
+    let s = setup_with(base_config().with_client_metadata_document(policy));
+    s.set(ok(doc(json!({}))));
+    s.authorize().unwrap();
+    assert_eq!(
+        format_of(&s),
+        (AccessTokenFormat::Opaque, SigningAlgorithm::Rs256)
+    );
+    s.expire();
+    s.authorize().unwrap();
+    assert_eq!(s.calls(), 2);
+    assert!(s.events(AuditKind::ClientUpdated).is_empty());
+}
+
+#[test]
+fn refetch_switches_the_format_and_keeps_the_grant() {
+    const CB: &str = "https://app.example.com/cb";
+    let fetcher = StaticMetadataDocumentFetcher::new();
+    let opaque = base_config().with_client_metadata_document(
+        ClientMetadataDocumentPolicy::new(true).with_access_token_audiences(vec![
+            ResourceUri::try_new("https://api.example").unwrap(),
+        ]),
+    );
+    let env = rotated_signing_env(opaque).with_metadata_document_fetcher(Arc::new(fetcher.clone()));
+    let fx = Fixture::with_env(env);
+    create_user(&fx, "alice");
+    fetcher.set(
+        &id(URL),
+        ok(doc(
+            json!({"grant_types": ["authorization_code", "refresh_token"]}),
+        )),
+    );
+    let public = || komainu_application::ClientAuthentication::PublicId {
+        client_id: URL.to_owned(),
+    };
+    let code = obtain_code_with(
+        &fx,
+        "alice",
+        params(
+            &id(URL),
+            &[("redirect_uri", CB), ("resource", "https://api.example")],
+        ),
+    );
+    let mut request = code_request(&code);
+    request.redirect_uri = Some(CB.to_owned());
+    let first = exchange(&fx, public(), request).unwrap();
+    assert_eq!(first.access_token.expose().matches('.').count(), 0);
+    let refresh = first.refresh_token.as_ref().unwrap().expose().to_string();
+
+    // The policy changes; the store stays.
+    let deps = reconfigured(&fx, jwt_config(SigningAlgorithm::Es256));
+    fx.env.clock.advance(time::Duration::hours(25));
+    block_on(deps.client_metadata_documents.prepare(
+        &deps,
+        &ctx(),
+        &id(URL),
+        ResolveEndpoint::Authorize,
+    ))
+    .unwrap();
+    let client = block_on(async {
+        let mut uow = fx.env.deps.store.begin().await.unwrap();
+        uow.clients().find(&id(URL)).await.unwrap().unwrap()
+    });
+    assert_eq!(client.access_token_format(), AccessTokenFormat::Jwt);
+    assert_eq!(client.access_token_signing_alg(), SigningAlgorithm::Es256);
+    let updated = fx
+        .env
+        .store
+        .audit_events()
+        .into_iter()
+        .filter(|e| e.kind == AuditKind::ClientUpdated)
+        .count();
+    assert_eq!(updated, 1);
+
+    // The refresh token from before still works and now yields a JWT.
+    let token = komainu_application::TokenService::new(deps.clone());
+    let next = block_on(token.exchange(&ctx(), public(), refresh_request(&refresh, None))).unwrap();
+    assert_eq!(jws_part(next.access_token.expose(), 0)["typ"], "at+jwt");
 }
 
 // ---- configuration ------------------------------------------------------------------------

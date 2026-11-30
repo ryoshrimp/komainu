@@ -55,9 +55,13 @@ fn registration_policy(config: RegistrationConfig) -> anyhow::Result<Registratio
         mode,
         audiences,
         scopes,
+        access_token_format,
+        access_token_signing_alg,
     } = registration_parts(&config)?;
     let mut policy = RegistrationPolicy::new(mode)
         .with_access_token_audiences(audiences)
+        .with_access_token_format(access_token_format)
+        .with_access_token_signing_alg(access_token_signing_alg)
         .with_unused_client_ttl(match config.unused_client_ttl_secs {
             0 => None,
             value => Some(secs(value)),
@@ -83,10 +87,14 @@ fn client_metadata_document_policy(
         audiences,
         scopes,
         unused_client_ttl_secs,
+        access_token_format,
+        access_token_signing_alg,
     } = client_metadata_document_parts(config)?;
     let mut policy = ClientMetadataDocumentPolicy::new(config.enabled)
         .with_allowed_hosts(hosts)
         .with_access_token_audiences(audiences)
+        .with_access_token_format(access_token_format)
+        .with_access_token_signing_alg(access_token_signing_alg)
         .with_unused_client_ttl(unused_client_ttl_secs.map(secs));
     if let Some(scopes) = scopes {
         policy = policy.with_allowed_scopes(scopes);
@@ -289,6 +297,7 @@ mod tests {
     use figment::Jail;
 
     use komainu::application::ApplicationConfigError;
+    use komainu::domain::AccessTokenFormat;
 
     use super::*;
     use crate::config;
@@ -297,6 +306,15 @@ mod tests {
     const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
     fn settings(extra_oauth: &str, extra_signing: &str) -> anyhow::Result<Settings> {
+        settings_with(extra_oauth, extra_signing, "")
+    }
+
+    /// `settings` with `sections` (whole TOML sections) appended after `[signing]`.
+    fn settings_with(
+        extra_oauth: &str,
+        extra_signing: &str,
+        sections: &str,
+    ) -> anyhow::Result<Settings> {
         let mut result = None;
         Jail::expect_with(|jail| {
             let mut file = EXAMPLE
@@ -305,6 +323,7 @@ mod tests {
             if !extra_signing.is_empty() {
                 file.push_str(&format!("\n[signing]\n{extra_signing}\n"));
             }
+            file.push_str(&format!("\n{sections}\n"));
             jail.create_file("komainu.toml", &file)?;
             let mut config = config::load(None).expect("load");
             config::validate(&mut config).expect("validate");
@@ -319,7 +338,11 @@ mod tests {
     }
 
     fn rejection(extra_oauth: &str, extra_signing: &str) -> String {
-        let error = settings(extra_oauth, extra_signing)
+        rejection_with(extra_oauth, extra_signing, "")
+    }
+
+    fn rejection_with(extra_oauth: &str, extra_signing: &str, sections: &str) -> String {
+        let error = settings_with(extra_oauth, extra_signing, sections)
             .err()
             .expect("rejected");
         let text = format!("{error:#}");
@@ -407,6 +430,74 @@ mod tests {
             Ok(())
         });
         result.expect("ran")
+    }
+
+    #[test]
+    fn access_token_format_defaults_to_opaque_es256() {
+        let settings = settings("", "").expect("ok");
+        let registration = &settings.application.registration;
+        assert_eq!(registration.access_token_format, AccessTokenFormat::Opaque);
+        assert_eq!(
+            registration.access_token_signing_alg,
+            SigningAlgorithm::Es256
+        );
+        let cimd = &settings.application.client_metadata_document;
+        assert_eq!(cimd.access_token_format, AccessTokenFormat::Opaque);
+        assert_eq!(cimd.access_token_signing_alg, SigningAlgorithm::Es256);
+    }
+
+    #[test]
+    fn access_token_format_and_alg_are_passed_to_both_policies() {
+        let jwt = "access_token_format = \"jwt\"\naccess_token_signing_alg = \"ES256\"\n\
+                   access_token_audiences = [\"https://api.example.com/\"]\n";
+        let settings = settings_with(
+            "",
+            &signing(""),
+            &format!("[registration]\nmode = \"open\"\n{jwt}"),
+        )
+        .expect("ok");
+        let policy = &settings.application.registration;
+        assert_eq!(policy.access_token_format, AccessTokenFormat::Jwt);
+        assert_eq!(policy.access_token_signing_alg, SigningAlgorithm::Es256);
+        settings.application.validate().expect("valid");
+
+        let settings = settings_with(
+            "",
+            &signing(""),
+            &format!("[client_metadata_document]\nenabled = true\n{jwt}"),
+        )
+        .expect("ok");
+        let policy = &settings.application.client_metadata_document;
+        assert_eq!(policy.access_token_format, AccessTokenFormat::Jwt);
+        assert_eq!(policy.access_token_signing_alg, SigningAlgorithm::Es256);
+        settings.application.validate().expect("valid");
+    }
+
+    #[test]
+    fn jwt_access_token_misconfiguration_is_rejected_by_the_application_validation() {
+        let text = rejection_with(
+            "",
+            &signing(""),
+            "[registration]\nmode = \"open\"\naccess_token_format = \"jwt\"\n",
+        );
+        assert!(
+            text.contains(
+                "registration.access_token_format = \"jwt\" requires registration.access_token_audiences"
+            ),
+            "{text}"
+        );
+        let text = rejection_with(
+            "",
+            &signing(""),
+            "[client_metadata_document]\nenabled = true\naccess_token_format = \"jwt\"\n\
+             access_token_signing_alg = \"RS256\"\naccess_token_audiences = [\"https://api.example.com/\"]\n",
+        );
+        assert!(
+            text.contains(
+                "client_metadata_document.access_token_signing_alg RS256 is not in signing.algorithms"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

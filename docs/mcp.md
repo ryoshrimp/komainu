@@ -76,6 +76,7 @@ For DCR, which the example and `scripts/mcp-e2e/run.sh` use:
 mode = "open"
 allowed_scopes = ["mcp"]
 access_token_audiences = ["http://127.0.0.1:8090/mcp"]
+# access_token_format = "jwt"   # JWT access tokens for a JWT-verifying server (needs [signing])
 ```
 
 For CIMD:
@@ -86,6 +87,7 @@ enabled = true
 allowed_hosts = ["*.example.com"]   # empty accepts every host; use a list in production
 allowed_scopes = ["mcp"]
 access_token_audiences = ["https://mcp.example.com/mcp"]
+# access_token_format = "jwt"   # see above
 ```
 
 **Put the Resource URI of your MCP server in `access_token_audiences` of the configuration file
@@ -117,6 +119,11 @@ in the example), with a lowercase scheme and host and no trailing `/`. The same 
 `BearerConfig::new`, the `resource` of the protected resource metadata,
 `--introspection-resource`, and the `access_token_audiences` of komainu. komainu compares them
 byte for byte (see [#104](https://github.com/ryoshrimp/komainu/issues/104)).
+
+For a JWT-verifying server, start from
+[`jwt_mcp_server.rs`](../crates/bearer-jwt/examples/jwt_mcp_server.rs) instead. It needs no client
+in komainu and no secret, only `MCP_AS_ISSUER`, `MCP_RESOURCE` and `MCP_LISTEN`:
+`cargo run -p komainu-bearer-jwt --example jwt_mcp_server`.
 
 **Run the example:**
 
@@ -177,22 +184,25 @@ Two limits of the example to know before you copy it:
 | How | Asks komainu's `POST /introspect` about every token | Checks the signature and claims of an [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) JWT with the keys at `GET /jwks` |
 | Revocation | Seen on the next request | Not seen before `exp` |
 | Cost | One round trip to komainu per request | None after the keys are cached |
-| Tokens | Works for every client | Only for a client created with `--access-token-format jwt` |
-| Setup | `--introspection-allowed --introspection-resource` on the MCP server's client | `[signing]` on, and `--access-token-format jwt --access-token-audience <Resource URI>` on the client |
+| Tokens | Works for every client | Only for a client with a JWT access token format (`--access-token-format jwt`, or `access_token_format = "jwt"` for DCR and CIMD) |
+| Setup | `--introspection-allowed --introspection-resource` on the MCP server's client | `[signing]` on, and `--access-token-format jwt --access-token-audience <Resource URI>` on the client (DCR and CIMD: `access_token_format = "jwt"` and `access_token_audiences` in the configuration) |
 
-Use introspection for clients that register through DCR or CIMD: komainu issues them opaque
-access tokens only ([#101](https://github.com/ryoshrimp/komainu/issues/101)), so the JWT verifier
-cannot read them. Use the JWT verifier when you pre-register the clients with
-`--access-token-format jwt` and prefer to save the round trip. The two crates are described in
+Clients that register through DCR or CIMD get opaque access tokens unless you set
+`access_token_format = "jwt"` in `[registration]` or `[client_metadata_document]` (this needs
+`access_token_audiences` and `[signing]`; `access_token_signing_alg` is `ES256` by default). Use
+the JWT verifier for clients that get JWTs and prefer to save the round trip; otherwise use
+introspection. The two crates are described in
 their READMEs: [komainu-bearer-introspection](../crates/bearer-introspection/README.md) and
 [komainu-bearer-jwt](../crates/bearer-jwt/README.md).
 
 ## 5. Try it locally
 
-`scripts/mcp-e2e/run.sh` starts komainu and the example, then runs a client built with the MCP
-TypeScript SDK through the whole flow: discovery, registration, sign-in with PKCE, the `whoami`
-tool, and the scope and session checks. It needs `cargo`, `node` 22 or later, `npm`, `curl`,
-`python3`, `openssl` and PostgreSQL, and ports 8080, 8090 and 9090 must be free.
+`scripts/mcp-e2e/run.sh [opaque|jwt|all]` starts komainu and the example (`mcp_server` with
+introspection for `opaque`, `jwt_mcp_server` with JWT access tokens for `jwt`; `all` is the
+default), then runs a client built with the MCP TypeScript SDK through the whole flow: discovery,
+registration, sign-in with PKCE, the `whoami` tool, and the scope and session checks. It
+needs `cargo`, `node` 22 or later, `npm`, `curl`, `python3`, `openssl` and PostgreSQL, and ports
+8080, 8090 and 9090 must be free.
 
 ```sh
 docker run -d --rm --name komainu-mcp-e2e-pg -p 5432:5432 \
@@ -208,7 +218,6 @@ the same script in the `mcp-e2e` job.
 
 Where komainu does not yet meet the MCP specification, or MCP clients may be affected:
 
-- [#101](https://github.com/ryoshrimp/komainu/issues/101): DCR and CIMD clients cannot get JWT access tokens, so a JWT-verifying resource server cannot serve them.
 - [#103](https://github.com/ryoshrimp/komainu/issues/103): redirect URIs with a private-use scheme are accepted, but MCP allows only `localhost` and HTTPS.
 - [#104](https://github.com/ryoshrimp/komainu/issues/104): an uppercase scheme or host in `resource` is a different resource, because the audience is compared byte for byte.
 - [#105](https://github.com/ryoshrimp/komainu/issues/105): the consent screen shows the host of the redirect URI only for unverified clients, not for pre-registered ones.
