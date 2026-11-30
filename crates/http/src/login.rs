@@ -75,6 +75,7 @@ async fn login_screen(
                 unverified: view.unverified,
                 client_id_host: view.client_id_host.as_deref(),
                 redirect_host: &view.redirect_host,
+                loopback_redirect: view.loopback_redirect,
                 username,
                 error,
             };

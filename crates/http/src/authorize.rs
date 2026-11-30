@@ -122,6 +122,7 @@ fn outcome_response(
                 unverified: prompt.unverified,
                 client_id_host: prompt.client_id_host.as_deref(),
                 redirect_host: &prompt.redirect_host,
+                loopback_redirect: prompt.loopback_redirect,
                 scopes: &prompt.scopes,
                 resources: &prompt.resources,
             };
