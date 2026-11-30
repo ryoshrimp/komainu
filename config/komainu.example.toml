@@ -66,6 +66,15 @@ allow_public = false
 # max_document_bytes = 5120       # 1 to 65536
 # unused_client_ttl_secs = 86400  # delete never-used clients after this; 0 turns it off, else 3600 to 3153600000
 
+# Optional members of the authorization server metadata (RFC 8414).
+# [metadata]
+# service_documentation = "https://docs.example.com/"  # human-readable documentation; absolute http(s) URL
+# op_policy_uri = "https://example.com/policy"         # policy for client registrants
+# op_tos_uri = "https://example.com/terms"             # terms of service
+# ui_locales_supported = ["ja", "en-US"]               # language tags of the UI
+# publish_scopes = true                                # false omits scopes_supported
+# signed_metadata = false                              # true adds signed_metadata; needs [signing]
+
 [[scopes]]
 name = "read"
 description = "Read your data"

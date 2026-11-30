@@ -13,14 +13,15 @@ use komainu::application::{
     RequestContext, ScopeDefinition, new_uuid_v7,
 };
 use komainu::domain::{GrantType, ScopeToken, TokenEndpointAuthMethod};
-use komainu::http::{ContentSecurityPolicy, HttpConfig};
+use komainu::http::{ContentSecurityPolicy, HttpConfig, MetadataConfig};
 use komainu::{
     AesGcmKeySealer, KeySealer, Komainu, SigningAlgorithm, SigningConfig, SigningPolicy,
 };
 
 use crate::config::{
     CleanupConfig, ClientMetadataDocumentConfig, ClientMetadataDocumentParts, Config, LogConfig,
-    RegistrationConfig, RegistrationParts, client_metadata_document_parts, registration_parts,
+    RegistrationConfig, RegistrationParts, client_metadata_document_parts, metadata_config,
+    registration_parts,
 };
 
 /// Request body limit of the form endpoints (server.md: fixed, not configurable).
@@ -44,6 +45,8 @@ pub struct Settings {
     /// `client_metadata_document.enabled`. Its body limit is `max_document_bytes`. Replace it
     /// before [`services`] to inject another fetcher (tests do).
     pub metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
+    /// Optional authorization server metadata members (`[metadata]`).
+    pub metadata: MetadataConfig,
 }
 
 /// Maps `[registration]` to the policy. `unused_client_ttl_secs = 0` means no automatic deletion.
@@ -118,6 +121,7 @@ impl Settings {
             clients,
             registration,
             client_metadata_document,
+            metadata,
             scopes,
             cleanup,
             log,
@@ -222,6 +226,7 @@ impl Settings {
             key_sealer,
             rotation_interval: Duration::from_secs(signing.rotation_interval_secs),
             metadata_document_fetcher,
+            metadata: metadata_config(&metadata)?,
         })
     }
 }
@@ -252,11 +257,13 @@ pub fn services(
     http: HttpConfig,
     key_sealer: Option<Arc<dyn KeySealer>>,
     metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
+    metadata: MetadataConfig,
 ) -> anyhow::Result<Services> {
     let mut builder = Komainu::builder()
         .store(store)
         .application_config(application)
-        .http_config(http);
+        .http_config(http)
+        .with_metadata_config(metadata);
     if let Some(sealer) = key_sealer {
         builder = builder.key_sealer(sealer);
     }

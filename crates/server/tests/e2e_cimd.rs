@@ -91,6 +91,7 @@ async fn metadata_document_public_client_runs_the_code_flow() {
         settings.http,
         settings.key_sealer,
         settings.metadata_document_fetcher,
+        settings.metadata,
     )
     .unwrap();
     services

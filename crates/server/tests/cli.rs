@@ -50,6 +50,7 @@ impl Env {
             settings.http,
             settings.key_sealer,
             settings.metadata_document_fetcher,
+            settings.metadata,
         )
         .unwrap()
     }
