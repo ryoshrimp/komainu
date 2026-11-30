@@ -82,6 +82,9 @@ tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.18", default-features = false }
 
+# MCP (example only)
+rmcp = { version = "3.12", default-features = false }
+
 # HTTP client
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 
