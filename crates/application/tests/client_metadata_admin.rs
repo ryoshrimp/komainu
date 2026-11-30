@@ -34,9 +34,14 @@ fn base_config() -> ApplicationConfig {
 struct Flow {
     fx: Fixture,
     fetcher: StaticMetadataDocumentFetcher,
+    redirect_uri: String,
 }
 
 fn flow_with(config: ApplicationConfig) -> Flow {
+    flow_with_redirect(config, CB)
+}
+
+fn flow_with_redirect(config: ApplicationConfig, redirect_uri: &str) -> Flow {
     let fetcher = StaticMetadataDocumentFetcher::new();
     let env = TestEnv::new(config).with_metadata_document_fetcher(Arc::new(fetcher.clone()));
     let fx = Fixture::with_env(env);
@@ -44,7 +49,7 @@ fn flow_with(config: ApplicationConfig) -> Flow {
     let doc = json!({
         "client_id": URL,
         "client_name": "Example App",
-        "redirect_uris": [CB],
+        "redirect_uris": [redirect_uri],
         "grant_types": ["authorization_code", "refresh_token"],
         "software_id": "sw-1",
         "software_version": "1.2",
@@ -57,7 +62,11 @@ fn flow_with(config: ApplicationConfig) -> Flow {
             max_age: None,
         }),
     );
-    Flow { fx, fetcher }
+    Flow {
+        fx,
+        fetcher,
+        redirect_uri: redirect_uri.to_owned(),
+    }
 }
 
 fn flow() -> Flow {
@@ -71,7 +80,7 @@ impl Flow {
         session: Option<&komainu_domain::OpaqueToken>,
     ) -> Result<komainu_application::StartResult, AuthorizeError> {
         let mut extra = extra.to_vec();
-        extra.push(("redirect_uri", CB));
+        extra.push(("redirect_uri", &self.redirect_uri));
         block_on(self.fx.authz.start(&ctx(), params(&id(), &extra), session))
     }
 
@@ -95,9 +104,14 @@ impl Flow {
 
     /// An issued grant of the client.
     fn issue_grant(&self) {
-        let code = obtain_code(&self.fx, &id(), "alice", &[("redirect_uri", CB)]);
+        let code = obtain_code(
+            &self.fx,
+            &id(),
+            "alice",
+            &[("redirect_uri", &self.redirect_uri)],
+        );
         let mut request = code_request(&code);
-        request.redirect_uri = Some(CB.to_owned());
+        request.redirect_uri = Some(self.redirect_uri.clone());
         exchange(
             &self.fx,
             komainu_application::ClientAuthentication::PublicId {
@@ -331,6 +345,7 @@ fn consent_and_login_views_carry_the_client_id_host() {
     assert!(view.unverified);
     assert_eq!(view.client_id_host.as_deref(), Some("app.example.com"));
     assert_eq!(view.redirect_host, "app.example.com");
+    assert!(!view.loopback_redirect);
 
     let session = f.session();
     let started = f.start_with(&[], Some(&session)).unwrap();
@@ -340,6 +355,7 @@ fn consent_and_login_views_carry_the_client_id_host() {
     assert!(prompt.unverified);
     assert_eq!(prompt.client_id_host.as_deref(), Some("app.example.com"));
     assert_eq!(prompt.client_name, "Example App");
+    assert!(!prompt.loopback_redirect);
 }
 
 #[test]
@@ -377,4 +393,19 @@ fn purge_skips_metadata_document_clients_when_the_ttl_overflows() {
     f.fx.env.clock.advance(Duration::hours(25));
     assert_eq!(purge(&f).unused_metadata_document_clients_deleted, 0);
     assert!(f.fx.env.store.state().clients.contains_key(&id()));
+}
+
+#[test]
+fn metadata_document_loopback_redirect_is_flagged() {
+    let f = flow_with_redirect(base_config(), "http://localhost:3000/cb");
+    let started = f.start_with(&[], None).unwrap();
+    let view = block_on(f.fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    assert!(view.loopback_redirect);
+
+    let session = f.session();
+    let started = f.start_with(&[], Some(&session)).unwrap();
+    let AuthorizeOutcome::ConsentRequired { prompt, .. } = started.outcome else {
+        panic!("expected consent, got {:?}", started.outcome);
+    };
+    assert!(prompt.loopback_redirect);
 }
