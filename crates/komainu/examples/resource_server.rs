@@ -2,8 +2,11 @@
 //! only access tokens issued for `http://127.0.0.1:3000/api` that carry the `read` scope.
 //! No database is needed: the store lives in memory.
 //!
+//! The resource also publishes its protected resource metadata (RFC 9728).
+//!
 //! ```text
 //! cargo run -p komainu --example resource_server
+//! curl -s http://127.0.0.1:3000/.well-known/oauth-protected-resource/api
 //! ```
 
 use std::net::SocketAddr;
@@ -75,14 +78,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client_id = registered.client.id.as_inner().to_string();
     let secret = registered.secret.ok_or("no client secret was generated")?;
 
+    let metadata = komainu
+        .protected_resource_metadata(RESOURCE)?
+        .with_scopes_supported(["read"])?;
+    let config = BearerConfig::new(RESOURCE)?.with_metadata(metadata)?;
+    let metadata_router = config.metadata().expect("set above").router();
     let layer = BearerLayer::new(
-        BearerConfig::new(RESOURCE)?,
+        config,
         Arc::new(TokenServiceVerifier::new(komainu.token().clone())),
     );
     let api = Router::new()
         .route("/api/items", get(list_items))
         .route_layer(layer);
-    let app = komainu.router().merge(api);
+    let app = komainu.router().merge(api).merge(metadata_router);
 
     println!("get a token:");
     println!(
@@ -91,6 +99,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!("call the API with its access_token:");
     println!("  curl -i -H 'Authorization: Bearer <access_token>' {ISSUER}/api/items");
+    println!("the protected resource metadata:");
+    println!("  curl -s {ISSUER}/.well-known/oauth-protected-resource/api");
     println!("without a token the API answers 401:");
     println!("  curl -i {ISSUER}/api/items");
 

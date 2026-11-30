@@ -10,7 +10,7 @@
 //! |---|---|
 //! | `std` (default) | [`adapter_std`]: system clock, OS randomness, Argon2id hasher; builder defaults |
 //! | `postgres` (default) | [`adapter_postgres`]: the PostgreSQL store |
-//! | `http` (default) | [`http`]: the axum router and the screens; [`Komainu::router`]; [`bearer`]: Bearer token helpers for resource servers |
+//! | `http` (default) | [`http`]: the axum router and the screens; [`Komainu::router`]; [`bearer`]: Bearer token helpers and protected resource metadata |
 //!
 //! The router is built for axum 0.8; add `axum = "0.8"` to your own dependencies to merge or
 //! nest it. komainu does not re-export axum.
