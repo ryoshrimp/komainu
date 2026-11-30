@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `Challenge::with_scope` and `Challenge::scope` in `komainu-bearer`, with
+  `ChallengeError::InvalidScope` and `ChallengeError::DuplicateScope`: the 401 responses (missing
+  token, `invalid_token`) now carry the `scope` attribute of the challenge. A 400 never has it and a
+  403 keeps only the scopes the handler required.
 - Support for protecting an MCP server with komainu as its authorization server: the example
   `mcp_server` in `komainu-bearer-introspection` (`cargo run -p komainu-bearer-introspection
   --example mcp_server`, an `rmcp` server that checks tokens by introspection), the checklist
