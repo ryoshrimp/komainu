@@ -1,9 +1,12 @@
-// Cloudflare Workers の設定。site/ を静的アセットとしてそのまま配信する。
+// Cloudflare Workers の設定。Astro が作った site/dist/ を静的アセットとして配信する。
+// デプロイの前に、site/ で `npm ci && npm run build` を動かすこと。
 {
   "name": "komainu",
   "compatibility_date": "2026-11-01",
   "assets": {
-    "directory": "./site"
+    "directory": "./site/dist",
+    // 見つからないパスには site/dist/404.html を 404 で返す。
+    "not_found_handling": "404-page"
   },
   // `wrangler preview`（ブランチごとのプレビュー）には previews ブロックが必要。
   // 本番の設定は継承されないが、今は個別設定が不要なので空にしている。

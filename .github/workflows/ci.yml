@@ -44,6 +44,22 @@ jobs:
       - run: cargo test --workspace --features pg-tests
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
+  # サイトは docs/ と Cargo.toml を読んで作るので、文書だけの変更でも動かす。
+  site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
   deny:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
