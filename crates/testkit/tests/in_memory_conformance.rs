@@ -18,7 +18,7 @@ async fn in_memory_store_passes() {
 }
 
 #[test]
-fn thirty_two_cases_with_the_documented_names() {
+fn thirty_three_cases_with_the_documented_names() {
     let names: Vec<_> = store_cases().iter().map(|case| case.name).collect();
     assert_eq!(
         names,
@@ -55,6 +55,7 @@ fn thirty_two_cases_with_the_documented_names() {
             "signing_key_duplicate_kid_is_conflict",
             "signing_key_update_schedule_and_delete",
             "signing_key_uncommitted_insert_is_invisible",
+            "authorization_code_exists_with_challenge",
         ]
     );
 }

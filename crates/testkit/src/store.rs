@@ -628,6 +628,19 @@ impl AuthorizationCodeRepository for InMemoryUnitOfWork {
             "authorization code",
         ))
     }
+
+    fn exists_with_challenge(
+        &mut self,
+        client_id: &ClientId,
+        challenge: &CodeChallenge,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let found = self
+            .working
+            .authorization_codes
+            .values()
+            .any(|r| r.client_id == *client_id && r.pkce.challenge() == challenge);
+        ready(Ok(found))
+    }
 }
 
 impl ConsentRepository for InMemoryUnitOfWork {
