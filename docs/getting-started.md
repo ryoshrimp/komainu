@@ -483,3 +483,5 @@ see the [checklist](security/rfc10017.md)).
   flight.
 - In production, set `server.public_base_url` to an `https` URL, keep `session.cookie_secure = true`,
   and terminate TLS in a reverse proxy.
+
+Next: to protect an MCP server with komainu, see [MCP](mcp.md).

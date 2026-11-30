@@ -138,11 +138,15 @@ Indicators, with what to do when upgrading),
 Introspection), [docs/security/rfc6750.md](docs/security/rfc6750.md) for RFC 6750 (Bearer
 Token Usage, the resource server side), [docs/security/rfc7591.md](docs/security/rfc7591.md) for
 RFC 7591 (Dynamic Client Registration), [docs/security/rfc7592.md](docs/security/rfc7592.md)
-for RFC 7592 (Registration Management) and [docs/security/rfc9728.md](docs/security/rfc9728.md)
+for RFC 7592 (Registration Management), [docs/security/rfc9728.md](docs/security/rfc9728.md)
 for RFC 9728 (Protected Resource Metadata),
-[docs/security/rfc8414.md](docs/security/rfc8414.md) for RFC 8414 (Authorization Server Metadata) and
+[docs/security/rfc8414.md](docs/security/rfc8414.md) for RFC 8414 (Authorization Server Metadata),
 [docs/security/client-id-metadata-document.md](docs/security/client-id-metadata-document.md) for the
-OAuth Client ID Metadata Document draft (version 03).
+OAuth Client ID Metadata Document draft (version 03), and
+[docs/security/mcp-authorization.md](docs/security/mcp-authorization.md) for the MCP authorization
+specification (version 2026-07-28).
+
+To protect an MCP server with komainu as its authorization server, see [docs/mcp.md](docs/mcp.md).
 
 Not supported (yet): OpenID Connect, the implicit
 and password grants, external identity providers, rate limiting of logins and of `POST /register` (do both in the reverse proxy), TLS termination (use a reverse proxy),

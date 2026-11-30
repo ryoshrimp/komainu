@@ -20,6 +20,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+rmcp = { workspace = true, features = ["server", "macros", "transport-streamable-http-server"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time"] }
 
 [lints]
