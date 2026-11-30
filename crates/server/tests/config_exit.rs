@@ -176,3 +176,30 @@ fn contradictory_jwt_access_token_settings_exit_2() {
         assert!(stderr.contains(message), "{stderr}");
     }
 }
+
+#[test]
+fn access_token_audiences_violations_exit_2() {
+    let many = (0..=10)
+        .map(|n| format!("\"https://api{n}.example.com/\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for (name, body, message) in [
+        (
+            "aud-too-many",
+            format!("{BASE}\n[registration]\nmode = \"open\"\naccess_token_audiences = [{many}]\n"),
+            "registration.access_token_audiences must contain at most 10 entries",
+        ),
+        (
+            "aud-duplicated",
+            format!(
+                "{BASE}\n[client_metadata_document]\nenabled = true\naccess_token_audiences = [\"https://api.example.com/\", \"https://api.example.com/\"]\n"
+            ),
+            "client_metadata_document.access_token_audiences must not contain duplicates: https://api.example.com/",
+        ),
+    ] {
+        let path = write(name, &body);
+        let (code, stderr) = exit_code(&path);
+        assert_eq!(code, Some(2), "{stderr}");
+        assert!(stderr.contains(message), "{stderr}");
+    }
+}
