@@ -1,4 +1,4 @@
-use crate::Challenge;
+use crate::{Challenge, ProtectedResourceMetadata};
 
 const DEFAULT_MAX_FORM_BYTES: usize = 16 * 1024;
 
@@ -9,6 +9,7 @@ pub struct BearerConfig {
     challenge: Challenge,
     allow_form_body: bool,
     max_form_bytes: usize,
+    metadata: Option<ProtectedResourceMetadata>,
 }
 
 /// An invalid [`BearerConfig`] value.
@@ -21,6 +22,9 @@ pub enum BearerConfigError {
     /// The form body limit is 0.
     #[error("max_form_bytes must be at least 1")]
     ZeroMaxFormBytes,
+    /// The metadata's `resource` differs from this config's Resource URI.
+    #[error("metadata resource does not match the configured resource")]
+    MetadataResourceMismatch,
 }
 
 impl BearerConfig {
@@ -38,19 +42,56 @@ impl BearerConfig {
             challenge: Challenge::new(),
             allow_form_body: false,
             max_form_bytes: DEFAULT_MAX_FORM_BYTES,
+            metadata: None,
         })
     }
 
     /// Sets the challenge (realm, `resource_metadata`) of the error responses.
+    ///
+    /// When metadata was set with [`with_metadata`](Self::with_metadata), its `resource_metadata`
+    /// URL replaces the one of `challenge`.
     pub fn with_challenge(mut self, challenge: Challenge) -> Self {
         self.challenge = challenge;
+        self.sync_challenge();
         self
     }
 
     /// Allows the token in an `application/x-www-form-urlencoded` body (RFC 6750 §2.2).
     pub fn allow_form_body(mut self, allow: bool) -> Self {
         self.allow_form_body = allow;
+        if let Some(m) = &mut self.metadata {
+            m.set_form_body_method(allow);
+        }
         self
+    }
+
+    /// Sets the protected resource metadata (RFC 9728) of this resource server.
+    ///
+    /// The challenge's `resource_metadata` becomes `metadata.well_known_url()` (the realm is
+    /// kept), also after a later [`with_challenge`](Self::with_challenge), and
+    /// `bearer_methods_supported` follows [`allow_form_body`](Self::allow_form_body). A second
+    /// call replaces the first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BearerConfigError::MetadataResourceMismatch`] when `metadata.resource()` differs
+    /// byte for byte from [`resource`](Self::resource).
+    pub fn with_metadata(
+        mut self,
+        mut metadata: ProtectedResourceMetadata,
+    ) -> Result<Self, BearerConfigError> {
+        if metadata.resource() != self.resource {
+            return Err(BearerConfigError::MetadataResourceMismatch);
+        }
+        metadata.set_form_body_method(self.allow_form_body);
+        self.metadata = Some(metadata);
+        self.sync_challenge();
+        Ok(self)
+    }
+
+    /// The metadata set with [`with_metadata`](Self::with_metadata), if any.
+    pub fn metadata(&self) -> Option<&ProtectedResourceMetadata> {
+        self.metadata.as_ref()
     }
 
     /// Sets the largest form body that is read. Errors when `bytes` is 0.
@@ -72,11 +113,123 @@ impl BearerConfig {
         &self.challenge
     }
 
+    fn sync_challenge(&mut self) {
+        if let Some(m) = &self.metadata {
+            // The URL was derived from a validated resource, so it passes the challenge's check.
+            self.challenge = std::mem::take(&mut self.challenge)
+                .with_resource_metadata(m.well_known_url())
+                .expect("well-known URL of a validated resource is a valid resource_metadata");
+        }
+    }
+
     pub(crate) fn form_body_allowed(&self) -> bool {
         self.allow_form_body
     }
 
     pub(crate) fn max_form_bytes(&self) -> usize {
         self.max_form_bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::BearerError;
+    use url::Url;
+
+    const WK: &str = "https://api.example/.well-known/oauth-protected-resource/mcp";
+
+    fn meta() -> ProtectedResourceMetadata {
+        ProtectedResourceMetadata::new("https://api.example/mcp").unwrap()
+    }
+
+    fn config() -> BearerConfig {
+        BearerConfig::new("https://api.example/mcp").unwrap()
+    }
+
+    fn header(c: &BearerConfig) -> String {
+        c.challenge()
+            .header_value(&BearerError::Missing)
+            .to_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn mismatch() {
+        let m = ProtectedResourceMetadata::new("https://api.example/mcp/").unwrap();
+        assert_eq!(
+            config().with_metadata(m).unwrap_err(),
+            BearerConfigError::MetadataResourceMismatch
+        );
+    }
+
+    #[test]
+    fn challenge_gets_metadata_url() {
+        let c = config().with_metadata(meta()).unwrap();
+        assert_eq!(header(&c), format!("Bearer resource_metadata=\"{WK}\""));
+        assert!(config().metadata().is_none());
+    }
+
+    #[test]
+    fn realm_is_kept_in_either_order() {
+        let ch = Challenge::new().with_realm("api").unwrap();
+        let want = format!("Bearer realm=\"api\", resource_metadata=\"{WK}\"");
+        let a = config()
+            .with_challenge(ch.clone())
+            .with_metadata(meta())
+            .unwrap();
+        let b = config().with_metadata(meta()).unwrap().with_challenge(ch);
+        assert_eq!(header(&a), want);
+        assert_eq!(header(&b), want);
+    }
+
+    #[test]
+    fn metadata_url_wins_over_later_challenge() {
+        let other = Challenge::new()
+            .with_resource_metadata(Url::parse("https://other.example/m").unwrap())
+            .unwrap();
+        let c = config()
+            .with_metadata(meta())
+            .unwrap()
+            .with_challenge(other);
+        assert_eq!(header(&c), format!("Bearer resource_metadata=\"{WK}\""));
+    }
+
+    #[test]
+    fn form_body_method_in_either_order() {
+        let a = config()
+            .allow_form_body(true)
+            .with_metadata(meta())
+            .unwrap();
+        let b = config()
+            .with_metadata(meta())
+            .unwrap()
+            .allow_form_body(true);
+        for c in [a, b] {
+            assert_eq!(
+                c.metadata().unwrap().bearer_methods_supported(),
+                ["header", "body"]
+            );
+        }
+        let c = config()
+            .with_metadata(meta())
+            .unwrap()
+            .allow_form_body(true)
+            .allow_form_body(false);
+        assert_eq!(c.metadata().unwrap().bearer_methods_supported(), ["header"]);
+    }
+
+    #[test]
+    fn second_metadata_replaces_first() {
+        let first = meta().with_resource_name("one").unwrap();
+        let second = meta().with_resource_name("two").unwrap();
+        let c = config()
+            .with_metadata(first)
+            .unwrap()
+            .with_metadata(second)
+            .unwrap();
+        assert_eq!(c.metadata().unwrap().resource_name(), Some("two"));
+        assert_eq!(header(&c), format!("Bearer resource_metadata=\"{WK}\""));
     }
 }

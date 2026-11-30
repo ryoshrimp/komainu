@@ -45,6 +45,11 @@ Grants and endpoints:
   header (the form body when enabled), checks the token and its audience, answers `400`, `401`
   and `403` with `WWW-Authenticate: Bearer` (and `resource_metadata`), and gives the handler the
   token with `require_scopes`. A token in the URI query is never read
+- Protected resource metadata ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)) for a resource
+  server: `ProtectedResourceMetadata` in `komainu-bearer` builds the JSON document and an axum
+  `Router` that serves it at `/.well-known/oauth-protected-resource` plus the resource's path,
+  `BearerConfig::with_metadata` puts its URL in the `resource_metadata` of the challenge, and
+  `Komainu::protected_resource_metadata` fills `authorization_servers` with komainu's issuer
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
   also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
   `private_key_jwt`, the jwt-bearer grant and the signing algorithms, and `registration_endpoint`
@@ -119,8 +124,9 @@ Indicators, with what to do when upgrading),
 [docs/security/rfc9701.md](docs/security/rfc9701.md) for RFC 9701 (JWT Response for OAuth Token
 Introspection), [docs/security/rfc6750.md](docs/security/rfc6750.md) for RFC 6750 (Bearer
 Token Usage, the resource server side), [docs/security/rfc7591.md](docs/security/rfc7591.md) for
-RFC 7591 (Dynamic Client Registration) and [docs/security/rfc7592.md](docs/security/rfc7592.md)
-for RFC 7592 (Registration Management).
+RFC 7591 (Dynamic Client Registration), [docs/security/rfc7592.md](docs/security/rfc7592.md)
+for RFC 7592 (Registration Management) and [docs/security/rfc9728.md](docs/security/rfc9728.md)
+for RFC 9728 (Protected Resource Metadata).
 
 Not supported (yet): OpenID Connect, signed metadata, the implicit
 and password grants, external identity providers, rate limiting of logins and of `POST /register` (do both in the reverse proxy), TLS termination (use a reverse proxy),

@@ -21,6 +21,13 @@ a breaking change bumps the minor version.
   process as komainu, and `komainu::bearer` (the `http` feature re-exports `komainu-bearer`).
 - The example `resource_server` (`cargo run -p komainu --example resource_server`) and the
   checklist [docs/security/rfc6750.md](docs/security/rfc6750.md).
+- Protected resource metadata (RFC 9728) for a resource server: `ProtectedResourceMetadata` and
+  `ProtectedResourceMetadataError` in `komainu-bearer` (the JSON document and `router()`, which
+  serves it at `/.well-known/oauth-protected-resource` plus the resource's path),
+  `BearerConfig::with_metadata` and `BearerConfig::metadata` (the challenge's `resource_metadata`
+  becomes the document's URL), `BearerConfigError::MetadataResourceMismatch`, and
+  `Komainu::protected_resource_metadata`. The example `resource_server` now serves the metadata,
+  and the checklist is [docs/security/rfc9728.md](docs/security/rfc9728.md).
 - `introspection_resources` (0 to 10 Resource URIs; 1 to 10 when `introspection_allowed`, empty
   otherwise, no duplicates) in `Client`, `NewClient`, `ClientRecord`, `ClientUpdate`,
   `RegisterClient` and `ClientView`, with the accessor `Client::introspection_resources()`.

@@ -58,16 +58,7 @@ impl Challenge {
     /// `http` with a loopback host (`localhost`, `127.0.0.1`, `[::1]`), or when the serialized
     /// URL contains `\` or `"` (they would break the quoted-string attribute).
     pub fn with_resource_metadata(mut self, url: Url) -> Result<Self, ChallengeError> {
-        let ok = match url.scheme() {
-            "https" => true,
-            "http" => match url.host() {
-                Some(Host::Domain(d)) => d == "localhost",
-                Some(Host::Ipv4(a)) => a.octets() == [127, 0, 0, 1],
-                Some(Host::Ipv6(a)) => a.is_loopback(),
-                None => false,
-            },
-            _ => false,
-        };
+        let ok = is_https_or_loopback_http(&url);
         if !ok || url.as_str().contains(['\\', '"']) {
             return Err(ChallengeError::InvalidResourceMetadata);
         }
@@ -121,6 +112,20 @@ impl Challenge {
         headers.insert(header::WWW_AUTHENTICATE, self.header_value(error));
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         response
+    }
+}
+
+/// `https`, or `http` with a loopback host (`localhost`, `127.0.0.1`, `[::1]`).
+pub(crate) fn is_https_or_loopback_http(url: &Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => match url.host() {
+            Some(Host::Domain(d)) => d == "localhost",
+            Some(Host::Ipv4(a)) => a.octets() == [127, 0, 0, 1],
+            Some(Host::Ipv6(a)) => a.is_loopback(),
+            None => false,
+        },
+        _ => false,
     }
 }
 
