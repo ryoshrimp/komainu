@@ -33,6 +33,7 @@ thiserror.workspace = true
 komainu-testkit.workspace = true
 komainu-jose.workspace = true
 komainu-bearer-jwt.workspace = true
+komainu-bearer-introspection.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 http-body-util.workspace = true
 
