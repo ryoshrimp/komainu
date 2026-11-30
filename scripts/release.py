@@ -17,6 +17,7 @@ ORDER = (
     "komainu-testkit",
     "komainu-adapter-postgres",
     "komainu-bearer",
+    "komainu-bearer-jwt",
     "komainu-http",
     "komainu",
     "komainu-server",

@@ -2217,6 +2217,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "komainu-bearer-jwt"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "axum",
+ "komainu-bearer",
+ "komainu-jose",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "komainu-domain"
 version = "0.1.0-alpha.3"
 dependencies = [
@@ -2243,6 +2259,7 @@ dependencies = [
  "http-body-util",
  "komainu-application",
  "komainu-bearer",
+ "komainu-bearer-jwt",
  "komainu-domain",
  "komainu-jose",
  "komainu-testkit",

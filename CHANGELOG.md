@@ -11,6 +11,13 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- The `komainu-bearer-jwt` crate, for a resource server in another process: `JwtVerifier`, a
+  `TokenVerifier` that checks RFC 9068 JWT access tokens locally (`typ`, allowed `alg`, signature,
+  `iss`, `aud`, `exp`), with `JwtVerifierBuilder`, `KeySource` (`JwksUri`, `Discover` through RFC 8414
+  metadata, `Static`), `BuildError`, `KeyFetchError`, and `Clock` with `SystemClock`. Keys are
+  cached and fetched again for an unknown `kid`. A revocation is not detected before `exp`.
+- `komainu-jose`: `jws::peek_header`, which reads the header of a JWS Compact string without
+  verifying the signature (it fails like `jws::verify` on a malformed token, `alg: none` or `crit`).
 - The `komainu-bearer` crate (RFC 6750, for a resource server): `bearer_from_headers`,
   `bearer_from_form`, `BearerToken`, `BearerError`, `Challenge` (with `realm` and RFC 9728
   `resource_metadata`), `BearerConfig` (the resource server's own Resource URI is required;

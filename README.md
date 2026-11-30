@@ -366,7 +366,11 @@ A resource server checks, as RFC 9068 §4 says:
 6. `exp` is in the future (allow a clock skew of tens of seconds at most)
 7. decide with `scope`; a `sub` equal to `client_id` is the client, not a user
 
-With `komainu-jose`, `jwt::decode` does 1 to 6, with two caveats. It takes the algorithm from the
+The `JwtVerifier` of the `komainu-bearer-jwt` crate does steps 1 to 6 for you and maps the claims
+for step 7 (see its [README](crates/bearer-jwt/README.md)): give it to `BearerLayer` as the
+`TokenVerifier`. It gets and caches the keys, and fetches them again for an unknown `kid`.
+
+To do the steps by hand with `komainu-jose`: `jwt::decode` does 1 to 6, with two caveats. It takes the algorithm from the
 key that `kid` selects and does not compare it with the one you expect, so pass only keys of the
 expected algorithm (that is step 2). It does not fetch the JWKS again for an unknown `kid`; it
 fails with `KeyNotFound`, and refetching is up to you.
@@ -436,6 +440,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-postgres` | PostgreSQL implementation of the ports, with migrations |
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-bearer` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer |
+| `komainu-bearer-jwt` | `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
 | `komainu-adapter-http` | `ReqwestJwksFetcher`, which fetches client `jwks_uri` documents |
