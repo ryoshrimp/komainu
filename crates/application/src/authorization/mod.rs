@@ -44,6 +44,10 @@ pub struct ConsentPrompt {
     pub client_id_host: Option<String>,
     /// Where the user agent is sent afterwards; see [`redirect_host`].
     pub redirect_host: String,
+    /// True when the client is unverified (see `unverified`) and the redirect URI of this
+    /// request is a loopback URI (`RedirectUri::is_loopback`), so any program on the user's
+    /// device could receive the response. Always false when `unverified` is false.
+    pub loopback_redirect: bool,
     /// Requested scopes, sorted by name. `description` is "" for scopes not in config.
     pub scopes: Vec<ScopeView>,
     /// Target resources (RFC 8707) in this order: the request order, or the
@@ -100,6 +104,9 @@ pub struct LoginFormView {
     pub client_id_host: Option<String>,
     /// Where the user agent is sent afterwards; see [`redirect_host`].
     pub redirect_host: String,
+    /// Same as `ConsentPrompt::loopback_redirect`, for the redirect URI of the pending
+    /// request. Always false for a deferred error, which sends only an error.
+    pub loopback_redirect: bool,
     /// Origins that may frame this screen; see `Client::frame_ancestors`. Empty: the screen
     /// cannot be framed.
     pub frame_ancestors: Vec<Origin>,
@@ -167,6 +174,12 @@ fn is_unverified(client: &Client) -> bool {
         client.origin(),
         ClientOrigin::Dynamic | ClientOrigin::MetadataDocument
     )
+}
+
+/// True when the client is unverified and `uri` is a loopback URI; see
+/// `ConsentPrompt::loopback_redirect`.
+fn is_loopback_redirect(client: &Client, uri: &RedirectUri) -> bool {
+    is_unverified(client) && uri.is_loopback()
 }
 
 /// The host of the client ID URL, for metadata document clients only.
@@ -540,19 +553,25 @@ impl AuthorizationService {
     ) -> Result<LoginFormView, AuthorizeError> {
         let now = self.deps.clock.now();
         let mut uow = self.deps.store.begin().await?;
-        let (client, redirect_uri) = match self.load_pending(uow.as_mut(), request_id, now).await {
-            Ok((request, client)) => (client, request.redirect_uri().clone()),
-            Err(e) if is_request_not_found(&e) => {
-                let (deferred, client) = self.load_deferred(uow.as_mut(), request_id, now).await?;
-                (client, deferred.redirect_uri().clone())
-            }
-            Err(e) => return Err(e),
-        };
+        let (client, redirect_uri, loopback_redirect) =
+            match self.load_pending(uow.as_mut(), request_id, now).await {
+                Ok((request, client)) => {
+                    let loopback = is_loopback_redirect(&client, request.redirect_uri());
+                    (client, request.redirect_uri().clone(), loopback)
+                }
+                Err(e) if is_request_not_found(&e) => {
+                    let (deferred, client) =
+                        self.load_deferred(uow.as_mut(), request_id, now).await?;
+                    (client, deferred.redirect_uri().clone(), false)
+                }
+                Err(e) => return Err(e),
+            };
         Ok(LoginFormView {
             client_name: client.name().as_inner().to_string(),
             unverified: is_unverified(&client),
             client_id_host: client_id_host(&client),
             redirect_host: redirect_host(&redirect_uri),
+            loopback_redirect,
             frame_ancestors: client.frame_ancestors().to_vec(),
         })
     }
@@ -1001,6 +1020,7 @@ impl AuthorizationService {
                 unverified: is_unverified(client),
                 client_id_host: client_id_host(client),
                 redirect_host: redirect_host(request.redirect_uri()),
+                loopback_redirect: is_loopback_redirect(client, request.redirect_uri()),
                 scopes,
                 resources: request
                     .resources()

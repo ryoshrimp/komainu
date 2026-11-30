@@ -209,7 +209,6 @@ the same script in the `mcp-e2e` job.
 Where komainu does not yet meet the MCP specification, or MCP clients may be affected:
 
 - [#101](https://github.com/ryoshrimp/komainu/issues/101): DCR and CIMD clients cannot get JWT access tokens, so a JWT-verifying resource server cannot serve them.
-- [#102](https://github.com/ryoshrimp/komainu/issues/102): no extra warning for a CIMD client whose redirect URIs are all on `localhost`.
 - [#103](https://github.com/ryoshrimp/komainu/issues/103): redirect URIs with a private-use scheme are accepted, but MCP allows only `localhost` and HTTPS.
 - [#104](https://github.com/ryoshrimp/komainu/issues/104): an uppercase scheme or host in `resource` is a different resource, because the audience is compared byte for byte.
 - [#105](https://github.com/ryoshrimp/komainu/issues/105): the consent screen shows the host of the redirect URI only for unverified clients, not for pre-registered ones.
