@@ -16,6 +16,11 @@ const MCP_URL = env("MCP_URL");
 const ISSUER = env("MCP_AS_ISSUER");
 const USERNAME = env("MCP_E2E_USERNAME");
 const PASSWORD = env("MCP_E2E_PASSWORD");
+const TOKEN_FORMAT = env("MCP_E2E_TOKEN_FORMAT");
+if (TOKEN_FORMAT !== "opaque" && TOKEN_FORMAT !== "jwt") {
+  console.error("mcp-e2e: MCP_E2E_TOKEN_FORMAT must be opaque or jwt");
+  process.exit(2);
+}
 const REDIRECT_URL = "http://127.0.0.1:53682/callback";
 
 const passed = [];
@@ -278,6 +283,28 @@ async function main() {
     body: rpc(2, "tools/list", {}),
   });
   check("10 another client's token cannot use the session (404)", !!sessionId && hijack.status === 404);
+
+  // The format of the access token the SDK saved. The token is never printed.
+  const decodeJson = (part) => {
+    try {
+      return JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const accessToken = String(provider.tokens()?.access_token ?? "");
+  const parts = accessToken.split(".");
+  const header = parts.length === 3 ? decodeJson(parts[0]) : null;
+  const payload = parts.length === 3 ? decodeJson(parts[1]) : null;
+  const audOk = Array.isArray(payload?.aud)
+    ? payload.aud.includes(MCP_URL)
+    : payload?.aud === MCP_URL;
+  check(
+    `11 access token format is ${TOKEN_FORMAT}`,
+    TOKEN_FORMAT === "jwt"
+      ? header?.typ === "at+jwt" && audOk
+      : accessToken !== "" && header === null,
+  );
 
   await client.close();
   for (const name of passed) console.log(`ok: ${name}`);

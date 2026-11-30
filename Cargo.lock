@@ -2240,11 +2240,13 @@ dependencies = [
  "komainu-bearer",
  "komainu-jose",
  "reqwest",
+ "rmcp",
  "serde",
  "serde_json",
  "thiserror",
  "time",
  "tokio",
+ "url",
 ]
 
 [[package]]
