@@ -303,11 +303,11 @@ impl IntrospectionVerifierBuilder {
         if self.cache_ttl < ONE_SECOND {
             return invalid("cache_ttl");
         }
-        to_time("cache_ttl", self.cache_ttl)?;
+        let cache_ttl = to_time("cache_ttl", self.cache_ttl)?;
         if self.min_refetch_interval < ONE_SECOND || self.min_refetch_interval > self.cache_ttl {
             return invalid("min_refetch_interval");
         }
-        to_time("min_refetch_interval", self.min_refetch_interval)?;
+        let min_refetch_interval = to_time("min_refetch_interval", self.min_refetch_interval)?;
         if self.http_timeout.is_zero() {
             return invalid("http_timeout");
         }
@@ -315,7 +315,8 @@ impl IntrospectionVerifierBuilder {
             return invalid("max_body_bytes");
         }
 
-        let (target, resolver) = match &self.endpoint {
+        // The URLs are checked before the HTTP client is built (§5.1).
+        let (target, metadata_url) = match &self.endpoint {
             IntrospectionEndpoint::Discover { issuer } => {
                 let parsed = check_server_url(issuer, ServerUrlKind::Issuer).map_err(|reason| {
                     BuildError::InvalidUrl {
@@ -325,9 +326,7 @@ impl IntrospectionVerifierBuilder {
                 })?;
                 (
                     issuer.clone(),
-                    EndpointResolver::Discover(Box::new(Discovery {
-                        metadata_url: authorization_server_metadata_url(&parsed),
-                    })),
+                    Some(authorization_server_metadata_url(&parsed)),
                 )
             }
             IntrospectionEndpoint::Url(url) => {
@@ -337,7 +336,7 @@ impl IntrospectionVerifierBuilder {
                         reason,
                     }
                 })?;
-                (url.clone(), EndpointResolver::Fixed(url.clone()))
+                (url.clone(), None)
             }
         };
         let client = reqwest::Client::builder()
@@ -349,6 +348,18 @@ impl IntrospectionVerifierBuilder {
             ))
             .build()
             .map_err(|e| BuildError::HttpClient(e.to_string()))?;
+        let resolver = match metadata_url {
+            Some(metadata_url) => EndpointResolver::Discover(Box::new(Discovery::new(
+                target.clone(),
+                metadata_url,
+                cache_ttl,
+                min_refetch_interval,
+                Arc::clone(&self.clock),
+                client.clone(),
+                self.max_body_bytes,
+            ))),
+            None => EndpointResolver::Fixed(target.clone()),
+        };
         Ok(IntrospectionVerifier {
             inner: Arc::new(Inner {
                 target,

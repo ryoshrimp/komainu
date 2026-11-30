@@ -81,6 +81,8 @@ struct AsState {
     introspect: Mutex<Reply>,
     introspect_hits: AtomicUsize,
     meta_hits: AtomicUsize,
+    meta: Mutex<Reply>,
+    meta_paths: Mutex<Vec<String>>,
     last: Mutex<Option<Recorded>>,
 }
 
@@ -121,7 +123,8 @@ async fn handle(
         s.introspect.lock().unwrap().clone()
     } else if path.starts_with("/.well-known/oauth-authorization-server") {
         s.meta_hits.fetch_add(1, Ordering::SeqCst);
-        Reply::Status(404)
+        s.meta_paths.lock().unwrap().push(path);
+        s.meta.lock().unwrap().clone()
     } else {
         Reply::Status(404)
     };
@@ -143,6 +146,8 @@ impl FakeAs {
             introspect: Mutex::new(reply),
             introspect_hits: AtomicUsize::new(0),
             meta_hits: AtomicUsize::new(0),
+            meta: Mutex::new(Reply::Status(404)),
+            meta_paths: Mutex::new(Vec::new()),
             last: Mutex::new(None),
         });
         let app = axum::Router::new()
@@ -160,6 +165,26 @@ impl FakeAs {
 
     pub fn set(&self, reply: Reply) {
         *self.state.introspect.lock().unwrap() = reply;
+    }
+
+    /// What the metadata endpoint answers.
+    pub fn set_meta(&self, reply: Reply) {
+        *self.state.meta.lock().unwrap() = reply;
+    }
+
+    /// Makes the metadata endpoint answer with `issuer` and this server's `/introspect`.
+    pub fn serve_metadata(&self, issuer: &str) {
+        self.set_meta(Reply::json(&self.metadata(issuer)));
+    }
+
+    /// Valid metadata for `issuer`.
+    pub fn metadata(&self, issuer: &str) -> Value {
+        json!({ "issuer": issuer, "introspection_endpoint": self.url() })
+    }
+
+    /// The paths that the metadata requests used.
+    pub fn meta_paths(&self) -> Vec<String> {
+        self.state.meta_paths.lock().unwrap().clone()
     }
 
     pub fn hits(&self) -> usize {
