@@ -120,6 +120,7 @@ fn outcome_response(
                 },
                 client_name: &prompt.client_name,
                 unverified: prompt.unverified,
+                client_id_host: prompt.client_id_host.as_deref(),
                 redirect_host: &prompt.redirect_host,
                 scopes: &prompt.scopes,
                 resources: &prompt.resources,

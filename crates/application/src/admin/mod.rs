@@ -73,9 +73,9 @@ pub struct ClientView {
     pub origin: ClientOrigin,
     /// Set once the client is logically deleted.
     pub deleted_at: Option<OffsetDateTime>,
-    /// `software_id` of a dynamically registered client.
+    /// `software_id` of a dynamically registered or metadata document client.
     pub software_id: Option<String>,
-    /// `software_version` of a dynamically registered client.
+    /// `software_version` of a dynamically registered or metadata document client.
     pub software_version: Option<String>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -83,6 +83,10 @@ pub struct ClientView {
 
 impl ClientView {
     fn of(client: &Client) -> Self {
+        // A metadata document client keeps its display metadata in the cached document.
+        let display = client
+            .registration_metadata()
+            .or_else(|| client.metadata_document().map(|d| &d.metadata));
         Self {
             id: client.id().clone(),
             name: client.name().clone(),
@@ -104,12 +108,8 @@ impl ClientView {
             active: client.is_active(),
             origin: client.origin(),
             deleted_at: client.deleted_at(),
-            software_id: client
-                .registration_metadata()
-                .and_then(|m| m.software_id.clone()),
-            software_version: client
-                .registration_metadata()
-                .and_then(|m| m.software_version.clone()),
+            software_id: display.and_then(|m| m.software_id.clone()),
+            software_version: display.and_then(|m| m.software_version.clone()),
             created_at: client.created_at(),
             updated_at: client.updated_at(),
         }
@@ -271,6 +271,19 @@ impl AdminService {
         Ok(client)
     }
 
+    /// Like [`Self::load_client`], but refuses metadata document clients: their definition is
+    /// the fetched document, so an admin cannot edit it or give it a secret.
+    async fn load_client_for_edit(
+        uow: &mut dyn UnitOfWork,
+        id: &ClientId,
+    ) -> Result<Client, AdminError> {
+        let client = Self::load_client(uow, id).await?;
+        if client.origin() == ClientOrigin::MetadataDocument {
+            return Err(AdminError::Conflict);
+        }
+        Ok(client)
+    }
+
     async fn load_user(uow: &mut dyn UnitOfWork, username: &Username) -> Result<User, AdminError> {
         let found = uow
             .users()
@@ -352,7 +365,7 @@ impl AdminService {
         }
         checks::check_keys(deps, update.keys.as_ref())?;
         let mut uow = deps.store.begin().await?;
-        let mut client = Self::load_client(uow.as_mut(), id).await?;
+        let mut client = Self::load_client_for_edit(uow.as_mut(), id).await?;
         client.update(update, deps.clock.now())?;
         self.check_access_token_alg(&client)?;
         uow.clients().update(&client).await?;
@@ -374,7 +387,7 @@ impl AdminService {
         let deps = &self.deps;
         let secret = new_opaque_token(deps.random.as_ref());
         let mut uow = deps.store.begin().await?;
-        let mut client = Self::load_client(uow.as_mut(), id).await?;
+        let mut client = Self::load_client_for_edit(uow.as_mut(), id).await?;
         client.rotate_secret(secret.hash(), deps.clock.now())?;
         uow.clients().update(&client).await?;
         append_all(

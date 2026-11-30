@@ -37,8 +37,11 @@ pub struct ScopeView {
 #[derive(Debug, Clone)]
 pub struct ConsentPrompt {
     pub client_name: String,
-    /// True for a dynamically registered client, whose name is self-asserted.
+    /// True for a dynamically registered or metadata document client, whose name is
+    /// self-asserted.
     pub unverified: bool,
+    /// The host of the client ID URL; `Some` only for metadata document clients.
+    pub client_id_host: Option<String>,
     /// Where the user agent is sent afterwards; see [`redirect_host`].
     pub redirect_host: String,
     /// Requested scopes, sorted by name. `description` is "" for scopes not in config.
@@ -87,8 +90,11 @@ pub struct StartResult {
 #[derive(Debug, Clone)]
 pub struct LoginFormView {
     pub client_name: String,
-    /// True for a dynamically registered client, whose name is self-asserted.
+    /// True for a dynamically registered or metadata document client, whose name is
+    /// self-asserted.
     pub unverified: bool,
+    /// The host of the client ID URL; `Some` only for metadata document clients.
+    pub client_id_host: Option<String>,
     /// Where the user agent is sent afterwards; see [`redirect_host`].
     pub redirect_host: String,
 }
@@ -148,8 +154,22 @@ fn redirect_host(uri: &RedirectUri) -> String {
     }
 }
 
+/// Dynamic and metadata document clients describe themselves, so their name and redirect URIs
+/// are self-asserted.
 fn is_unverified(client: &Client) -> bool {
-    client.origin() == ClientOrigin::Dynamic
+    matches!(
+        client.origin(),
+        ClientOrigin::Dynamic | ClientOrigin::MetadataDocument
+    )
+}
+
+/// The host of the client ID URL, for metadata document clients only.
+fn client_id_host(client: &Client) -> Option<String> {
+    if client.origin() == ClientOrigin::MetadataDocument {
+        client.id().metadata_document_host()
+    } else {
+        None
+    }
 }
 
 fn is_request_not_found(error: &AuthorizeError) -> bool {
@@ -431,8 +451,8 @@ impl AuthorizationService {
             .session_subject(uow.as_mut(), session, now)
             .await?
             .is_some();
-        // A dynamic client's redirect URI is self-asserted, so even a signed-in user is asked
-        // first.
+        // A dynamic or metadata document client's redirect URI is self-asserted, so even a
+        // signed-in user is asked first.
         if signed_in && !is_unverified(&client) {
             return Err(redirect_error(
                 &redirect_uri,
@@ -499,6 +519,7 @@ impl AuthorizationService {
         Ok(LoginFormView {
             client_name: client.name().as_inner().to_string(),
             unverified: is_unverified(&client),
+            client_id_host: client_id_host(&client),
             redirect_host: redirect_host(&redirect_uri),
         })
     }
@@ -945,6 +966,7 @@ impl AuthorizationService {
             prompt: ConsentPrompt {
                 client_name: client.name().as_inner().to_string(),
                 unverified: is_unverified(client),
+                client_id_host: client_id_host(client),
                 redirect_host: redirect_host(request.redirect_uri()),
                 scopes,
                 resources: request

@@ -73,6 +73,7 @@ async fn login_screen(
                 },
                 client_name: &view.client_name,
                 unverified: view.unverified,
+                client_id_host: view.client_id_host.as_deref(),
                 redirect_host: &view.redirect_host,
                 username,
                 error,
