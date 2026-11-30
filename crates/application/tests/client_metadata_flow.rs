@@ -212,7 +212,7 @@ fn public_cimd_client_sending_a_secret_is_rejected() {
             secret: Secret::new("whatever".to_owned()),
         },
     ] {
-        let err = exchange(&f.fx, auth, code_request("x")).unwrap_err();
+        let err = exchange(&f.fx, auth, unissued_code_request("x")).unwrap_err();
         assert_eq!(err.code(), "invalid_client");
     }
 }
@@ -249,7 +249,7 @@ fn assertion_path_transient_failure_is_unavailable_without_audit() {
     f.start().unwrap();
     f.expire();
     f.set(transient());
-    let mut request = code_request("x");
+    let mut request = unissued_code_request("x");
     request.redirect_uri = Some(CB.to_owned());
     let auth = assertion_auth(Some(&id()), assertion(&f.fx, &key, &id(), "j1"));
     let err = exchange(&f.fx, auth, request).unwrap_err();
@@ -265,7 +265,7 @@ fn assertion_path_terminal_failure_audits_metadata_document_rejected() {
     f.expire();
     f.set(invalid());
     let auth = assertion_auth(Some(&id()), assertion(&f.fx, &key, &id(), "j1"));
-    let err = exchange(&f.fx, auth, code_request("x")).unwrap_err();
+    let err = exchange(&f.fx, auth, unissued_code_request("x")).unwrap_err();
     assert_eq!(err.code(), "invalid_client");
     assert_eq!(
         failure_reasons(&f.fx),
@@ -354,7 +354,7 @@ fn terminal_failure_after_expiry_kills_the_old_refresh_token() {
 fn token_endpoint_does_not_fetch_for_an_unregistered_url() {
     let f = flow();
     f.set(ok(doc(json!({}))));
-    let err = exchange(&f.fx, f.public(), code_request("x")).unwrap_err();
+    let err = exchange(&f.fx, f.public(), unissued_code_request("x")).unwrap_err();
     assert_eq!(err.code(), "invalid_client");
     assert_eq!(f.fetcher.calls(&id()), 0);
     let row = block_on(async {

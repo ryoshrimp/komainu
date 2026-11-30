@@ -4,9 +4,10 @@
 
 use komainu_domain::{
     AccessToken, AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, Client, ClientId,
-    Consent, DeferredAuthorizationError, ExternalSubject, Grant, GrantId, InitialAccessToken,
-    InitialAccessTokenId, IssuerId, LoginSession, RefreshToken, ServerSigningKey, SigningKeyId,
-    Subject, SubjectMapping, TokenHash, TrustedIssuer, User, UserId, Username,
+    CodeChallenge, Consent, DeferredAuthorizationError, ExternalSubject, Grant, GrantId,
+    InitialAccessToken, InitialAccessTokenId, IssuerId, LoginSession, RefreshToken,
+    ServerSigningKey, SigningKeyId, Subject, SubjectMapping, TokenHash, TrustedIssuer, User,
+    UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -133,6 +134,13 @@ pub trait AuthorizationCodeRepository: Send {
     ) -> BoxFuture<'_, Result<Option<AuthorizationCode>, StoreError>>;
     fn insert(&mut self, code: &AuthorizationCode) -> BoxFuture<'_, Result<(), StoreError>>;
     fn update(&mut self, code: &AuthorizationCode) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// Whether a code of `client_id` with `challenge` exists, in any status and including
+    /// expired rows that are not purged yet (RFC 9700 §2.1.1).
+    fn exists_with_challenge(
+        &mut self,
+        client_id: &ClientId,
+        challenge: &CodeChallenge,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
 }
 
 pub trait ConsentRepository: Send {

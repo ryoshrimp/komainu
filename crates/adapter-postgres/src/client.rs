@@ -19,7 +19,7 @@ macro_rules! columns {
          updated_at, allowed_origins, access_token_format, access_token_audiences, \
          access_token_signing_alg, introspection_allowed, introspection_signed_response_alg, \
          introspection_resources, origin, registration_metadata, registration_token_hash, \
-         first_used_at, deleted_at, metadata_fetched_at, metadata_expires_at"
+         first_used_at, deleted_at, metadata_fetched_at, metadata_expires_at, frame_ancestors"
     };
 }
 
@@ -34,6 +34,10 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
     let allowed_origins = col::<Vec<String>>(row, "allowed_origins")?
         .into_iter()
         .map(|o| valid(Origin::try_new(o), "clients.allowed_origins"))
+        .collect::<Result<_, _>>()?;
+    let frame_ancestors = col::<Vec<String>>(row, "frame_ancestors")?
+        .into_iter()
+        .map(|o| valid(Origin::try_new(o), "clients.frame_ancestors"))
         .collect::<Result<_, _>>()?;
     let access_token_audiences = col::<Vec<String>>(row, "access_token_audiences")?
         .into_iter()
@@ -96,6 +100,7 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         skip_consent: col(row, "skip_consent")?,
         keys,
         allowed_origins,
+        frame_ancestors,
         access_token_format: AccessTokenFormat::from_str(&col::<String>(
             row,
             "access_token_format",
@@ -177,9 +182,9 @@ impl ClientRepository for PgUnitOfWork {
                  access_token_audiences, access_token_signing_alg, introspection_allowed, \
                  introspection_signed_response_alg, introspection_resources, origin, \
                  registration_metadata, registration_token_hash, first_used_at, deleted_at, \
-                 metadata_fetched_at, metadata_expires_at) \
+                 metadata_fetched_at, metadata_expires_at, frame_ancestors) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)",
+                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -196,7 +201,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.status.as_str())
             .bind(r.created_at)
             .bind(r.updated_at)
-            .bind(allowed_origins_to_db(&r))
+            .bind(origins_to_db(&r.allowed_origins))
             .bind(r.access_token_format.as_str())
             .bind(access_token_audiences_to_db(&r))
             .bind(r.access_token_signing_alg.as_str())
@@ -210,6 +215,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.deleted_at)
             .bind(r.metadata_document.as_ref().map(|m| m.fetched_at))
             .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
+            .bind(origins_to_db(&r.frame_ancestors))
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -230,7 +236,7 @@ impl ClientRepository for PgUnitOfWork {
                  introspection_allowed = $20, introspection_signed_response_alg = $21, \
                  introspection_resources = $22, origin = $23, registration_metadata = $24, \
                  registration_token_hash = $25, deleted_at = $26, metadata_fetched_at = $27, \
-                 metadata_expires_at = $28 WHERE id = $1",
+                 metadata_expires_at = $28, frame_ancestors = $29 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -247,7 +253,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.status.as_str())
             .bind(r.created_at)
             .bind(r.updated_at)
-            .bind(allowed_origins_to_db(&r))
+            .bind(origins_to_db(&r.allowed_origins))
             .bind(r.access_token_format.as_str())
             .bind(access_token_audiences_to_db(&r))
             .bind(r.access_token_signing_alg.as_str())
@@ -260,6 +266,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.deleted_at)
             .bind(r.metadata_document.as_ref().map(|m| m.fetched_at))
             .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
+            .bind(origins_to_db(&r.frame_ancestors))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -422,11 +429,8 @@ fn redirect_uris_to_db(r: &ClientRecord) -> Vec<String> {
         .collect()
 }
 
-fn allowed_origins_to_db(r: &ClientRecord) -> Vec<String> {
-    r.allowed_origins
-        .iter()
-        .map(|o| o.as_str().to_owned())
-        .collect()
+fn origins_to_db(origins: &[Origin]) -> Vec<String> {
+    origins.iter().map(|o| o.as_str().to_owned()).collect()
 }
 
 fn access_token_audiences_to_db(r: &ClientRecord) -> Vec<String> {

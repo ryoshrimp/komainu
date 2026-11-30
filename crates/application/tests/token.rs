@@ -62,9 +62,11 @@ fn authorization_code_exchange_returns_tokens() {
 }
 
 fn assert_no_verifier_in_audit(fx: &Fixture) {
+    let used = known_verifiers();
+    assert!(!used.is_empty());
     for event in fx.env.store.audit_events() {
         for value in event.details.values() {
-            assert!(!value.contains(CODE_VERIFIER) && !value.contains(&"b".repeat(43)));
+            assert!(used.iter().all(|v| !value.contains(v)) && !value.contains(&"b".repeat(43)));
         }
     }
 }
@@ -118,8 +120,14 @@ fn mismatched_code_verifier_is_invalid_grant_and_keeps_the_code() {
 
 #[test]
 fn replay_is_detected_before_the_pkce_check() {
-    for verifier in [CODE_VERIFIER.to_owned(), "b".repeat(43)] {
+    for wrong in [false, true] {
         let (fx, client, code) = setup();
+        // The correct verifier, and a wrong one.
+        let verifier = if wrong {
+            "b".repeat(43)
+        } else {
+            verifier_of(&code)
+        };
         let first = exchange(&fx, client.basic(), code_request(&code)).unwrap();
         let mut req = code_request(&code);
         req.code_verifier = Some(verifier);

@@ -44,7 +44,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 32] = [
+pub(super) static CASES: [StoreCase; 34] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -54,6 +54,7 @@ pub(super) static CASES: [StoreCase; 32] = [
     case!(unique_violation_is_conflict),
     case!(client_duplicate_id_is_conflict),
     case!(client_allowed_origins_roundtrip),
+    case!(client_frame_ancestors_roundtrip),
     case!(client_access_token_format_roundtrip),
     case!(client_introspection_allowed_roundtrip),
     case!(client_introspection_signed_response_alg_roundtrip),
@@ -77,6 +78,7 @@ pub(super) static CASES: [StoreCase; 32] = [
     case!(signing_key_duplicate_kid_is_conflict),
     case!(signing_key_update_schedule_and_delete),
     case!(signing_key_uncommitted_insert_is_invisible),
+    case!(authorization_code_exists_with_challenge),
 ];
 
 async fn seed_client_in(uow: &mut dyn UnitOfWork, id: &str) -> CaseResult {
@@ -716,6 +718,47 @@ async fn client_allowed_origins_roundtrip(store: Store) -> CaseResult {
     Ok(())
 }
 
+async fn client_frame_ancestors_roundtrip(store: Store) -> CaseResult {
+    let origin = |v: &str| Origin::try_new(v).unwrap();
+    let mut record = client_record("c1");
+    record.frame_ancestors = vec![
+        origin("https://b.example"),
+        origin("https://a.example:8443"),
+    ];
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert with frame_ancestors"
+    );
+    record.frame_ancestors = vec![origin("https://c.example")];
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after update of frame_ancestors"
+    );
+    record.frame_ancestors = Vec::new();
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record),
+        "clients().find after clearing frame_ancestors"
+    );
+    Ok(())
+}
+
 async fn client_access_token_format_roundtrip(store: Store) -> CaseResult {
     let uri = |v: &str| ResourceUri::try_new(v).unwrap();
     let mut record = client_record("c1");
@@ -1175,6 +1218,94 @@ async fn concurrent_code_redemption_has_one_winner(store: Store) -> CaseResult {
     let (first, second) = tokio::join!(try_redeem(&store, 0), try_redeem(&store, 1));
     let wins = u32::from(first?) + u32::from(second?);
     ensure_eq!(wins, 1, "number of transactions that redeemed the code");
+    Ok(())
+}
+
+/// `exists_with_challenge` matches on client and challenge, in any status, until the code is
+/// purged.
+async fn authorization_code_exists_with_challenge(store: Store) -> CaseResult {
+    async fn exists(
+        store: &Store,
+        client: &str,
+        challenge: &CodeChallenge,
+    ) -> Result<bool, CaseFailure> {
+        let mut uow = store.begin().await?;
+        Ok(uow
+            .authorization_codes()
+            .exists_with_challenge(&cid(client), challenge)
+            .await?)
+    }
+    seed_client(&store, "a").await?;
+    seed_client(&store, "b").await?;
+    let challenge = pkce().challenge().clone();
+    let other =
+        CodeChallenge::try_new("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_owned()).unwrap();
+    ensure_eq!(
+        exists(&store, "a", &challenge).await?,
+        false,
+        "exists before insert"
+    );
+    let record = AuthorizationCodeRecord {
+        id: hash(1),
+        client_id: cid("a"),
+        subject: subject("alice"),
+        redirect_uri: uri("https://a.example/cb"),
+        redirect_uri_provided: true,
+        scope: scope("read"),
+        resources: Vec::new(),
+        pkce: pkce(),
+        status: AuthorizationCodeStatus::Issued,
+        issued_at: t(0),
+        expires_at: t(600),
+    };
+    {
+        let mut uow = store.begin().await?;
+        uow.grants()
+            .insert(&Grant::from_record(grant_record(1, "a")))
+            .await?;
+        uow.authorization_codes()
+            .insert(&AuthorizationCode::from_record(record))
+            .await?;
+        uow.commit().await?;
+    }
+    ensure_eq!(
+        exists(&store, "a", &challenge).await?,
+        true,
+        "same client and challenge"
+    );
+    ensure_eq!(
+        exists(&store, "b", &challenge).await?,
+        false,
+        "other client"
+    );
+    ensure_eq!(exists(&store, "a", &other).await?, false, "other challenge");
+    {
+        let mut uow = store.begin().await?;
+        let Some(mut code) = uow.authorization_codes().find_for_update(&hash(1)).await? else {
+            return Err(CaseFailure::new("the inserted code is missing".to_owned()));
+        };
+        code.redeem(
+            &cid("a"),
+            Some(&uri("https://a.example/cb")),
+            &code_verifier(),
+            gid(1),
+            t(1),
+        )
+        .map_err(|e| CaseFailure::new(format!("redeem: {e:?}")))?;
+        uow.authorization_codes().update(&code).await?;
+        uow.commit().await?;
+    }
+    ensure_eq!(
+        exists(&store, "a", &challenge).await?,
+        true,
+        "redeemed code"
+    );
+    {
+        let mut uow = store.begin().await?;
+        uow.purge().purge_expired(t(600)).await?;
+        uow.commit().await?;
+    }
+    ensure_eq!(exists(&store, "a", &challenge).await?, false, "purged code");
     Ok(())
 }
 

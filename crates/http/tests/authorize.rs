@@ -777,3 +777,48 @@ async fn error_without_session_is_deferred_until_login() {
     assert_eq!(query_param(location, "state").as_deref(), Some("xyz"));
     assert_eq!(query_param(location, "iss").as_deref(), Some(BASE));
 }
+
+/// A challenge that already has an issued code is rejected (RFC 9700 §2.1.1; PKCE reuse R-1).
+#[tokio::test]
+async fn reused_code_challenge_redirects_with_invalid_request() {
+    let h = Harness::new();
+    let client = setup(&h).await;
+    let (_, s) = start(&h, &client).await;
+    let csrf_cookie = format!("komainu_csrf={}", s.csrf);
+    let login = h
+        .send(post_form("/login", &csrf_cookie, &login_body(&s, PASSWORD)))
+        .await;
+    let cookies = format!(
+        "{csrf_cookie}; komainu_session={}",
+        login.cookie_value("komainu_session").unwrap()
+    );
+    let decision = h
+        .send(post_form(
+            "/authorize/decision",
+            &cookies,
+            &format!(
+                "request_id={}&csrf_token={}&decision=approve",
+                s.request_id, s.csrf
+            ),
+        ))
+        .await;
+    assert!(query_param(decision.location(), "code").is_some());
+
+    // The same client and challenge again, with the login session.
+    let reply = h
+        .send(get(&authorize_uri(&client.id(), ""), &cookies))
+        .await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    let location = reply.location();
+    assert!(location.starts_with("https://app.example/cb?"));
+    assert_eq!(
+        query_param(location, "error").as_deref(),
+        Some("invalid_request")
+    );
+    assert_eq!(
+        query_param(location, "error_description").as_deref(),
+        Some("code_challenge was already used")
+    );
+    assert_eq!(query_param(location, "state").as_deref(), Some("xyz"));
+    assert_eq!(query_param(location, "iss").as_deref(), Some(BASE));
+}

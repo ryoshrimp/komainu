@@ -204,6 +204,63 @@ fn allowed_origins_are_registered_read_back_replaced_and_cleared() {
 }
 
 #[test]
+fn frame_ancestors_are_registered_read_back_replaced_cleared_and_kept() {
+    let fx = Fixture::new();
+    let ancestors = vec![origin("https://b.example"), origin("https://a.example")];
+    let mut input = confidential(&[GrantType::AuthorizationCode]);
+    input.frame_ancestors = ancestors.clone();
+    let id = block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client
+        .id;
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(view.frame_ancestors, ancestors);
+    let update = |frame_ancestors| ClientUpdate {
+        frame_ancestors,
+        ..ClientUpdate::default()
+    };
+    let next = vec![origin("https://c.example")];
+    let view = block_on(
+        fx.admin
+            .update_client(&ctx(), &id, update(Some(next.clone()))),
+    )
+    .unwrap();
+    assert_eq!(view.frame_ancestors, next);
+    let view = block_on(fx.admin.update_client(&ctx(), &id, update(None))).unwrap();
+    assert_eq!(view.frame_ancestors, next);
+    let view = block_on(
+        fx.admin
+            .update_client(&ctx(), &id, update(Some(Vec::new()))),
+    )
+    .unwrap();
+    assert!(view.frame_ancestors.is_empty());
+}
+
+#[test]
+fn too_many_or_duplicate_frame_ancestors_are_rejected() {
+    let fx = Fixture::new();
+    let eleven = (0..11)
+        .map(|i| origin(&format!("https://a{i}.example")))
+        .collect();
+    let duplicate = vec![origin("https://a.example"), origin("https://a.example")];
+    for frame_ancestors in [eleven, duplicate] {
+        let mut input = confidential(&[GrantType::AuthorizationCode]);
+        input.frame_ancestors = frame_ancestors;
+        let err = block_on(fx.admin.register_client(&ctx(), input)).unwrap_err();
+        assert!(matches!(err, AdminError::Invalid(_)), "{err:?}");
+    }
+    let clients = block_on(fx.admin.list_clients(
+        &ctx(),
+        ListPage {
+            after: None,
+            limit: 10,
+        },
+    ))
+    .unwrap();
+    assert!(clients.is_empty());
+}
+
+#[test]
 fn allowed_origins_on_a_confidential_client_are_rejected() {
     let fx = Fixture::new();
     let mut input = confidential(&[GrantType::AuthorizationCode]);

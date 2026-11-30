@@ -41,6 +41,8 @@ pub struct RegisterClient {
     /// Required for `private_key_jwt`, forbidden otherwise.
     pub keys: Option<ClientKeys>,
     pub allowed_origins: Vec<Origin>,
+    /// Origins that may frame the login and consent screens.
+    pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
@@ -63,6 +65,8 @@ pub struct ClientView {
     pub skip_consent: bool,
     pub keys: Option<ClientKeys>,
     pub allowed_origins: Vec<Origin>,
+    /// Origins that may frame the login and consent screens.
+    pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
@@ -99,6 +103,7 @@ impl ClientView {
             skip_consent: client.skip_consent(),
             keys: client.keys().cloned(),
             allowed_origins: client.allowed_origins().to_vec(),
+            frame_ancestors: client.frame_ancestors().to_vec(),
             access_token_format: client.access_token_format(),
             access_token_audiences: client.access_token_audiences().to_vec(),
             access_token_signing_alg: client.access_token_signing_alg(),
@@ -327,6 +332,7 @@ impl AdminService {
                 skip_consent: input.skip_consent,
                 keys: input.keys,
                 allowed_origins: input.allowed_origins,
+                frame_ancestors: input.frame_ancestors,
                 access_token_format: input.access_token_format,
                 access_token_audiences: input.access_token_audiences,
                 access_token_signing_alg: input.access_token_signing_alg,

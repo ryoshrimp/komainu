@@ -7,8 +7,8 @@ use komainu_domain::{
     AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, AuthorizationRequestStatus,
     Client, ClientId, ClientOrigin, CodeChallenge, CodeChallengeMethod, Consent,
     DeferredAuthorizationError, GrantType, LoginSession, NewAuthorizationRequest,
-    NewDeferredAuthorizationError, OpaqueToken, PkceChallenge, RedirectUri, ResourceUri, ScopeSet,
-    State, Subject,
+    NewDeferredAuthorizationError, OpaqueToken, Origin, PkceChallenge, RedirectUri, ResourceUri,
+    ScopeSet, State, Subject,
 };
 use time::OffsetDateTime;
 
@@ -49,6 +49,9 @@ pub struct ConsentPrompt {
     /// Target resources (RFC 8707) in this order: the request order, or the
     /// allow list order when omitted. Empty when there are none.
     pub resources: Vec<String>,
+    /// Origins that may frame this screen; see `Client::frame_ancestors`. Empty: the screen
+    /// cannot be framed.
+    pub frame_ancestors: Vec<Origin>,
 }
 
 /// The data of the confirmation screen shown before an error is redirected.
@@ -97,6 +100,9 @@ pub struct LoginFormView {
     pub client_id_host: Option<String>,
     /// Where the user agent is sent afterwards; see [`redirect_host`].
     pub redirect_host: String,
+    /// Origins that may frame this screen; see `Client::frame_ancestors`. Empty: the screen
+    /// cannot be framed.
+    pub frame_ancestors: Vec<Origin>,
 }
 
 #[derive(Debug)]
@@ -398,6 +404,30 @@ impl AuthorizationService {
             }
         };
 
+        // 10b: a challenge of an issued code must not be reused (RFC 9700 §2.1.1).
+        if uow
+            .authorization_codes()
+            .exists_with_challenge(client.id(), &challenge)
+            .await?
+        {
+            let event = audit_event(
+                deps,
+                ctx,
+                AuditKind::AuthorizationPkceChallengeReused,
+                AuditOutcome::Failure,
+                AuditActor::Client,
+            )
+            .client(client.id());
+            uow.audit_log().append(&event).await?;
+            let rejection = Rejection {
+                code: AuthorizeErrorCode::InvalidRequest,
+                description: "code_challenge was already used".to_owned(),
+            };
+            return self
+                .reject(uow, client, redirect_uri, echo, rejection, session)
+                .await;
+        }
+
         // 11: the pending request.
         let csrf = new_opaque_token(deps.random.as_ref());
         let request = AuthorizationRequest::create(
@@ -454,6 +484,8 @@ impl AuthorizationService {
         // A dynamic or metadata document client's redirect URI is self-asserted, so even a
         // signed-in user is asked first.
         if signed_in && !is_unverified(&client) {
+            // Persists audit events appended by the caller.
+            uow.commit().await?;
             return Err(redirect_error(
                 &redirect_uri,
                 rejection.code,
@@ -521,6 +553,7 @@ impl AuthorizationService {
             unverified: is_unverified(&client),
             client_id_host: client_id_host(&client),
             redirect_host: redirect_host(&redirect_uri),
+            frame_ancestors: client.frame_ancestors().to_vec(),
         })
     }
 
@@ -974,6 +1007,7 @@ impl AuthorizationService {
                     .iter()
                     .map(|r| r.as_str().to_owned())
                     .collect(),
+                frame_ancestors: client.frame_ancestors().to_vec(),
             },
         })
     }

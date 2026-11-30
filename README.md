@@ -120,6 +120,11 @@ Operations:
 Secrets (tokens, codes, client secrets, session IDs) are stored only as SHA-256 hashes, passwords
 are stored with Argon2id, and none of these values is written to the logs.
 
+An authorization request that reuses the `code_challenge` of a code already issued to the same
+client is rejected and audited (`authorization.pkce_challenge_reused`). An administrator can let
+chosen origins embed the login and consent screens of a client in a frame (`--frame-ancestor`);
+every other screen refuses framing.
+
 See [docs/security/rfc9700.md](docs/security/rfc9700.md) for how komainu measures up against
 RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not do yet,
 [docs/security/rfc10017.md](docs/security/rfc10017.md) for RFC 10017 (OAuth 2.0 for

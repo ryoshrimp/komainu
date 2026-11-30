@@ -164,6 +164,7 @@ fn insert_dynamic(fx: &Fixture, id: &str) -> ClientId {
             skip_consent: false,
             keys: None,
             allowed_origins: Vec::new(),
+            frame_ancestors: Vec::new(),
             access_token_format: template.access_token_format,
             access_token_audiences: Vec::new(),
             access_token_signing_alg: template.access_token_signing_alg,

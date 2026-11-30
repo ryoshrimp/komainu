@@ -18,7 +18,7 @@ async fn in_memory_store_passes() {
 }
 
 #[test]
-fn thirty_two_cases_with_the_documented_names() {
+fn thirty_four_cases_with_the_documented_names() {
     let names: Vec<_> = store_cases().iter().map(|case| case.name).collect();
     assert_eq!(
         names,
@@ -32,6 +32,7 @@ fn thirty_two_cases_with_the_documented_names() {
             "unique_violation_is_conflict",
             "client_duplicate_id_is_conflict",
             "client_allowed_origins_roundtrip",
+            "client_frame_ancestors_roundtrip",
             "client_access_token_format_roundtrip",
             "client_introspection_allowed_roundtrip",
             "client_introspection_signed_response_alg_roundtrip",
@@ -55,6 +56,7 @@ fn thirty_two_cases_with_the_documented_names() {
             "signing_key_duplicate_kid_is_conflict",
             "signing_key_update_schedule_and_delete",
             "signing_key_uncommitted_insert_is_invisible",
+            "authorization_code_exists_with_challenge",
         ]
     );
 }

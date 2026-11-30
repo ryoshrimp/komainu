@@ -628,6 +628,19 @@ impl AuthorizationCodeRepository for InMemoryUnitOfWork {
             "authorization code",
         ))
     }
+
+    fn exists_with_challenge(
+        &mut self,
+        client_id: &ClientId,
+        challenge: &CodeChallenge,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let found = self
+            .working
+            .authorization_codes
+            .values()
+            .any(|r| r.client_id == *client_id && r.pkce.challenge() == challenge);
+        ready(Ok(found))
+    }
 }
 
 impl ConsentRepository for InMemoryUnitOfWork {
@@ -1060,6 +1073,7 @@ mod tests {
                 skip_consent: false,
                 keys: None,
                 allowed_origins: Vec::new(),
+                frame_ancestors: Vec::new(),
                 access_token_format: AccessTokenFormat::Opaque,
                 access_token_audiences: Vec::new(),
                 access_token_signing_alg: SigningAlgorithm::Rs256,

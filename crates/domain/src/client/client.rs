@@ -370,6 +370,8 @@ pub struct NewClient {
     pub skip_consent: bool,
     pub keys: Option<ClientKeys>,
     pub allowed_origins: Vec<Origin>,
+    /// Origins that may frame the login and consent screens (RFC 9700 §4.16).
+    pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
@@ -392,6 +394,8 @@ pub struct ClientUpdate {
     pub keys: Option<ClientKeys>,
     /// `Some` replaces the allowed origins.
     pub allowed_origins: Option<Vec<Origin>>,
+    /// `Some` replaces the origins that may frame the screens.
+    pub frame_ancestors: Option<Vec<Origin>>,
     /// `Some` replaces the access token format.
     pub access_token_format: Option<AccessTokenFormat>,
     /// `Some` replaces the access token audiences.
@@ -434,6 +438,7 @@ pub struct Client {
     skip_consent: bool,
     keys: Option<ClientKeys>,
     allowed_origins: Vec<Origin>,
+    frame_ancestors: Vec<Origin>,
     access_token_format: AccessTokenFormat,
     access_token_audiences: Vec<ResourceUri>,
     access_token_signing_alg: SigningAlgorithm,
@@ -468,6 +473,7 @@ pub struct ClientRecord {
     pub skip_consent: bool,
     pub keys: Option<ClientKeys>,
     pub allowed_origins: Vec<Origin>,
+    pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
     pub access_token_signing_alg: SigningAlgorithm,
@@ -551,6 +557,7 @@ impl Client {
             skip_consent: new.skip_consent,
             keys: new.keys,
             allowed_origins: new.allowed_origins,
+            frame_ancestors: new.frame_ancestors,
             access_token_format: new.access_token_format,
             access_token_audiences: new.access_token_audiences,
             access_token_signing_alg: new.access_token_signing_alg,
@@ -622,6 +629,7 @@ impl Client {
             skip_consent: new.skip_consent,
             keys: new.keys,
             allowed_origins: new.allowed_origins,
+            frame_ancestors: new.frame_ancestors,
             access_token_format: new.access_token_format,
             access_token_audiences: new.access_token_audiences,
             access_token_signing_alg: new.access_token_signing_alg,
@@ -682,6 +690,7 @@ impl Client {
             skip_consent: new.skip_consent,
             keys: new.keys,
             allowed_origins: new.allowed_origins,
+            frame_ancestors: new.frame_ancestors,
             access_token_format: new.access_token_format,
             access_token_audiences: new.access_token_audiences,
             access_token_signing_alg: new.access_token_signing_alg,
@@ -793,6 +802,9 @@ impl Client {
             allowed_origins: update
                 .allowed_origins
                 .unwrap_or_else(|| self.allowed_origins.clone()),
+            frame_ancestors: update
+                .frame_ancestors
+                .unwrap_or_else(|| self.frame_ancestors.clone()),
             access_token_format: update
                 .access_token_format
                 .unwrap_or(self.access_token_format),
@@ -966,6 +978,11 @@ impl Client {
         &self.allowed_origins
     }
 
+    /// Origins that may frame the login and consent screens. Empty: no framing.
+    pub fn frame_ancestors(&self) -> &[Origin] {
+        &self.frame_ancestors
+    }
+
     pub fn access_token_format(&self) -> AccessTokenFormat {
         self.access_token_format
     }
@@ -1071,6 +1088,7 @@ impl Client {
             skip_consent: self.skip_consent,
             keys: self.keys.clone(),
             allowed_origins: self.allowed_origins.clone(),
+            frame_ancestors: self.frame_ancestors.clone(),
             access_token_format: self.access_token_format,
             access_token_audiences: self.access_token_audiences.clone(),
             access_token_signing_alg: self.access_token_signing_alg,
@@ -1104,6 +1122,7 @@ impl Client {
             skip_consent: record.skip_consent,
             keys: record.keys,
             allowed_origins: record.allowed_origins,
+            frame_ancestors: record.frame_ancestors,
             access_token_format: record.access_token_format,
             access_token_audiences: record.access_token_audiences,
             access_token_signing_alg: record.access_token_signing_alg,
@@ -1275,6 +1294,18 @@ impl Client {
         if unique.len() != self.allowed_origins.len() {
             return Err(violation("allowed_origins must not contain duplicates"));
         }
+        if self.origin != ClientOrigin::Admin && !self.frame_ancestors.is_empty() {
+            return Err(violation(
+                "frame_ancestors are only allowed for clients registered by an administrator",
+            ));
+        }
+        if self.frame_ancestors.len() > 10 {
+            return Err(violation("frame_ancestors must contain at most 10 entries"));
+        }
+        let unique: BTreeSet<&str> = self.frame_ancestors.iter().map(Origin::as_str).collect();
+        if unique.len() != self.frame_ancestors.len() {
+            return Err(violation("frame_ancestors must not contain duplicates"));
+        }
         if self.access_token_audiences.len() > 10 {
             return Err(violation(
                 "access_token_audiences must contain at most 10 entries",
@@ -1368,6 +1399,7 @@ mod tests {
             skip_consent: false,
             keys: None,
             allowed_origins: Vec::new(),
+            frame_ancestors: Vec::new(),
             access_token_format: AccessTokenFormat::Opaque,
             access_token_audiences: Vec::new(),
             access_token_signing_alg: SigningAlgorithm::Rs256,
@@ -2000,6 +2032,108 @@ mod tests {
             Err(DomainError::ClientInvariant(_))
         ));
         assert!(public_with_origins(&[]).is_ok());
+    }
+
+    fn admin_with_frame_ancestors(origins: &[&str]) -> Result<Client, DomainError> {
+        let mut new = new_client(ClientType::Public);
+        new.frame_ancestors = origins.iter().map(|o| origin(o)).collect();
+        Client::register(new, None, now())
+    }
+
+    fn invariant_message(result: Result<Client, DomainError>) -> String {
+        match result {
+            Err(DomainError::ClientInvariant(m)) => m.to_string(),
+            other => panic!("expected ClientInvariant, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn frame_ancestors_are_kept_in_order_for_admin_clients() {
+        let client =
+            admin_with_frame_ancestors(&["https://b.example", "https://a.example"]).unwrap();
+        let record = client.to_record();
+        assert_eq!(
+            record.frame_ancestors,
+            vec![origin("https://b.example"), origin("https://a.example")]
+        );
+        assert_eq!(Client::from_record(record).frame_ancestors().len(), 2);
+        let confidential = {
+            let mut new = new_client(ClientType::Confidential);
+            new.frame_ancestors = vec![origin("https://a.example")];
+            Client::register(new, Some(secret("s3cret").hash()), now())
+        };
+        assert!(confidential.is_ok());
+    }
+
+    #[test]
+    fn frame_ancestors_count_and_duplicates() {
+        let ten: Vec<String> = (0..10).map(|i| format!("https://a{i}.example")).collect();
+        let ten: Vec<&str> = ten.iter().map(String::as_str).collect();
+        assert!(admin_with_frame_ancestors(&ten).is_ok());
+        let eleven: Vec<String> = (0..11).map(|i| format!("https://a{i}.example")).collect();
+        let eleven: Vec<&str> = eleven.iter().map(String::as_str).collect();
+        assert_eq!(
+            invariant_message(admin_with_frame_ancestors(&eleven)),
+            "frame_ancestors must contain at most 10 entries"
+        );
+        assert_eq!(
+            invariant_message(admin_with_frame_ancestors(&[
+                "https://A.example",
+                "https://a.example"
+            ])),
+            "frame_ancestors must not contain duplicates"
+        );
+    }
+
+    #[test]
+    fn frame_ancestors_are_admin_only() {
+        let message = "frame_ancestors are only allowed for clients registered by an administrator";
+        let mut new = new_client(ClientType::Confidential);
+        new.frame_ancestors = vec![origin("https://a.example")];
+        assert_eq!(
+            invariant_message(Client::register_dynamic(
+                new,
+                Some(secret("s3cret").hash()),
+                dynamic_registration("アプリ"),
+                now()
+            )),
+            message
+        );
+        let mut new = md_new();
+        new.frame_ancestors = vec![origin("https://a.example")];
+        assert_eq!(
+            invariant_message(Client::register_from_metadata_document(
+                new,
+                md_state(0),
+                now()
+            )),
+            message
+        );
+    }
+
+    #[test]
+    fn update_replaces_clears_and_keeps_frame_ancestors() {
+        let mut client = admin_with_frame_ancestors(&["https://a.example"]).unwrap();
+        client.pull_events();
+        let update = |v| ClientUpdate {
+            frame_ancestors: v,
+            ..Default::default()
+        };
+        client
+            .update(update(Some(vec![origin("https://b.example")])), now())
+            .unwrap();
+        assert_eq!(client.frame_ancestors(), [origin("https://b.example")]);
+        client.update(update(None), now()).unwrap();
+        assert_eq!(client.frame_ancestors(), [origin("https://b.example")]);
+        let before = client.to_record();
+        let dup = vec![origin("https://c.example"), origin("https://c.example")];
+        assert!(matches!(
+            client.update(update(Some(dup)), now()),
+            Err(DomainError::ClientInvariant(_))
+        ));
+        assert_eq!(client.to_record(), before);
+        client.update(update(Some(Vec::new())), now()).unwrap();
+        assert!(client.frame_ancestors().is_empty());
     }
 
     #[test]

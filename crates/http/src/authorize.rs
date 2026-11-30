@@ -126,7 +126,11 @@ fn outcome_response(
                 resources: &prompt.resources,
             };
             (
-                with_csrf_cookie(screens.render(StatusCode::OK, |r| r.consent(&screen))),
+                with_csrf_cookie(screens.render_framed(
+                    StatusCode::OK,
+                    &prompt.frame_ancestors,
+                    |r| r.consent(&screen),
+                )),
                 "consent_required",
             )
         }

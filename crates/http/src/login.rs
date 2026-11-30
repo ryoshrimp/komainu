@@ -78,7 +78,7 @@ async fn login_screen(
                 username,
                 error,
             };
-            screens.render(StatusCode::OK, |r| r.login(&screen))
+            screens.render_framed(StatusCode::OK, &view.frame_ancestors, |r| r.login(&screen))
         }
         Err(error) => authorize_failure(screens, error, None).0,
     }

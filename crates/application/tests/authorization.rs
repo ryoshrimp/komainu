@@ -1219,3 +1219,208 @@ fn login_session_ttl_that_overflows_does_not_panic() {
     create_user(&fx, "alice");
     live_session(&fx, &client.id);
 }
+
+// ---- PKCE challenge reuse (RFC 9700 §2.1.1) ----
+
+const REUSED: &str = "pkce_challenge_reused";
+const REUSED_KIND: &str = "authorization.pkce_challenge_reused";
+
+fn reused_events(fx: &Fixture) -> Vec<komainu_application::AuditEvent> {
+    fx.env
+        .store
+        .audit_events()
+        .into_iter()
+        .filter(|e| e.kind.as_str() == REUSED_KIND)
+        .collect()
+}
+
+fn assert_reused_redirect(location: &str) {
+    assert!(location.starts_with(REDIRECT), "{location}");
+    assert_eq!(
+        query_param(location, "error").as_deref(),
+        Some("invalid_request")
+    );
+    assert_eq!(
+        query_param(location, "error_description").as_deref(),
+        Some("code_challenge+was+already+used")
+    );
+    assert_eq!(query_param(location, "state").as_deref(), Some("xyz"));
+    assert!(location.ends_with(&format!("&iss={ISS}")), "{location}");
+}
+
+fn assert_reused_event(fx: &Fixture, client: &ClientId) {
+    let events = reused_events(fx);
+    assert_eq!(events.len(), 1, "{REUSED}");
+    let event = &events[0];
+    assert_eq!(event.outcome, komainu_application::AuditOutcome::Failure);
+    assert_eq!(event.actor, komainu_application::AuditActor::Client);
+    assert_eq!(event.client_id.as_ref(), Some(client));
+    assert!(event.details.is_empty());
+}
+
+/// Issues a code for `client` with `challenge`.
+fn issue_with(fx: &Fixture, client: &ClientId, challenge: &str) {
+    obtain_code(fx, client, "alice", &[("code_challenge", challenge)]);
+}
+
+#[test]
+fn r1_a_reused_challenge_is_redirected_as_invalid_request() {
+    let (fx, client) = setup(false);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client.id, &challenge);
+    let requests = fx.env.store.state().authorization_requests.len();
+    let location = redirect_location(start_signed_in(
+        &fx,
+        params(&client.id, &[("code_challenge", &challenge)]),
+    ));
+    assert_reused_redirect(&location);
+    assert_eq!(fx.env.store.state().authorization_requests.len(), requests);
+    // R-5: the audit event survives the immediate redirect, and has no challenge.
+    assert_reused_event(&fx, &client.id);
+    assert!(!format!("{:?}", reused_events(&fx)).contains(&challenge));
+}
+
+#[test]
+fn r2_without_a_session_the_error_follows_the_login() {
+    let (fx, client) = setup(false);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client.id, &challenge);
+    let s = start(&fx, params(&client.id, &[("code_challenge", &challenge)])).unwrap();
+    let rid = request_id(&s.outcome);
+    assert!(matches!(s.outcome, AuthorizeOutcome::LoginRequired { .. }));
+    // Recorded when `/authorize` is received, not again after the login.
+    assert_reused_event(&fx, &client.id);
+    let logged = block_on(fx.authz.login(
+        &ctx(),
+        rid,
+        &s.csrf_token.unwrap(),
+        credentials("alice", PASSWORD),
+    ))
+    .unwrap();
+    let outcome = block_on(fx.authz.resume(&ctx(), rid, Some(&logged.session_token))).unwrap();
+    let AuthorizeOutcome::Redirect { location } = outcome else {
+        panic!("expected redirect, got {outcome:?}");
+    };
+    assert_reused_redirect(&location);
+    assert_reused_event(&fx, &client.id);
+}
+
+#[test]
+fn r2b_a_dynamic_client_gets_the_confirmation_screen_first() {
+    let (fx, client, session) = dynamic_setup(REDIRECT);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client, &challenge);
+    let result = block_on(fx.authz.start(
+        &ctx(),
+        params(&client, &[("code_challenge", &challenge)]),
+        Some(&session),
+    ))
+    .unwrap();
+    let AuthorizeOutcome::ErrorRedirectConfirmation { request_id, prompt } = result.outcome else {
+        panic!("expected a confirmation, got {:?}", result.outcome);
+    };
+    assert_eq!(prompt.error, "invalid_request");
+    assert_reused_event(&fx, &client);
+    let outcome = block_on(fx.authz.confirm_error_redirect(
+        &ctx(),
+        request_id,
+        &result.csrf_token.unwrap(),
+        Some(&session),
+    ))
+    .unwrap();
+    let AuthorizeOutcome::Redirect { location } = outcome else {
+        panic!("expected redirect, got {outcome:?}");
+    };
+    assert_reused_redirect(&location);
+    assert_reused_event(&fx, &client);
+}
+
+#[test]
+fn r3_resending_before_a_code_is_issued_is_accepted() {
+    let (fx, client) = setup(true);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    let p = || params(&client.id, &[("code_challenge", &challenge)]);
+    let first = start(&fx, p()).unwrap();
+    let second = start(&fx, p()).unwrap();
+    for s in [first, second] {
+        assert!(matches!(s.outcome, AuthorizeOutcome::LoginRequired { .. }));
+        let rid = request_id(&s.outcome);
+        let logged = block_on(fx.authz.login(
+            &ctx(),
+            rid,
+            &s.csrf_token.unwrap(),
+            credentials("alice", PASSWORD),
+        ))
+        .unwrap();
+        match block_on(fx.authz.resume(&ctx(), rid, Some(&logged.session_token))).unwrap() {
+            AuthorizeOutcome::Redirect { location } => {
+                assert!(query_param(&location, "code").is_some(), "{location}");
+            }
+            other => panic!("expected a code, got {other:?}"),
+        }
+    }
+    assert!(reused_events(&fx).is_empty());
+}
+
+#[test]
+fn r4_the_check_is_per_client() {
+    let (fx, client) = setup(false);
+    let other = register(&fx, confidential(&ALL_GRANTS));
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client.id, &challenge);
+    let s = start(&fx, params(&other.id, &[("code_challenge", &challenge)])).unwrap();
+    assert!(matches!(s.outcome, AuthorizeOutcome::LoginRequired { .. }));
+    assert!(reused_events(&fx).is_empty());
+}
+
+#[test]
+fn r6_other_errors_come_first_and_leave_no_audit_event() {
+    let (fx, client) = setup(false);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client.id, &challenge);
+    let location = redirect_location(start_signed_in(
+        &fx,
+        params(
+            &client.id,
+            &[("code_challenge", &challenge), ("scope", "admin")],
+        ),
+    ));
+    assert_eq!(
+        query_param(&location, "error").as_deref(),
+        Some("invalid_scope")
+    );
+    assert!(reused_events(&fx).is_empty());
+}
+
+#[test]
+fn r7_a_purged_code_no_longer_counts() {
+    let (fx, client) = setup(false);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client.id, &challenge);
+    let session = live_session(&fx, &client.id);
+    let reused = || {
+        block_on(fx.authz.start(
+            &ctx(),
+            params(&client.id, &[("code_challenge", &challenge)]),
+            Some(&session),
+        ))
+    };
+    assert_reused_redirect(&redirect_location(reused()));
+    // Past the code's lifetime and the purge grace period.
+    fx.env.clock.advance(time::Duration::days(3));
+    block_on(fx.maintenance.purge_expired(&ctx())).unwrap();
+    assert!(fx.env.store.state().authorization_codes.is_empty());
+    let session = live_session(&fx, &client.id);
+    let outcome = block_on(fx.authz.start(
+        &ctx(),
+        params(&client.id, &[("code_challenge", &challenge)]),
+        Some(&session),
+    ))
+    .unwrap()
+    .outcome;
+    // Accepted: the stored consent covers the request, so a new code is issued.
+    let AuthorizeOutcome::Redirect { location } = outcome else {
+        panic!("expected redirect, got {outcome:?}");
+    };
+    assert!(query_param(&location, "code").is_some(), "{location}");
+}
