@@ -110,6 +110,13 @@ operator and the author of the server still make some choices, and `Notes` says 
 |---|---|---|---|
 | Authorization, Resource Parameter; Security, Authorization Code Protection; Authorization Response Validation; Discovery; Registration | Rules for the MCP client: send `resource` in both requests, use PKCE with `S256` after checking `code_challenge_methods_supported`, validate `iss` (RFC 9207) before the token request, try RFC 8414 and OIDC Discovery in the order the spec gives, choose pre-registration, CIMD, then DCR, and key credentials by the issuer | Not applicable | komainu is not an MCP client. These are the client's work. Which of them the TypeScript SDK follows is in the design notes ([MCP authorization design](../design/mcp-authorization/README.md)) |
 
+## Using it
+
+[docs/mcp.md](../mcp.md) shows how to configure komainu for MCP clients and how to protect an MCP
+server with it, starting from the
+[`mcp_server` example](../../crates/bearer-introspection/examples/mcp_server.rs).
+`scripts/mcp-e2e/run.sh` runs the whole flow with an MCP client.
+
 ## Known gaps
 
 - #100: a 401 from `komainu-bearer` cannot carry `scope`.

@@ -11,6 +11,12 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- Support for protecting an MCP server with komainu as its authorization server: the example
+  `mcp_server` in `komainu-bearer-introspection` (`cargo run -p komainu-bearer-introspection
+  --example mcp_server`, an `rmcp` server that checks tokens by introspection), the checklist
+  [docs/security/mcp-authorization.md](docs/security/mcp-authorization.md) for the MCP authorization
+  specification (2026-07-28), the guide [docs/mcp.md](docs/mcp.md), and the end-to-end check
+  `scripts/mcp-e2e/run.sh` (an MCP TypeScript SDK client, run in CI by the `mcp-e2e` job).
 - Optional authorization server metadata members (RFC 8414), set in the new `[metadata]` section of
   the server configuration (`service_documentation`, `op_policy_uri`, `op_tos_uri`,
   `ui_locales_supported`, `publish_scopes`, `signed_metadata`). In `komainu-http`: `MetadataConfig`

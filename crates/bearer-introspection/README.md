@@ -92,3 +92,7 @@ The issuer (for `Discover`), the `introspection_endpoint` and every `Url` must b
 The addresses are **not** restricted to public ones (there is no SSRF protection). The issuer and the URL are values that the operator of the resource server configures, not input from a client, so they are not an entry point for SSRF, and an authorization server on a private network must stay usable. Do not build the issuer or the URL from request data.
 
 See the [repository](https://github.com/ryoshrimp/komainu) for documentation, and [docs/security/rfc7662.md](https://github.com/ryoshrimp/komainu/blob/main/docs/security/rfc7662.md) for the checklist.
+
+## MCP server example
+
+`examples/mcp_server.rs` is an MCP server built with `rmcp` that checks komainu's tokens with this crate and publishes its protected resource metadata. [docs/mcp.md](https://github.com/ryoshrimp/komainu/blob/main/docs/mcp.md) explains how to set up komainu and the server.
