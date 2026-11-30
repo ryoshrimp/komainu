@@ -498,6 +498,9 @@ pub struct ClientRecord {
 }
 
 impl Client {
+    /// The largest number of `access_token_audiences` a client can have.
+    pub const MAX_ACCESS_TOKEN_AUDIENCES: usize = 10;
+
     pub fn register(
         new: NewClient,
         secret_hash: Option<TokenHash>,
@@ -1306,7 +1309,7 @@ impl Client {
         if unique.len() != self.frame_ancestors.len() {
             return Err(violation("frame_ancestors must not contain duplicates"));
         }
-        if self.access_token_audiences.len() > 10 {
+        if self.access_token_audiences.len() > Self::MAX_ACCESS_TOKEN_AUDIENCES {
             return Err(violation(
                 "access_token_audiences must contain at most 10 entries",
             ));
