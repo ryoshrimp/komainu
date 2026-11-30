@@ -584,7 +584,8 @@ mod metadata_document {
     #[tokio::test]
     async fn enabled_without_a_fetcher_uses_the_reqwest_fetcher() {
         // The reqwest fetcher refuses `localhost` (SSRF guard), which is a terminal failure:
-        // "could not be verified". Without any fetcher the URL would be an unknown client.
+        // "could not be verified". Without any fetcher the build would fail
+        // (`MissingMetadataDocumentFetcher`).
         let komainu = builder(true).build().unwrap();
         let (status, body) = authorize(&komainu).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -608,5 +609,88 @@ mod metadata_document {
         let url =
             komainu::domain::ClientId::try_new("https://localhost/client.json".to_owned()).unwrap();
         assert_eq!(fetcher.calls(&url), 1);
+    }
+}
+
+#[cfg(not(feature = "jwks-uri"))]
+mod metadata_document_without_jwks_uri {
+    use std::sync::Arc;
+
+    use komainu::application::{ApplicationConfig, ClientMetadataDocumentPolicy};
+    use komainu::{
+        BuildError, Komainu, KomainuBuilder, SigningAlgorithm, SigningConfig, SigningPolicy,
+    };
+    use komainu_testkit::{InMemoryUnitOfWorkFactory, StaticMetadataDocumentFetcher};
+
+    fn builder(enabled: bool) -> KomainuBuilder {
+        let builder = Komainu::builder()
+            .store(InMemoryUnitOfWorkFactory::new())
+            .application_config(
+                ApplicationConfig::new("https://auth.example.com")
+                    .with_client_metadata_document(ClientMetadataDocumentPolicy::new(enabled)),
+            );
+        #[cfg(not(feature = "std"))]
+        let builder = super::no_std_parts(builder);
+        #[cfg(feature = "http")]
+        let builder = builder
+            .http_config(komainu::http::HttpConfig::new("https://auth.example.com").unwrap());
+        builder
+    }
+
+    #[test]
+    fn enabled_without_a_fetcher_is_a_build_error() {
+        let error = builder(true).build().err().unwrap();
+        assert!(matches!(error, BuildError::MissingMetadataDocumentFetcher));
+        assert_eq!(
+            error.to_string(),
+            "a metadata document fetcher is required when client ID metadata documents are enabled; \
+             enable the `jwks-uri` feature or call KomainuBuilder::with_metadata_document_fetcher"
+        );
+    }
+
+    #[test]
+    fn enabled_with_a_fetcher_builds_and_advertises() {
+        let result = builder(true)
+            .with_metadata_document_fetcher(Arc::new(StaticMetadataDocumentFetcher::new()))
+            .build();
+        assert!(result.is_ok());
+        #[cfg(feature = "http")]
+        assert!(
+            result
+                .ok()
+                .unwrap()
+                .metadata()
+                .client_id_metadata_document_supported
+        );
+    }
+
+    #[test]
+    fn disabled_without_a_fetcher_builds() {
+        let result = builder(false).build();
+        assert!(result.is_ok());
+        #[cfg(feature = "http")]
+        assert!(
+            !result
+                .ok()
+                .unwrap()
+                .metadata()
+                .client_id_metadata_document_supported
+        );
+    }
+
+    #[test]
+    fn metadata_document_check_comes_before_the_sealer_check() {
+        let config = ApplicationConfig::new("https://auth.example.com")
+            .with_client_metadata_document(ClientMetadataDocumentPolicy::new(true))
+            .with_signing(
+                SigningConfig::new(vec![SigningAlgorithm::Es256], SigningPolicy::default())
+                    .unwrap(),
+            );
+        let error = builder(true)
+            .application_config(config)
+            .build()
+            .err()
+            .unwrap();
+        assert!(matches!(error, BuildError::MissingMetadataDocumentFetcher));
     }
 }

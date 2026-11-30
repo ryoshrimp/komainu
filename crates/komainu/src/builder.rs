@@ -190,10 +190,9 @@ impl KomainuBuilder {
 
     /// Fetches client ID metadata documents. Used only when
     /// `ApplicationConfig::client_metadata_document` is enabled. Default with `jwks-uri`:
-    /// `ReqwestMetadataDocumentFetcher` with its default settings. Without a fetcher, URL
-    /// client ids stay unknown clients, even though the authorization server metadata still
-    /// advertises `client_id_metadata_document_supported` when the policy is enabled (a build
-    /// without the `jwks-uri` feature that passes no fetcher).
+    /// `ReqwestMetadataDocumentFetcher` with its default settings. Without the `jwks-uri` feature
+    /// a fetcher is required when the policy is enabled; otherwise [`KomainuBuilder::build`]
+    /// returns [`BuildError::MissingMetadataDocumentFetcher`].
     pub fn with_metadata_document_fetcher(
         mut self,
         fetcher: Arc<dyn MetadataDocumentFetcher>,
@@ -240,8 +239,9 @@ impl KomainuBuilder {
     ///
     /// # Errors
     ///
-    /// Returns a [`BuildError`] when the application configuration is invalid, a required
-    /// part is missing or the password hasher cannot be created.
+    /// Returns a [`BuildError`] when the application configuration is invalid, a required part
+    /// (including a part that the configuration requires, such as the key sealer or the metadata
+    /// document fetcher) is missing or the password hasher cannot be created.
     pub fn build(self) -> Result<Komainu, BuildError> {
         let store = self.store.ok_or(BuildError::MissingStore)?;
 
@@ -316,6 +316,12 @@ impl KomainuBuilder {
             }
             other => other,
         };
+
+        if application_config.client_metadata_document.enabled
+            && metadata_document_fetcher.is_none()
+        {
+            return Err(BuildError::MissingMetadataDocumentFetcher);
+        }
 
         let signing_keys = match &application_config.signing {
             Some(signing) => {
@@ -402,6 +408,14 @@ pub enum BuildError {
     /// `ApplicationConfig::signing` is set but no key sealer was given.
     #[error("a key sealer is required when signing is enabled; call KomainuBuilder::key_sealer")]
     MissingKeySealer,
+    /// `ApplicationConfig::client_metadata_document` is enabled but there is no fetcher: the
+    /// `jwks-uri` feature is off and [`KomainuBuilder::with_metadata_document_fetcher`] was not
+    /// called.
+    #[error(
+        "a metadata document fetcher is required when client ID metadata documents are enabled; \
+         enable the `jwks-uri` feature or call KomainuBuilder::with_metadata_document_fetcher"
+    )]
+    MissingMetadataDocumentFetcher,
     /// `ApplicationConfig::validate` failed.
     #[error("invalid application configuration: {0}")]
     InvalidConfig(#[source] ApplicationConfigError),
