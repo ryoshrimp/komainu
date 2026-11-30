@@ -275,6 +275,32 @@ a breaking change bumps the minor version.
 - The checklists [docs/security/rfc7591.md](docs/security/rfc7591.md) and
   [docs/security/rfc7592.md](docs/security/rfc7592.md). [docs/security/rfc9700.md](docs/security/rfc9700.md)
   now marks §4.11.2 as met.
+- Client ID Metadata Document support
+  ([draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03),
+  2026-11-02): a client may use an `https` URL as its `client_id`. komainu fetches the JSON document
+  at the URL (SSRF-safe: `https` only, no redirects, no proxy, global addresses only), validates
+  it, and creates a client with `origin = metadata_document` on the first `/authorize`. Off by
+  default. The AS metadata advertises `client_id_metadata_document_supported` when it is on. The
+  checklist is [docs/security/client-id-metadata-document.md](docs/security/client-id-metadata-document.md).
+- The `[client_metadata_document]` section of the server configuration: `enabled` (default
+  `false`), `allowed_hosts` (`host` or `*.suffix`; empty allows every host), `allowed_scopes`
+  (empty means every defined scope), `access_token_audiences`, `max_document_bytes` (default 5120,
+  1 to 65536) and `unused_client_ttl_secs` (default 86400; `0` never deletes, otherwise at least
+  3600). Unused CIMD clients are deleted by the cleanup job (`kind="unused_metadata_document_clients"`).
+- `KomainuBuilder::with_metadata_document_fetcher` and `komainu::BuildError::MetadataDocumentFetcher`.
+  With the `jwks-uri` feature the builder uses a `ReqwestMetadataDocumentFetcher` by default.
+- `ReqwestMetadataDocumentFetcher` and `MetadataDocumentFetcherConfig` in `komainu-adapter-http`,
+  and the port `MetadataDocumentFetcher` (with `FetchedMetadataDocument` and
+  `MetadataDocumentFetchError`) in `komainu-application`.
+- The module `komainu_application::client_metadata`: `ClientMetadataDocumentResolver`,
+  `ResolveEndpoint`, `ResolveError` and `TerminalReason`. `ClientMetadataDocumentPolicy` and
+  `HostPattern` in the application configuration (`ApplicationConfig::with_client_metadata_document`),
+  `MetadataDocumentState` and `MetadataRefresh` in `komainu-domain`, and
+  `AppState::with_client_metadata_document` in `komainu-http`.
+- `StaticMetadataDocumentFetcher` in `komainu-testkit`, and the conformance case for
+  `ClientRepository::delete_unused_metadata_document`.
+- `ConsentPrompt::client_id_host` and `LoginFormView::client_id_host`: the consent and login
+  screens of a CIMD client show the host of its `client_id` (without the port).
 
 ### Changed
 
@@ -477,6 +503,38 @@ a breaking change bumps the minor version.
   that.
 - `komainu client list` and `komainu client show` print the origin of the client and the status
   `deleted`.
+- Breaking (CIMD): `ClientId::try_new` now also accepts the URL form of a Client ID Metadata
+  Document (`https`, no userinfo or fragment, a path other than `/`, no dot segments, under 256
+  bytes); a value that looks like a URL but breaks these rules is still refused.
+- Breaking (CIMD): `ClientOrigin` has a new variant `MetadataDocument` (stored as
+  `metadata_document`), `ClientRecord` has a new field `metadata_document`
+  (`Option<MetadataDocumentState>`), and `RevocationReason` has a new variant
+  `ClientMetadataInvalidated` (`client_metadata_invalidated`). Migration `0013` adds the columns
+  `metadata_fetched_at` and `metadata_expires_at` and widens the `origin` and revocation-reason
+  checks of PostgreSQL.
+- Breaking (CIMD): `NonRedirectableError` has a new variant `InvalidClientMetadataDocument`,
+  `AuthorizeError` has `ClientMetadataUnavailable`, and `TokenError`, `RevocationError` and
+  `IntrospectionError` have `TemporarilyUnavailable`; an exhaustive `match` must handle them.
+  `komainu_http::ErrorKind` has the new variants `InvalidClientMetadataDocument` and
+  `ClientMetadataUnavailable`. A transient failure to fetch the document is `503` (and
+  `503 temporarily_unavailable` at `/token`, `/revoke` and `/introspect`); a terminal failure is an
+  error screen without a redirect, or `invalid_client`.
+- Breaking (CIMD): `Dependencies` has a new field `client_metadata_documents`, and
+  `ApplicationConfig` has a new field `client_metadata_document`. `ApplicationConfigError` (not
+  `#[non_exhaustive]`) has the new variants `ClientMetadataScopeUndefined`,
+  `ClientMetadataUnusedTtlTooShort` and `ClientMetadataHostPatternInvalid`.
+- Breaking (CIMD, traits): `ClientRepository` has the new method
+  `delete_unused_metadata_document`; a store outside this repository must implement it (the
+  conformance suite of `komainu-testkit` covers it). `PurgeReport` has the new field
+  `unused_metadata_document_clients_deleted`.
+- Breaking (CIMD): `ConsentPrompt` and `LoginFormView` have the new field `client_id_host` (a struct
+  literal must set it), `AuthorizationServerMetadata` has the new field
+  `client_id_metadata_document_supported`, and `AuditKind` has the new variant
+  `ClientMetadataInvalidated` (`client.metadata_invalidated`).
+- When `[client_metadata_document]` is disabled, or no fetcher is available, a CIMD client that
+  is already stored is treated as an unknown client. Nothing is revoked or deleted, and access
+  tokens already issued stay valid until they expire. Turning the feature on again restores the
+  client.
 
 ## [0.1.0-alpha.3] - 2026-11-24
 

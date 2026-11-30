@@ -1,6 +1,6 @@
 # OAuth Client ID Metadata Document 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-11-30
 - 対象の仕様: **[draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03)（2026-11-02）**。以降、本書で「ドラフト」と書いたらこの版を指す。別の版に追随するときは、本書・チェックリスト・rustdoc の版の表記を同時に書き換える
 - 関連: [Issue #30](https://github.com/ryoshrimp/komainu/issues/30)、[動的クライアント登録設計書](../dynamic-client-registration/README.md)、[JWT Bearer アサーション設計書](../assertion/README.md)（`jwks_uri` の取得と SSRF 対策）、[保護リソースメタデータ設計書](../protected-resource-metadata/README.md)、[RFC 7591 §2](https://www.rfc-editor.org/rfc/rfc7591#section-2)（クライアントメタデータ）、[RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)（`private_key_jwt`）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)
@@ -534,7 +534,7 @@ unused_client_ttl_secs = 86400 # 0: never delete; otherwise at least 3600
 6. `grant_types`（なければ `["authorization_code"]`）と、サーバーが受け付ける集合（`authorization_code`、`refresh_token`、`private_key_jwt` のときだけ `client_credentials`）の共通部分を取る。空か、`authorization_code` を含まなければ `InvalidDocument`（行は `/authorize` でしか作られないため。`client_credentials` は `authorization_code` と併せて宣言した `private_key_jwt` のクライアントだけが使える）。知らない値は無視する（ドラフト §6）。
 7. `response_types`（なければ `["code"]`）に `code` がなければ `InvalidDocument`。`code` 以外は無視する。`grant_types` に `authorization_code` が残っていなければ `response_types` は見ない。
 8. `scope`（空白区切り）と `allowed_scopes`（`None` なら定義済みの全部）の共通部分を `allowed_scopes` と `default_scopes` にする。`scope` がなければ許可されている全部。共通部分が空なら `InvalidDocument`。知らないスコープは無視する。
-9. 表示用のメタデータ（`client_name` とその言語タグ付き、`client_uri`、`logo_uri`、`tos_uri`、`policy_uri`、`contacts`、`software_id`、`software_version`）は DCR の `registration/metadata.rs` の読み取り規則をそのまま使う（`software_statement` は無視し、常に `None`）。規則に反したら `InvalidDocument`。`client_uri` が `client_id` と同じオリジンかは確かめない（ドラフト §4.4）。
+9. 表示用のメタデータ（`client_name` とその言語タグ付き、`client_uri`、`logo_uri`、`tos_uri`、`policy_uri`、`contacts`、`software_id`、`software_version`）は DCR の `registration/validate.rs` の読み取り規則をそのまま使う（`software_statement` は無視し、常に `None`）。規則に反したら `InvalidDocument`。`client_uri` が `client_id` と同じオリジンかは確かめない（ドラフト §4.4）。
 10. `name`（`ClientName`）は `client_name`（言語タグなし）、なければ `client_id` のホスト。100 文字を超えたら先頭 100 文字。
 11. `redirect_uris` を `RedirectUri` で解析し、`Client::check_redirect_uris(client_type, grant_types, uris)` で確かめる。だめなら `InvalidDocument`。ループバックのポートの扱いは既存の `RedirectUri` のまま（ドラフト §4.2）。
 12. `NewClient` の残りは固定値: `skip_consent = false`、`allowed_origins = []`、`access_token_format = Opaque`、`access_token_audiences = policy.access_token_audiences`、`access_token_signing_alg = Rs256`、`introspection_allowed = false`、`introspection_signed_response_alg = Rs256`、`introspection_resources = []`。`client_type` は `none` なら `Public`、`private_key_jwt` なら `Confidential`。`keys` は `jwks` / `jwks_uri` から（`private_key_jwt` でないときは `None`。文書に鍵があっても使わない）。
@@ -580,7 +580,7 @@ DCR の検証の関数を流用するときは、`pub(crate)` で切り出して
    - `Ok(())`。
 8. 終端失敗: `uow` を始めて `find_for_update`。行があって `Deleted` でなければ、有効なグラントをすべて `ClientMetadataInvalidated` で失効させ、監査 `client.metadata_invalidated`（`reason` は理由に応じて）を残して `commit`。行は消さず、文書と期限も変えない（エラーはキャッシュしないので、次は `FAILURE_BACKOFF` の後に取り直す）。`Err(Terminal(reason))`。
 
-`prepare` はログ（`tracing`）に URL のホスト、`endpoint`、結果の種類を出す。文書の本文は出さない。
+`prepare` のログ（`tracing`）は実装していない（application クレートは `tracing` に依存しない）。監査とメトリクスだけで追う。
 
 ### 5.6 保存（PostgreSQL、`0013_client_id_metadata_document.sql`）
 

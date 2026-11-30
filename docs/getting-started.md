@@ -90,6 +90,23 @@ The answer has `client_id`, `client_secret`, and `registration_access_token` wit
 `registration_client_uri` for managing the client later. See the
 [README](../README.md#dynamic-client-registration).
 
+A client can also use an `https` URL as its `client_id`, with no registration, by turning on
+[client ID metadata documents](../README.md#client-id-metadata-documents) (draft version 03):
+
+```toml
+[client_metadata_document]
+enabled = true
+allowed_hosts = ["*.example.com"]   # empty accepts every host
+allowed_scopes = ["read"]           # empty: every scope of [[scopes]]
+unused_client_ttl_secs = 86400      # 0 turns the deletion off, otherwise at least 3600
+```
+
+The first `/authorize` for `https://app.example.com/oauth/client.json` fetches that document. The
+server binary has a fetcher; a program that embeds komainu with `default-features = false` and
+without the `jwks-uri` feature must call
+`KomainuBuilder::with_metadata_document_fetcher`, or URL `client_id`s stay unknown even though the
+metadata advertises `client_id_metadata_document_supported`.
+
 ## 5. Client credentials
 
 ```sh

@@ -191,7 +191,9 @@ impl KomainuBuilder {
     /// Fetches client ID metadata documents. Used only when
     /// `ApplicationConfig::client_metadata_document` is enabled. Default with `jwks-uri`:
     /// `ReqwestMetadataDocumentFetcher` with its default settings. Without a fetcher, URL
-    /// client ids stay unknown clients.
+    /// client ids stay unknown clients, even though the authorization server metadata still
+    /// advertises `client_id_metadata_document_supported` when the policy is enabled (a build
+    /// without the `jwks-uri` feature that passes no fetcher).
     pub fn with_metadata_document_fetcher(
         mut self,
         fetcher: Arc<dyn MetadataDocumentFetcher>,

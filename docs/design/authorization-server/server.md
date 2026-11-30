@@ -241,7 +241,7 @@ pub async fn run_once(service: &MaintenanceService) -> Result<PurgeReport, Store
 pub async fn run_periodic(service: MaintenanceService, interval: std::time::Duration, shutdown: impl Future<Output = ()>);
 ```
 
-- 成功したら `info` ログ `cleanup finished` に種類ごとの件数を出し、`komainu_cleanup_deleted_total{kind}` に件数を足す。`kind` は `authorization_requests`、`authorization_codes`、`access_tokens`、`refresh_tokens`、`login_sessions`、`grants`、`audit_events`、`deferred_authorization_errors`、`unused_clients`（`registration.unused_client_ttl_secs` を過ぎても使われなかった動的クライアントの論理削除）。
+- 成功したら `info` ログ `cleanup finished` に種類ごとの件数を出し、`komainu_cleanup_deleted_total{kind}` に件数を足す。`kind` は `authorization_requests`、`authorization_codes`、`access_tokens`、`refresh_tokens`、`login_sessions`、`grants`、`audit_events`、`deferred_authorization_errors`、`used_assertions`、`unused_clients`（`registration.unused_client_ttl_secs` を過ぎても使われなかった動的クライアントの論理削除）、`unused_metadata_document_clients`（`client_metadata_document.unused_client_ttl_secs` を過ぎても使われなかった Client ID Metadata Document のクライアントの物理削除。消えても次の `/authorize` で作り直されるので論理削除の猶予は置かない。`[client_metadata_document] enabled = true` のときだけ動く）。
 - 失敗したら `warn` ログを出し、次の周期で再び実行する。
 - どちらも `komainu_cleanup_runs_total{result="success"|"failure"}` を 1 増やす。
 - 複数のサーバーが同時に動かしても、同じ行を消し合うだけで害はない（排他はしない）。

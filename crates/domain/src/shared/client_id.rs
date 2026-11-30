@@ -20,7 +20,8 @@ impl ClientId {
     }
 
     /// The host of a metadata document URL (lower-cased as `url` parses it), `None` otherwise.
-    /// Parses the URL on every call.
+    /// The port is not part of it, unlike the redirect host shown on the consent screen, so two
+    /// URLs that differ only in the port show the same host. Parses the URL on every call.
     pub fn metadata_document_host(&self) -> Option<String> {
         if !self.is_metadata_document_url() {
             return None;
