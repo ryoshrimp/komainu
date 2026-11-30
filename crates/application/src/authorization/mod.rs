@@ -16,6 +16,7 @@ pub use error::{AuthorizeError, AuthorizeErrorCode, LoginError, NonRedirectableE
 pub use params::AuthorizeParams;
 
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
+use crate::client_metadata::{ResolveEndpoint, ResolveError};
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
@@ -202,12 +203,28 @@ impl AuthorizationService {
         };
         let unknown = || non_redirectable(NonRedirectableError::UnknownClient);
         let client_id = ClientId::try_new(raw_client_id.to_owned()).map_err(|_| unknown())?;
+        match deps
+            .client_metadata_documents
+            .prepare(deps, ctx, &client_id, ResolveEndpoint::Authorize)
+            .await
+        {
+            Ok(()) => {}
+            Err(ResolveError::Transient) => return Err(AuthorizeError::ClientMetadataUnavailable),
+            Err(ResolveError::Terminal(_)) => {
+                return Err(non_redirectable(
+                    NonRedirectableError::InvalidClientMetadataDocument,
+                ));
+            }
+            Err(ResolveError::Store(e)) => return Err(AuthorizeError::Store(e)),
+        }
+        let serves_documents = deps.client_metadata_documents.serves(deps);
         let mut uow = deps.store.begin().await?;
         let client = uow
             .clients()
             .find(&client_id)
             .await?
             .filter(Client::is_active)
+            .filter(|client| serves_documents || client.origin() != ClientOrigin::MetadataDocument)
             .ok_or_else(unknown)?;
         let presented = match params.redirect_uri.as_deref() {
             Some(raw) => Some(
@@ -776,6 +793,10 @@ impl AuthorizationService {
             .find(request.client_id())
             .await?
             .filter(Client::is_active)
+            .filter(|c| {
+                self.deps.client_metadata_documents.serves(&self.deps)
+                    || c.origin() != ClientOrigin::MetadataDocument
+            })
             .ok_or_else(not_found)?;
         Ok((request, client))
     }
@@ -799,6 +820,10 @@ impl AuthorizationService {
             .find(deferred.client_id())
             .await?
             .filter(Client::is_active)
+            .filter(|c| {
+                self.deps.client_metadata_documents.serves(&self.deps)
+                    || c.origin() != ClientOrigin::MetadataDocument
+            })
             .ok_or_else(not_found)?;
         Ok((deferred, client))
     }

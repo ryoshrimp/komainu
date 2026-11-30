@@ -148,6 +148,13 @@ impl ClientMetadataDocumentResolver {
         self.lock().len()
     }
 
+    /// Whether stored metadata document clients may be used: the policy is enabled and a
+    /// fetcher is configured. Otherwise they behave as unknown clients (their grants are left
+    /// alone).
+    pub(crate) fn serves(&self, deps: &Dependencies) -> bool {
+        deps.config.client_metadata_document.enabled && self.fetcher.is_some()
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<ClientId, Slot>> {
         self.slots.lock().unwrap_or_else(|e| e.into_inner())
     }

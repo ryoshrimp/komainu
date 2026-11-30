@@ -20,6 +20,9 @@ pub enum TokenError {
     /// A `resource` (RFC 8707) was invalid, not allowed, missing or no longer allowed.
     #[error("invalid_target")]
     InvalidTarget(InvalidTargetReason),
+    /// The client's metadata document could not be fetched now (503); retry later.
+    #[error("temporarily_unavailable")]
+    TemporarilyUnavailable,
     #[error("store error: {0}")]
     Server(StoreError),
 }
@@ -51,6 +54,7 @@ impl TokenError {
             Self::UnsupportedGrantType => "unsupported_grant_type",
             Self::InvalidScope => "invalid_scope",
             Self::InvalidTarget(_) => "invalid_target",
+            Self::TemporarilyUnavailable => "temporarily_unavailable",
             Self::Server(_) => "server_error",
         }
     }
@@ -73,18 +77,23 @@ pub enum RevocationError {
     /// The token was issued to another client.
     #[error("invalid_grant")]
     InvalidGrant,
+    /// Same meaning as [`TokenError::TemporarilyUnavailable`].
+    #[error("temporarily_unavailable")]
+    TemporarilyUnavailable,
     /// The store failed; the cause is logged by the HTTP layer, not shown to the client.
     #[error("store error: {0}")]
     Server(StoreError),
 }
 
 impl RevocationError {
-    /// "invalid_request", "invalid_client", "invalid_grant" or "server_error".
+    /// "invalid_request", "invalid_client", "invalid_grant", "temporarily_unavailable" or
+    /// "server_error".
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidRequest => "invalid_request",
             Self::InvalidClient { .. } => "invalid_client",
             Self::InvalidGrant => "invalid_grant",
+            Self::TemporarilyUnavailable => "temporarily_unavailable",
             Self::Server(_) => "server_error",
         }
     }
@@ -105,16 +114,20 @@ pub enum IntrospectionError {
     /// `basic_attempted` as [`TokenError::InvalidClient`].
     #[error("invalid_client")]
     InvalidClient { basic_attempted: bool },
+    /// Same meaning as [`TokenError::TemporarilyUnavailable`].
+    #[error("temporarily_unavailable")]
+    TemporarilyUnavailable,
     #[error("store error: {0}")]
     Server(StoreError),
 }
 
 impl IntrospectionError {
-    /// "invalid_request", "invalid_client" or "server_error".
+    /// "invalid_request", "invalid_client", "temporarily_unavailable" or "server_error".
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidRequest => "invalid_request",
             Self::InvalidClient { .. } => "invalid_client",
+            Self::TemporarilyUnavailable => "temporarily_unavailable",
             Self::Server(_) => "server_error",
         }
     }

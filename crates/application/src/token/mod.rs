@@ -8,10 +8,10 @@ mod request;
 mod target;
 
 use komainu_domain::{
-    AccessToken, AccessTokenFormat, Client, ClientId, ClientKeys, CodeVerifier, ExternalSubject,
-    Grant, GrantId, GrantType, IssuerId, OpaqueToken, Origin, RedeemCodeError, RedirectUri,
-    RefreshToken, ResourceUri, RevocationReason, RotateRefreshTokenError, ScopeSet, Secret,
-    Subject, TokenEndpointAuthMethod, UserId,
+    AccessToken, AccessTokenFormat, Client, ClientId, ClientKeys, ClientOrigin, CodeVerifier,
+    ExternalSubject, Grant, GrantId, GrantType, IssuerId, OpaqueToken, Origin, RedeemCodeError,
+    RedirectUri, RefreshToken, ResourceUri, RevocationReason, RotateRefreshTokenError, ScopeSet,
+    Secret, Subject, TokenEndpointAuthMethod, UserId,
 };
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
 use komainu_jose::{JwkSet, jwt};
@@ -26,6 +26,7 @@ use crate::assertion::jwks::{Freshness, KeyResolveError};
 use crate::assertion::verify::{AssertionError, Expected, verify_assertion};
 use crate::assertion::{ASSERTION_LEEWAY, ASSERTION_MAX_LEN};
 use crate::audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
+use crate::client_metadata::{ResolveEndpoint, ResolveError};
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
@@ -75,6 +76,8 @@ enum AssertionRejected {
     Request,
     /// 401 `invalid_client`, audited with this reason.
     Reason(&'static str),
+    /// The client's metadata document is temporarily unavailable (503, not audited).
+    Unavailable,
     Store(StoreError),
 }
 
@@ -100,8 +103,15 @@ fn key_failure(error: KeyResolveError) -> AssertionRejected {
 
 /// Steps 4 and 8 of the client assertion check: the client exists, is active and uses
 /// `private_key_jwt`.
-fn check_assertion_client(client: Option<Client>) -> Result<Client, AssertionRejected> {
-    let Some(client) = client else {
+///
+/// A stored metadata document client is unknown while metadata documents are not served.
+fn check_assertion_client(
+    client: Option<Client>,
+    serves_documents: bool,
+) -> Result<Client, AssertionRejected> {
+    let Some(client) =
+        client.filter(|c| serves_documents || c.origin() != ClientOrigin::MetadataDocument)
+    else {
         return Err("unknown_client".into());
     };
     if !client.is_active() {
@@ -246,6 +256,9 @@ impl TokenService {
                 return Err(RevocationError::InvalidClient { basic_attempted });
             }
             Err(TokenError::InvalidRequest) => return Err(RevocationError::InvalidRequest),
+            Err(TokenError::TemporarilyUnavailable) => {
+                return Err(RevocationError::TemporarilyUnavailable);
+            }
             Err(TokenError::Server(e)) => return Err(RevocationError::Server(e)),
             Err(_) => {
                 return Err(RevocationError::Server(StoreError::Other(
@@ -390,6 +403,9 @@ impl TokenService {
                 return Err(IntrospectionError::InvalidClient { basic_attempted });
             }
             Err(TokenError::InvalidRequest) => return Err(IntrospectionError::InvalidRequest),
+            Err(TokenError::TemporarilyUnavailable) => {
+                return Err(IntrospectionError::TemporarilyUnavailable);
+            }
             Err(TokenError::Server(e)) => return Err(IntrospectionError::Server(e)),
             Err(_) => {
                 return Err(IntrospectionError::Server(StoreError::Other(
@@ -545,16 +561,31 @@ impl TokenService {
             }
             ClientAuthentication::PublicId { client_id } => ("none", Some(client_id), None, false),
         };
+        let id = presented.and_then(|raw| ClientId::try_new(raw.clone()).ok());
+        let mut rejected = false;
+        if let Some(id) = &id {
+            match deps
+                .client_metadata_documents
+                .prepare(deps, ctx, id, ResolveEndpoint::Token)
+                .await
+            {
+                Ok(()) => {}
+                Err(ResolveError::Transient) => return Err(TokenError::TemporarilyUnavailable),
+                Err(ResolveError::Terminal(_)) => rejected = true,
+                Err(ResolveError::Store(e)) => return Err(TokenError::Server(e)),
+            }
+        }
+        let serves_documents = deps.client_metadata_documents.serves(deps);
         let mut uow = deps.store.begin().await?;
-        let client = match presented {
-            Some(raw) => match ClientId::try_new(raw.clone()) {
-                Ok(id) => uow.clients().find(&id).await?,
-                Err(_) => None,
-            },
-            None => None,
+        let client = match &id {
+            Some(id) if !rejected => uow.clients().find(id).await?,
+            _ => None,
         };
         let verified = client.filter(|client| {
             if !client.is_active() {
+                return false;
+            }
+            if client.origin() == ClientOrigin::MetadataDocument && !serves_documents {
                 return false;
             }
             match (auth, secret) {
@@ -632,6 +663,7 @@ impl TokenService {
         let mut presented = client_id.map(str::to_owned);
         match self
             .verify_client_assertion(
+                ctx,
                 client_id,
                 assertion.expose_secret_ref(),
                 endpoint,
@@ -641,6 +673,7 @@ impl TokenService {
         {
             Ok(authenticated) => Ok(authenticated),
             Err(AssertionRejected::Request) => Err(TokenError::InvalidRequest),
+            Err(AssertionRejected::Unavailable) => Err(TokenError::TemporarilyUnavailable),
             Err(AssertionRejected::Store(e)) => Err(TokenError::Server(e)),
             Err(AssertionRejected::Reason(reason)) => {
                 self.fail_authentication(
@@ -666,6 +699,7 @@ impl TokenService {
     /// request's unit of work, which is returned.
     async fn verify_client_assertion(
         &self,
+        ctx: &RequestContext,
         client_id: Option<&str>,
         assertion: &str,
         endpoint: Endpoint,
@@ -688,12 +722,25 @@ impl TokenService {
         let Ok(id) = ClientId::try_new(iss.clone()) else {
             return Err("unknown_client".into());
         };
+        match deps
+            .client_metadata_documents
+            .prepare(deps, ctx, &id, ResolveEndpoint::Token)
+            .await
+        {
+            Ok(()) => {}
+            Err(ResolveError::Transient) => return Err(AssertionRejected::Unavailable),
+            Err(ResolveError::Terminal(_)) => {
+                return Err("metadata_document_rejected".into());
+            }
+            Err(ResolveError::Store(e)) => return Err(AssertionRejected::Store(e)),
+        }
+        let serves_documents = deps.client_metadata_documents.serves(deps);
         let client = {
             // Read only: dropped (rolled back) before the keys are fetched.
             let mut uow = deps.store.begin().await?;
             uow.clients().find(&id).await?
         };
-        let client = check_assertion_client(client)?;
+        let client = check_assertion_client(client, serves_documents)?;
         let uri = match client.keys() {
             Some(ClientKeys::JwksUri(uri)) => Some(uri),
             _ => None,
@@ -750,7 +797,7 @@ impl TokenService {
         }
         record_uow.commit().await?;
         let mut uow = deps.store.begin().await?;
-        let current = check_assertion_client(uow.clients().find(&id).await?)?;
+        let current = check_assertion_client(uow.clients().find(&id).await?, serves_documents)?;
         if current.keys() != client.keys() {
             return Err("client_changed".into());
         }
@@ -990,6 +1037,7 @@ impl TokenService {
                 });
             }
             Err(AssertionRejected::Request) => return Err(TokenError::InvalidRequest),
+            Err(AssertionRejected::Unavailable) => return Err(TokenError::TemporarilyUnavailable),
             Err(AssertionRejected::Store(e)) => return Err(e.into()),
         };
         let now = deps.clock.now();

@@ -73,6 +73,7 @@ pub(crate) fn authorize_failure(
             redirect(screens.redirect_status, &location),
             "redirect_error",
         ),
+        AuthorizeError::ClientMetadataUnavailable => (screens.metadata_unavailable(), "error_page"),
         AuthorizeError::Store(error) => {
             tracing::error!(%error, "store error");
             (screens.unavailable(), "error_page")
