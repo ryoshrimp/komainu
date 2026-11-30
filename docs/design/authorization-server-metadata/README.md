@@ -34,8 +34,11 @@
 やらないこと:
 
 - RFC 9207（認可応答の `iss` パラメータ）と `authorization_response_iss_parameter_supported`。ロードマップの別ステップにする
-- `signed_metadata`（RFC 8414 §2.1）、`jwks_uri`、OpenID Connect の `/.well-known/openid-configuration`
-- `service_documentation`、`op_policy_uri`、`op_tos_uri`、`ui_locales_supported` などの手書き項目、組み込み側による任意フィールドの追加（Issue #23）
+- `signed_metadata`（RFC 8414 §2.1）→ [公開項目の拡張設計書](../authorization-server-metadata-members/README.md) で実装
+- `jwks_uri` → 署名鍵設計書で実装
+- OpenID Connect の `/.well-known/openid-configuration`
+- `service_documentation`、`op_policy_uri`、`op_tos_uri`、`ui_locales_supported` などの手書き項目 → [公開項目の拡張設計書](../authorization-server-metadata-members/README.md) で実装
+- 組み込み側による任意フィールドの追加 → 別 Issue（PR 作成時に立てる）
 - エンドポイントを無効にする設定、`max-age` の設定
 - issuer にパスがあるときに、ホスト直下の `/.well-known/oauth-authorization-server/<path>` を komainu 自身が配信すること（§5.2 の手順で運用者・組み込み側が行う）
 
@@ -341,6 +344,6 @@ flowchart LR
 
 | ID | 内容 | 仮の扱い | 決める人・時期 |
 | --- | --- | --- | --- |
-| U-1 | 公開する項目の範囲を広げるか（手書き項目、任意フィールド、`scopes_supported` を隠す設定、署名付きメタデータなど） | 今回は §2.2 の範囲だけ | ユーザー。Issue #23 で議論 |
+| U-1 | 公開する項目の範囲を広げるか（手書き項目、任意フィールド、`scopes_supported` を隠す設定、署名付きメタデータなど） | 解消: [公開項目の拡張設計書](../authorization-server-metadata-members/README.md)（任意フィールドの追加 API は別 Issue） | ユーザー。Issue #23 で議論 |
 | U-2 | RFC 9207（認可応答の `iss`） | 解消: [認可応答の iss 設計書](../authorization-response-iss/README.md) で対応 | ユーザー。この設計の実装後 |
 | U-3 | `max-age=3600` を設定可能にするか | 固定 | ユーザー。運用で不都合が出たとき |

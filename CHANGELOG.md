@@ -11,6 +11,15 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- Optional authorization server metadata members (RFC 8414), set in the new `[metadata]` section of
+  the server configuration (`service_documentation`, `op_policy_uri`, `op_tos_uri`,
+  `ui_locales_supported`, `publish_scopes`, `signed_metadata`). In `komainu-http`: `MetadataConfig`
+  and `MetadataConfigError`, `AppState::with_metadata_config` and `AppState::metadata_response`, the
+  four new fields of `AuthorizationServerMetadata`, and the re-export `komainu_http::Url`
+  (`komainu::http::Url`). In the facade: `KomainuBuilder::with_metadata_config`,
+  `Komainu::metadata_response` and `BuildError::SignedMetadataRequiresSigning`. In
+  `komainu-application`: `CachedJwtSigner`, which reuses a signed JWT while the signing key stays
+  active (used for `signed_metadata`). The checklist is [docs/security/rfc8414.md](docs/security/rfc8414.md).
 - The `komainu-bearer-jwt` crate, for a resource server in another process: `JwtVerifier`, a
   `TokenVerifier` that checks RFC 9068 JWT access tokens locally (`typ`, allowed `alg`, signature,
   `iss`, `aud`, `exp`), with `JwtVerifierBuilder`, `KeySource` (`JwksUri`, `Discover` through RFC 8414

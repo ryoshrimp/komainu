@@ -1,6 +1,6 @@
 # 認可サーバーメタデータの公開項目の拡張 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-11-30
 - 関連: [Issue #23](https://github.com/ryoshrimp/komainu/issues/23)、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) §2・§2.1、[認可サーバーメタデータ設計書](../authorization-server-metadata/README.md)（U-1）、[署名鍵設計書](../signing-keys/README.md)、[保護リソースメタデータ設計書](../protected-resource-metadata/README.md)（人が読む項目の前例）
 
