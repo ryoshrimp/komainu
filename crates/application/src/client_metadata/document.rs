@@ -182,6 +182,7 @@ pub(crate) fn interpret(
         skip_consent: false,
         keys,
         allowed_origins: Vec::new(),
+        frame_ancestors: Vec::new(),
         access_token_format: AccessTokenFormat::Opaque,
         access_token_audiences: policy.access_token_audiences.clone(),
         access_token_signing_alg: SigningAlgorithm::Rs256,

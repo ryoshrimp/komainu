@@ -288,6 +288,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 skip_consent: args.skip_consent,
                 keys,
                 allowed_origins: origins(&args.allowed_origins)?,
+                frame_ancestors: Vec::new(),
                 access_token_format: parse::<AccessTokenFormat>(&args.access_token_format)?,
                 access_token_audiences: resource_uris(&args.access_token_audiences)?,
                 access_token_signing_alg: parse::<SigningAlgorithm>(
@@ -358,6 +359,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 } else {
                     Some(origins(&args.allowed_origins)?)
                 },
+                frame_ancestors: None,
                 access_token_format: args
                     .access_token_format
                     .as_deref()

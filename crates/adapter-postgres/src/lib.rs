@@ -172,6 +172,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0014_authorization_codes_challenge_index.sql").into_sql_str(),
         false,
     );
+    let client_frame_ancestors = Migration::new(
+        15,
+        Cow::Borrowed("client_frame_ancestors"),
+        MigrationType::Simple,
+        include_str!("../migrations/0015_client_frame_ancestors.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -187,6 +194,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         dynamic_client_registration,
         client_id_metadata_document,
         authorization_codes_challenge_index,
+        client_frame_ancestors,
     ])
     .run(pool)
     .await

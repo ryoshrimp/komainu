@@ -70,6 +70,7 @@ async fn app() -> (Router, String, String) {
                 skip_consent: false,
                 keys: None,
                 allowed_origins: Vec::new(),
+                frame_ancestors: Vec::new(),
                 access_token_format: AccessTokenFormat::Opaque,
                 access_token_audiences: vec![ResourceUri::try_new(RESOURCE.to_owned()).unwrap()],
                 access_token_signing_alg: SigningAlgorithm::Rs256,

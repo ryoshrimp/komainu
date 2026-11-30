@@ -83,6 +83,7 @@ pub fn client_record(id: &str) -> ClientRecord {
         skip_consent: true,
         keys: None,
         allowed_origins: Vec::new(),
+        frame_ancestors: Vec::new(),
         access_token_format: AccessTokenFormat::Opaque,
         access_token_audiences: Vec::new(),
         access_token_signing_alg: SigningAlgorithm::Rs256,

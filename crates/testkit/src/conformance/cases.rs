@@ -44,7 +44,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 33] = [
+pub(super) static CASES: [StoreCase; 34] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -54,6 +54,7 @@ pub(super) static CASES: [StoreCase; 33] = [
     case!(unique_violation_is_conflict),
     case!(client_duplicate_id_is_conflict),
     case!(client_allowed_origins_roundtrip),
+    case!(client_frame_ancestors_roundtrip),
     case!(client_access_token_format_roundtrip),
     case!(client_introspection_allowed_roundtrip),
     case!(client_introspection_signed_response_alg_roundtrip),
@@ -713,6 +714,47 @@ async fn client_allowed_origins_roundtrip(store: Store) -> CaseResult {
         uow.clients().find(&record.id).await?.map(|c| c.to_record()),
         Some(record),
         "clients().find after update of allowed_origins"
+    );
+    Ok(())
+}
+
+async fn client_frame_ancestors_roundtrip(store: Store) -> CaseResult {
+    let origin = |v: &str| Origin::try_new(v).unwrap();
+    let mut record = client_record("c1");
+    record.frame_ancestors = vec![
+        origin("https://b.example"),
+        origin("https://a.example:8443"),
+    ];
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert with frame_ancestors"
+    );
+    record.frame_ancestors = vec![origin("https://c.example")];
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after update of frame_ancestors"
+    );
+    record.frame_ancestors = Vec::new();
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record),
+        "clients().find after clearing frame_ancestors"
     );
     Ok(())
 }
