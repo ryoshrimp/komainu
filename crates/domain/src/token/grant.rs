@@ -22,6 +22,9 @@ pub enum RevocationReason {
     UserDisabled,
     ClientRequest,
     ClientDeleted,
+    /// The client's metadata document became invalid or left the allowed hosts
+    /// (draft-ietf-oauth-client-id-metadata-document-03).
+    ClientMetadataInvalidated,
 }
 
 impl RevocationReason {
@@ -34,6 +37,7 @@ impl RevocationReason {
             Self::UserDisabled => "user_disabled",
             Self::ClientRequest => "client_request",
             Self::ClientDeleted => "client_deleted",
+            Self::ClientMetadataInvalidated => "client_metadata_invalidated",
         }
     }
 }
@@ -48,6 +52,7 @@ impl FromStr for RevocationReason {
             "user_disabled" => Ok(Self::UserDisabled),
             "client_request" => Ok(Self::ClientRequest),
             "client_deleted" => Ok(Self::ClientDeleted),
+            "client_metadata_invalidated" => Ok(Self::ClientMetadataInvalidated),
             _ => Err(DomainError::invalid("revocation_reason", "unknown value")),
         }
     }

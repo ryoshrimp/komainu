@@ -47,6 +47,15 @@ pub trait ClientRepository: Send {
         created_before: OffsetDateTime,
         now: OffsetDateTime,
     ) -> BoxFuture<'_, Result<Vec<ClientId>, StoreError>>;
+    /// Physically deletes metadata document clients with `first_used_at IS NULL`,
+    /// `created_at <= created_before` and `status <> 'deleted'`, together with the rows that
+    /// refer to them (authorization codes, access tokens, refresh tokens, authorization
+    /// requests, deferred authorization errors, consents, grants, trusted issuer links).
+    /// Audit events are kept. Returns their ids.
+    fn delete_unused_metadata_document(
+        &mut self,
+        created_before: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<Vec<ClientId>, StoreError>>;
 }
 
 pub trait InitialAccessTokenRepository: Send {

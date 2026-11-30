@@ -93,6 +93,7 @@ pub fn client_record(id: &str) -> ClientRecord {
         origin: ClientOrigin::Admin,
         registration_metadata: None,
         registration_token_hash: None,
+        metadata_document: None,
         first_used_at: None,
         deleted_at: None,
         created_at: t(0),

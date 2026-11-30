@@ -18,7 +18,7 @@ async fn in_memory_store_passes() {
 }
 
 #[test]
-fn twenty_nine_cases_with_the_documented_names() {
+fn thirty_two_cases_with_the_documented_names() {
     let names: Vec<_> = store_cases().iter().map(|case| case.name).collect();
     assert_eq!(
         names,
@@ -40,6 +40,9 @@ fn twenty_nine_cases_with_the_documented_names() {
             "purge_expired_deletes_only_expired_rows",
             "client_dynamic_registration_roundtrip",
             "client_delete_unused_dynamic",
+            "client_metadata_document_roundtrip",
+            "client_delete_unused_metadata_document",
+            "grant_revoked_by_client_metadata_invalidated_roundtrip",
             "initial_access_token_roundtrip",
             "purge_expired_deletes_deleted_clients_with_related_rows",
             "purge_audit_events_deletes_old_events",
@@ -211,5 +214,13 @@ impl ClientRepository for BrokenUow {
         self.inner
             .clients()
             .delete_unused_dynamic(created_before, now)
+    }
+    fn delete_unused_metadata_document(
+        &mut self,
+        created_before: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<Vec<ClientId>, StoreError>> {
+        self.inner
+            .clients()
+            .delete_unused_metadata_document(created_before)
     }
 }

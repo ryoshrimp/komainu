@@ -181,6 +181,9 @@ pub enum ClientOrigin {
     Admin,
     /// Registered through dynamic client registration (RFC 7591).
     Dynamic,
+    /// Resolved from a client ID metadata document
+    /// (draft-ietf-oauth-client-id-metadata-document-03).
+    MetadataDocument,
 }
 
 impl ClientOrigin {
@@ -189,6 +192,7 @@ impl ClientOrigin {
         match self {
             Self::Admin => "admin",
             Self::Dynamic => "dynamic",
+            Self::MetadataDocument => "metadata_document",
         }
     }
 }
@@ -199,6 +203,7 @@ impl FromStr for ClientOrigin {
         match s {
             "admin" => Ok(Self::Admin),
             "dynamic" => Ok(Self::Dynamic),
+            "metadata_document" => Ok(Self::MetadataDocument),
             _ => Err(DomainError::invalid("client_origin", "unknown value")),
         }
     }
@@ -332,6 +337,25 @@ pub struct DynamicRegistration {
     pub registration_token_hash: TokenHash,
 }
 
+/// What a metadata document client carries in addition to a [`NewClient`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetadataDocumentState {
+    /// The display metadata of the document (`software_statement` is always `None`).
+    pub metadata: RegistrationMetadata,
+    pub fetched_at: OffsetDateTime,
+    /// When the cached document must be fetched again.
+    pub expires_at: OffsetDateTime,
+}
+
+/// Result of [`Client::refresh_metadata_document`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MetadataRefresh {
+    /// Some field other than `fetched_at` / `expires_at` changed.
+    pub changed: bool,
+    /// The authentication method moved between `none` and `private_key_jwt`.
+    pub auth_family_changed: bool,
+}
+
 /// Input of [`Client::register`].
 #[derive(Debug, Clone)]
 pub struct NewClient {
@@ -420,6 +444,7 @@ pub struct Client {
     origin: ClientOrigin,
     registration_metadata: Option<RegistrationMetadata>,
     registration_token_hash: Option<TokenHash>,
+    metadata_document: Option<MetadataDocumentState>,
     first_used_at: Option<OffsetDateTime>,
     deleted_at: Option<OffsetDateTime>,
     created_at: OffsetDateTime,
@@ -452,9 +477,13 @@ pub struct ClientRecord {
     pub status: ClientStatus,
     pub origin: ClientOrigin,
     /// `Some` exactly when `origin` is `Dynamic` (enforced by storage, not by `from_record`).
+    /// A metadata document client keeps its display metadata in `metadata_document` instead.
     pub registration_metadata: Option<RegistrationMetadata>,
     /// `Some` exactly when `origin` is `Dynamic`.
     pub registration_token_hash: Option<TokenHash>,
+    /// `Some` exactly when `origin` is `MetadataDocument` (enforced by storage, not by
+    /// `from_record`).
+    pub metadata_document: Option<MetadataDocumentState>,
     pub first_used_at: Option<OffsetDateTime>,
     /// `Some` exactly when `status` is `Deleted`.
     pub deleted_at: Option<OffsetDateTime>,
@@ -468,7 +497,7 @@ impl Client {
         secret_hash: Option<TokenHash>,
         now: OffsetDateTime,
     ) -> Result<Client, DomainError> {
-        Self::register_with(new, secret_hash, None, now)
+        Self::register_with(new, secret_hash, None, None, now)
     }
 
     /// Registers a client through dynamic client registration (RFC 7591).
@@ -478,17 +507,30 @@ impl Client {
         registration: DynamicRegistration,
         now: OffsetDateTime,
     ) -> Result<Client, DomainError> {
-        Self::register_with(new, secret_hash, Some(registration), now)
+        Self::register_with(new, secret_hash, Some(registration), None, now)
+    }
+
+    /// Registers a client resolved from a client ID metadata document. The id must be a
+    /// metadata document URL and the client has no secret.
+    pub fn register_from_metadata_document(
+        new: NewClient,
+        state: MetadataDocumentState,
+        now: OffsetDateTime,
+    ) -> Result<Client, DomainError> {
+        Self::register_with(new, None, None, Some(state), now)
     }
 
     fn register_with(
         new: NewClient,
         secret_hash: Option<TokenHash>,
         registration: Option<DynamicRegistration>,
+        metadata_document: Option<MetadataDocumentState>,
         now: OffsetDateTime,
     ) -> Result<Client, DomainError> {
         let origin = if registration.is_some() {
             ClientOrigin::Dynamic
+        } else if metadata_document.is_some() {
+            ClientOrigin::MetadataDocument
         } else {
             ClientOrigin::Admin
         };
@@ -519,6 +561,7 @@ impl Client {
             origin,
             registration_metadata,
             registration_token_hash,
+            metadata_document,
             first_used_at: None,
             deleted_at: None,
             created_at: now,
@@ -589,6 +632,7 @@ impl Client {
             origin: self.origin,
             registration_metadata: Some(registration.metadata),
             registration_token_hash: Some(registration.registration_token_hash),
+            metadata_document: None,
             first_used_at: self.first_used_at,
             deleted_at: None,
             created_at: self.created_at,
@@ -606,6 +650,97 @@ impl Client {
         Ok(())
     }
 
+    /// Replaces every field of `new` (whose `id` must equal the current one) and the state.
+    /// Keeps `status` (a disabled client stays disabled), `first_used_at` and `created_at`.
+    /// Records `ClientEvent::Updated` only when `changed`. Error when deleted or not a
+    /// metadata document client.
+    pub fn refresh_metadata_document(
+        &mut self,
+        new: NewClient,
+        state: MetadataDocumentState,
+        now: OffsetDateTime,
+    ) -> Result<MetadataRefresh, DomainError> {
+        self.ensure_not_deleted()?;
+        if self.origin != ClientOrigin::MetadataDocument {
+            return Err(DomainError::InvalidState(
+                "client is not a metadata document client",
+            ));
+        }
+        if new.id != self.id {
+            return Err(DomainError::invalid("client_id", "must not change"));
+        }
+        let mut next = Client {
+            id: new.id,
+            name: new.name,
+            client_type: new.client_type,
+            auth_method: new.auth_method,
+            secret_hash: None,
+            redirect_uris: new.redirect_uris,
+            grant_types: new.grant_types,
+            allowed_scopes: new.allowed_scopes,
+            default_scopes: new.default_scopes,
+            skip_consent: new.skip_consent,
+            keys: new.keys,
+            allowed_origins: new.allowed_origins,
+            access_token_format: new.access_token_format,
+            access_token_audiences: new.access_token_audiences,
+            access_token_signing_alg: new.access_token_signing_alg,
+            introspection_allowed: new.introspection_allowed,
+            introspection_signed_response_alg: new.introspection_signed_response_alg,
+            introspection_resources: new.introspection_resources,
+            status: self.status,
+            origin: self.origin,
+            registration_metadata: None,
+            registration_token_hash: None,
+            metadata_document: Some(state),
+            first_used_at: self.first_used_at,
+            deleted_at: None,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            events: Vec::new(),
+        };
+        next.check_invariants()?;
+        let changed = {
+            let (a, b) = (self.to_record(), next.to_record());
+            let strip = |mut r: ClientRecord| {
+                r.metadata_document = r.metadata_document.map(|m| MetadataDocumentState {
+                    fetched_at: OffsetDateTime::UNIX_EPOCH,
+                    expires_at: OffsetDateTime::UNIX_EPOCH,
+                    ..m
+                });
+                r
+            };
+            strip(a) != strip(b)
+        };
+        let family = |m: TokenEndpointAuthMethod| m == TokenEndpointAuthMethod::PrivateKeyJwt;
+        let auth_family_changed = family(self.auth_method) != family(next.auth_method);
+        if changed {
+            next.updated_at = now;
+        }
+        next.events = std::mem::take(&mut self.events);
+        *self = next;
+        if changed {
+            let client_id = self.id.clone();
+            self.record_event(ClientEvent::Updated {
+                client_id,
+                occurred_at: now,
+            });
+        }
+        Ok(MetadataRefresh {
+            changed,
+            auth_family_changed,
+        })
+    }
+
+    fn ensure_metadata_document_immutable(&self) -> Result<(), DomainError> {
+        if self.origin == ClientOrigin::MetadataDocument {
+            return Err(DomainError::InvalidState(
+                "client is a metadata document client",
+            ));
+        }
+        Ok(())
+    }
+
     fn ensure_not_deleted(&self) -> Result<(), DomainError> {
         if self.status == ClientStatus::Deleted {
             return Err(DomainError::ClientInvariant("client is deleted"));
@@ -615,6 +750,7 @@ impl Client {
 
     pub fn update(&mut self, update: ClientUpdate, now: OffsetDateTime) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
+        self.ensure_metadata_document_immutable()?;
         if let Some(method) = update.auth_method {
             use TokenEndpointAuthMethod::{ClientSecretBasic, ClientSecretPost};
             let secret_pair = matches!(method, ClientSecretBasic | ClientSecretPost)
@@ -679,6 +815,7 @@ impl Client {
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
             registration_token_hash: self.registration_token_hash,
+            metadata_document: self.metadata_document.clone(),
             first_used_at: self.first_used_at,
             deleted_at: self.deleted_at,
             created_at: self.created_at,
@@ -703,6 +840,7 @@ impl Client {
         now: OffsetDateTime,
     ) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
+        self.ensure_metadata_document_immutable()?;
         if self.client_type == ClientType::Public
             || self.auth_method == TokenEndpointAuthMethod::PrivateKeyJwt
         {
@@ -769,6 +907,11 @@ impl Client {
     /// `Some` for dynamically registered clients.
     pub fn registration_metadata(&self) -> Option<&RegistrationMetadata> {
         self.registration_metadata.as_ref()
+    }
+
+    /// `Some` for metadata document clients.
+    pub fn metadata_document(&self) -> Option<&MetadataDocumentState> {
+        self.metadata_document.as_ref()
     }
 
     pub fn registration_token_hash(&self) -> Option<&TokenHash> {
@@ -938,6 +1081,7 @@ impl Client {
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
             registration_token_hash: self.registration_token_hash,
+            metadata_document: self.metadata_document.clone(),
             first_used_at: self.first_used_at,
             deleted_at: self.deleted_at,
             created_at: self.created_at,
@@ -970,6 +1114,7 @@ impl Client {
             origin: record.origin,
             registration_metadata: record.registration_metadata,
             registration_token_hash: record.registration_token_hash,
+            metadata_document: record.metadata_document,
             first_used_at: record.first_used_at,
             deleted_at: record.deleted_at,
             created_at: record.created_at,
@@ -1023,6 +1168,43 @@ impl Client {
 
     fn check_invariants(&self) -> Result<(), DomainError> {
         let violation = DomainError::ClientInvariant;
+        if (self.origin == ClientOrigin::MetadataDocument) != self.id.is_metadata_document_url() {
+            return Err(violation(
+                "only metadata document clients have a URL client_id",
+            ));
+        }
+        if self.origin == ClientOrigin::MetadataDocument {
+            if self.secret_hash.is_some() {
+                return Err(violation("metadata document client must not have a secret"));
+            }
+            if !matches!(
+                self.auth_method,
+                TokenEndpointAuthMethod::None | TokenEndpointAuthMethod::PrivateKeyJwt
+            ) {
+                return Err(violation(
+                    "metadata document client must use none or private_key_jwt",
+                ));
+            }
+            if self.skip_consent {
+                return Err(violation("metadata document client must not skip consent"));
+            }
+            if self.introspection_allowed {
+                return Err(violation(
+                    "metadata document client must not introspect tokens",
+                ));
+            }
+            if !self.allowed_origins.is_empty() {
+                return Err(violation(
+                    "metadata document client must not have allowed_origins",
+                ));
+            }
+            if self.supports_grant(GrantType::JwtBearer) {
+                return Err(violation("metadata document client cannot use jwt-bearer"));
+            }
+            if self.metadata_document.is_none() {
+                return Err(violation("metadata document client requires its state"));
+            }
+        }
         if self.grant_types.is_empty() {
             return Err(violation("grant_types must not be empty"));
         }
@@ -2429,5 +2611,170 @@ mod tests {
         assert!(!client.is_active());
         client.enable(now()).unwrap();
         assert!(client.is_active());
+    }
+    fn md_id() -> ClientId {
+        ClientId::try_new("https://app.example/c".to_owned()).unwrap()
+    }
+
+    fn md_new() -> NewClient {
+        let mut new = new_client(ClientType::Public);
+        new.id = md_id();
+        new
+    }
+
+    fn md_state(at: i64) -> MetadataDocumentState {
+        MetadataDocumentState {
+            metadata: RegistrationMetadata::default(),
+            fetched_at: now() + time::Duration::seconds(at),
+            expires_at: now() + time::Duration::seconds(at + 3600),
+        }
+    }
+
+    fn md_client() -> Client {
+        Client::register_from_metadata_document(md_new(), md_state(0), now()).unwrap()
+    }
+
+    #[test]
+    fn metadata_document_registration_and_round_trip() {
+        let client = md_client();
+        assert_eq!(client.origin(), ClientOrigin::MetadataDocument);
+        assert_eq!(client.metadata_document(), Some(&md_state(0)));
+        let record = client.to_record();
+        assert_eq!(Client::from_record(record.clone()).to_record(), record);
+    }
+
+    #[test]
+    fn url_ids_only_for_metadata_document_clients() {
+        let mut admin = new_client(ClientType::Public);
+        admin.id = md_id();
+        assert!(Client::register(admin.clone(), None, now()).is_err());
+        assert!(Client::register_dynamic(admin, None, dynamic_registration("x"), now()).is_err());
+        assert!(
+            Client::register_from_metadata_document(
+                new_client(ClientType::Public),
+                md_state(0),
+                now()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn metadata_document_registration_invariants() {
+        let bad: [fn(&mut NewClient); 5] = [
+            |n| {
+                n.client_type = ClientType::Confidential;
+                n.auth_method = TokenEndpointAuthMethod::ClientSecretBasic;
+            },
+            |n| n.auth_method = TokenEndpointAuthMethod::ClientSecretPost,
+            |n| n.skip_consent = true,
+            |n| {
+                n.grant_types.insert(GrantType::JwtBearer);
+            },
+            |n| n.allowed_origins = vec![Origin::try_new("https://a.example".to_owned()).unwrap()],
+        ];
+        for mutate in bad {
+            let mut new = md_new();
+            mutate(&mut new);
+            assert!(Client::register_from_metadata_document(new, md_state(0), now()).is_err());
+        }
+        let mut jwt = md_new();
+        jwt.client_type = ClientType::Confidential;
+        jwt.auth_method = TokenEndpointAuthMethod::PrivateKeyJwt;
+        jwt.keys = Some(jwks());
+        assert!(Client::register_from_metadata_document(jwt, md_state(0), now()).is_ok());
+    }
+
+    #[test]
+    fn refresh_metadata_document_reports_changes() {
+        let mut client = md_client();
+        client.pull_events();
+        let later = now() + time::Duration::seconds(10);
+        let r = client
+            .refresh_metadata_document(md_new(), md_state(10), later)
+            .unwrap();
+        assert_eq!(
+            r,
+            MetadataRefresh {
+                changed: false,
+                auth_family_changed: false
+            }
+        );
+        assert!(client.pull_events().is_empty());
+        assert_eq!(client.metadata_document(), Some(&md_state(10)));
+
+        let mut new = md_new();
+        new.redirect_uris = vec![uri("https://a.example/other")];
+        let r = client
+            .refresh_metadata_document(new, md_state(20), later)
+            .unwrap();
+        assert_eq!(
+            r,
+            MetadataRefresh {
+                changed: true,
+                auth_family_changed: false
+            }
+        );
+        assert!(matches!(
+            client.pull_events().as_slice(),
+            [ClientEvent::Updated { .. }]
+        ));
+
+        let mut new = md_new();
+        new.client_type = ClientType::Confidential;
+        new.auth_method = TokenEndpointAuthMethod::PrivateKeyJwt;
+        new.keys = Some(jwks());
+        let r = client
+            .refresh_metadata_document(new, md_state(30), later)
+            .unwrap();
+        assert_eq!(
+            r,
+            MetadataRefresh {
+                changed: true,
+                auth_family_changed: true
+            }
+        );
+    }
+
+    #[test]
+    fn refresh_metadata_document_keeps_disabled_and_rejects_deleted() {
+        let mut client = md_client();
+        client.disable(now()).unwrap();
+        client
+            .refresh_metadata_document(md_new(), md_state(5), now())
+            .unwrap();
+        assert_eq!(client.to_record().status, ClientStatus::Disabled);
+        client.delete(now()).unwrap();
+        assert!(
+            client
+                .refresh_metadata_document(md_new(), md_state(6), now())
+                .is_err()
+        );
+        let mut admin = confidential();
+        assert!(
+            admin
+                .refresh_metadata_document(md_new(), md_state(0), now())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn metadata_document_client_is_not_updatable() {
+        let mut client = md_client();
+        assert!(
+            client
+                .update(
+                    ClientUpdate {
+                        skip_consent: Some(false),
+                        ..Default::default()
+                    },
+                    now()
+                )
+                .is_err()
+        );
+        assert!(client.rotate_secret(secret("x").hash(), now()).is_err());
+        client.disable(now()).unwrap();
+        client.enable(now()).unwrap();
+        client.delete(now()).unwrap();
     }
 }

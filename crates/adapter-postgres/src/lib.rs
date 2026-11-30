@@ -158,6 +158,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0012_dynamic_client_registration.sql").into_sql_str(),
         false,
     );
+    let client_id_metadata_document = Migration::new(
+        13,
+        Cow::Borrowed("client_id_metadata_document"),
+        MigrationType::Simple,
+        include_str!("../migrations/0013_client_id_metadata_document.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -171,6 +178,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         resource_indicators,
         deferred_authorization_errors,
         dynamic_client_registration,
+        client_id_metadata_document,
     ])
     .run(pool)
     .await
