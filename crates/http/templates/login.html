@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Sign in{% endblock %}
 {% block content %}
-<h1>Sign in to continue to {{ client_name }}</h1>
+<h1>Sign in to continue to {{ client_name }}</h1>{% if unverified %}
+<p role="note"><strong>Unverified application</strong></p>
+<p>You will be redirected to <strong>{{ redirect_host }}</strong></p>{% endif %}
 {% if let Some(message) = error %}
 <p class="error" role="alert">{{ message }}</p>
 {% endif %}

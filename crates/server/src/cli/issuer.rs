@@ -67,6 +67,19 @@ pub enum IssuerCommand {
     },
 }
 
+/// `--software-statements` choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum SoftwareStatements {
+    Allow,
+    Deny,
+}
+
+impl SoftwareStatements {
+    fn allowed(self) -> bool {
+        self == Self::Allow
+    }
+}
+
 #[derive(Debug, Args)]
 pub struct CreateArgs {
     /// The `iss` of the assertions, e.g. https://idp.example.com.
@@ -75,9 +88,13 @@ pub struct CreateArgs {
     /// JWK Set file with the issuer's public keys.
     #[arg(long, value_name = "PATH")]
     jwks_file: PathBuf,
-    /// A client allowed to use the issuer's assertions (1 to 100).
-    #[arg(long = "client", value_name = "CLIENT_ID", required = true)]
+    /// A client allowed to use the issuer's assertions (1 to 100; may be omitted when
+    /// `--software-statements allow`).
+    #[arg(long = "client", value_name = "CLIENT_ID")]
     clients: Vec<String>,
+    /// Whether software statements signed by the issuer are accepted (RFC 7591).
+    #[arg(long, value_enum, default_value = "deny")]
+    software_statements: SoftwareStatements,
     #[arg(long, value_enum, default_value = "text")]
     output: OutputFormat,
 }
@@ -91,6 +108,9 @@ pub struct UpdateKeys {
     /// A client allowed to use the issuer's assertions. Replaces the whole list.
     #[arg(long = "client", value_name = "CLIENT_ID")]
     clients: Vec<String>,
+    /// Whether software statements signed by the issuer are accepted (RFC 7591).
+    #[arg(long, value_enum)]
+    software_statements: Option<SoftwareStatements>,
 }
 
 #[derive(Debug, Args)]
@@ -132,6 +152,7 @@ pub async fn run(admin: &AdminService, command: IssuerCommand) -> Result<(), Exi
                 id: issuer_id(&args.id)?,
                 jwks: jwks(&args.jwks_file)?,
                 allowed_clients: clients(&args.clients)?,
+                software_statements_allowed: args.software_statements.allowed(),
             };
             let view = admin
                 .register_issuer(&ctx, input)
@@ -166,6 +187,10 @@ pub async fn run(admin: &AdminService, command: IssuerCommand) -> Result<(), Exi
                 } else {
                     Some(clients(&args.changes.clients)?)
                 },
+                software_statements_allowed: args
+                    .changes
+                    .software_statements
+                    .map(SoftwareStatements::allowed),
             };
             let view = admin
                 .update_issuer(&ctx, &issuer_id(&args.id)?, update)

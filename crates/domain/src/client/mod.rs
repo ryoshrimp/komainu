@@ -4,8 +4,15 @@
 mod client;
 mod event;
 
+mod initial_access_token;
+
 pub use client::{
-    AccessTokenFormat, Client, ClientRecord, ClientStatus, ClientType, ClientUpdate, GrantType,
-    NewClient, RedirectUriError, ScopeError, TokenEndpointAuthMethod,
+    AccessTokenFormat, Client, ClientOrigin, ClientRecord, ClientStatus, ClientType, ClientUpdate,
+    DynamicRegistration, GrantType, HttpsUrl, LanguageTag, Localized, NewClient, RedirectUriError,
+    RegistrationMetadata, ScopeError, TokenEndpointAuthMethod,
 };
 pub use event::ClientEvent;
+pub use initial_access_token::{
+    InitialAccessToken, InitialAccessTokenId, InitialAccessTokenRecord,
+    InitialAccessTokenRejection, InitialAccessTokenStatus, NewInitialAccessToken,
+};

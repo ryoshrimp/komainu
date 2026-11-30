@@ -12,9 +12,10 @@ use komainu_application::{
     ScopeDefinition, TokenRequest, TokenResponse, TokenService,
 };
 use komainu_domain::{
-    AccessTokenFormat, AuthorizationRequestId, ClientId, ClientName, ClientType, GrantType,
-    NewPassword, OpaqueToken, RedirectUri, ScopeSet, ScopeToken, Secret, SigningAlgorithm,
-    TokenEndpointAuthMethod, Username,
+    AccessTokenFormat, AuthorizationRequestId, Client, ClientId, ClientName, ClientType,
+    DynamicRegistration, GrantType, NewClient, NewPassword, OpaqueToken, RedirectUri,
+    RegistrationMetadata, ScopeSet, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
+    Username,
 };
 use komainu_testkit::TestEnv;
 
@@ -151,6 +152,57 @@ pub fn register(fx: &Fixture, input: RegisterClient) -> Registered {
     }
 }
 
+/// Stores a dynamically registered client (RFC 7591) with the one redirect URI: confidential
+/// for an `https` URI, public otherwise (loopback and private-use URIs are for native apps).
+pub fn insert_dynamic_client(fx: &Fixture, id: &str, redirect_uri: &str) -> ClientId {
+    let hash = |seed: &str| {
+        OpaqueToken::try_new(Secret::new(format!("{seed:0<43}")))
+            .unwrap()
+            .hash()
+    };
+    let template = if redirect_uri.starts_with("https:") {
+        confidential(&ALL_GRANTS)
+    } else {
+        public(&[GrantType::AuthorizationCode])
+    };
+    let secret = (template.client_type == ClientType::Confidential).then(|| hash("secret"));
+    let id = ClientId::try_new(id.to_owned()).unwrap();
+    let client = Client::register_dynamic(
+        NewClient {
+            id: id.clone(),
+            name: ClientName::try_new("Dynamic App".to_owned()).unwrap(),
+            client_type: template.client_type,
+            auth_method: template.auth_method,
+            redirect_uris: vec![RedirectUri::try_new(redirect_uri.to_owned()).unwrap()],
+            grant_types: template.grant_types,
+            allowed_scopes: template.allowed_scopes,
+            default_scopes: template.default_scopes,
+            skip_consent: false,
+            keys: None,
+            allowed_origins: Vec::new(),
+            access_token_format: template.access_token_format,
+            access_token_audiences: Vec::new(),
+            access_token_signing_alg: template.access_token_signing_alg,
+            introspection_allowed: false,
+            introspection_signed_response_alg: template.introspection_signed_response_alg,
+            introspection_resources: Vec::new(),
+        },
+        secret,
+        DynamicRegistration {
+            metadata: RegistrationMetadata::default(),
+            registration_token_hash: hash(id.as_inner()),
+        },
+        fx.env.deps.clock.now(),
+    )
+    .unwrap();
+    block_on(async {
+        let mut uow = fx.env.deps.store.begin().await.unwrap();
+        uow.clients().insert(&client).await.unwrap();
+        uow.commit().await.unwrap();
+    });
+    id
+}
+
 pub fn register_public(fx: &Fixture, input: RegisterClient) -> ClientId {
     block_on(fx.admin.register_client(&ctx(), input))
         .unwrap()
@@ -203,6 +255,7 @@ pub fn request_id(outcome: &AuthorizeOutcome) -> AuthorizationRequestId {
     match outcome {
         AuthorizeOutcome::LoginRequired { request_id }
         | AuthorizeOutcome::ConsentRequired { request_id, .. } => *request_id,
+        AuthorizeOutcome::ErrorRedirectConfirmation { request_id, .. } => *request_id,
         AuthorizeOutcome::Redirect { .. } => panic!("expected a screen, got a redirect"),
     }
 }
@@ -234,6 +287,7 @@ pub fn obtain_code_with(fx: &Fixture, user: &str, params: AuthorizeParams) -> St
         }
         AuthorizeOutcome::Redirect { location } => location,
         AuthorizeOutcome::LoginRequired { .. } => panic!("still not logged in"),
+        AuthorizeOutcome::ErrorRedirectConfirmation { .. } => panic!("unexpected confirmation"),
     };
     query_param(&location, "code").expect("location carries a code")
 }

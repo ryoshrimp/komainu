@@ -1,5 +1,6 @@
 //! Command line: argument definitions and the dispatch of the admin commands.
 
+mod access_token;
 mod client;
 mod issuer;
 pub(crate) mod key;
@@ -46,6 +47,9 @@ pub enum Command {
     /// Manage the authorization server's signing keys.
     #[command(subcommand)]
     Key(key::KeyCommand),
+    /// Manage initial access tokens for dynamic client registration.
+    #[command(subcommand)]
+    AccessToken(access_token::AccessTokenCommand),
 }
 
 /// An administration command, i.e. everything except `serve` and `migrate`.
@@ -54,6 +58,7 @@ pub enum AdminCommand {
     Client(client::ClientCommand),
     User(user::UserCommand),
     Issuer(issuer::IssuerCommand),
+    AccessToken(access_token::AccessTokenCommand),
 }
 
 /// Runs an administration command against `admin`.
@@ -62,6 +67,7 @@ pub(crate) async fn run_admin(admin: &AdminService, command: AdminCommand) -> Re
         AdminCommand::Client(command) => client::run(admin, command).await,
         AdminCommand::User(command) => user::run(admin, command).await,
         AdminCommand::Issuer(command) => issuer::run(admin, command).await,
+        AdminCommand::AccessToken(command) => access_token::run(admin, command).await,
     }
 }
 
@@ -77,6 +83,7 @@ fn admin_exit(error: AdminError) -> Exit {
         | AdminError::AccessTokenAlgorithmNotEnabled(_)
         | AdminError::UnknownClient(_)) => Exit::usage(error),
         AdminError::NotFound => Exit::new(3, "not found"),
+        AdminError::ClientDeleted => Exit::new(4, "client is deleted"),
         AdminError::Conflict => Exit::new(4, "already exists"),
         error @ (AdminError::PasswordHash(_) | AdminError::Store(_)) => Exit::runtime(error),
     }

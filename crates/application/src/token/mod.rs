@@ -926,6 +926,7 @@ impl TokenService {
             now,
         );
         uow.grants().insert(&grant).await?;
+        uow.clients().mark_used(client.id(), now).await?;
         let response = self
             .issue_tokens(
                 uow,

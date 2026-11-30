@@ -470,13 +470,62 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
     let response = h.http.get(bad_redirect).send().await.unwrap();
     assert_eq!(response.status(), 400);
     assert!(response.headers().get(LOCATION).is_none());
-    let response = h.authorize(&web_id, "unknown").await;
+    // RFC 9700 §4.11.2: without a session the error is deferred, so the user agent is sent to
+    // the login screen instead of the client; it is redirected only after a successful login.
+    // A separate cookie jar keeps this flow from signing in the main client.
+    let fresh = Client::builder()
+        .cookie_store(true)
+        .redirect(Policy::none())
+        .build()
+        .unwrap();
+    let response = fresh
+        .get(h.authorize_url(&web_id, "unknown", &[]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 302);
+    let login_url = location(&response);
+    assert_eq!(login_url.path(), "/login");
+    assert!(login_url.as_str().starts_with(&h.base));
+    let deferred_id = query(&login_url, "request_id").unwrap();
+    let page = fresh.get(login_url).send().await.unwrap();
+    assert_eq!(page.status(), 200);
+    let page = page.text().await.unwrap();
+    let response = fresh
+        .post(format!("{}/login", h.base))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(form(&[
+            ("request_id", &deferred_id),
+            ("csrf_token", &hidden(&page, "csrf_token")),
+            ("username", "alice"),
+            ("password", PASSWORD),
+        ]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 303);
+    let resume = location(&response);
+    assert_eq!(resume.path(), "/authorize/resume");
+    let response = fresh.get(resume.clone()).send().await.unwrap();
     assert_eq!(response.status(), 302);
     let to = location(&response);
     assert_eq!(to.as_str().split('?').next(), Some(REDIRECT_URI));
     assert_eq!(query(&to, "error").as_deref(), Some("invalid_scope"));
     assert_eq!(query(&to, "state").as_deref(), Some("xyz"));
     assert_eq!(query(&to, "iss").as_deref(), Some(h.base.as_str()));
+    // The deferred error was consumed.
+    let response = fresh.get(resume).send().await.unwrap();
+    assert_eq!(response.status(), 400);
+    // With a valid session the error is redirected at once.
+    let response = fresh
+        .get(h.authorize_url(&web_id, "unknown", &[]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 302);
+    let to = location(&response);
+    assert_eq!(to.as_str().split('?').next(), Some(REDIRECT_URI));
+    assert_eq!(query(&to, "error").as_deref(), Some("invalid_scope"));
 
     // F-1: authorize -> login (wrong password first) -> consent -> code.
     let response = h.authorize(&web_id, "read write").await;
@@ -846,7 +895,8 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
         ("client.disabled", 1),
         ("user.created", 1),
         ("login.failed", 1),
-        ("login.succeeded", 1),
+        // The main login and the one that resumes the deferred authorization error.
+        ("login.succeeded", 2),
         ("logout", 1),
         ("consent.granted", 1),
         // code 1, code 2 (remembered consent) and the skip_consent client's code.

@@ -151,8 +151,8 @@ komainu client update CLIENT_ID [--name NAME] [--redirect-uri URI]... [--grant-t
 komainu client rotate-secret CLIENT_ID [--output text|json]
 komainu client disable CLIENT_ID
 komainu client enable CLIENT_ID
-komainu issuer create --issuer ID --jwks-file PATH --client CLIENT_ID... [--output text|json]
-                                      # --client は 1 回以上（最大 100）
+komainu issuer create --issuer ID --jwks-file PATH [--client CLIENT_ID]... [--software-statements allow|deny] [--output text|json]
+                                      # --client は最大 100。0 個にできるのは --software-statements allow のときだけ（deny は 1 回以上、足りなければ終了コード 2）
 komainu issuer list [--limit N] [--after ID] [--output text|json]          # limit default 100
 komainu issuer show ID [--output text|json]
 komainu issuer update ID [--jwks-file PATH] [--client CLIENT_ID]... [--output text|json]
@@ -241,7 +241,7 @@ pub async fn run_once(service: &MaintenanceService) -> Result<PurgeReport, Store
 pub async fn run_periodic(service: MaintenanceService, interval: std::time::Duration, shutdown: impl Future<Output = ()>);
 ```
 
-- 成功したら `info` ログ `cleanup finished` に種類ごとの件数を出し、`komainu_cleanup_deleted_total{kind}` に件数を足す。`kind` は `authorization_requests`、`authorization_codes`、`access_tokens`、`refresh_tokens`、`login_sessions`、`grants`、`audit_events`。
+- 成功したら `info` ログ `cleanup finished` に種類ごとの件数を出し、`komainu_cleanup_deleted_total{kind}` に件数を足す。`kind` は `authorization_requests`、`authorization_codes`、`access_tokens`、`refresh_tokens`、`login_sessions`、`grants`、`audit_events`、`deferred_authorization_errors`、`unused_clients`（`registration.unused_client_ttl_secs` を過ぎても使われなかった動的クライアントの論理削除）。
 - 失敗したら `warn` ログを出し、次の周期で再び実行する。
 - どちらも `komainu_cleanup_runs_total{result="success"|"failure"}` を 1 増やす。
 - 複数のサーバーが同時に動かしても、同じ行を消し合うだけで害はない（排他はしない）。

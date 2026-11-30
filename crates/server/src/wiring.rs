@@ -7,14 +7,18 @@ use std::time::Duration;
 
 use komainu::adapter_postgres::{PgStoreConfig, PgUnitOfWorkFactory};
 use komainu::adapter_std::{OsSecureRandom, SystemClock};
-use komainu::application::{ApplicationConfig, RequestContext, ScopeDefinition, new_uuid_v7};
+use komainu::application::{
+    ApplicationConfig, RegistrationPolicy, RequestContext, ScopeDefinition, new_uuid_v7,
+};
 use komainu::domain::{GrantType, ScopeToken, TokenEndpointAuthMethod};
 use komainu::http::{ContentSecurityPolicy, HttpConfig};
 use komainu::{
     AesGcmKeySealer, KeySealer, Komainu, SigningAlgorithm, SigningConfig, SigningPolicy,
 };
 
-use crate::config::{CleanupConfig, Config, LogConfig};
+use crate::config::{
+    CleanupConfig, Config, LogConfig, RegistrationConfig, RegistrationParts, registration_parts,
+};
 
 /// Request body limit of the form endpoints (server.md: fixed, not configurable).
 const MAX_BODY_BYTES: usize = 16 * 1024;
@@ -35,6 +39,26 @@ pub struct Settings {
     pub rotation_interval: Duration,
 }
 
+/// Maps `[registration]` to the policy. `unused_client_ttl_secs = 0` means no automatic deletion.
+fn registration_policy(config: RegistrationConfig) -> anyhow::Result<RegistrationPolicy> {
+    let RegistrationParts {
+        mode,
+        audiences,
+        scopes,
+    } = registration_parts(&config)?;
+    let mut policy = RegistrationPolicy::new(mode)
+        .with_access_token_audiences(audiences)
+        .with_unused_client_ttl(match config.unused_client_ttl_secs {
+            0 => None,
+            value => Some(secs(value)),
+        })
+        .with_require_software_statement(config.require_software_statement);
+    if let Some(scopes) = scopes {
+        policy = policy.with_allowed_scopes(scopes);
+    }
+    Ok(policy)
+}
+
 fn secs(value: u64) -> time::Duration {
     time::Duration::seconds(i64::try_from(value).unwrap_or(i64::MAX))
 }
@@ -52,6 +76,7 @@ impl Settings {
             oauth,
             signing,
             clients,
+            registration,
             scopes,
             cleanup,
             log,
@@ -94,6 +119,7 @@ impl Settings {
             .with_audit_retention(time::Duration::days(
                 i64::try_from(cleanup.audit_retention_days).unwrap_or(i64::MAX),
             ));
+        let application = application.with_registration(registration_policy(registration)?);
         let mut application = match oauth.refresh_token_max_lifetime_secs {
             Some(value) => application.with_refresh_token_max_lifetime(secs(value)),
             None => application,
@@ -252,6 +278,33 @@ mod tests {
         assert_eq!(
             some.application.refresh_token_max_lifetime,
             Some(time::Duration::seconds(3_888_000))
+        );
+    }
+
+    #[test]
+    fn unused_client_ttl_secs_zero_turns_the_automatic_deletion_off() {
+        let build = |extra: &str| {
+            let mut result = None;
+            Jail::expect_with(|jail| {
+                let file = format!("{}\n[registration]\n{extra}\n", EXAMPLE);
+                jail.create_file("komainu.toml", &file)?;
+                let mut config = config::load(None).expect("load");
+                config::validate(&mut config).expect("validate");
+                result = Some(Settings::from_config(config).expect("settings"));
+                Ok(())
+            });
+            result.expect("ran")
+        };
+        assert_eq!(
+            build("unused_client_ttl_secs = 0")
+                .application
+                .registration
+                .unused_client_ttl,
+            None
+        );
+        assert_eq!(
+            build("").application.registration.unused_client_ttl,
+            Some(time::Duration::hours(24))
         );
     }
 

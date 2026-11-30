@@ -26,4 +26,8 @@ pub enum ClientEvent {
         client_id: ClientId,
         occurred_at: OffsetDateTime,
     },
+    Deleted {
+        client_id: ClientId,
+        occurred_at: OffsetDateTime,
+    },
 }

@@ -46,6 +46,12 @@ impl PurgeRepository for PgUnitOfWork {
                     cutoff,
                 )
                 .await?;
+            let deferred_authorization_errors = self
+                .delete_before(
+                    "DELETE FROM deferred_authorization_errors WHERE expires_at <= $1",
+                    cutoff,
+                )
+                .await?;
             let login_sessions = self
                 .delete_before("DELETE FROM login_sessions WHERE expires_at <= $1", cutoff)
                 .await?;
@@ -61,14 +67,52 @@ impl PurgeRepository for PgUnitOfWork {
             let used_assertions = self
                 .delete_before("DELETE FROM used_assertions WHERE expires_at < $1", cutoff)
                 .await?;
+            // Deleted clients go last: remove everything that refers to them first. The
+            // audit log keeps its `client_id` text and is left alone.
+            macro_rules! delete_of_deleted_clients {
+                ($table:literal) => {
+                    sqlx::query(concat!(
+                        "DELETE FROM ",
+                        $table,
+                        " WHERE client_id IN \
+                         (SELECT id FROM clients WHERE status = 'deleted' AND deleted_at <= $1)"
+                    ))
+                    .bind(cutoff)
+                    .execute(&mut *self.tx)
+                    .await
+                    .map_err(map_sqlx)?
+                };
+            }
+            delete_of_deleted_clients!("authorization_codes");
+            delete_of_deleted_clients!("access_tokens");
+            delete_of_deleted_clients!("refresh_tokens");
+            delete_of_deleted_clients!("authorization_requests");
+            delete_of_deleted_clients!("deferred_authorization_errors");
+            delete_of_deleted_clients!("consents");
+            sqlx::query(
+                "DELETE FROM grants WHERE client_id IN \
+                 (SELECT id FROM clients WHERE status = 'deleted' AND deleted_at <= $1)",
+            )
+            .bind(cutoff)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(map_sqlx)?;
+            let clients = self
+                .delete_before(
+                    "DELETE FROM clients WHERE status = 'deleted' AND deleted_at <= $1",
+                    cutoff,
+                )
+                .await?;
             Ok(PurgeCounts {
                 authorization_requests,
+                deferred_authorization_errors,
                 authorization_codes,
                 access_tokens,
                 refresh_tokens,
                 login_sessions,
                 grants,
                 used_assertions,
+                clients,
             })
         })
     }

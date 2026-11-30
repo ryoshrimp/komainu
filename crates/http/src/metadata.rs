@@ -22,6 +22,10 @@ pub struct AuthorizationServerMetadata {
     /// Set when signing keys are enabled (see `AppState::with_signing_keys`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jwks_uri: Option<String>,
+    /// RFC 7591 §3. Set when dynamic client registration is enabled (see
+    /// `AppState::with_registration`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_endpoint: Option<String>,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
     pub revocation_endpoint: String,
@@ -60,6 +64,7 @@ impl AuthorizationServerMetadata {
             introspection_endpoint: format!("{issuer}/introspect"),
             issuer,
             jwks_uri: None,
+            registration_endpoint: None,
             response_types_supported: capabilities
                 .response_types
                 .iter()

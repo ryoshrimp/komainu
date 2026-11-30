@@ -47,7 +47,12 @@ Grants and endpoints:
   token with `require_scopes`. A token in the URI query is never read
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
   also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
-  `private_key_jwt`, the jwt-bearer grant and the signing algorithms
+  `private_key_jwt`, the jwt-bearer grant and the signing algorithms, and `registration_endpoint`
+  when dynamic client registration is on
+- Dynamic client registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591) and
+  [RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)): `POST /register` and
+  `GET`, `PUT` and `DELETE /register/{client_id}`. Off by default; see
+  [Dynamic client registration](#dynamic-client-registration)
 - The `iss` parameter in authorization responses
   ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), advertised as
   `authorization_response_iss_parameter_supported`
@@ -112,11 +117,13 @@ RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens),
 Introspection), [docs/security/rfc8707.md](docs/security/rfc8707.md) for RFC 8707 (Resource
 Indicators, with what to do when upgrading),
 [docs/security/rfc9701.md](docs/security/rfc9701.md) for RFC 9701 (JWT Response for OAuth Token
-Introspection) and [docs/security/rfc6750.md](docs/security/rfc6750.md) for RFC 6750 (Bearer
-Token Usage, the resource server side).
+Introspection), [docs/security/rfc6750.md](docs/security/rfc6750.md) for RFC 6750 (Bearer
+Token Usage, the resource server side), [docs/security/rfc7591.md](docs/security/rfc7591.md) for
+RFC 7591 (Dynamic Client Registration) and [docs/security/rfc7592.md](docs/security/rfc7592.md)
+for RFC 7592 (Registration Management).
 
-Not supported (yet): OpenID Connect, dynamic client registration, signed metadata, the implicit
-and password grants, external identity providers, rate limiting of logins, TLS termination (use a reverse proxy),
+Not supported (yet): OpenID Connect, signed metadata, the implicit
+and password grants, external identity providers, rate limiting of logins and of `POST /register` (do both in the reverse proxy), TLS termination (use a reverse proxy),
 translations of the built-in screens (they are English only; see
 [Embedding](#embedding-as-a-library) to replace them), and a REST/UI for administration.
 
@@ -177,6 +184,7 @@ Environment variables override the file: `KOMAINU_<SECTION>__<KEY>`, for example
 | `[session]` | `cookie_secure`, `ttl_secs` |
 | `[oauth]` | lifetimes of codes, access tokens, refresh tokens and authorization requests, `require_state` |
 | `[clients]` | `allow_public` |
+| `[registration]` | `mode` (`disabled`, `initial_access_token` or `open`), `allowed_scopes`, `access_token_audiences`, `unused_client_ttl_secs`, `require_software_statement` |
 | `[[scopes]]` | `name` and `description` of every scope clients may use |
 | `[cleanup]` | `enabled`, `interval_secs`, `grace_secs`, `audit_retention_days` |
 | `[log]` | `format` (`json` or `pretty`), `filter` (`RUST_LOG` takes precedence) |
@@ -205,8 +213,10 @@ komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--access-token-signing-alg RS256|ES256]
 komainu client create --name NAME --auth-method private_key_jwt --grant-type client_credentials
                       (--jwks-file PATH | --jwks-uri URL) [--scope "a b"]
-komainu client list | show | update | rotate-secret | disable | enable
-komainu issuer create --issuer ID --jwks-file PATH --client CLIENT_ID...
+komainu client list | show | update | rotate-secret | disable | enable | delete
+komainu access-token create --label L [--expires-in-secs N] [--max-uses N] [--output text|json]
+komainu access-token list | revoke
+komainu issuer create --issuer ID --jwks-file PATH [--client CLIENT_ID]... [--software-statements allow|deny]
 komainu issuer list | show | update | disable | enable
 komainu issuer map-subject ID --subject SUB --username NAME
 komainu issuer unmap-subject ID --subject SUB
@@ -217,11 +227,53 @@ komainu user set-password | list | show | disable | enable
 
 `private_key_jwt` clients have no secret, so `client create` prints none and `rotate-secret`
 refuses them. A trusted issuer can be used only by the clients listed with `--client`, and such a client needs
-`--grant-type urn:ietf:params:oauth:grant-type:jwt-bearer`.
+`--grant-type urn:ietf:params:oauth:grant-type:jwt-bearer`. `--client` may be omitted when the
+issuer is created with `--software-statements allow` (an issuer that only signs software
+statements for dynamic client registration); with `deny` (the default) it is still required, and
+leaving it out is a usage error (exit 2). `client delete` deletes a client of any origin
+logically and revokes its grants; the cleanup job removes it for good after `cleanup.grace_secs`.
 
 Run `komainu --help` or `komainu client create --help` for all options. Exit codes: 0 success,
 1 runtime error, 2 usage or configuration error, 3 not found, 4 already exists. Disabling a client
 makes every access token it received invalid.
+
+## Dynamic client registration
+
+Off by default (`[registration] mode = "disabled"`; `POST /register` is `404`). Set the mode to
+turn it on:
+
+- `initial_access_token`: `POST /register` needs `Authorization: Bearer <initial access token>`.
+  An administrator issues one with the CLI; the token is shown once.
+- `open`: anyone can register a client. komainu has no rate limit for `POST /register`; limit it
+  in the reverse proxy in front of komainu.
+
+```toml
+[registration]
+mode = "initial_access_token"
+allowed_scopes = ["read"]        # omitted: every scope of [[scopes]]
+unused_client_ttl_secs = 86400   # delete a dynamic client that was never used; 0 turns it off
+```
+
+```sh
+komainu access-token create --label partner --max-uses 1 --expires-in-secs 86400
+curl -s https://auth.example/register -H "Authorization: Bearer $INITIAL_ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"client_name":"Demo","redirect_uris":["https://app.example/cb"],"grant_types":["authorization_code"]}'
+komainu access-token list
+komainu access-token revoke ID
+```
+
+The `201` response has `client_id`, the `client_secret` (for a secret method; shown only then),
+`registration_access_token` and `registration_client_uri`. The client reads, replaces and deletes
+its registration with `GET`, `PUT` and `DELETE` on `registration_client_uri`, using the
+registration access token. A dynamic client gets no consent skipping, no introspection rights and
+opaque access tokens only; the consent and login screens call it an unverified application and
+show the host of its redirect URI. Software statements signed by an issuer created with
+`--software-statements allow` are accepted (`require_software_statement` makes them mandatory).
+`komainu client delete CLIENT_ID` deletes any client. The metadata advertises
+`registration_endpoint` when registration is on. See
+[docs/security/rfc7591.md](docs/security/rfc7591.md) and
+[docs/security/rfc7592.md](docs/security/rfc7592.md).
 
 ## JWT access tokens
 

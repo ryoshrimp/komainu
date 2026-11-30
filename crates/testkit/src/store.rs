@@ -14,11 +14,14 @@ pub struct InMemoryState {
     pub users: BTreeMap<UserId, UserRecord>,
     pub login_sessions: BTreeMap<TokenHash, LoginSessionRecord>,
     pub authorization_requests: BTreeMap<AuthorizationRequestId, AuthorizationRequestRecord>,
+    pub deferred_authorization_errors:
+        BTreeMap<AuthorizationRequestId, DeferredAuthorizationErrorRecord>,
     pub authorization_codes: BTreeMap<TokenHash, AuthorizationCodeRecord>,
     pub consents: BTreeMap<ConsentId, ConsentRecord>,
     pub grants: BTreeMap<GrantId, GrantRecord>,
     pub access_tokens: BTreeMap<TokenHash, AccessTokenRecord>,
     pub refresh_tokens: BTreeMap<TokenHash, RefreshTokenRecord>,
+    pub initial_access_tokens: BTreeMap<InitialAccessTokenId, InitialAccessTokenRecord>,
     pub trusted_issuers: BTreeMap<IssuerId, TrustedIssuerRecord>,
     pub subject_mappings: BTreeMap<(IssuerId, ExternalSubject), SubjectMapping>,
     /// Keyed by `(kind, issuer, jti)`; the value is `expires_at`.
@@ -139,6 +142,9 @@ impl UnitOfWork for InMemoryUnitOfWork {
     fn authorization_requests(&mut self) -> &mut dyn AuthorizationRequestRepository {
         self
     }
+    fn deferred_authorization_errors(&mut self) -> &mut dyn DeferredAuthorizationErrorRepository {
+        self
+    }
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository {
         self
     }
@@ -155,6 +161,9 @@ impl UnitOfWork for InMemoryUnitOfWork {
         self
     }
     fn audit_log(&mut self) -> &mut dyn AuditLogRepository {
+        self
+    }
+    fn initial_access_tokens(&mut self) -> &mut dyn InitialAccessTokenRepository {
         self
     }
     fn trusted_issuers(&mut self) -> &mut dyn TrustedIssuerRepository {
@@ -200,6 +209,9 @@ impl ClientRepository for InMemoryUnitOfWork {
 
     fn insert(&mut self, client: &Client) -> BoxFuture<'_, Result<(), StoreError>> {
         let record = client.to_record();
+        if self.registration_hash_taken(&record) {
+            return ready(Err(StoreError::Conflict));
+        }
         ready(insert_unique(
             &mut self.working.clients,
             record.id.clone(),
@@ -208,7 +220,14 @@ impl ClientRepository for InMemoryUnitOfWork {
     }
 
     fn update(&mut self, client: &Client) -> BoxFuture<'_, Result<(), StoreError>> {
-        let record = client.to_record();
+        let mut record = client.to_record();
+        if self.registration_hash_taken(&record) {
+            return ready(Err(StoreError::Conflict));
+        }
+        // `first_used_at` is written only by `mark_used`.
+        if let Some(existing) = self.working.clients.get(&record.id) {
+            record.first_used_at = existing.first_used_at;
+        }
         ready(replace_existing(
             &mut self.working.clients,
             record.id.clone(),
@@ -228,6 +247,143 @@ impl ClientRepository for InMemoryUnitOfWork {
             .filter(|(id, _)| page.after.as_ref().is_none_or(|after| *id > after))
             .take(page.limit as usize)
             .map(|(_, r)| Client::from_record(r.clone()))
+            .collect();
+        ready(Ok(items))
+    }
+
+    fn find_by_registration_token_for_update(
+        &mut self,
+        hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<Client>, StoreError>> {
+        let found = self
+            .working
+            .clients
+            .values()
+            .find(|r| r.registration_token_hash.as_ref() == Some(hash))
+            .cloned()
+            .map(Client::from_record);
+        ready(Ok(found))
+    }
+
+    fn mark_used(
+        &mut self,
+        id: &ClientId,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        if let Some(record) = self.working.clients.get_mut(id) {
+            record.first_used_at.get_or_insert(now);
+        }
+        ready(Ok(()))
+    }
+
+    fn delete_unused_dynamic(
+        &mut self,
+        created_before: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<Vec<ClientId>, StoreError>> {
+        let mut ids = Vec::new();
+        // The map iterates in ascending ID order.
+        for (id, record) in &mut self.working.clients {
+            if record.origin == ClientOrigin::Dynamic
+                && record.first_used_at.is_none()
+                && record.status != ClientStatus::Deleted
+                && record.created_at <= created_before
+            {
+                record.status = ClientStatus::Deleted;
+                record.deleted_at = Some(now);
+                record.updated_at = now;
+                ids.push(id.clone());
+            }
+        }
+        ready(Ok(ids))
+    }
+}
+
+impl InMemoryUnitOfWork {
+    /// Whether another client already holds `record`'s registration token hash.
+    fn registration_hash_taken(&self, record: &ClientRecord) -> bool {
+        record.registration_token_hash.as_ref().is_some_and(|hash| {
+            self.working.clients.values().any(|other| {
+                other.id != record.id && other.registration_token_hash.as_ref() == Some(hash)
+            })
+        })
+    }
+}
+
+impl InitialAccessTokenRepository for InMemoryUnitOfWork {
+    fn find_by_hash_for_update(
+        &mut self,
+        hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<InitialAccessToken>, StoreError>> {
+        let found = self
+            .working
+            .initial_access_tokens
+            .values()
+            .find(|r| &r.token_hash == hash)
+            .cloned()
+            .map(InitialAccessToken::from_record);
+        ready(Ok(found))
+    }
+
+    fn find_for_update(
+        &mut self,
+        id: InitialAccessTokenId,
+    ) -> BoxFuture<'_, Result<Option<InitialAccessToken>, StoreError>> {
+        let found = self
+            .working
+            .initial_access_tokens
+            .get(&id)
+            .cloned()
+            .map(InitialAccessToken::from_record);
+        ready(Ok(found))
+    }
+
+    fn insert(&mut self, token: &InitialAccessToken) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = token.to_record();
+        let hash_taken = self
+            .working
+            .initial_access_tokens
+            .values()
+            .any(|r| r.token_hash == record.token_hash);
+        if hash_taken {
+            return ready(Err(StoreError::Conflict));
+        }
+        ready(insert_unique(
+            &mut self.working.initial_access_tokens,
+            record.id,
+            record,
+        ))
+    }
+
+    fn update(&mut self, token: &InitialAccessToken) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = token.to_record();
+        let hash_taken = self
+            .working
+            .initial_access_tokens
+            .values()
+            .any(|r| r.id != record.id && r.token_hash == record.token_hash);
+        if hash_taken {
+            return ready(Err(StoreError::Conflict));
+        }
+        ready(replace_existing(
+            &mut self.working.initial_access_tokens,
+            record.id,
+            record,
+            "initial access token",
+        ))
+    }
+
+    fn list(
+        &mut self,
+        page: &ListPage<InitialAccessTokenId>,
+    ) -> BoxFuture<'_, Result<Vec<InitialAccessToken>, StoreError>> {
+        let items = self
+            .working
+            .initial_access_tokens
+            .iter()
+            .filter(|(id, _)| page.after.is_none_or(|after| **id > after))
+            .take(page.limit as usize)
+            .map(|(_, r)| InitialAccessToken::from_record(r.clone()))
             .collect();
         ready(Ok(items))
     }
@@ -366,6 +522,41 @@ impl AuthorizationRequestRepository for InMemoryUnitOfWork {
             record,
             "authorization request",
         ))
+    }
+}
+
+impl DeferredAuthorizationErrorRepository for InMemoryUnitOfWork {
+    fn find(
+        &mut self,
+        id: AuthorizationRequestId,
+    ) -> BoxFuture<'_, Result<Option<DeferredAuthorizationError>, StoreError>> {
+        let found = self
+            .working
+            .deferred_authorization_errors
+            .get(&id)
+            .cloned()
+            .map(DeferredAuthorizationError::from_record);
+        ready(Ok(found))
+    }
+
+    fn insert(
+        &mut self,
+        error: &DeferredAuthorizationError,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = error.to_record();
+        ready(insert_unique(
+            &mut self.working.deferred_authorization_errors,
+            record.id,
+            record,
+        ))
+    }
+
+    fn delete(&mut self, id: AuthorizationRequestId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        ready(Ok(self
+            .working
+            .deferred_authorization_errors
+            .remove(&id)
+            .is_some()))
     }
 }
 
@@ -724,6 +915,10 @@ impl PurgeRepository for InMemoryUnitOfWork {
         let refresh_tokens = delete_where(&mut s.refresh_tokens, |r| r.expires_at <= cutoff);
         let authorization_requests =
             delete_where(&mut s.authorization_requests, |r| r.expires_at <= cutoff);
+        let deferred_authorization_errors =
+            delete_where(&mut s.deferred_authorization_errors, |r| {
+                r.expires_at <= cutoff
+            });
         let login_sessions = delete_where(&mut s.login_sessions, |r| r.expires_at <= cutoff);
 
         let mut referenced: BTreeSet<GrantId> = BTreeSet::new();
@@ -744,14 +939,42 @@ impl PurgeRepository for InMemoryUnitOfWork {
         let used_assertions =
             delete_where(&mut s.used_assertions, |expires_at| *expires_at < cutoff);
 
+        // Deleted clients go last, together with everything that refers to them. The audit
+        // log is left alone.
+        let gone: BTreeSet<ClientId> = s
+            .clients
+            .values()
+            .filter(|r| {
+                r.status == ClientStatus::Deleted && r.deleted_at.is_some_and(|at| at <= cutoff)
+            })
+            .map(|r| r.id.clone())
+            .collect();
+        // PostgreSQL cascades `trusted_issuer_clients`.
+        for issuer in s.trusted_issuers.values_mut() {
+            issuer.allowed_clients.retain(|c| !gone.contains(c));
+        }
+        s.authorization_codes
+            .retain(|_, r| !gone.contains(&r.client_id));
+        s.access_tokens.retain(|_, r| !gone.contains(&r.client_id));
+        s.refresh_tokens.retain(|_, r| !gone.contains(&r.client_id));
+        s.authorization_requests
+            .retain(|_, r| !gone.contains(&r.client_id));
+        s.deferred_authorization_errors
+            .retain(|_, r| !gone.contains(&r.client_id));
+        s.consents.retain(|_, r| !gone.contains(&r.id.client_id));
+        s.grants.retain(|_, r| !gone.contains(&r.client_id));
+        let clients = delete_where(&mut s.clients, |r| gone.contains(&r.id));
+
         ready(Ok(PurgeCounts {
             authorization_requests,
+            deferred_authorization_errors,
             authorization_codes,
             access_tokens,
             refresh_tokens,
             login_sessions,
             grants,
             used_assertions,
+            clients,
         }))
     }
 

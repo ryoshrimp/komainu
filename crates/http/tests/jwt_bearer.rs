@@ -70,6 +70,7 @@ async fn setup(h: &Harness) -> (String, SigningKey) {
                 id: issuer.clone(),
                 jwks: JwksDocument::try_new(doc).unwrap(),
                 allowed_clients: [c.id.clone()].into(),
+                software_statements_allowed: false,
             },
         )
         .await

@@ -17,13 +17,15 @@ pub mod deps;
 pub mod ids;
 pub mod maintenance;
 pub mod port;
+pub mod registration;
 pub mod signing;
 mod support;
 pub mod token;
 
 pub use admin::{
-    AdminError, AdminService, ClientView, IssuerView, RegisterClient, RegisterIssuer,
-    RegisteredClient, SubjectMappingView, UserView,
+    AdminError, AdminService, ClientView, InitialAccessTokenView, IssueInitialAccessToken,
+    IssuedInitialAccessToken, IssuerView, RegisterClient, RegisterIssuer, RegisteredClient,
+    SubjectMappingView, UserView,
 };
 pub use assertion::{
     ASSERTION_LEEWAY, ASSERTION_MAX_LEN, ASSERTION_MAX_LIFETIME, CLIENT_ASSERTION_TYPE_JWT_BEARER,
@@ -33,16 +35,23 @@ pub use audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 pub use authentication::BuiltinAuthenticator;
 pub use authorization::{
     AuthorizationService, AuthorizeError, AuthorizeErrorCode, AuthorizeOutcome, AuthorizeParams,
-    ConsentPrompt, LoggedIn, LoginError, LoginFormView, NonRedirectableError, ScopeView,
-    StartResult,
+    ConsentPrompt, ErrorRedirectPrompt, LoggedIn, LoginError, LoginFormView, NonRedirectableError,
+    ScopeView, StartResult,
 };
 pub use capabilities::{ResponseMode, ResponseType, ServerCapabilities};
-pub use config::{ApplicationConfig, ApplicationConfigError, ScopeDefinition};
+pub use config::{
+    ApplicationConfig, ApplicationConfigError, RegistrationMode, RegistrationPolicy,
+    ScopeDefinition,
+};
 pub use context::RequestContext;
 pub use deps::Dependencies;
 pub use ids::{new_opaque_token, new_uuid_v7};
 pub use maintenance::{MaintenanceService, PurgeReport};
 pub use port::*;
+pub use registration::{
+    ClientInformation, RegistrationError, RegistrationErrorCode, RegistrationRequest,
+    RegistrationService,
+};
 pub use signing::{
     RevokeOutcome, RotationReport, SigningConfig, SigningConfigError, SigningKeyError,
     SigningKeyService, SigningKeySummary,

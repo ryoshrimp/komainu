@@ -45,6 +45,20 @@ async fn start(h: &Harness, client: &Registered) -> (Reply, Started) {
     (reply, Started { request_id, csrf })
 }
 
+/// Signs `alice` in and returns the `Cookie` header that carries the login session.
+async fn session_cookies(h: &Harness, client: &Registered) -> String {
+    let (_, s) = start(h, client).await;
+    let csrf_cookie = format!("komainu_csrf={}", s.csrf);
+    let login = h
+        .send(post_form("/login", &csrf_cookie, &login_body(&s, PASSWORD)))
+        .await;
+    assert_eq!(login.status, StatusCode::SEE_OTHER);
+    format!(
+        "{csrf_cookie}; komainu_session={}",
+        login.cookie_value("komainu_session").unwrap()
+    )
+}
+
 fn login_body(s: &Started, password: &str) -> String {
     format!(
         "request_id={}&csrf_token={}&username=alice&password={}",
@@ -187,10 +201,11 @@ async fn unknown_client_is_a_400_page_without_redirect() {
 async fn unknown_scope_redirects_with_invalid_scope() {
     let h = Harness::new();
     let client = setup(&h).await;
+    let cookies = session_cookies(&h, &client).await;
     let reply = h
         .send(get(
             &authorize_uri_with_scope(&client.id(), "unknown", ""),
-            "",
+            &cookies,
         ))
         .await;
     assert_eq!(reply.status, StatusCode::FOUND);
@@ -570,8 +585,11 @@ async fn post_authorize_redirects_with_303() {
     );
     assert!(reply.cookie_value("komainu_csrf").is_some());
 
-    // A redirectable error to the client.
-    let reply = h.send(post_form("/authorize", "", &form("unknown"))).await;
+    // A redirectable error to the client (with a session; without one it goes to login).
+    let cookies = session_cookies(&h, &client).await;
+    let reply = h
+        .send(post_form("/authorize", &cookies, &form("unknown")))
+        .await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER);
     assert_eq!(
         query_param(reply.location(), "error").as_deref(),
@@ -670,10 +688,11 @@ async fn authorize_accepts_repeated_resources() {
     );
     assert_eq!(stored(), vec![expected.clone(), expected]);
 
+    let cookies = session_cookies(&h, &client).await;
     let reply = h
         .send(get(
             &authorize_uri(&client.id(), "&resource=https%3A%2F%2Fc.example"),
-            "",
+            &cookies,
         ))
         .await;
     assert_eq!(reply.status, StatusCode::FOUND);
@@ -682,6 +701,78 @@ async fn authorize_accepts_repeated_resources() {
     assert_eq!(
         query_param(location, "error").as_deref(),
         Some("invalid_target")
+    );
+    assert_eq!(query_param(location, "state").as_deref(), Some("xyz"));
+    assert_eq!(query_param(location, "iss").as_deref(), Some(BASE));
+}
+
+/// RFC 9700 section 4.11.2: without a session, a redirectable error goes to the login screen
+/// first and reaches the client only after a successful login.
+#[tokio::test]
+async fn error_without_session_is_deferred_until_login() {
+    let h = Harness::new();
+    let client = setup(&h).await;
+    let reply = h
+        .send(get(
+            &authorize_uri_with_scope(&client.id(), "unknown", ""),
+            "",
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    assert!(
+        reply
+            .location()
+            .starts_with(&format!("{BASE}/login?request_id=")),
+        "{}",
+        reply.location()
+    );
+    let s = Started {
+        request_id: query_param(reply.location(), "request_id").unwrap(),
+        csrf: reply.cookie_value("komainu_csrf").unwrap(),
+    };
+    let csrf_cookie = format!("komainu_csrf={}", s.csrf);
+    let form = h
+        .send(get(
+            &format!("/login?request_id={}", s.request_id),
+            &csrf_cookie,
+        ))
+        .await;
+    assert_eq!(form.status, StatusCode::OK);
+
+    let login = h
+        .send(post_form("/login", &csrf_cookie, &login_body(&s, PASSWORD)))
+        .await;
+    assert_eq!(login.status, StatusCode::SEE_OTHER);
+    let cookies = format!(
+        "{csrf_cookie}; komainu_session={}",
+        login.cookie_value("komainu_session").unwrap()
+    );
+
+    // The deferred error is not an authorization request: the decision endpoint refuses it.
+    let decision = h
+        .send(post_form(
+            "/authorize/decision",
+            &cookies,
+            &format!(
+                "request_id={}&csrf_token={}&decision=approve",
+                s.request_id, s.csrf
+            ),
+        ))
+        .await;
+    assert_eq!(decision.status, StatusCode::BAD_REQUEST);
+
+    let resume = h
+        .send(get(
+            &format!("/authorize/resume?request_id={}", s.request_id),
+            &cookies,
+        ))
+        .await;
+    assert_eq!(resume.status, StatusCode::FOUND);
+    let location = resume.location();
+    assert!(location.starts_with("https://app.example/cb?"));
+    assert_eq!(
+        query_param(location, "error").as_deref(),
+        Some("invalid_scope")
     );
     assert_eq!(query_param(location, "state").as_deref(), Some("xyz"));
     assert_eq!(query_param(location, "iss").as_deref(), Some(BASE));

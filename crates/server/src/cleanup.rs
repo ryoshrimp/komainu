@@ -14,6 +14,10 @@ pub async fn run_once(service: &MaintenanceService) -> Result<PurgeReport, Store
             let counts = report.counts;
             let kinds = [
                 ("authorization_requests", counts.authorization_requests),
+                (
+                    "deferred_authorization_errors",
+                    counts.deferred_authorization_errors,
+                ),
                 ("authorization_codes", counts.authorization_codes),
                 ("access_tokens", counts.access_tokens),
                 ("refresh_tokens", counts.refresh_tokens),
@@ -21,6 +25,7 @@ pub async fn run_once(service: &MaintenanceService) -> Result<PurgeReport, Store
                 ("grants", counts.grants),
                 ("used_assertions", counts.used_assertions),
                 ("audit_events", report.audit_events),
+                ("unused_clients", report.unused_clients_deleted),
             ];
             for (kind, deleted) in kinds {
                 counter!("komainu_cleanup_deleted_total", "kind" => kind).increment(deleted);
@@ -28,6 +33,7 @@ pub async fn run_once(service: &MaintenanceService) -> Result<PurgeReport, Store
             counter!("komainu_cleanup_runs_total", "result" => "success").increment(1);
             tracing::info!(
                 authorization_requests = counts.authorization_requests,
+                deferred_authorization_errors = counts.deferred_authorization_errors,
                 authorization_codes = counts.authorization_codes,
                 access_tokens = counts.access_tokens,
                 refresh_tokens = counts.refresh_tokens,
@@ -35,6 +41,7 @@ pub async fn run_once(service: &MaintenanceService) -> Result<PurgeReport, Store
                 grants = counts.grants,
                 used_assertions = counts.used_assertions,
                 audit_events = report.audit_events,
+                unused_clients = report.unused_clients_deleted,
                 "cleanup finished"
             );
             Ok(report)

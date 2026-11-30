@@ -213,7 +213,7 @@ RFC 10017 §6.3.3.4。`tower-http` の `CorsLayer` は使わず、クライア�
 | `komainu_http_requests_total` | counter | `method`、`route`（axum の `MatchedPath`。なければ `unmatched`）、`status` | すべてのレスポンス |
 | `komainu_http_request_duration_seconds` | histogram | `method`、`route` | すべてのレスポンス |
 | `komainu_token_requests_total` | counter | `grant_type`（`authorization_code` / `client_credentials` / `refresh_token` / `jwt_bearer` / `other`）、`result`（`success` かエラーコード。`invalid_target` を含む） | `/token` |
-| `komainu_authorization_requests_total` | counter | `result`（`login_required` / `consent_required` / `code` / `redirect_error` / `error_page`。`invalid_target` は `redirect_error`） | `/authorize` と `/authorize/resume` と `/authorize/decision` |
+| `komainu_authorization_requests_total` | counter | `result`（`login_required` / `consent_required` / `code` / `redirect_error` / `error_redirect_confirmation` / `error_page`。`invalid_target` は `redirect_error`。`error_redirect_confirmation` は動的クライアントへのリダイレクトできるエラーで、確認画面を出したとき） | `/authorize` と `/authorize/resume` と `/authorize/decision` |
 | `komainu_login_attempts_total` | counter | `result`（`success` / `failure`） | `POST /login` |
 
 ## 画面

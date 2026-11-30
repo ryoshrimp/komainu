@@ -11,8 +11,10 @@ mod authorization_request;
 mod client;
 mod codec;
 mod consent;
+mod deferred_error;
 mod error;
 mod grant;
+mod initial_access_token;
 mod purge;
 mod refresh_token;
 mod session;
@@ -142,6 +144,20 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0010_resource_indicators.sql").into_sql_str(),
         false,
     );
+    let deferred_authorization_errors = Migration::new(
+        11,
+        Cow::Borrowed("deferred_authorization_errors"),
+        MigrationType::Simple,
+        include_str!("../migrations/0011_deferred_authorization_errors.sql").into_sql_str(),
+        false,
+    );
+    let dynamic_client_registration = Migration::new(
+        12,
+        Cow::Borrowed("dynamic_client_registration"),
+        MigrationType::Simple,
+        include_str!("../migrations/0012_dynamic_client_registration.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -153,6 +169,8 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         client_introspection,
         client_introspection_signed_response_alg,
         resource_indicators,
+        deferred_authorization_errors,
+        dynamic_client_registration,
     ])
     .run(pool)
     .await

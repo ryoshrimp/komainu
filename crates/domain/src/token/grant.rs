@@ -21,6 +21,7 @@ pub enum RevocationReason {
     ClientDisabled,
     UserDisabled,
     ClientRequest,
+    ClientDeleted,
 }
 
 impl RevocationReason {
@@ -32,6 +33,7 @@ impl RevocationReason {
             Self::ClientDisabled => "client_disabled",
             Self::UserDisabled => "user_disabled",
             Self::ClientRequest => "client_request",
+            Self::ClientDeleted => "client_deleted",
         }
     }
 }
@@ -45,6 +47,7 @@ impl FromStr for RevocationReason {
             "client_disabled" => Ok(Self::ClientDisabled),
             "user_disabled" => Ok(Self::UserDisabled),
             "client_request" => Ok(Self::ClientRequest),
+            "client_deleted" => Ok(Self::ClientDeleted),
             _ => Err(DomainError::invalid("revocation_reason", "unknown value")),
         }
     }

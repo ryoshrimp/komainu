@@ -6,7 +6,8 @@ use komainu_application::{
     AdminService, ApplicationConfig, ApplicationConfigError, AssertionSubjectResolver,
     AuthorizationService, BuiltinAuthenticator, Clock, Dependencies, JwksFetcher, JwksResolver,
     KeySealer, MaintenanceService, MappingTableSubjectResolver, PasswordHasher,
-    ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService, UnitOfWorkFactory,
+    RegistrationService, ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService,
+    UnitOfWorkFactory,
 };
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, ScreenRenderer};
@@ -20,6 +21,7 @@ pub struct Komainu {
     token: TokenService,
     admin: AdminService,
     maintenance: MaintenanceService,
+    registration: RegistrationService,
     signing_keys: Option<Arc<SigningKeyService>>,
     #[cfg(feature = "http")]
     state: AppState,
@@ -44,6 +46,12 @@ impl Komainu {
     /// Client and user administration.
     pub fn admin(&self) -> &AdminService {
         &self.admin
+    }
+
+    /// Dynamic client registration (RFC 7591 / 7592). It does nothing unless
+    /// `ApplicationConfig::registration` enables a mode.
+    pub fn registration(&self) -> &RegistrationService {
+        &self.registration
     }
 
     /// Readiness checks and the purge of expired data.
@@ -286,10 +294,13 @@ impl KomainuBuilder {
         let authorization = AuthorizationService::new(deps.clone());
         let token = TokenService::new(deps.clone());
 
+        let registration = RegistrationService::new(deps.clone());
+
         #[cfg(feature = "http")]
         let state = {
             let state = AppState::new(authorization.clone(), token.clone(), http_config)
-                .map_err(BuildError::IssuerMismatch)?;
+                .map_err(BuildError::IssuerMismatch)?
+                .with_registration(registration.clone());
             let state = match &signing_keys {
                 Some(service) => state.with_signing_keys(service.clone()),
                 None => state,
@@ -305,6 +316,7 @@ impl KomainuBuilder {
             token,
             admin: AdminService::new(deps.clone()),
             maintenance: MaintenanceService::new(deps),
+            registration,
             signing_keys,
             #[cfg(feature = "http")]
             state,

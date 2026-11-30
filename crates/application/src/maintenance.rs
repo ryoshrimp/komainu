@@ -1,14 +1,18 @@
 //! Housekeeping: purging expired data and readiness checks.
 
+use crate::audit::{AuditActor, AuditKind, AuditOutcome};
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::port::{PurgeCounts, StoreError};
+use crate::support::{AuditEventExt, append_all, audit_event};
 
 /// Number of rows removed by [`MaintenanceService::purge_expired`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PurgeReport {
     pub counts: PurgeCounts,
     pub audit_events: u64,
+    /// Unused dynamic clients marked as deleted (see `RegistrationPolicy::unused_client_ttl`).
+    pub unused_clients_deleted: u64,
 }
 
 #[derive(Clone)]
@@ -22,11 +26,36 @@ impl MaintenanceService {
     }
 
     /// One unit of work. Data older than `purge_grace` and audit events older than
-    /// `audit_retention` are deleted. Writes no audit event.
-    pub async fn purge_expired(&self, _ctx: &RequestContext) -> Result<PurgeReport, StoreError> {
+    /// `audit_retention` are deleted.
+    ///
+    /// When `RegistrationPolicy::unused_client_ttl` is `Some`, dynamic clients that were never
+    /// used and are older than the TTL are first marked as deleted. Each one gets a
+    /// `client.deleted` audit event with actor `system` and detail `reason = unused`. They hold
+    /// no grants, so nothing is revoked. Nothing else writes an audit event.
+    pub async fn purge_expired(&self, ctx: &RequestContext) -> Result<PurgeReport, StoreError> {
         let deps = &self.deps;
         let now = deps.clock.now();
         let mut uow = deps.store.begin().await?;
+        let mut unused_clients_deleted = 0;
+        if let Some(ttl) = deps.config.registration.unused_client_ttl {
+            let ids = uow.clients().delete_unused_dynamic(now - ttl, now).await?;
+            unused_clients_deleted = ids.len() as u64;
+            let events = ids
+                .iter()
+                .map(|id| {
+                    audit_event(
+                        deps,
+                        ctx,
+                        AuditKind::ClientDeleted,
+                        AuditOutcome::Success,
+                        AuditActor::System,
+                    )
+                    .client(id)
+                    .detail("reason", "unused")
+                })
+                .collect();
+            append_all(uow.as_mut(), events).await?;
+        }
         let counts = uow
             .purge()
             .purge_expired(now - deps.config.purge_grace)
@@ -39,6 +68,7 @@ impl MaintenanceService {
         Ok(PurgeReport {
             counts,
             audit_events,
+            unused_clients_deleted,
         })
     }
 

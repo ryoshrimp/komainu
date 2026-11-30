@@ -239,6 +239,35 @@ a breaking change bumps the minor version.
   [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) (OAuth 2.0 Security Best Current Practice) for
   an authorization server, with the status of each (met, gap with an issue number, planned, or
   not applicable).
+- Dynamic client registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591) and
+  [RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)), off by default. `POST /register` and
+  `GET`, `PUT` and `DELETE /register/{client_id}` (`RegistrationService`, `RegistrationRequest`,
+  `ClientInformation`, `RegistrationError`, `komainu_http` `with_registration`). The new
+  `[registration]` section has `mode` (`disabled`, `initial_access_token`, `open`),
+  `allowed_scopes`, `access_token_audiences`, `unused_client_ttl_secs` and
+  `require_software_statement`. The metadata has `registration_endpoint` when it is on. A dynamic
+  client always has `skip_consent = false`, opaque access tokens and no introspection rights.
+  komainu has no rate limit for `POST /register`; use the reverse proxy.
+- Initial access tokens: `komainu access-token create | list | revoke`
+  (`--label`, `--expires-in-secs`, `--max-uses`); the token is shown once and stored as a hash.
+- Software statements (RFC 7591 §2.3): a trusted issuer created with
+  `komainu issuer create --software-statements allow` signs statements that `POST /register` and
+  `PUT` accept. `--client` may be omitted for such an issuer.
+- `komainu client delete CLIENT_ID` and `AdminService::delete_client`: a logical delete
+  (`ClientStatus::Deleted`) that revokes the grants of the client. The cleanup job removes the
+  client and its data after `cleanup.grace_secs`, and deletes dynamic clients that were never used
+  after `registration.unused_client_ttl_secs` (`kind="unused_clients"` of
+  `komainu_cleanup_deleted_total`).
+- RFC 9700 §4.11.2: a redirectable error before the user has signed in is held, and sent to the
+  client only after the user confirms it on a confirmation screen
+  (`AuthorizeOutcome::ErrorRedirectConfirmation`, the `error_redirect_confirmation` result of
+  `komainu_authorization_requests_total`). The login and consent screens call a dynamic client an
+  unverified application and show the host of its redirect URI.
+- Migrations `0011` and `0012` (applied by `migrate`): `deferred_authorization_errors`, and the
+  tables and columns for dynamic clients and initial access tokens.
+- The checklists [docs/security/rfc7591.md](docs/security/rfc7591.md) and
+  [docs/security/rfc7592.md](docs/security/rfc7592.md). [docs/security/rfc9700.md](docs/security/rfc9700.md)
+  now marks §4.11.2 as met.
 
 ### Changed
 
@@ -421,6 +450,26 @@ a breaking change bumps the minor version.
 - Stored consent no longer skips the consent screen for public clients
   ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252) §8.6). Public clients see the screen on every
   authorization. Consent is still saved, and `skip_consent` still works for public clients.
+- `komainu issuer create` no longer needs `--client` when `--software-statements allow` is given;
+  with `deny` (the default) it is still required (exit 2).
+- Breaking (new values): `ClientStatus::Deleted`, `RevocationReason::ClientDeleted`,
+  `ClientEvent::Deleted`, `AdminError::ClientDeleted`, new values of `ApplicationConfigError`,
+  and `AuthorizeOutcome::ErrorRedirectConfirmation`. An exhaustive `match` on these enums no
+  longer compiles.
+- Breaking (new fields): `ClientRecord`, `NewTrustedIssuer`, `TrustedIssuerUpdate`,
+  `TrustedIssuerRecord`, `ConsentPrompt`, `LoginFormView`, `PurgeCounts`, `PurgeReport` and
+  `ClientView` have new public fields; a struct literal must set them.
+- Breaking (return value): `Client::disable` and `Client::enable` return `Result<(), DomainError>`
+  (a deleted client cannot be disabled or enabled).
+- Breaking (traits): `UnitOfWork`, `ClientRepository` and `PurgeRepository` have new methods; an
+  implementation of the store outside this repository must add them (the conformance suite of
+  `komainu-testkit` covers them). `Screens` has new methods with default implementations, so
+  existing implementations still compile.
+- A redirectable authorization error before sign-in is no longer redirected at once (RFC 9700
+  §4.11.2): the user first confirms it on a screen, so a client now sees such an error only after
+  that.
+- `komainu client list` and `komainu client show` print the origin of the client and the status
+  `deleted`.
 
 ## [0.1.0-alpha.3] - 2026-11-24
 

@@ -2,7 +2,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use komainu_application::NonRedirectableError;
+use komainu_application::{AuthorizeOutcome, NonRedirectableError};
 
 use crate::authorize::{authorize_failure, redirect, with_cookie};
 use crate::cookies::{self, CSRF_COOKIE, SESSION_COOKIE};
@@ -65,6 +65,66 @@ pub(crate) async fn decision(
                 redirect(screens.redirect_status, &location),
                 cookies::delete(CSRF_COOKIE, state.config.cookie_secure()),
             )
+        }
+        Err(error) => {
+            let (response, label) = authorize_failure(screens, error, Some(request_id));
+            count_authorization_request(label);
+            response
+        }
+    }
+}
+
+/// `POST /authorize/error-redirect`: the user confirmed that a deferred error of an unverified
+/// client is sent to its redirect URI.
+pub(crate) async fn error_redirect(
+    State(state): State<AppState>,
+    Ctx(ctx): Ctx,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let screens = ScreenCtx {
+        state: &state,
+        headers: &headers,
+        request_id: &ctx.request_id,
+        redirect_status: StatusCode::SEE_OTHER,
+    };
+    let reject = |error: NonRedirectableError| {
+        count_authorization_request("error_page");
+        screens.bad_request(error)
+    };
+    let not_found = || reject(NonRedirectableError::RequestNotFound);
+    let Some(form) = Form::parse(&headers, &body) else {
+        return not_found();
+    };
+    let (Some(request_id), Some(csrf_token)) = (
+        form.get(form_fields::REQUEST_ID),
+        form.get(form_fields::CSRF_TOKEN),
+    ) else {
+        return not_found();
+    };
+    let Some(request_id) = parse_request_id(request_id) else {
+        return not_found();
+    };
+    let csrf = match verified_csrf(csrf_token, &headers) {
+        Ok(csrf) => csrf,
+        Err(error) => return reject(error),
+    };
+    let session = cookies::token(&headers, SESSION_COOKIE);
+    let result = state
+        .authorization
+        .confirm_error_redirect(&ctx, request_id, &csrf, session.as_ref())
+        .await;
+    match result {
+        Ok(AuthorizeOutcome::Redirect { location }) => {
+            count_authorization_request("redirect_error");
+            with_cookie(
+                redirect(screens.redirect_status, &location),
+                cookies::delete(CSRF_COOKIE, state.config.cookie_secure()),
+            )
+        }
+        Ok(_) => {
+            count_authorization_request("error_page");
+            screens.unavailable()
         }
         Err(error) => {
             let (response, label) = authorize_failure(screens, error, Some(request_id));

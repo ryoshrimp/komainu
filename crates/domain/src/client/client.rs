@@ -1,14 +1,15 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use ddd_toolkit::{AggregateRoot, Entity};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use time::OffsetDateTime;
 
 use super::event::ClientEvent;
 use crate::error::DomainError;
 use crate::{
-    ClientId, ClientKeys, ClientName, OpaqueToken, Origin, RedirectUri, ResourceUri, ScopeSet,
-    SigningAlgorithm, TokenHash,
+    ClientId, ClientKeys, ClientName, IssuerId, OpaqueToken, Origin, RedirectUri, ResourceUri,
+    ScopeSet, SigningAlgorithm, TokenHash,
 };
 
 /// How the token endpoint issues access tokens to a client.
@@ -145,6 +146,8 @@ impl FromStr for GrantType {
 pub enum ClientStatus {
     Active,
     Disabled,
+    /// Logically deleted (irreversible); purged later.
+    Deleted,
 }
 
 impl ClientStatus {
@@ -153,6 +156,7 @@ impl ClientStatus {
         match self {
             Self::Active => "active",
             Self::Disabled => "disabled",
+            Self::Deleted => "deleted",
         }
     }
 }
@@ -163,9 +167,169 @@ impl FromStr for ClientStatus {
         match s {
             "active" => Ok(Self::Active),
             "disabled" => Ok(Self::Disabled),
+            "deleted" => Ok(Self::Deleted),
             _ => Err(DomainError::invalid("client_status", "unknown value")),
         }
     }
+}
+
+/// Who created the client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub enum ClientOrigin {
+    /// Registered by an administrator.
+    #[default]
+    Admin,
+    /// Registered through dynamic client registration (RFC 7591).
+    Dynamic,
+}
+
+impl ClientOrigin {
+    /// The string stored in databases.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Dynamic => "dynamic",
+        }
+    }
+}
+
+impl FromStr for ClientOrigin {
+    type Err = DomainError;
+    fn from_str(s: &str) -> Result<Self, DomainError> {
+        match s {
+            "admin" => Ok(Self::Admin),
+            "dynamic" => Ok(Self::Dynamic),
+            _ => Err(DomainError::invalid("client_origin", "unknown value")),
+        }
+    }
+}
+
+/// BCP 47 language tag: 1 to 35 ASCII alphanumerics and '-', not starting or ending with '-'.
+///
+/// Stored lower-cased, so `PartialEq`, `Eq` and `Ord` compare case-insensitively. Serialized as
+/// a plain string; deserialization goes through [`LanguageTag::try_new`].
+#[derive(Debug, Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LanguageTag(String);
+
+impl LanguageTag {
+    pub fn try_new(value: String) -> Result<Self, DomainError> {
+        let ok = (1..=35).contains(&value.len())
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !value.starts_with('-')
+            && !value.ends_with('-');
+        if !ok {
+            return Err(DomainError::invalid("language_tag", "not a language tag"));
+        }
+        Ok(Self(value.to_ascii_lowercase()))
+    }
+
+    /// The lower-cased tag.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Serialize for LanguageTag {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for LanguageTag {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Self::try_new(value).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Absolute `https` URL of at most 2000 bytes, without a fragment.
+#[derive(Debug, Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HttpsUrl(String);
+
+impl HttpsUrl {
+    pub fn try_new(value: String) -> Result<Self, DomainError> {
+        let err = |reason| DomainError::invalid("https_url", reason);
+        if value.len() > 2000 {
+            return Err(err("longer than 2000 bytes"));
+        }
+        if value.contains('#') {
+            return Err(err("must not contain a fragment"));
+        }
+        if value.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(err("whitespace or control character"));
+        }
+        let url = url::Url::parse(&value).map_err(|_| err("not an absolute URL"))?;
+        if url.scheme() != "https" || url.host_str().is_none() {
+            return Err(err("must be an https URL"));
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Serialize for HttpsUrl {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for HttpsUrl {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Self::try_new(value).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Human-readable value with optional language-tagged variants (RFC 7591 §2.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Localized<T> {
+    /// Value of the member without a language tag.
+    pub default: Option<T>,
+    /// Values keyed by the lower-cased BCP 47 tag.
+    pub tagged: BTreeMap<LanguageTag, T>,
+}
+
+impl<T> Default for Localized<T> {
+    fn default() -> Self {
+        Self {
+            default: None,
+            tagged: BTreeMap::new(),
+        }
+    }
+}
+
+/// RFC 7591 metadata that has no dedicated column. Stored as JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RegistrationMetadata {
+    /// `default` is always `None`; the default name lives in the `name` column only.
+    pub client_name: Localized<String>,
+    pub client_uri: Localized<HttpsUrl>,
+    pub logo_uri: Localized<HttpsUrl>,
+    pub tos_uri: Localized<HttpsUrl>,
+    pub policy_uri: Localized<HttpsUrl>,
+    /// 0 to 10 entries of 1 to 320 characters.
+    pub contacts: Vec<String>,
+    /// 1 to 255 characters.
+    pub software_id: Option<String>,
+    /// 1 to 255 characters.
+    pub software_version: Option<String>,
+    /// The software statement as received, returned unmodified (RFC 7591 §3.2.1).
+    pub software_statement: Option<String>,
+    /// `iss` of the verified software statement.
+    pub software_statement_issuer: Option<IssuerId>,
+}
+
+/// What a dynamically registered client carries in addition to a [`NewClient`].
+#[derive(Debug, Clone)]
+pub struct DynamicRegistration {
+    pub metadata: RegistrationMetadata,
+    /// Hash of the registration access token (RFC 7592).
+    pub registration_token_hash: TokenHash,
 }
 
 /// Input of [`Client::register`].
@@ -253,6 +417,11 @@ pub struct Client {
     introspection_signed_response_alg: SigningAlgorithm,
     introspection_resources: Vec<ResourceUri>,
     status: ClientStatus,
+    origin: ClientOrigin,
+    registration_metadata: Option<RegistrationMetadata>,
+    registration_token_hash: Option<TokenHash>,
+    first_used_at: Option<OffsetDateTime>,
+    deleted_at: Option<OffsetDateTime>,
     created_at: OffsetDateTime,
     updated_at: OffsetDateTime,
     #[aggregate(events)]
@@ -281,6 +450,14 @@ pub struct ClientRecord {
     pub introspection_signed_response_alg: SigningAlgorithm,
     pub introspection_resources: Vec<ResourceUri>,
     pub status: ClientStatus,
+    pub origin: ClientOrigin,
+    /// `Some` exactly when `origin` is `Dynamic` (enforced by storage, not by `from_record`).
+    pub registration_metadata: Option<RegistrationMetadata>,
+    /// `Some` exactly when `origin` is `Dynamic`.
+    pub registration_token_hash: Option<TokenHash>,
+    pub first_used_at: Option<OffsetDateTime>,
+    /// `Some` exactly when `status` is `Deleted`.
+    pub deleted_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -291,6 +468,34 @@ impl Client {
         secret_hash: Option<TokenHash>,
         now: OffsetDateTime,
     ) -> Result<Client, DomainError> {
+        Self::register_with(new, secret_hash, None, now)
+    }
+
+    /// Registers a client through dynamic client registration (RFC 7591).
+    pub fn register_dynamic(
+        new: NewClient,
+        secret_hash: Option<TokenHash>,
+        registration: DynamicRegistration,
+        now: OffsetDateTime,
+    ) -> Result<Client, DomainError> {
+        Self::register_with(new, secret_hash, Some(registration), now)
+    }
+
+    fn register_with(
+        new: NewClient,
+        secret_hash: Option<TokenHash>,
+        registration: Option<DynamicRegistration>,
+        now: OffsetDateTime,
+    ) -> Result<Client, DomainError> {
+        let origin = if registration.is_some() {
+            ClientOrigin::Dynamic
+        } else {
+            ClientOrigin::Admin
+        };
+        let (registration_metadata, registration_token_hash) = match registration {
+            Some(r) => (Some(r.metadata), Some(r.registration_token_hash)),
+            None => (None, None),
+        };
         let mut client = Client {
             id: new.id,
             name: new.name,
@@ -311,6 +516,11 @@ impl Client {
             introspection_signed_response_alg: new.introspection_signed_response_alg,
             introspection_resources: new.introspection_resources,
             status: ClientStatus::Active,
+            origin,
+            registration_metadata,
+            registration_token_hash,
+            first_used_at: None,
+            deleted_at: None,
             created_at: now,
             updated_at: now,
             events: Vec::new(),
@@ -324,7 +534,87 @@ impl Client {
         Ok(client)
     }
 
+    /// RFC 7592 PUT. Replaces every field of `new` except `id` (which must equal the current
+    /// one). The secret, origin, status and `created_at` are kept; `keys: None` removes the
+    /// keys. Only a live dynamic client can be replaced, and neither the client type nor the
+    /// family of the authentication method (secret / `none` / `private_key_jwt`) may change.
+    pub fn replace_registration(
+        &mut self,
+        new: NewClient,
+        registration: DynamicRegistration,
+        now: OffsetDateTime,
+    ) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
+        if self.origin != ClientOrigin::Dynamic {
+            return Err(DomainError::InvalidState("client is not dynamic"));
+        }
+        if new.id != self.id {
+            return Err(DomainError::invalid("client_id", "must not change"));
+        }
+        if new.client_type != self.client_type {
+            return Err(DomainError::invalid("client_type", "must not change"));
+        }
+        let family = |m: TokenEndpointAuthMethod| match m {
+            TokenEndpointAuthMethod::ClientSecretBasic
+            | TokenEndpointAuthMethod::ClientSecretPost => 0,
+            TokenEndpointAuthMethod::None => 1,
+            TokenEndpointAuthMethod::PrivateKeyJwt => 2,
+        };
+        if family(new.auth_method) != family(self.auth_method) {
+            return Err(DomainError::invalid(
+                "token_endpoint_auth_method",
+                "cannot change between secret, none and private_key_jwt",
+            ));
+        }
+        let mut next = Client {
+            id: new.id,
+            name: new.name,
+            client_type: new.client_type,
+            auth_method: new.auth_method,
+            secret_hash: self.secret_hash,
+            redirect_uris: new.redirect_uris,
+            grant_types: new.grant_types,
+            allowed_scopes: new.allowed_scopes,
+            default_scopes: new.default_scopes,
+            skip_consent: new.skip_consent,
+            keys: new.keys,
+            allowed_origins: new.allowed_origins,
+            access_token_format: new.access_token_format,
+            access_token_audiences: new.access_token_audiences,
+            access_token_signing_alg: new.access_token_signing_alg,
+            introspection_allowed: new.introspection_allowed,
+            introspection_signed_response_alg: new.introspection_signed_response_alg,
+            introspection_resources: new.introspection_resources,
+            status: self.status,
+            origin: self.origin,
+            registration_metadata: Some(registration.metadata),
+            registration_token_hash: Some(registration.registration_token_hash),
+            first_used_at: self.first_used_at,
+            deleted_at: None,
+            created_at: self.created_at,
+            updated_at: now,
+            events: Vec::new(),
+        };
+        next.check_invariants()?;
+        next.events = std::mem::take(&mut self.events);
+        *self = next;
+        let client_id = self.id.clone();
+        self.record_event(ClientEvent::Updated {
+            client_id,
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    fn ensure_not_deleted(&self) -> Result<(), DomainError> {
+        if self.status == ClientStatus::Deleted {
+            return Err(DomainError::ClientInvariant("client is deleted"));
+        }
+        Ok(())
+    }
+
     pub fn update(&mut self, update: ClientUpdate, now: OffsetDateTime) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
         if let Some(method) = update.auth_method {
             use TokenEndpointAuthMethod::{ClientSecretBasic, ClientSecretPost};
             let secret_pair = matches!(method, ClientSecretBasic | ClientSecretPost)
@@ -386,6 +676,11 @@ impl Client {
                 .introspection_resources
                 .unwrap_or_else(|| self.introspection_resources.clone()),
             status: self.status,
+            origin: self.origin,
+            registration_metadata: self.registration_metadata.clone(),
+            registration_token_hash: self.registration_token_hash,
+            first_used_at: self.first_used_at,
+            deleted_at: self.deleted_at,
             created_at: self.created_at,
             updated_at: now,
             events: Vec::new(),
@@ -407,6 +702,7 @@ impl Client {
         new_hash: TokenHash,
         now: OffsetDateTime,
     ) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
         if self.client_type == ClientType::Public
             || self.auth_method == TokenEndpointAuthMethod::PrivateKeyJwt
         {
@@ -422,9 +718,10 @@ impl Client {
         Ok(())
     }
 
-    pub fn disable(&mut self, now: OffsetDateTime) {
+    pub fn disable(&mut self, now: OffsetDateTime) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
         if self.status == ClientStatus::Disabled {
-            return;
+            return Ok(());
         }
         self.status = ClientStatus::Disabled;
         self.updated_at = now;
@@ -433,11 +730,13 @@ impl Client {
             client_id,
             occurred_at: now,
         });
+        Ok(())
     }
 
-    pub fn enable(&mut self, now: OffsetDateTime) {
+    pub fn enable(&mut self, now: OffsetDateTime) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
         if self.status == ClientStatus::Active {
-            return;
+            return Ok(());
         }
         self.status = ClientStatus::Active;
         self.updated_at = now;
@@ -446,6 +745,46 @@ impl Client {
             client_id,
             occurred_at: now,
         });
+        Ok(())
+    }
+
+    /// Logical deletion. Irreversible; an error when already deleted.
+    pub fn delete(&mut self, now: OffsetDateTime) -> Result<(), DomainError> {
+        self.ensure_not_deleted()?;
+        self.status = ClientStatus::Deleted;
+        self.deleted_at = Some(now);
+        self.updated_at = now;
+        let client_id = self.id.clone();
+        self.record_event(ClientEvent::Deleted {
+            client_id,
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    pub fn origin(&self) -> ClientOrigin {
+        self.origin
+    }
+
+    /// `Some` for dynamically registered clients.
+    pub fn registration_metadata(&self) -> Option<&RegistrationMetadata> {
+        self.registration_metadata.as_ref()
+    }
+
+    pub fn registration_token_hash(&self) -> Option<&TokenHash> {
+        self.registration_token_hash.as_ref()
+    }
+
+    pub fn first_used_at(&self) -> Option<OffsetDateTime> {
+        self.first_used_at
+    }
+
+    pub fn deleted_at(&self) -> Option<OffsetDateTime> {
+        self.deleted_at
+    }
+
+    pub fn is_deleted(&self) -> bool {
+        self.status == ClientStatus::Deleted
     }
 
     pub fn name(&self) -> &ClientName {
@@ -596,6 +935,11 @@ impl Client {
             introspection_signed_response_alg: self.introspection_signed_response_alg,
             introspection_resources: self.introspection_resources.clone(),
             status: self.status,
+            origin: self.origin,
+            registration_metadata: self.registration_metadata.clone(),
+            registration_token_hash: self.registration_token_hash,
+            first_used_at: self.first_used_at,
+            deleted_at: self.deleted_at,
             created_at: self.created_at,
             updated_at: self.updated_at,
         }
@@ -623,10 +967,58 @@ impl Client {
             introspection_signed_response_alg: record.introspection_signed_response_alg,
             introspection_resources: record.introspection_resources,
             status: record.status,
+            origin: record.origin,
+            registration_metadata: record.registration_metadata,
+            registration_token_hash: record.registration_token_hash,
+            first_used_at: record.first_used_at,
+            deleted_at: record.deleted_at,
             created_at: record.created_at,
             updated_at: record.updated_at,
             events: Vec::new(),
         }
+    }
+
+    /// The redirect URI rules of the client invariants, callable before a client is built.
+    /// Errors from here are the ones to map to `invalid_redirect_uri`.
+    pub fn check_redirect_uris(
+        client_type: ClientType,
+        grant_types: &[GrantType],
+        redirect_uris: &[RedirectUri],
+    ) -> Result<(), DomainError> {
+        let violation = DomainError::ClientInvariant;
+        if grant_types.contains(&GrantType::AuthorizationCode) {
+            let n = redirect_uris.len();
+            if !(1..=10).contains(&n) {
+                return Err(violation("redirect_uris must contain 1 to 10 entries"));
+            }
+            let unique: BTreeSet<&str> = redirect_uris.iter().map(RedirectUri::match_key).collect();
+            if unique.len() != n {
+                return Err(violation("redirect_uris must not contain duplicates"));
+            }
+        } else if !redirect_uris.is_empty() {
+            return Err(violation(
+                "redirect_uris requires the authorization_code grant",
+            ));
+        }
+        for uri in redirect_uris {
+            match uri.scheme() {
+                "https" => {}
+                // RFC 9700 §2.6: `http` is only for native apps (public clients) on the
+                // loopback interface; a confidential client must use `https`.
+                "http" if uri.is_loopback() && client_type == ClientType::Public => {}
+                "http" => return Err(violation("redirect_uri scheme or host is not allowed")),
+                scheme if client_type == ClientType::Public => {
+                    // RFC 8252 §7.1: private-use schemes are reverse domain names.
+                    if !scheme.contains('.') {
+                        return Err(violation(
+                            "private-use redirect_uri scheme must contain a period",
+                        ));
+                    }
+                }
+                _ => return Err(violation("redirect_uri scheme or host is not allowed")),
+            }
+        }
+        Ok(())
     }
 
     fn check_invariants(&self) -> Result<(), DomainError> {
@@ -675,24 +1067,6 @@ impl Client {
                 }
             }
         }
-        if self.supports_grant(GrantType::AuthorizationCode) {
-            let n = self.redirect_uris.len();
-            if !(1..=10).contains(&n) {
-                return Err(violation("redirect_uris must contain 1 to 10 entries"));
-            }
-            let unique: BTreeSet<&str> = self
-                .redirect_uris
-                .iter()
-                .map(RedirectUri::match_key)
-                .collect();
-            if unique.len() != n {
-                return Err(violation("redirect_uris must not contain duplicates"));
-            }
-        } else if !self.redirect_uris.is_empty() {
-            return Err(violation(
-                "redirect_uris requires the authorization_code grant",
-            ));
-        }
         if self.supports_grant(GrantType::RefreshToken)
             && !self.supports_grant(GrantType::AuthorizationCode)
         {
@@ -705,24 +1079,8 @@ impl Client {
                 "default_scopes must be a subset of allowed_scopes",
             ));
         }
-        for uri in &self.redirect_uris {
-            match uri.scheme() {
-                "https" => {}
-                // RFC 9700 §2.6: `http` is only for native apps (public clients) on the
-                // loopback interface; a confidential client must use `https`.
-                "http" if uri.is_loopback() && self.client_type == ClientType::Public => {}
-                "http" => return Err(violation("redirect_uri scheme or host is not allowed")),
-                scheme if self.client_type == ClientType::Public => {
-                    // RFC 8252 §7.1: private-use schemes are reverse domain names.
-                    if !scheme.contains('.') {
-                        return Err(violation(
-                            "private-use redirect_uri scheme must contain a period",
-                        ));
-                    }
-                }
-                _ => return Err(violation("redirect_uri scheme or host is not allowed")),
-            }
-        }
+        let grant_types: Vec<GrantType> = self.grant_types.iter().copied().collect();
+        Self::check_redirect_uris(self.client_type, &grant_types, &self.redirect_uris)?;
         if self.client_type == ClientType::Confidential && !self.allowed_origins.is_empty() {
             return Err(violation(
                 "allowed_origins are only allowed for public clients",
@@ -1024,14 +1382,14 @@ mod tests {
     fn disable_and_enable_are_idempotent() {
         let mut client = confidential();
         client.pull_events();
-        client.enable(now());
+        client.enable(now()).unwrap();
         assert!(client.pull_events().is_empty());
-        client.disable(now());
-        client.disable(now());
+        client.disable(now()).unwrap();
+        client.disable(now()).unwrap();
         assert!(!client.is_active());
         assert_eq!(client.pull_events().len(), 1);
-        client.enable(now());
-        client.enable(now());
+        client.enable(now()).unwrap();
+        client.enable(now()).unwrap();
         assert!(client.is_active());
         assert_eq!(client.pull_events().len(), 1);
     }
@@ -1490,7 +1848,7 @@ mod tests {
         let mut client = public_with_origins(&["https://a.example"]).unwrap();
         assert!(client.allows_origin(&origin("https://a.example")));
         assert!(!client.allows_origin(&origin("https://b.example")));
-        client.disable(now());
+        client.disable(now()).unwrap();
         assert!(!client.allows_origin(&origin("https://a.example")));
     }
 
@@ -1886,5 +2244,190 @@ mod tests {
         client.update(to_opaque, now()).unwrap();
         assert_eq!(client.access_token_format(), AccessTokenFormat::Opaque);
         assert!(client.access_token_audiences().is_empty());
+    }
+
+    fn dynamic_registration(name_ja: &str) -> DynamicRegistration {
+        let mut metadata = RegistrationMetadata::default();
+        metadata.client_name.tagged.insert(
+            LanguageTag::try_new("ja-JP".to_owned()).unwrap(),
+            name_ja.to_owned(),
+        );
+        metadata.client_uri.default =
+            Some(HttpsUrl::try_new("https://app.example/".to_owned()).unwrap());
+        metadata.software_statement_issuer =
+            Some(IssuerId::try_new("https://idp.example".to_owned()).unwrap());
+        DynamicRegistration {
+            metadata,
+            registration_token_hash: TokenHash::from_bytes([9; 32]),
+        }
+    }
+
+    fn dynamic() -> Client {
+        Client::register_dynamic(
+            new_client(ClientType::Confidential),
+            Some(secret("s3cret").hash()),
+            dynamic_registration("アプリ"),
+            now(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn language_tag_is_case_insensitive() {
+        let lower = LanguageTag::try_new("ja".to_owned()).unwrap();
+        assert_eq!(lower, LanguageTag::try_new("JA".to_owned()).unwrap());
+        assert_eq!(lower.as_str(), "ja");
+        for bad in ["", "-ja", "ja-", "j a", "あ", &"a".repeat(36)] {
+            assert!(LanguageTag::try_new(bad.to_owned()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn https_url_rules() {
+        assert!(HttpsUrl::try_new("https://a.example/x".to_owned()).is_ok());
+        for bad in [
+            "http://a.example/",
+            "https://a.example/#f",
+            "a",
+            "https://a b/",
+        ] {
+            assert!(HttpsUrl::try_new(bad.to_owned()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn registration_metadata_round_trips_through_json() {
+        let metadata = dynamic_registration("アプリ").metadata;
+        let json = serde_json::to_string(&metadata).unwrap();
+        assert_eq!(
+            serde_json::from_str::<RegistrationMetadata>(&json).unwrap(),
+            metadata
+        );
+        // Invalid values do not deserialize.
+        assert!(serde_json::from_str::<LanguageTag>("\"-x\"").is_err());
+    }
+
+    #[test]
+    fn register_dynamic_sets_origin_and_record_round_trips() {
+        let client = dynamic();
+        assert_eq!(client.origin(), ClientOrigin::Dynamic);
+        assert!(client.registration_metadata().is_some());
+        assert_eq!(
+            client.registration_token_hash(),
+            Some(&TokenHash::from_bytes([9; 32]))
+        );
+        let record = client.to_record();
+        assert_eq!(Client::from_record(record.clone()).to_record(), record);
+        assert_eq!(confidential().origin(), ClientOrigin::Admin);
+        assert!(confidential().registration_metadata().is_none());
+    }
+
+    #[test]
+    fn deleted_client_rejects_mutations() {
+        let mut client = dynamic();
+        client.delete(now()).unwrap();
+        assert!(client.is_deleted());
+        assert_eq!(client.deleted_at(), Some(now()));
+        assert!(!client.is_active());
+        let deleted = DomainError::ClientInvariant("client is deleted");
+        assert_eq!(
+            client.update(ClientUpdate::default(), now()),
+            Err(deleted.clone())
+        );
+        assert_eq!(client.enable(now()), Err(deleted.clone()));
+        assert_eq!(client.disable(now()), Err(deleted.clone()));
+        assert_eq!(
+            client.rotate_secret(secret("n3w").hash(), now()),
+            Err(deleted.clone())
+        );
+        assert_eq!(
+            client.replace_registration(
+                new_client(ClientType::Confidential),
+                dynamic_registration("x"),
+                now()
+            ),
+            Err(deleted.clone())
+        );
+        assert_eq!(client.delete(now()), Err(deleted));
+    }
+
+    #[test]
+    fn delete_records_event() {
+        let mut client = dynamic();
+        client.pull_events();
+        client.delete(now()).unwrap();
+        assert!(matches!(
+            client.pull_events().as_slice(),
+            [ClientEvent::Deleted { .. }]
+        ));
+    }
+
+    #[test]
+    fn replace_registration_keeps_auth_method_family() {
+        let mut client = dynamic();
+        let mut new = new_client(ClientType::Confidential);
+        new.auth_method = TokenEndpointAuthMethod::PrivateKeyJwt;
+        assert!(matches!(
+            client.replace_registration(new.clone(), dynamic_registration("x"), now()),
+            Err(DomainError::InvalidValue {
+                field: "token_endpoint_auth_method",
+                ..
+            })
+        ));
+        new.auth_method = TokenEndpointAuthMethod::None;
+        assert!(
+            client
+                .replace_registration(new.clone(), dynamic_registration("x"), now())
+                .is_err()
+        );
+        new.auth_method = TokenEndpointAuthMethod::ClientSecretPost;
+        client
+            .replace_registration(new, dynamic_registration("新"), now())
+            .unwrap();
+        assert_eq!(
+            client.auth_method(),
+            TokenEndpointAuthMethod::ClientSecretPost
+        );
+        assert_eq!(client.origin(), ClientOrigin::Dynamic);
+        assert!(
+            client
+                .registration_metadata()
+                .unwrap()
+                .client_name
+                .tagged
+                .values()
+                .any(|v| v == "新")
+        );
+    }
+
+    #[test]
+    fn replace_registration_rejects_admin_clients_and_id_change() {
+        let mut admin = confidential();
+        assert!(
+            admin
+                .replace_registration(
+                    new_client(ClientType::Confidential),
+                    dynamic_registration("x"),
+                    now()
+                )
+                .is_err()
+        );
+        let mut client = dynamic();
+        let mut new = new_client(ClientType::Confidential);
+        new.id = ClientId::try_new("other".to_owned()).unwrap();
+        assert!(
+            client
+                .replace_registration(new, dynamic_registration("x"), now())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn disable_and_enable_work_until_deleted() {
+        let mut client = confidential();
+        client.disable(now()).unwrap();
+        assert!(!client.is_active());
+        client.enable(now()).unwrap();
+        assert!(client.is_active());
     }
 }

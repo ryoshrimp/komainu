@@ -63,6 +63,13 @@ pub enum AuditKind {
     ClientSecretRotated,
     ClientDisabled,
     ClientEnabled,
+    ClientDeleted,
+    /// An initial access token was issued.
+    InitialAccessTokenIssued,
+    /// An initial access token was revoked.
+    InitialAccessTokenRevoked,
+    /// A dynamic client registration was rejected (initial access token or software statement).
+    RegistrationRejected,
     UserCreated,
     UserPasswordChanged,
     UserDisabled,
@@ -109,6 +116,10 @@ impl AuditKind {
             Self::ClientSecretRotated => "client.secret_rotated",
             Self::ClientDisabled => "client.disabled",
             Self::ClientEnabled => "client.enabled",
+            Self::ClientDeleted => "client.deleted",
+            Self::InitialAccessTokenIssued => "initial_access_token.issued",
+            Self::InitialAccessTokenRevoked => "initial_access_token.revoked",
+            Self::RegistrationRejected => "client_registration.rejected",
             Self::UserCreated => "user.created",
             Self::UserPasswordChanged => "user.password_changed",
             Self::UserDisabled => "user.disabled",

@@ -20,6 +20,8 @@ pub struct RegisterIssuer {
     pub id: IssuerId,
     pub jwks: JwksDocument,
     pub allowed_clients: BTreeSet<ClientId>,
+    /// Whether software statements signed by the issuer are accepted (RFC 7591 §2.3).
+    pub software_statements_allowed: bool,
 }
 
 /// Read model of a trusted issuer.
@@ -28,6 +30,7 @@ pub struct IssuerView {
     pub id: IssuerId,
     pub jwks: JwksDocument,
     pub allowed_clients: BTreeSet<ClientId>,
+    pub software_statements_allowed: bool,
     pub status: IssuerStatus,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -39,6 +42,7 @@ impl IssuerView {
             id: issuer.id().clone(),
             jwks: issuer.jwks().clone(),
             allowed_clients: issuer.allowed_clients().clone(),
+            software_statements_allowed: issuer.software_statements_allowed(),
             status: issuer.status(),
             created_at: issuer.created_at(),
             updated_at: issuer.updated_at(),
@@ -91,10 +95,11 @@ impl AdminService {
                 id: input.id,
                 jwks: input.jwks,
                 allowed_clients: input.allowed_clients,
+                software_statements_allowed: input.software_statements_allowed,
             },
             deps.clock.now(),
         )?;
-        Self::check_jwks(issuer.jwks())?;
+        super::checks::check_jwks(issuer.jwks())?;
         let mut uow = deps.store.begin().await?;
         Self::check_allowed_clients(uow.as_mut(), issuer.allowed_clients()).await?;
         uow.trusted_issuers().insert(&issuer).await?;
@@ -116,7 +121,7 @@ impl AdminService {
         let doc = update.jwks.clone();
         issuer.update(update, deps.clock.now())?;
         if let Some(doc) = &doc {
-            Self::check_jwks(doc)?;
+            super::checks::check_jwks(doc)?;
         }
         if let Some(allowed) = &allowed {
             Self::check_allowed_clients(uow.as_mut(), allowed).await?;

@@ -10,7 +10,10 @@ use figment::Figment;
 use figment::providers::{Env, Format, Toml};
 use komainu::AesGcmKeySealer;
 use komainu::adapter_std::OsSecureRandom;
-use komainu::domain::{GrantType, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod};
+use komainu::application::RegistrationMode;
+use komainu::domain::{
+    GrantType, ResourceUri, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
+};
 use komainu::http::{ContentSecurityPolicy, HttpConfig, HttpConfigError};
 use serde::Deserialize;
 
@@ -54,6 +57,12 @@ rotation_interval_secs = 3600
 [clients]
 allow_public = false
 
+[registration]
+mode = "disabled"
+access_token_audiences = []
+unused_client_ttl_secs = 86400
+require_software_statement = false
+
 [cleanup]
 enabled = true
 interval_secs = 600
@@ -94,6 +103,7 @@ pub struct Config {
     pub oauth: OauthConfig,
     pub signing: SigningSection,
     pub clients: ClientsConfig,
+    pub registration: RegistrationConfig,
     #[serde(default)]
     pub scopes: Vec<ScopeConfig>,
     pub cleanup: CleanupConfig,
@@ -164,6 +174,19 @@ impl SigningSection {
 #[derive(Debug, Deserialize)]
 pub struct ClientsConfig {
     pub allow_public: bool,
+}
+
+/// Dynamic client registration (`[registration]`).
+#[derive(Debug, Deserialize)]
+pub struct RegistrationConfig {
+    /// `disabled`, `initial_access_token` or `open`.
+    pub mode: String,
+    /// Scopes a dynamic client may request. Omitted: every defined scope.
+    pub allowed_scopes: Option<Vec<String>>,
+    pub access_token_audiences: Vec<String>,
+    /// 0 turns the automatic deletion of unused dynamic clients off.
+    pub unused_client_ttl_secs: u64,
+    pub require_software_statement: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -323,6 +346,8 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
         }
     }
 
+    validate_registration(&config.registration)?;
+
     if config.server.listen == config.ops.listen {
         return Err(invalid("server.listen and ops.listen must differ"));
     }
@@ -336,6 +361,66 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
         tracing::warn!("session.cookie_secure is false although public_base_url uses https");
     }
     Ok(())
+}
+
+fn validate_registration(registration: &RegistrationConfig) -> Result<(), ConfigError> {
+    registration_parts(registration).map(|_| ())
+}
+
+/// The typed values of [`registration_parts`].
+pub struct RegistrationParts {
+    pub mode: RegistrationMode,
+    pub audiences: Vec<ResourceUri>,
+    pub scopes: Option<Vec<ScopeToken>>,
+}
+
+/// The typed `mode`, `access_token_audiences` and `allowed_scopes` of `[registration]`.
+/// `validate` and the wiring both use it, so they cannot disagree.
+pub fn registration_parts(
+    registration: &RegistrationConfig,
+) -> Result<RegistrationParts, ConfigError> {
+    let mode = parse_registration_mode(&registration.mode)?;
+    let audiences = registration
+        .access_token_audiences
+        .iter()
+        .map(|audience| {
+            ResourceUri::try_new(audience.clone()).map_err(|e| {
+                invalid(format!(
+                    "registration.access_token_audiences: {audience}: {e}"
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let scopes = registration
+        .allowed_scopes
+        .as_ref()
+        .map(|scopes| {
+            scopes
+                .iter()
+                .map(|scope| {
+                    ScopeToken::try_new(scope.clone())
+                        .map_err(|e| invalid(format!("registration.allowed_scopes: {e}")))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    Ok(RegistrationParts {
+        mode,
+        audiences,
+        scopes,
+    })
+}
+
+/// Parses `registration.mode`.
+fn parse_registration_mode(value: &str) -> Result<RegistrationMode, ConfigError> {
+    match value {
+        "disabled" => Ok(RegistrationMode::Disabled),
+        "initial_access_token" => Ok(RegistrationMode::InitialAccessToken),
+        "open" => Ok(RegistrationMode::Open),
+        other => Err(invalid(format!(
+            "registration.mode: unknown mode: {other} (expected disabled, initial_access_token or open)"
+        ))),
+    }
 }
 
 fn validate_extension_points(oauth: &OauthConfig) -> Result<(), ConfigError> {
