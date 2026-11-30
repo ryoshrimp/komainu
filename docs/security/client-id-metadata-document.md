@@ -116,6 +116,11 @@ allowed_hosts = ["*.example.com"]
   does not match `example.com` itself, and a trailing dot never matches.
 - `allowed_scopes` (default `[]`) and `access_token_audiences` (default `[]`) set the scopes and
   audiences of every CIMD client. `allowed_scopes = []` means every scope defined in `scopes`.
+- `access_token_format` (`opaque` by default, or `jwt`) and `access_token_signing_alg` (`ES256` by
+  default, or `RS256`; used only for `jwt`) set the access tokens of every CIMD client. `jwt`
+  needs `access_token_audiences` and `[signing]`, and the algorithm must be in
+  `signing.algorithms`, or komainu does not start. A new fetch applies the current setting and
+  keeps the grants.
 - `max_document_bytes` is 5120 by default, range 1 to 65536. `unused_client_ttl_secs` is 86400 by
   default; `0` never deletes, any other value must be at least 3600.
 - The feature needs a fetcher. The server binary builds one. The `komainu` crate builds one with
