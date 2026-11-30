@@ -251,6 +251,19 @@ impl AppState {
         self
     }
 
+    /// Advertises client ID metadata documents: with `enabled` the metadata gets
+    /// `client_id_metadata_document_supported: true`; the metadata is derived again. Pass
+    /// `ClientMetadataDocumentPolicy::enabled`. `false` leaves the metadata unchanged.
+    #[must_use]
+    pub fn with_client_metadata_document(mut self, enabled: bool) -> Self {
+        if enabled {
+            let mut metadata = (*self.metadata).clone();
+            metadata.client_id_metadata_document_supported = true;
+            self.metadata = Arc::new(metadata);
+        }
+        self
+    }
+
     /// Replaces the built-in screens with `screens`.
     #[must_use]
     pub fn with_screens(mut self, screens: Arc<dyn ScreenRenderer>) -> Self {

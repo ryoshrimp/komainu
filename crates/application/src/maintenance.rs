@@ -13,6 +13,9 @@ pub struct PurgeReport {
     pub audit_events: u64,
     /// Unused dynamic clients marked as deleted (see `RegistrationPolicy::unused_client_ttl`).
     pub unused_clients_deleted: u64,
+    /// Unused metadata document clients physically deleted (see
+    /// `ClientMetadataDocumentPolicy::unused_client_ttl`).
+    pub unused_metadata_document_clients_deleted: u64,
 }
 
 #[derive(Clone)]
@@ -31,7 +34,13 @@ impl MaintenanceService {
     /// When `RegistrationPolicy::unused_client_ttl` is `Some`, dynamic clients that were never
     /// used and are older than the TTL are first marked as deleted. Each one gets a
     /// `client.deleted` audit event with actor `system` and detail `reason = unused`. They hold
-    /// no grants, so nothing is revoked. Nothing else writes an audit event.
+    /// no grants, so nothing is revoked.
+    ///
+    /// When the metadata document policy is enabled and its `unused_client_ttl` is `Some`
+    /// (independent of the registration policy), never-used metadata document clients older
+    /// than the TTL are physically deleted with the rows that refer to them. Each one gets a
+    /// `client.deleted` audit event with actor `system` and details `reason = unused` and
+    /// `origin = metadata_document`. Nothing else writes an audit event.
     pub async fn purge_expired(&self, ctx: &RequestContext) -> Result<PurgeReport, StoreError> {
         let deps = &self.deps;
         let now = deps.clock.now();
@@ -56,6 +65,31 @@ impl MaintenanceService {
                 .collect();
             append_all(uow.as_mut(), events).await?;
         }
+        let mut unused_metadata_document_clients_deleted = 0;
+        let cimd = &deps.config.client_metadata_document;
+        if let (true, Some(ttl)) = (cimd.enabled, cimd.unused_client_ttl) {
+            let ids = uow
+                .clients()
+                .delete_unused_metadata_document(now - ttl)
+                .await?;
+            unused_metadata_document_clients_deleted = ids.len() as u64;
+            let events = ids
+                .iter()
+                .map(|id| {
+                    audit_event(
+                        deps,
+                        ctx,
+                        AuditKind::ClientDeleted,
+                        AuditOutcome::Success,
+                        AuditActor::System,
+                    )
+                    .client(id)
+                    .detail("reason", "unused")
+                    .detail("origin", "metadata_document")
+                })
+                .collect();
+            append_all(uow.as_mut(), events).await?;
+        }
         let counts = uow
             .purge()
             .purge_expired(now - deps.config.purge_grace)
@@ -69,6 +103,7 @@ impl MaintenanceService {
             counts,
             audit_events,
             unused_clients_deleted,
+            unused_metadata_document_clients_deleted,
         })
     }
 

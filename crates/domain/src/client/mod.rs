@@ -8,8 +8,9 @@ mod initial_access_token;
 
 pub use client::{
     AccessTokenFormat, Client, ClientOrigin, ClientRecord, ClientStatus, ClientType, ClientUpdate,
-    DynamicRegistration, GrantType, HttpsUrl, LanguageTag, Localized, NewClient, RedirectUriError,
-    RegistrationMetadata, ScopeError, TokenEndpointAuthMethod,
+    DynamicRegistration, GrantType, HttpsUrl, LanguageTag, Localized, MetadataDocumentState,
+    MetadataRefresh, NewClient, RedirectUriError, RegistrationMetadata, ScopeError,
+    TokenEndpointAuthMethod,
 };
 pub use event::ClientEvent;
 pub use initial_access_token::{

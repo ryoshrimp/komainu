@@ -55,6 +55,16 @@ allow_public = false
 # unused_client_ttl_secs = 86400  # delete never-used dynamic clients after this; 0 turns it off
 # require_software_statement = false
 
+# Client ID metadata documents (draft-ietf-oauth-client-id-metadata-document-03): an https URL
+# as client_id, fetched from that URL. Off by default.
+# [client_metadata_document]
+# enabled = false
+# allowed_hosts = []              # "app.example.com" or "*.example.com"; empty allows every host
+# allowed_scopes = []             # empty allows every scope defined below
+# access_token_audiences = []     # resource URIs given to every such client
+# max_document_bytes = 5120       # 1 to 65536
+# unused_client_ttl_secs = 86400  # delete never-used clients after this; 0 turns it off, else >= 3600
+
 [[scopes]]
 name = "read"
 description = "Read your data"

@@ -10,7 +10,7 @@ use figment::Figment;
 use figment::providers::{Env, Format, Toml};
 use komainu::AesGcmKeySealer;
 use komainu::adapter_std::OsSecureRandom;
-use komainu::application::RegistrationMode;
+use komainu::application::{HostPattern, RegistrationMode};
 use komainu::domain::{
     GrantType, ResourceUri, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
 };
@@ -63,6 +63,14 @@ access_token_audiences = []
 unused_client_ttl_secs = 86400
 require_software_statement = false
 
+[client_metadata_document]
+enabled = false
+allowed_hosts = []
+allowed_scopes = []
+access_token_audiences = []
+max_document_bytes = 5120
+unused_client_ttl_secs = 86400
+
 [cleanup]
 enabled = true
 interval_secs = 600
@@ -104,6 +112,7 @@ pub struct Config {
     pub signing: SigningSection,
     pub clients: ClientsConfig,
     pub registration: RegistrationConfig,
+    pub client_metadata_document: ClientMetadataDocumentConfig,
     #[serde(default)]
     pub scopes: Vec<ScopeConfig>,
     pub cleanup: CleanupConfig,
@@ -187,6 +196,21 @@ pub struct RegistrationConfig {
     /// 0 turns the automatic deletion of unused dynamic clients off.
     pub unused_client_ttl_secs: u64,
     pub require_software_statement: bool,
+}
+
+/// Client ID metadata documents (`[client_metadata_document]`).
+#[derive(Debug, Deserialize)]
+pub struct ClientMetadataDocumentConfig {
+    pub enabled: bool,
+    /// `app.example.com` (exact) or `*.example.com` (subdomains). Empty: every host.
+    pub allowed_hosts: Vec<String>,
+    /// Scopes such a client may request. Empty: every defined scope.
+    pub allowed_scopes: Vec<String>,
+    pub access_token_audiences: Vec<String>,
+    /// Largest document body in bytes, `1..=65536`.
+    pub max_document_bytes: usize,
+    /// 0 turns the automatic deletion of unused clients off; otherwise at least 3600.
+    pub unused_client_ttl_secs: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -347,6 +371,7 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
     }
 
     validate_registration(&config.registration)?;
+    client_metadata_document_parts(&config.client_metadata_document)?;
 
     if config.server.listen == config.ops.listen {
         return Err(invalid("server.listen and ops.listen must differ"));
@@ -408,6 +433,86 @@ pub fn registration_parts(
         mode,
         audiences,
         scopes,
+    })
+}
+
+/// The typed values of [`client_metadata_document_parts`].
+pub struct ClientMetadataDocumentParts {
+    pub hosts: Vec<HostPattern>,
+    pub audiences: Vec<ResourceUri>,
+    /// `None`: every defined scope.
+    pub scopes: Option<Vec<ScopeToken>>,
+    /// `None`: never delete.
+    pub unused_client_ttl_secs: Option<u64>,
+}
+
+/// Smallest non-zero `client_metadata_document.unused_client_ttl_secs` (one hour).
+const MIN_UNUSED_CLIENT_TTL_SECS: u64 = 3600;
+/// Largest `client_metadata_document.max_document_bytes`.
+const MAX_DOCUMENT_BYTES_LIMIT: usize = 65536;
+
+/// Validates `[client_metadata_document]` and returns its typed values. `validate` and the
+/// wiring both use it, so they cannot disagree.
+pub fn client_metadata_document_parts(
+    config: &ClientMetadataDocumentConfig,
+) -> Result<ClientMetadataDocumentParts, ConfigError> {
+    let hosts = config
+        .allowed_hosts
+        .iter()
+        .map(|host| {
+            HostPattern::parse(host).map_err(|e| {
+                invalid(format!(
+                    "client_metadata_document.allowed_hosts: {host:?}: {e}"
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let audiences = config
+        .access_token_audiences
+        .iter()
+        .map(|audience| {
+            ResourceUri::try_new(audience.clone()).map_err(|e| {
+                invalid(format!(
+                    "client_metadata_document.access_token_audiences: {audience}: {e}"
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let scopes = if config.allowed_scopes.is_empty() {
+        None
+    } else {
+        Some(
+            config
+                .allowed_scopes
+                .iter()
+                .map(|scope| {
+                    ScopeToken::try_new(scope.clone()).map_err(|e| {
+                        invalid(format!("client_metadata_document.allowed_scopes: {e}"))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        )
+    };
+    if !(1..=MAX_DOCUMENT_BYTES_LIMIT).contains(&config.max_document_bytes) {
+        return Err(invalid(format!(
+            "client_metadata_document.max_document_bytes must be 1 to {MAX_DOCUMENT_BYTES_LIMIT}"
+        )));
+    }
+    let unused_client_ttl_secs = match config.unused_client_ttl_secs {
+        0 => None,
+        value if value >= MIN_UNUSED_CLIENT_TTL_SECS => Some(value),
+        _ => {
+            return Err(invalid(format!(
+                "client_metadata_document.unused_client_ttl_secs must be 0 or at least \
+                 {MIN_UNUSED_CLIENT_TTL_SECS}"
+            )));
+        }
+    };
+    Ok(ClientMetadataDocumentParts {
+        hosts,
+        audiences,
+        scopes,
+        unused_client_ttl_secs,
     })
 }
 
@@ -765,6 +870,71 @@ mod tests {
             ] {
                 with_extra(jail, "[oauth]", line).expect_err(line);
             }
+            Ok(())
+        });
+    }
+
+    fn client_metadata_document_error(extra: &str) -> String {
+        let mut text = None;
+        Jail::expect_with(|jail| {
+            jail.create_file(
+                "komainu.toml",
+                &format!("{EXAMPLE}\n[client_metadata_document]\n{extra}\n"),
+            )?;
+            text = Some(load_validated(jail).expect_err("rejected").to_string());
+            Ok(())
+        });
+        text.expect("ran")
+    }
+
+    #[test]
+    fn client_metadata_document_is_off_by_default_and_its_example_is_valid() {
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", EXAMPLE)?;
+            let config = load_validated(jail).expect("valid");
+            let section = &config.client_metadata_document;
+            assert!(!section.enabled);
+            assert_eq!(section.max_document_bytes, 5120);
+            assert_eq!(section.unused_client_ttl_secs, 86400);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn client_metadata_document_host_patterns_are_checked() {
+        for host in ["*.", "", "*.*.example.com"] {
+            let text = client_metadata_document_error(&format!("allowed_hosts = [\"{host}\"]"));
+            assert!(
+                text.contains("client_metadata_document.allowed_hosts"),
+                "{host}: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn client_metadata_document_limits_are_checked() {
+        for value in ["0", "65537"] {
+            let text = client_metadata_document_error(&format!("max_document_bytes = {value}"));
+            assert!(text.contains("max_document_bytes"), "{value}: {text}");
+        }
+        let text = client_metadata_document_error("unused_client_ttl_secs = 60");
+        assert!(text.contains("unused_client_ttl_secs"), "{text}");
+    }
+
+    #[test]
+    fn client_metadata_document_boundaries_are_accepted() {
+        Jail::expect_with(|jail| {
+            let file = format!(
+                "{EXAMPLE}\n[client_metadata_document]\nmax_document_bytes = 65536\n\
+                 unused_client_ttl_secs = 3600\nallowed_hosts = [\"a.example.com\", \"*.example.com\"]\n"
+            );
+            jail.create_file("komainu.toml", &file)?;
+            let config = load_validated(jail).expect("valid");
+            let parts =
+                client_metadata_document_parts(&config.client_metadata_document).expect("parts");
+            assert_eq!(parts.hosts.len(), 2);
+            assert_eq!(parts.unused_client_ttl_secs, Some(3600));
+            assert!(parts.scopes.is_none());
             Ok(())
         });
     }

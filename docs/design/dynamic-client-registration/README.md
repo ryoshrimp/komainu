@@ -48,7 +48,7 @@
 
 やらないこと:
 
-- RFC 9728（Protected Resource Metadata）の配信と Client ID Metadata Document。#30 の残りとして別の PR で扱う
+- RFC 9728（Protected Resource Metadata）の配信と Client ID Metadata Document。#30 の残りとして別の PR で扱う。RFC 9728 は[設計書](../protected-resource-metadata/README.md)、Client ID Metadata Document は[設計書](../client-id-metadata-document/README.md)で実装した
 - プロセス内のレート制限。前段のリバースプロキシに任せ、その旨を文書に書く
 - クライアントが `client_id` を選ぶこと、`client_secret` の有効期限（常に `client_secret_expires_at = 0`）
 - 動的登録での `urn:ietf:params:oauth:grant-type:jwt-bearer`（発行者との紐付けは管理者の仕事なので）

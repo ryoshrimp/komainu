@@ -86,6 +86,7 @@ fn reason_str(reason: RevocationReason) -> &'static str {
         RevocationReason::UserDisabled => "user_disabled",
         RevocationReason::ClientRequest => "client_request",
         RevocationReason::ClientDeleted => "client_deleted",
+        RevocationReason::ClientMetadataInvalidated => "client_metadata_invalidated",
     }
 }
 

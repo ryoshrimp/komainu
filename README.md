@@ -53,11 +53,16 @@ Grants and endpoints:
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
   also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
   `private_key_jwt`, the jwt-bearer grant and the signing algorithms, and `registration_endpoint`
-  when dynamic client registration is on
+  when dynamic client registration is on, and `client_id_metadata_document_supported` when client ID
+  metadata documents are on
 - Dynamic client registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591) and
   [RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)): `POST /register` and
   `GET`, `PUT` and `DELETE /register/{client_id}`. Off by default; see
   [Dynamic client registration](#dynamic-client-registration)
+- OAuth Client ID Metadata Document
+  ([draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03)):
+  a client uses an `https` URL as its `client_id`, and komainu fetches its metadata from that URL.
+  Off by default; see [Client ID metadata documents](#client-id-metadata-documents)
 - The `iss` parameter in authorization responses
   ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), advertised as
   `authorization_response_iss_parameter_supported`
@@ -126,7 +131,9 @@ Introspection), [docs/security/rfc6750.md](docs/security/rfc6750.md) for RFC 675
 Token Usage, the resource server side), [docs/security/rfc7591.md](docs/security/rfc7591.md) for
 RFC 7591 (Dynamic Client Registration), [docs/security/rfc7592.md](docs/security/rfc7592.md)
 for RFC 7592 (Registration Management) and [docs/security/rfc9728.md](docs/security/rfc9728.md)
-for RFC 9728 (Protected Resource Metadata).
+for RFC 9728 (Protected Resource Metadata) and
+[docs/security/client-id-metadata-document.md](docs/security/client-id-metadata-document.md) for the
+OAuth Client ID Metadata Document draft (version 03).
 
 Not supported (yet): OpenID Connect, signed metadata, the implicit
 and password grants, external identity providers, rate limiting of logins and of `POST /register` (do both in the reverse proxy), TLS termination (use a reverse proxy),
@@ -191,6 +198,7 @@ Environment variables override the file: `KOMAINU_<SECTION>__<KEY>`, for example
 | `[oauth]` | lifetimes of codes, access tokens, refresh tokens and authorization requests, `require_state` |
 | `[clients]` | `allow_public` |
 | `[registration]` | `mode` (`disabled`, `initial_access_token` or `open`), `allowed_scopes`, `access_token_audiences`, `unused_client_ttl_secs`, `require_software_statement` |
+| `[client_metadata_document]` | `enabled`, `allowed_hosts`, `allowed_scopes`, `access_token_audiences`, `max_document_bytes`, `unused_client_ttl_secs` |
 | `[[scopes]]` | `name` and `description` of every scope clients may use |
 | `[cleanup]` | `enabled`, `interval_secs`, `grace_secs`, `audit_retention_days` |
 | `[log]` | `format` (`json` or `pretty`), `filter` (`RUST_LOG` takes precedence) |
@@ -280,6 +288,51 @@ show the host of its redirect URI. Software statements signed by an issuer creat
 `registration_endpoint` when registration is on. See
 [docs/security/rfc7591.md](docs/security/rfc7591.md) and
 [docs/security/rfc7592.md](docs/security/rfc7592.md).
+
+## Client ID metadata documents
+
+A client may use an `https` URL as its `client_id` instead of registering. komainu implements
+[draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03)
+(2026-11-02); the draft is not final, and the checklist is for that version only. The first
+`/authorize` for the URL fetches the JSON document, validates it and creates a client with the
+origin `metadata_document`. Later requests use the stored client until the cache time of the
+response (`Cache-Control: max-age`, clamped to 5 minutes to 24 hours, 1 hour by default) ends.
+
+To turn it on:
+
+1. Set `[client_metadata_document] enabled = true`.
+2. Set `allowed_hosts` to the hosts you trust (`app.example.com` or `*.example.com`). Empty
+   accepts every host, so any site on the Internet can make a client; use a list in production.
+3. The server binary fetches documents by itself. A program that embeds the `komainu` crate needs
+   its `jwks-uri` feature (on by default), or its own fetcher passed with
+   `KomainuBuilder::with_metadata_document_fetcher`.
+
+```toml
+[client_metadata_document]
+enabled = true
+allowed_hosts = ["*.example.com"]
+allowed_scopes = ["read"]        # empty: every scope of [[scopes]] (unlike [registration])
+max_document_bytes = 5120        # 1 to 65536
+unused_client_ttl_secs = 86400   # delete a client never used; 0 turns it off, else at least 3600
+```
+
+The document is fetched with SSRF protection (`https` only, no redirects, no proxy, global
+addresses only). The consent and login screens call these clients unverified applications and show
+the host of the `client_id` and of the redirect URI. `skip_consent` is always false (a recorded consent still skips the screen for `private_key_jwt` clients, never for public ones), and they get no
+introspection rights. A document must not contain a client secret; a client uses `none` or
+`private_key_jwt`.
+
+Admins: `komainu client disable CLIENT_ID` stops a client, revokes its grants and keeps the
+row, so it stays disabled after a new fetch; use it to block a URL. `komainu client delete
+CLIENT_ID` is a soft delete that frees the URL only after the cleanup job purges the row; until
+then the URL cannot be used. A client that was never used is deleted by the cleanup job after
+`unused_client_ttl_secs`, only while `[client_metadata_document] enabled = true`.
+
+Limits to know: the `client_id` host on the screens has no port; turning the feature off makes the
+stored clients unknown (tokens already issued stay valid until they expire); and a build with
+neither the `jwks-uri` feature nor a fetcher still advertises `client_id_metadata_document_supported`
+but treats URL client IDs as unknown. See the notes in
+[docs/security/client-id-metadata-document.md](docs/security/client-id-metadata-document.md).
 
 ## JWT access tokens
 

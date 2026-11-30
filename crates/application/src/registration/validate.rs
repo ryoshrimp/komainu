@@ -124,15 +124,43 @@ pub(super) fn validate(
         ));
     }
 
+    let (name_column, metadata) = display_metadata(members, id.as_inner().to_string())?;
+
+    let new = NewClient {
+        id: id.clone(),
+        name: name_column,
+        client_type,
+        auth_method,
+        redirect_uris,
+        grant_types,
+        default_scopes: scope.clone(),
+        allowed_scopes: scope,
+        skip_consent: false,
+        keys,
+        allowed_origins: Vec::new(),
+        access_token_format: komainu_domain::AccessTokenFormat::Opaque,
+        access_token_audiences: policy.access_token_audiences.clone(),
+        access_token_signing_alg: SigningAlgorithm::Rs256,
+        introspection_allowed: false,
+        introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_resources: Vec::new(),
+    };
+    Ok((new, metadata))
+}
+
+/// Reads the display members (`client_name` with language tags, `client_uri`, `logo_uri`,
+/// `tos_uri`, `policy_uri`, `contacts`, `software_id`, `software_version`). `default_name` is
+/// the name column when `client_name` is absent. Shared with client ID metadata documents.
+pub(crate) fn display_metadata(
+    members: &Members,
+    default_name: String,
+) -> Result<(ClientName, RegistrationMetadata), RegistrationError> {
     let mut name = localized(members, "client_name", |v| {
         ClientName::try_new(v.clone())
             .map(|_| v)
             .map_err(domain_error)
     })?;
-    let default_name = name
-        .default
-        .take()
-        .unwrap_or_else(|| id.as_inner().to_string());
+    let default_name = name.default.take().unwrap_or(default_name);
     let name_column = ClientName::try_new(default_name).map_err(domain_error)?;
     let https = |v: String| HttpsUrl::try_new(v).map_err(domain_error);
     let contacts =
@@ -167,25 +195,5 @@ pub(super) fn validate(
         software_statement: None,
         software_statement_issuer: None,
     };
-
-    let new = NewClient {
-        id: id.clone(),
-        name: name_column,
-        client_type,
-        auth_method,
-        redirect_uris,
-        grant_types,
-        default_scopes: scope.clone(),
-        allowed_scopes: scope,
-        skip_consent: false,
-        keys,
-        allowed_origins: Vec::new(),
-        access_token_format: komainu_domain::AccessTokenFormat::Opaque,
-        access_token_audiences: policy.access_token_audiences.clone(),
-        access_token_signing_alg: SigningAlgorithm::Rs256,
-        introspection_allowed: false,
-        introspection_signed_response_alg: SigningAlgorithm::Rs256,
-        introspection_resources: Vec::new(),
-    };
-    Ok((new, metadata))
+    Ok((name_column, metadata))
 }

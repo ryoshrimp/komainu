@@ -64,6 +64,9 @@ pub enum AuditKind {
     ClientDisabled,
     ClientEnabled,
     ClientDeleted,
+    /// A metadata document client's grants were revoked because its document became invalid,
+    /// or its authentication method changed family.
+    ClientMetadataInvalidated,
     /// An initial access token was issued.
     InitialAccessTokenIssued,
     /// An initial access token was revoked.
@@ -117,6 +120,7 @@ impl AuditKind {
             Self::ClientDisabled => "client.disabled",
             Self::ClientEnabled => "client.enabled",
             Self::ClientDeleted => "client.deleted",
+            Self::ClientMetadataInvalidated => "client.metadata_invalidated",
             Self::InitialAccessTokenIssued => "initial_access_token.issued",
             Self::InitialAccessTokenRevoked => "initial_access_token.revoked",
             Self::RegistrationRejected => "client_registration.rejected",

@@ -99,6 +99,9 @@ async fn introspect_inner(
         Err(TokenError::InvalidClient { basic_attempted }) => {
             return failure(&IntrospectionError::InvalidClient { basic_attempted });
         }
+        Err(TokenError::TemporarilyUnavailable) => {
+            return failure(&IntrospectionError::TemporarilyUnavailable);
+        }
         Err(TokenError::Server(source)) => return failure(&IntrospectionError::Server(source)),
         // client_authentication only returns the variants above; anything else is a malformed request.
         Err(

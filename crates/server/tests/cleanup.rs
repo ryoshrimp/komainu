@@ -18,6 +18,7 @@ async fn cleanup_run_once_deletes_only_tokens_past_the_grace_period() {
         settings.application,
         settings.http,
         settings.key_sealer,
+        settings.metadata_document_fetcher,
     )
     .expect("services");
 

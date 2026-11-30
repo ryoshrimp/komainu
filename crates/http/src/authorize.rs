@@ -73,6 +73,7 @@ pub(crate) fn authorize_failure(
             redirect(screens.redirect_status, &location),
             "redirect_error",
         ),
+        AuthorizeError::ClientMetadataUnavailable => (screens.metadata_unavailable(), "error_page"),
         AuthorizeError::Store(error) => {
             tracing::error!(%error, "store error");
             (screens.unavailable(), "error_page")
@@ -119,6 +120,7 @@ fn outcome_response(
                 },
                 client_name: &prompt.client_name,
                 unverified: prompt.unverified,
+                client_id_host: prompt.client_id_host.as_deref(),
                 redirect_host: &prompt.redirect_host,
                 scopes: &prompt.scopes,
                 resources: &prompt.resources,

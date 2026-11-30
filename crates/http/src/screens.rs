@@ -105,8 +105,11 @@ pub struct LoginScreen<'a> {
     pub form: FormTarget<'a>,
     /// Display name of the client.
     pub client_name: &'a str,
-    /// True when the client registered itself (RFC 7591), so its name is self-asserted.
+    /// True when the client registered itself (RFC 7591) or is a client ID metadata document
+    /// client, so its name is self-asserted.
     pub unverified: bool,
+    /// Host of the client ID URL; `Some` only for client ID metadata document clients.
+    pub client_id_host: Option<&'a str>,
     /// Host of the redirect URI (`host:port` for a non-default port, the scheme name for a
     /// private-use scheme).
     pub redirect_host: &'a str,
@@ -126,8 +129,11 @@ pub struct ConsentScreen<'a> {
     pub form: FormTarget<'a>,
     /// Display name of the client.
     pub client_name: &'a str,
-    /// True when the client registered itself (RFC 7591), so its name is self-asserted.
+    /// True when the client registered itself (RFC 7591) or is a client ID metadata document
+    /// client, so its name is self-asserted.
     pub unverified: bool,
+    /// Host of the client ID URL; `Some` only for client ID metadata document clients.
+    pub client_id_host: Option<&'a str>,
     /// Host of the redirect URI (`host:port` for a non-default port, the scheme name for a
     /// private-use scheme).
     pub redirect_host: &'a str,
@@ -216,6 +222,10 @@ pub enum ErrorKind {
     LoginRequired,
     /// Store failure or another internal error (status 500).
     TemporarilyUnavailable,
+    /// The client's metadata document was rejected.
+    InvalidClientMetadataDocument,
+    /// The client's metadata document could not be fetched now (status 503).
+    ClientMetadataUnavailable,
 }
 
 impl ErrorKind {
@@ -235,6 +245,12 @@ impl ErrorKind {
             Self::CsrfMismatch => "The form has expired. Please start again from the application.",
             Self::LoginRequired => "Please sign in again.",
             Self::TemporarilyUnavailable => "Temporarily unavailable.",
+            Self::InvalidClientMetadataDocument => {
+                "The application's metadata could not be verified."
+            }
+            Self::ClientMetadataUnavailable => {
+                "The application's metadata is temporarily unavailable. Please try again later."
+            }
         }
     }
 }
@@ -251,6 +267,9 @@ impl From<NonRedirectableError> for ErrorKind {
             NonRedirectableError::RequestNotFound => Self::RequestNotFound,
             NonRedirectableError::CsrfMismatch => Self::CsrfMismatch,
             NonRedirectableError::LoginRequired => Self::LoginRequired,
+            NonRedirectableError::InvalidClientMetadataDocument => {
+                Self::InvalidClientMetadataDocument
+            }
         }
     }
 }
@@ -285,6 +304,7 @@ struct LoginPage<'a> {
     base_url: &'a str,
     client_name: &'a str,
     unverified: bool,
+    client_id_host: Option<&'a str>,
     redirect_host: &'a str,
     request_id: &'a str,
     csrf_token: &'a str,
@@ -298,6 +318,7 @@ struct ConsentPage<'a> {
     base_url: &'a str,
     client_name: &'a str,
     unverified: bool,
+    client_id_host: Option<&'a str>,
     redirect_host: &'a str,
     scopes: &'a [ScopeView],
     resources: &'a [String],
@@ -340,6 +361,7 @@ impl ScreenRenderer for DefaultScreens {
             base_url: screen.request.base_url,
             client_name: screen.client_name,
             unverified: screen.unverified,
+            client_id_host: screen.client_id_host,
             redirect_host: screen.redirect_host,
             request_id: screen.form.authorization_request_id,
             csrf_token: screen.form.csrf_token,
@@ -353,6 +375,7 @@ impl ScreenRenderer for DefaultScreens {
             base_url: screen.request.base_url,
             client_name: screen.client_name,
             unverified: screen.unverified,
+            client_id_host: screen.client_id_host,
             redirect_host: screen.redirect_host,
             scopes: screen.scopes,
             resources: screen.resources,
@@ -447,6 +470,14 @@ impl<'a> ScreenCtx<'a> {
         self.error(StatusCode::BAD_REQUEST, ErrorKind::from(error))
     }
 
+    /// The `503` error screen of a client metadata document that cannot be fetched now.
+    pub(crate) fn metadata_unavailable(&self) -> Response {
+        self.error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorKind::ClientMetadataUnavailable,
+        )
+    }
+
     /// The `500` error screen of a store failure.
     pub(crate) fn unavailable(&self) -> Response {
         self.error(
@@ -481,6 +512,7 @@ mod tests {
                 form: form("https://auth.example.com/login"),
                 client_name: "Example <App>",
                 unverified: false,
+                client_id_host: None,
                 redirect_host: "app.example",
                 username,
                 error,
@@ -519,6 +551,7 @@ mod tests {
                 form: form("https://auth.example.com/authorize/decision"),
                 client_name: "Example <App>",
                 unverified: false,
+                client_id_host: None,
                 redirect_host: "app.example",
                 scopes: &scopes,
                 resources: &[],
@@ -543,6 +576,7 @@ mod tests {
                 form: form("https://auth.example.com/authorize/decision"),
                 client_name: "Example <App>",
                 unverified: false,
+                client_id_host: None,
                 redirect_host: "app.example",
                 scopes: &scopes,
                 resources: &resources,
@@ -579,6 +613,7 @@ mod tests {
                 form: form("https://auth.example.com/login"),
                 client_name: "Example <App>",
                 unverified: true,
+                client_id_host: None,
                 redirect_host: "app.example:8443",
                 username: "",
                 error: None,
@@ -599,12 +634,54 @@ mod tests {
                 form: form("https://auth.example.com/authorize/decision"),
                 client_name: "Example <App>",
                 unverified: true,
+                client_id_host: None,
                 redirect_host: "com.example.app",
                 scopes: &scopes,
                 resources: &[],
             })
             .unwrap();
         assert_eq!(body, include_str!("snapshots/consent_unverified.html"));
+    }
+
+    #[test]
+    fn metadata_document_login_matches_snapshot() {
+        let body = DefaultScreens
+            .login(&LoginScreen {
+                request: REQUEST,
+                form: form("https://auth.example.com/login"),
+                client_name: "Example <App>",
+                unverified: true,
+                client_id_host: Some("app.example"),
+                redirect_host: "app.example:8443",
+                username: "",
+                error: None,
+            })
+            .unwrap();
+        assert_eq!(body, include_str!("snapshots/login_metadata_document.html"));
+    }
+
+    #[test]
+    fn metadata_document_consent_matches_snapshot() {
+        let scopes = [ScopeView {
+            name: "read".into(),
+            description: "Read your data".into(),
+        }];
+        let body = DefaultScreens
+            .consent(&ConsentScreen {
+                request: REQUEST,
+                form: form("https://auth.example.com/authorize/decision"),
+                client_name: "Example <App>",
+                unverified: true,
+                client_id_host: Some("app.example"),
+                redirect_host: "app.example:8443",
+                scopes: &scopes,
+                resources: &[],
+            })
+            .unwrap();
+        assert_eq!(
+            body,
+            include_str!("snapshots/consent_metadata_document.html")
+        );
     }
 
     #[test]

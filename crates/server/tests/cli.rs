@@ -49,6 +49,7 @@ impl Env {
             settings.application,
             settings.http,
             settings.key_sealer,
+            settings.metadata_document_fetcher,
         )
         .unwrap()
     }

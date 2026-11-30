@@ -3,7 +3,8 @@
 {% block content %}
 <h1>Sign in to continue to {{ client_name }}</h1>{% if unverified %}
 <p role="note"><strong>Unverified application</strong></p>
-<p>You will be redirected to <strong>{{ redirect_host }}</strong></p>{% endif %}
+<p>You will be redirected to <strong>{{ redirect_host }}</strong></p>{% if let Some(host) = client_id_host %}
+<p>Client ID host: <strong>{{ host }}</strong></p>{% endif %}{% endif %}
 {% if let Some(message) = error %}
 <p class="error" role="alert">{{ message }}</p>
 {% endif %}
