@@ -46,7 +46,7 @@ impl BearerConfig {
         })
     }
 
-    /// Sets the challenge (realm, `resource_metadata`) of the error responses.
+    /// Sets the challenge (realm, scope, `resource_metadata`) of the error responses.
     ///
     /// When metadata was set with [`with_metadata`](Self::with_metadata), its `resource_metadata`
     /// URL replaces the one of `challenge`.
@@ -67,8 +67,8 @@ impl BearerConfig {
 
     /// Sets the protected resource metadata (RFC 9728) of this resource server.
     ///
-    /// The challenge's `resource_metadata` becomes `metadata.well_known_url()` (the realm is
-    /// kept), also after a later [`with_challenge`](Self::with_challenge), and
+    /// The challenge's `resource_metadata` becomes `metadata.well_known_url()` (the realm and the
+    /// scope are kept), also after a later [`with_challenge`](Self::with_challenge), and
     /// `bearer_methods_supported` follows [`allow_form_body`](Self::allow_form_body). A second
     /// call replaces the first.
     ///
@@ -175,6 +175,19 @@ mod tests {
     fn realm_is_kept_in_either_order() {
         let ch = Challenge::new().with_realm("api").unwrap();
         let want = format!("Bearer realm=\"api\", resource_metadata=\"{WK}\"");
+        let a = config()
+            .with_challenge(ch.clone())
+            .with_metadata(meta())
+            .unwrap();
+        let b = config().with_metadata(meta()).unwrap().with_challenge(ch);
+        assert_eq!(header(&a), want);
+        assert_eq!(header(&b), want);
+    }
+
+    #[test]
+    fn scope_is_kept_in_either_order() {
+        let ch = Challenge::new().with_scope(["mcp"]).unwrap();
+        let want = format!("Bearer scope=\"mcp\", resource_metadata=\"{WK}\"");
         let a = config()
             .with_challenge(ch.clone())
             .with_metadata(meta())

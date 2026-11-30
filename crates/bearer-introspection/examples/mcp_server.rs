@@ -59,7 +59,7 @@ use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use komainu_bearer::{
-    Authenticated, BearerConfig, BearerLayer, ProtectedResourceMetadata, VerifiedToken,
+    Authenticated, BearerConfig, BearerLayer, Challenge, ProtectedResourceMetadata, VerifiedToken,
 };
 use komainu_bearer_introspection::{
     ClientCredentials, IntrospectionEndpoint, IntrospectionVerifier,
@@ -198,7 +198,10 @@ async fn run(
     let metadata = ProtectedResourceMetadata::new(&resource)?
         .with_authorization_server(&issuer)?
         .with_scopes_supported(["mcp"])?;
-    let config = BearerConfig::new(&resource)?.with_metadata(metadata)?;
+    let challenge = Challenge::new().with_scope(["mcp"])?;
+    let config = BearerConfig::new(&resource)?
+        .with_challenge(challenge)
+        .with_metadata(metadata)?;
     let layer = BearerLayer::new(config.clone(), Arc::new(verifier));
 
     // `rmcp` allows only loopback hosts by default.

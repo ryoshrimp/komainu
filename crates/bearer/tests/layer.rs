@@ -10,7 +10,7 @@ use axum::routing::{get, post};
 use http_body_util::{BodyExt, Full};
 use komainu_bearer::{
     Authenticated, BearerConfig, BearerLayer, BearerRejection, BearerToken, BoxFuture, Challenge,
-    TokenVerifier, VerifiedToken, VerifyError,
+    ProtectedResourceMetadata, TokenVerifier, VerifiedToken, VerifyError,
 };
 use time::OffsetDateTime;
 use tower::ServiceExt;
@@ -346,4 +346,63 @@ async fn authenticated_without_layer_is_500() {
     assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_no_store_no_challenge(&res);
     assert!(text(res).await.is_empty());
+}
+
+#[tokio::test]
+async fn challenge_scope_on_401() {
+    const WK: &str = "https://api.example/.well-known/oauth-protected-resource";
+    let cfg = || {
+        config()
+            .with_challenge(Challenge::new().with_scope(["mcp"]).unwrap())
+            .with_metadata(ProtectedResourceMetadata::new(RESOURCE).unwrap())
+            .unwrap()
+    };
+    let res = send(app(cfg()), get_req(None)).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        www(&res).unwrap(),
+        format!("Bearer scope=\"mcp\", resource_metadata=\"{WK}\"")
+    );
+    let res = send(app(cfg()), get_req(Some("Bearer nope"))).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        www(&res).unwrap(),
+        format!(
+            "Bearer error=\"invalid_token\", error_description=\"The access token is invalid, expired, revoked, or not for this resource.\", scope=\"mcp\", resource_metadata=\"{WK}\""
+        )
+    );
+}
+
+#[tokio::test]
+async fn challenge_scope_not_on_400_or_403() {
+    let cfg = || config().with_challenge(Challenge::new().with_scope(["read", "write"]).unwrap());
+    let req = Request::builder()
+        .uri("/items")
+        .header(header::AUTHORIZATION, "Bearer good")
+        .header(header::AUTHORIZATION, "Bearer good")
+        .body(Body::empty())
+        .unwrap();
+    let res = send(app(cfg()), req).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert!(!www(&res).unwrap().contains("scope="));
+
+    let verifier = Fake {
+        audiences: vec![RESOURCE.to_owned()],
+    };
+    let handler =
+        |auth: Authenticated| async move { auth.require_scopes(&["admin"]).map(|()| "ok") };
+    let app = Router::new()
+        .route("/s", get(handler))
+        .route_layer(BearerLayer::new(cfg(), Arc::new(verifier)));
+    let req = Request::builder()
+        .uri("/s")
+        .header(header::AUTHORIZATION, "Bearer good")
+        .body(Body::empty())
+        .unwrap();
+    let res = send(app, req).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        www(&res).unwrap(),
+        "Bearer error=\"insufficient_scope\", error_description=\"The access token does not have the required scope.\", scope=\"admin\""
+    );
 }
