@@ -1,0 +1,34 @@
+---
+// docs/getting-started.md の 1 節を 1 ページにする。
+import Base from '../../layouts/Base.astro';
+import GuideNav from '../../components/GuideNav.astro';
+import { GUIDE_SOURCE, guidePages, guideSections, slugify } from '../../lib/guide-sections';
+import { renderMarkdown } from '../../lib/markdown';
+import { repoUrl } from '../../lib/repo';
+
+export function getStaticPaths() {
+  return guidePages.map((page) => ({ params: { slug: page.slug }, props: { page } }));
+}
+
+const { page } = Astro.props;
+const section = guideSections().find((s) => s.heading === page.heading)!;
+const html = renderMarkdown(section.body, GUIDE_SOURCE);
+---
+<Base
+  title={`${page.title} | komainu`}
+  description={`${page.title}: a guide for komainu, an OAuth 2.0 authorization server written in Rust.`}
+  current="get-started"
+>
+  <div class="wrap with-sidebar">
+    <GuideNav current={page.slug} />
+    <article class="article">
+      <div class="stack" style="gap: 16px">
+        <p class="eyebrow">GET STARTED</p>
+        <h1 class="page-title">{page.title}</h1>
+        <p class="small muted">This guide continues from <a href="/get-started/">Run the server</a>.</p>
+      </div>
+      <div class="prose" set:html={html} />
+      <p class="small muted"><a href={`${repoUrl}/blob/main/${GUIDE_SOURCE}#${slugify(page.heading)}`}>Edit this page on GitHub</a></p>
+    </article>
+  </div>
+</Base>

@@ -1,0 +1,32 @@
+---
+// Get started の左の目次。current はいまのページの slug（最初のページは ''）。
+import { guidePages } from '../lib/guide-sections';
+
+interface Props {
+  current: string;
+}
+
+const { current } = Astro.props;
+const groups = [
+  { label: 'FIRST STEPS', pages: [{ slug: '', title: 'Run the server' }, ...guidePages.filter((p) => p.group === 'first')] },
+  { label: 'GUIDES', pages: guidePages.filter((p) => p.group === 'guides') },
+];
+---
+<nav class="side-nav" aria-label="Get started">
+  {groups.map((group) => (
+    <div>
+      <p>{group.label}</p>
+      {group.pages.map((page) => (
+        <a
+          href={page.slug ? `/get-started/${page.slug}/` : '/get-started/'}
+          aria-current={page.slug === current ? 'page' : undefined}
+        >{page.title}</a>
+      ))}
+    </div>
+  ))}
+  <div>
+    <p>REFERENCE</p>
+    <a href="/specs/">Supported specs</a>
+    <a href="https://docs.rs/komainu">Rust API (docs.rs)</a>
+  </div>
+</nav>

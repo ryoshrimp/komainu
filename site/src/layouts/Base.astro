@@ -1,0 +1,83 @@
+---
+import '../styles/global.css';
+
+interface Props {
+  title: string;
+  description: string;
+  current?: 'get-started' | 'specs';
+  /** トップだけ、ヘッダーの下線をなくす。 */
+  plainHeader?: boolean;
+}
+
+const { title, description, current, plainHeader = false } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const ogImage = new URL('/assets/og.png', Astro.site);
+const repo = 'https://github.com/ryoshrimp/komainu';
+---
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<meta name="description" content={description}>
+<link rel="canonical" href={canonical}>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FBF3E4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16120F" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="komainu">
+<meta property="og:title" content={title}>
+<meta property="og:description" content={description}>
+<meta property="og:url" content={canonical}>
+<meta property="og:image" content={ogImage}>
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="komainu logo: a pair of guardian lion-dogs facing a keyhole">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@700;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400&display=swap">
+</head>
+<body>
+<header class:list={['site-header', { plain: plainHeader }]}>
+  <div class="wrap">
+    <a class="brand" href="/">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/assets/komainu-logo-cream.svg">
+        <img src="/assets/komainu-logo.svg" alt="" width="36" height="36">
+      </picture>
+      <span>komainu</span>
+    </a>
+    <nav class="main-nav" aria-label="Main">
+      <a href="/get-started/" aria-current={current === 'get-started' ? 'page' : undefined}>Get started</a>
+      <a href="/specs/" aria-current={current === 'specs' ? 'page' : undefined}>Specs</a>
+      <a href={`${repo}/blob/main/CHANGELOG.md`}>Changelog</a>
+      <a href={repo}>GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <slot />
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="stack" style="gap: 4px; max-width: 32em">
+      <p>komainu is in early development. Things may change between versions.</p>
+      <p>MIT OR Apache-2.0 · komainu.id</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="/get-started/">Get started</a>
+      <a href="/specs/">Specs</a>
+      <a href={`${repo}/blob/main/CHANGELOG.md`}>Changelog</a>
+      <a href={repo}>GitHub</a>
+      <a href="https://crates.io/crates/komainu">crates.io</a>
+      <a href="https://docs.rs/komainu">docs.rs</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,18 @@
+---
+// コードブロック。コメントだけ色を落とす。
+interface Props {
+  code: string;
+  lang?: 'sh' | 'toml' | 'rust';
+}
+
+const { code, lang = 'sh' } = Astro.props;
+
+const escaped = code
+  .replaceAll('&', '&amp;')
+  .replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;');
+
+const comment = lang === 'rust' ? /(\/\/.*)$/gm : lang === 'toml' ? /(#\s.*)$/gm : null;
+const html = comment ? escaped.replace(comment, '<span class="dim">$1</span>') : escaped;
+---
+<pre><code set:html={html} /></pre>

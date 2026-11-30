@@ -1,0 +1,133 @@
+---
+import Base from '../../layouts/Base.astro';
+import Code from '../../components/Code.astro';
+import GuideNav from '../../components/GuideNav.astro';
+import { repoUrl, workspaceVersion } from '../../lib/repo';
+
+const version = workspaceVersion();
+
+const config = `[server]
+listen = "127.0.0.1:8080"
+public_base_url = "http://localhost:8080"
+allow_insecure_http = true   # local development only
+
+[database]
+url = "postgres://komainu:komainu@localhost:5432/komainu"
+
+[session]
+cookie_secure = false        # local development only
+
+[[scopes]]
+name = "read"
+description = "Read your data"`;
+
+const register = `komainu migrate
+komainu client create --name demo \\
+  --grant-type client_credentials --scope read`;
+
+const token = `curl -u "$CLIENT_ID:$CLIENT_SECRET" \\
+  -d grant_type=client_credentials -d scope=read \\
+  http://localhost:8080/token`;
+
+const next = [
+  { href: '/get-started/authorization-code/', title: 'Authorization code flow', text: 'Log a user in, show the consent screen, and refresh the token.' },
+  { href: '/specs/rfc9728/', title: 'Protect an MCP server', text: 'Check Bearer tokens and publish the resource metadata with komainu-bearer.' },
+  { href: 'https://docs.rs/komainu', title: 'Embed in an axum app', text: 'Use your own store, login and screens with Komainu::builder().' },
+  { href: '/specs/', title: 'Supported specs', text: 'Which RFCs komainu implements, and how each requirement is met.' },
+];
+---
+<Base
+  title="Get started: run the server | komainu"
+  description="Install komainu, configure it, register a client and get a first access token, in five steps."
+  current="get-started"
+>
+  <div class="wrap with-sidebar">
+    <GuideNav current="" />
+    <article class="article">
+      <div class="stack" style="gap: 16px">
+        <p class="eyebrow">GET STARTED</p>
+        <h1 class="page-title">Run the server</h1>
+        <p class="lead">From nothing to a first access token, in five steps. It takes about ten minutes.</p>
+      </div>
+
+      <div class="card need">
+        <h2>You need</h2>
+        <ul class="muted">
+          <li>Rust 1.100 or later</li>
+          <li>PostgreSQL 16 or later. Docker is the quick way to get one.</li>
+        </ul>
+      </div>
+
+      <section class="step">
+        <p class="kanji-num" aria-hidden="true" lang="ja">壱</p>
+        <div>
+          <h2 class="sub-title">Install</h2>
+          <p class="muted">The crate is komainu-server; the binary it installs is komainu.</p>
+          <Code code={`cargo install komainu-server --version ${version}`} />
+        </div>
+      </section>
+
+      <section class="step">
+        <p class="kanji-num" aria-hidden="true" lang="ja">弐</p>
+        <div>
+          <h2 class="sub-title">Configure</h2>
+          <p class="muted">Save this as komainu.toml in the directory you run komainu from.</p>
+          <Code code={config} lang="toml" />
+          <div class="note">
+            <p><strong>Local development only</strong></p>
+            <p class="small muted">The two marked lines turn off HTTPS checks. In production, leave them out and put komainu behind a reverse proxy that terminates TLS.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="step">
+        <p class="kanji-num" aria-hidden="true" lang="ja">参</p>
+        <div>
+          <h2 class="sub-title">Migrate and register a client</h2>
+          <p class="muted">The second command prints a client_id and a client_secret. The secret is shown only once.</p>
+          <Code code={register} />
+        </div>
+      </section>
+
+      <section class="step">
+        <p class="kanji-num" aria-hidden="true" lang="ja">肆</p>
+        <div>
+          <h2 class="sub-title">Run</h2>
+          <Code code="komainu serve" />
+        </div>
+      </section>
+
+      <section class="step">
+        <p class="kanji-num" aria-hidden="true" lang="ja">伍</p>
+        <div>
+          <h2 class="sub-title">Get a token</h2>
+          <p class="muted">In another terminal, put the two values from step three in CLIENT_ID and CLIENT_SECRET.</p>
+          <Code code={token} />
+          <p class="muted">The answer is a JSON object with an access_token. The gate is open.</p>
+        </div>
+      </section>
+
+      <div class="rule" aria-hidden="true"></div>
+
+      <section class="stack" style="gap: 20px">
+        <h2 class="sub-title">Where to next</h2>
+        <div class="card-grid">
+          {next.map((item) => (
+            <a class="card link-card" href={item.href}>
+              <strong>{item.title} →</strong>
+              <span>{item.text}</span>
+            </a>
+          ))}
+        </div>
+      </section>
+
+      <p class="small muted"><a href={`${repoUrl}/blob/main/docs/getting-started.md`}>The full guide on GitHub</a></p>
+    </article>
+  </div>
+</Base>
+
+<style>
+  .need { padding: 24px 28px; display: flex; flex-direction: column; gap: 8px; }
+  .need h2 { font-size: 18px; }
+  .need ul { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }
+</style>
