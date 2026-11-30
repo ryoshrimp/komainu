@@ -1,0 +1,26 @@
+[package]
+name = "komainu-bearer-jwt"
+description = "Local validation of RFC 9068 JWT access tokens for resource servers that accept komainu access tokens"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["oauth2", "jwt", "bearer", "resource-server", "rfc9068"]
+categories = ["authentication", "web-programming::http-server"]
+
+[dependencies]
+komainu-bearer.workspace = true
+komainu-jose.workspace = true
+reqwest.workspace = true
+url.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
+
+[lints]
+workspace = true
