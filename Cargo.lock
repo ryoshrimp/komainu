@@ -2217,6 +2217,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "komainu-bearer-introspection"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "axum",
+ "form_urlencoded",
+ "komainu-bearer",
+ "reqwest",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "komainu-bearer-jwt"
 version = "0.1.0-alpha.3"
 dependencies = [
