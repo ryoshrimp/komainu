@@ -522,3 +522,91 @@ mod signing {
         assert!(komainu.metadata().jwks_uri.is_none());
     }
 }
+
+#[cfg(all(feature = "http", feature = "jwks-uri"))]
+mod metadata_document {
+    use std::sync::Arc;
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use komainu::Komainu;
+    use komainu::application::{ApplicationConfig, ClientMetadataDocumentPolicy};
+    use komainu::http::HttpConfig;
+    use komainu_testkit::{
+        FixedClock, InMemoryUnitOfWorkFactory, PlainPasswordHasher, SequenceRandom,
+        StaticMetadataDocumentFetcher,
+    };
+    use tower::ServiceExt;
+
+    const BASE: &str = "https://auth.example.com";
+    // The default fetcher refuses loopback destinations, so this never leaves the machine.
+    const LOCAL_CLIENT: &str = "https%3A%2F%2Flocalhost%2Fclient.json";
+
+    fn builder(enabled: bool) -> komainu::KomainuBuilder {
+        Komainu::builder()
+            .store(InMemoryUnitOfWorkFactory::new())
+            .application_config(
+                ApplicationConfig::new(BASE)
+                    .with_client_metadata_document(ClientMetadataDocumentPolicy::new(enabled)),
+            )
+            .clock(Arc::new(FixedClock::new(
+                time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+            )))
+            .random(Arc::new(SequenceRandom::default()))
+            .password_hasher(Arc::new(PlainPasswordHasher))
+            .http_config(HttpConfig::new(BASE).unwrap())
+    }
+
+    async fn authorize(komainu: &Komainu) -> (StatusCode, String) {
+        let uri = format!(
+            "/authorize?response_type=code&client_id={LOCAL_CLIENT}\
+             &redirect_uri=https%3A%2F%2Fapp.example%2Fcb&state=xyz"
+        );
+        let response = komainu
+            .router()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (parts, body) = response.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        (parts.status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[test]
+    fn the_metadata_advertises_support_only_when_enabled() {
+        let off = builder(false).build().unwrap();
+        assert!(!off.metadata().client_id_metadata_document_supported);
+        let on = builder(true).build().unwrap();
+        assert!(on.metadata().client_id_metadata_document_supported);
+    }
+
+    #[tokio::test]
+    async fn enabled_without_a_fetcher_uses_the_reqwest_fetcher() {
+        // The reqwest fetcher refuses `localhost` (SSRF guard), which is a terminal failure:
+        // "could not be verified". Without any fetcher the URL would be an unknown client.
+        let komainu = builder(true).build().unwrap();
+        let (status, body) = authorize(&komainu).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("could not be verified"), "{body}");
+
+        let disabled = builder(false).build().unwrap();
+        let (status, body) = authorize(&disabled).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!body.contains("could not be verified"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_given_fetcher_replaces_the_default() {
+        let fetcher = StaticMetadataDocumentFetcher::new();
+        let komainu = builder(true)
+            .with_metadata_document_fetcher(Arc::new(fetcher.clone()))
+            .build()
+            .unwrap();
+        let (status, _) = authorize(&komainu).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let url =
+            komainu::domain::ClientId::try_new("https://localhost/client.json".to_owned()).unwrap();
+        assert_eq!(fetcher.calls(&url), 1);
+    }
+}

@@ -50,6 +50,7 @@ pub(crate) async fn run_serve(
         cleanup: cleanup_config,
         key_sealer,
         rotation_interval,
+        metadata_document_fetcher,
         ..
     } = settings;
     let services = services(
@@ -57,6 +58,7 @@ pub(crate) async fn run_serve(
         application,
         http,
         key_sealer,
+        metadata_document_fetcher,
     )
     .map_err(Exit::runtime)?;
     let signing_keys = services.komainu.signing_keys().cloned();

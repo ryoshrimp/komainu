@@ -110,3 +110,22 @@ async fn token_endpoints_answer_503_temporarily_unavailable() {
         assert_eq!(json["error"], "temporarily_unavailable", "{uri}");
     }
 }
+
+#[tokio::test]
+async fn the_metadata_advertises_support_only_when_enabled() {
+    let (h, _) = harness();
+    let body = |state: &komainu_http::AppState| serde_json::to_value(state.metadata()).unwrap();
+    assert!(
+        body(&h.state)
+            .get("client_id_metadata_document_supported")
+            .is_none()
+    );
+    let off = h.state.clone().with_client_metadata_document(false);
+    assert!(
+        body(&off)
+            .get("client_id_metadata_document_supported")
+            .is_none()
+    );
+    let on = h.state.clone().with_client_metadata_document(true);
+    assert_eq!(body(&on)["client_id_metadata_document_supported"], true);
+}

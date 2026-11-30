@@ -6,9 +6,9 @@ use komainu_application::client_metadata::ClientMetadataDocumentResolver;
 use komainu_application::{
     AdminService, ApplicationConfig, ApplicationConfigError, AssertionSubjectResolver,
     AuthorizationService, BuiltinAuthenticator, Clock, Dependencies, JwksFetcher, JwksResolver,
-    KeySealer, MaintenanceService, MappingTableSubjectResolver, PasswordHasher,
-    RegistrationService, ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService,
-    UnitOfWorkFactory,
+    KeySealer, MaintenanceService, MappingTableSubjectResolver, MetadataDocumentFetcher,
+    PasswordHasher, RegistrationService, ResourceOwnerAuthenticator, SecureRandom,
+    SigningKeyService, TokenService, UnitOfWorkFactory,
 };
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, ScreenRenderer};
@@ -126,6 +126,7 @@ pub struct KomainuBuilder {
     password_hasher: Option<Arc<dyn PasswordHasher>>,
     authenticator: Option<Arc<dyn ResourceOwnerAuthenticator>>,
     jwks_fetcher: Option<Arc<dyn JwksFetcher>>,
+    metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
     subject_resolver: Option<Arc<dyn AssertionSubjectResolver>>,
     key_sealer: Option<Arc<dyn KeySealer>>,
     #[cfg(feature = "http")]
@@ -184,6 +185,18 @@ impl KomainuBuilder {
     /// cannot authenticate.
     pub fn jwks_fetcher(mut self, fetcher: Arc<dyn JwksFetcher>) -> Self {
         self.jwks_fetcher = Some(fetcher);
+        self
+    }
+
+    /// Fetches client ID metadata documents. Used only when
+    /// `ApplicationConfig::client_metadata_document` is enabled. Default with `jwks-uri`:
+    /// `ReqwestMetadataDocumentFetcher` with its default settings. Without a fetcher, URL
+    /// client ids stay unknown clients.
+    pub fn with_metadata_document_fetcher(
+        mut self,
+        fetcher: Arc<dyn MetadataDocumentFetcher>,
+    ) -> Self {
+        self.metadata_document_fetcher = Some(fetcher);
         self
     }
 
@@ -289,6 +302,19 @@ impl KomainuBuilder {
             }
         };
 
+        let metadata_document_fetcher = self.metadata_document_fetcher;
+        #[cfg(feature = "jwks-uri")]
+        let metadata_document_fetcher = match metadata_document_fetcher {
+            None if application_config.client_metadata_document.enabled => {
+                let fetcher = komainu_adapter_http::ReqwestMetadataDocumentFetcher::new(
+                    komainu_adapter_http::MetadataDocumentFetcherConfig::default(),
+                )
+                .map_err(BuildError::MetadataDocumentFetcher)?;
+                Some(Arc::new(fetcher) as Arc<dyn MetadataDocumentFetcher>)
+            }
+            other => other,
+        };
+
         let signing_keys = match &application_config.signing {
             Some(signing) => {
                 let sealer = self.key_sealer.ok_or(BuildError::MissingKeySealer)?;
@@ -307,7 +333,7 @@ impl KomainuBuilder {
             store,
             jwks: Arc::new(JwksResolver::new(jwks_fetcher, clock.clone())),
             client_metadata_documents: Arc::new(ClientMetadataDocumentResolver::new(
-                None,
+                metadata_document_fetcher,
                 clock.clone(),
             )),
             subject_resolver: self
@@ -329,7 +355,8 @@ impl KomainuBuilder {
         let state = {
             let state = AppState::new(authorization.clone(), token.clone(), http_config)
                 .map_err(BuildError::IssuerMismatch)?
-                .with_registration(registration.clone());
+                .with_registration(registration.clone())
+                .with_client_metadata_document(deps.config.client_metadata_document.enabled);
             let state = match &signing_keys {
                 Some(service) => state.with_signing_keys(service.clone()),
                 None => state,
@@ -387,4 +414,8 @@ pub enum BuildError {
     #[cfg(feature = "jwks-uri")]
     #[error("failed to build the JWKS fetcher: {0}")]
     JwksFetcher(#[source] komainu_adapter_http::BuildError),
+    /// The HTTP client for client ID metadata documents could not be created.
+    #[cfg(feature = "jwks-uri")]
+    #[error("failed to build the metadata document fetcher: {0}")]
+    MetadataDocumentFetcher(#[source] komainu_adapter_http::BuildError),
 }

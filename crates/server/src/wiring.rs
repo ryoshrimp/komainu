@@ -5,10 +5,12 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use komainu::adapter_http::{MetadataDocumentFetcherConfig, ReqwestMetadataDocumentFetcher};
 use komainu::adapter_postgres::{PgStoreConfig, PgUnitOfWorkFactory};
 use komainu::adapter_std::{OsSecureRandom, SystemClock};
 use komainu::application::{
-    ApplicationConfig, RegistrationPolicy, RequestContext, ScopeDefinition, new_uuid_v7,
+    ApplicationConfig, ClientMetadataDocumentPolicy, MetadataDocumentFetcher, RegistrationPolicy,
+    RequestContext, ScopeDefinition, new_uuid_v7,
 };
 use komainu::domain::{GrantType, ScopeToken, TokenEndpointAuthMethod};
 use komainu::http::{ContentSecurityPolicy, HttpConfig};
@@ -17,7 +19,8 @@ use komainu::{
 };
 
 use crate::config::{
-    CleanupConfig, Config, LogConfig, RegistrationConfig, RegistrationParts, registration_parts,
+    CleanupConfig, ClientMetadataDocumentConfig, ClientMetadataDocumentParts, Config, LogConfig,
+    RegistrationConfig, RegistrationParts, client_metadata_document_parts, registration_parts,
 };
 
 /// Request body limit of the form endpoints (server.md: fixed, not configurable).
@@ -37,6 +40,10 @@ pub struct Settings {
     pub key_sealer: Option<Arc<dyn KeySealer>>,
     /// How often the signing keys are rotated (`signing.rotation_interval_secs`).
     pub rotation_interval: Duration,
+    /// Fetches client ID metadata documents; `Some` exactly when
+    /// `client_metadata_document.enabled`. Its body limit is `max_document_bytes`. Replace it
+    /// before [`services`] to inject another fetcher (tests do).
+    pub metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
 }
 
 /// Maps `[registration]` to the policy. `unused_client_ttl_secs = 0` means no automatic deletion.
@@ -59,6 +66,39 @@ fn registration_policy(config: RegistrationConfig) -> anyhow::Result<Registratio
     Ok(policy)
 }
 
+/// Maps `[client_metadata_document]` to the policy and, when enabled, the fetcher whose body
+/// limit is `max_document_bytes`.
+#[allow(clippy::type_complexity)]
+fn client_metadata_document_policy(
+    config: &ClientMetadataDocumentConfig,
+) -> anyhow::Result<(
+    ClientMetadataDocumentPolicy,
+    Option<Arc<dyn MetadataDocumentFetcher>>,
+)> {
+    let ClientMetadataDocumentParts {
+        hosts,
+        audiences,
+        scopes,
+        unused_client_ttl_secs,
+    } = client_metadata_document_parts(config)?;
+    let mut policy = ClientMetadataDocumentPolicy::new(config.enabled)
+        .with_allowed_hosts(hosts)
+        .with_access_token_audiences(audiences)
+        .with_unused_client_ttl(unused_client_ttl_secs.map(secs));
+    if let Some(scopes) = scopes {
+        policy = policy.with_allowed_scopes(scopes);
+    }
+    let fetcher = if config.enabled {
+        let mut fetcher_config = MetadataDocumentFetcherConfig::default();
+        fetcher_config.max_body_bytes = config.max_document_bytes;
+        let fetcher = ReqwestMetadataDocumentFetcher::new(fetcher_config)?;
+        Some(Arc::new(fetcher) as Arc<dyn MetadataDocumentFetcher>)
+    } else {
+        None
+    };
+    Ok((policy, fetcher))
+}
+
 fn secs(value: u64) -> time::Duration {
     time::Duration::seconds(i64::try_from(value).unwrap_or(i64::MAX))
 }
@@ -77,6 +117,7 @@ impl Settings {
             signing,
             clients,
             registration,
+            client_metadata_document,
             scopes,
             cleanup,
             log,
@@ -119,7 +160,11 @@ impl Settings {
             .with_audit_retention(time::Duration::days(
                 i64::try_from(cleanup.audit_retention_days).unwrap_or(i64::MAX),
             ));
-        let application = application.with_registration(registration_policy(registration)?);
+        let (metadata_document_policy, metadata_document_fetcher) =
+            client_metadata_document_policy(&client_metadata_document)?;
+        let application = application
+            .with_registration(registration_policy(registration)?)
+            .with_client_metadata_document(metadata_document_policy);
         let mut application = match oauth.refresh_token_max_lifetime_secs {
             Some(value) => application.with_refresh_token_max_lifetime(secs(value)),
             None => application,
@@ -176,6 +221,7 @@ impl Settings {
             log,
             key_sealer,
             rotation_interval: Duration::from_secs(signing.rotation_interval_secs),
+            metadata_document_fetcher,
         })
     }
 }
@@ -205,6 +251,7 @@ pub fn services(
     application: ApplicationConfig,
     http: HttpConfig,
     key_sealer: Option<Arc<dyn KeySealer>>,
+    metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
 ) -> anyhow::Result<Services> {
     let mut builder = Komainu::builder()
         .store(store)
@@ -212,6 +259,9 @@ pub fn services(
         .http_config(http);
     if let Some(sealer) = key_sealer {
         builder = builder.key_sealer(sealer);
+    }
+    if let Some(fetcher) = metadata_document_fetcher {
+        builder = builder.with_metadata_document_fetcher(fetcher);
     }
     let komainu = builder.build()?;
     Ok(Services { komainu })
@@ -337,5 +387,64 @@ mod tests {
         assert!(settings("", "").expect("ok").key_sealer.is_none());
         let on = settings("", &format!("encryption_key = \"{KEY}\"")).expect("ok");
         assert!(on.key_sealer.is_some());
+    }
+
+    fn metadata_document_settings(extra: &str) -> Settings {
+        let mut result = None;
+        Jail::expect_with(|jail| {
+            let file = format!("{EXAMPLE}\n[client_metadata_document]\n{extra}\n");
+            jail.create_file("komainu.toml", &file)?;
+            let mut config = config::load(None).expect("load");
+            config::validate(&mut config).expect("validate");
+            result = Some(Settings::from_config(config).expect("settings"));
+            Ok(())
+        });
+        result.expect("ran")
+    }
+
+    #[test]
+    fn client_metadata_document_is_disabled_without_a_fetcher_by_default() {
+        let settings = settings("", "").expect("ok");
+        let policy = &settings.application.client_metadata_document;
+        assert!(!policy.enabled);
+        assert!(settings.metadata_document_fetcher.is_none());
+        assert_eq!(policy.unused_client_ttl, Some(time::Duration::hours(24)));
+    }
+
+    #[test]
+    fn client_metadata_document_section_maps_to_the_policy_and_a_fetcher() {
+        let settings = metadata_document_settings(
+            "enabled = true\nallowed_hosts = [\"*.example.com\"]\nallowed_scopes = [\"read\"]\n\
+             access_token_audiences = [\"https://api.example.com/\"]\n\
+             max_document_bytes = 1024\nunused_client_ttl_secs = 7200",
+        );
+        let policy = &settings.application.client_metadata_document;
+        assert!(policy.enabled);
+        assert!(policy.allowed_hosts[0].matches("app.example.com"));
+        assert_eq!(policy.allowed_hosts.len(), 1);
+        assert!(!policy.allowed_hosts[0].matches("other.test"));
+        let scopes = policy.allowed_scopes.as_ref().expect("scopes");
+        assert_eq!(scopes.len(), 1);
+        assert_eq!(scopes[0].as_str(), "read");
+        assert_eq!(policy.access_token_audiences.len(), 1);
+        assert_eq!(
+            policy.access_token_audiences[0].as_str(),
+            "https://api.example.com/"
+        );
+        assert_eq!(policy.unused_client_ttl, Some(time::Duration::hours(2)));
+        assert!(settings.metadata_document_fetcher.is_some());
+        settings.application.validate().expect("valid");
+    }
+
+    #[test]
+    fn client_metadata_document_ttl_zero_means_never_delete() {
+        let settings = metadata_document_settings("unused_client_ttl_secs = 0");
+        assert_eq!(
+            settings
+                .application
+                .client_metadata_document
+                .unused_client_ttl,
+            None
+        );
     }
 }

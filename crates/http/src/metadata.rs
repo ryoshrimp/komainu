@@ -50,6 +50,10 @@ pub struct AuthorizationServerMetadata {
     pub authorization_response_iss_parameter_supported: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scopes_supported: Vec<String>,
+    /// draft-ietf-oauth-client-id-metadata-document-03 §5. `true` when client ID metadata
+    /// documents are enabled (see `AppState::with_client_metadata_document`); omitted otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub client_id_metadata_document_supported: bool,
 }
 
 impl AuthorizationServerMetadata {
@@ -122,6 +126,7 @@ impl AuthorizationServerMetadata {
                 .iter()
                 .map(|v| v.as_str().to_owned())
                 .collect(),
+            client_id_metadata_document_supported: false,
         }
     }
 }
