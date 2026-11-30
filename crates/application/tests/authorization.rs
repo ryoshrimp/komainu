@@ -1424,3 +1424,129 @@ fn r7_a_purged_code_no_longer_counts() {
     };
     assert!(query_param(&location, "code").is_some(), "{location}");
 }
+
+fn consent_and_login_flags(
+    fx: &Fixture,
+    client: &ClientId,
+    session: &OpaqueToken,
+    uri: &str,
+) -> (bool, bool) {
+    let outcome = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(client, uri, &[("scope", "read")]),
+        Some(session),
+    ))
+    .unwrap()
+    .outcome;
+    let AuthorizeOutcome::ConsentRequired { prompt, .. } = outcome else {
+        panic!("expected consent for {uri}, got {outcome:?}");
+    };
+    let started = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(client, uri, &[("scope", "read")]),
+        None,
+    ))
+    .unwrap();
+    let view = block_on(fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    (prompt.loopback_redirect, view.loopback_redirect)
+}
+
+#[test]
+fn loopback_redirect_is_flagged_for_dynamic_clients() {
+    for uri in [
+        "http://127.0.0.1:3000/cb",
+        "http://localhost:3000/cb",
+        "http://[::1]:3000/cb",
+    ] {
+        let (fx, client, session) = dynamic_setup(uri);
+        assert_eq!(
+            consent_and_login_flags(&fx, &client, &session, uri),
+            (true, true),
+            "{uri}"
+        );
+    }
+}
+
+#[test]
+fn non_loopback_redirect_is_not_flagged() {
+    for uri in ["https://app.example/cb", "com.example.app:/cb"] {
+        let (fx, client, session) = dynamic_setup(uri);
+        assert_eq!(
+            consent_and_login_flags(&fx, &client, &session, uri),
+            (false, false),
+            "{uri}"
+        );
+    }
+}
+
+#[test]
+fn loopback_redirect_is_judged_per_request() {
+    let (fx, _, session) = dynamic_setup(REDIRECT);
+    let client = insert_dynamic_public_client(
+        &fx,
+        "multi",
+        &["https://app.example/cb", "http://127.0.0.1:3000/cb"],
+    );
+    for (uri, expected) in [
+        ("https://app.example/cb", false),
+        ("http://127.0.0.1:3000/cb", true),
+    ] {
+        assert_eq!(
+            consent_and_login_flags(&fx, &client, &session, uri),
+            (expected, expected),
+            "{uri}"
+        );
+    }
+}
+
+#[test]
+fn admin_public_client_has_no_loopback_warning() {
+    let uri = "http://127.0.0.1:3000/cb";
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let admin_client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    let session = live_session(&fx, &admin_client.id);
+    let mut template = public(&[GrantType::AuthorizationCode]);
+    template.redirect_uris = vec![RedirectUri::try_new(uri.into()).unwrap()];
+    let client = register_public(&fx, template);
+    let outcome = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&client, uri, &[("scope", "read")]),
+        Some(&session),
+    ))
+    .unwrap()
+    .outcome;
+    let AuthorizeOutcome::ConsentRequired { prompt, .. } = outcome else {
+        panic!("expected consent, got {outcome:?}");
+    };
+    assert!(!prompt.unverified);
+    assert!(!prompt.loopback_redirect);
+    let started = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&client, uri, &[("scope", "read")]),
+        None,
+    ))
+    .unwrap();
+    let view = block_on(fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    assert!(!view.unverified);
+    assert!(!view.loopback_redirect);
+}
+
+#[test]
+fn deferred_error_login_has_no_loopback_warning() {
+    let uri = "http://127.0.0.1:3000/cb";
+    let (fx, client, _) = dynamic_setup(uri);
+    let started = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&client, uri, &[("scope", "admin")]),
+        None,
+    ))
+    .unwrap();
+    assert!(matches!(
+        started.outcome,
+        AuthorizeOutcome::LoginRequired { .. }
+    ));
+    let view = block_on(fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    assert!(view.unverified);
+    assert!(!view.loopback_redirect);
+}

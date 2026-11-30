@@ -60,7 +60,7 @@ use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use komainu_bearer::{
-    Authenticated, BearerConfig, BearerLayer, ProtectedResourceMetadata, VerifiedToken,
+    Authenticated, BearerConfig, BearerLayer, Challenge, ProtectedResourceMetadata, VerifiedToken,
 };
 use komainu_bearer_jwt::{Algorithm, JwtVerifier, KeySource};
 use rmcp::handler::server::tool::Extension;
@@ -199,7 +199,11 @@ async fn run(issuer: String, resource: String, listen: String) -> Result<(), Fai
         .and_then(|m| m.with_authorization_server(&issuer))
         .and_then(|m| m.with_scopes_supported(["mcp"]))
         .map_err(|e| config_err(&e))?;
+    let challenge = Challenge::new()
+        .with_scope(["mcp"])
+        .map_err(|e| config_err(&e))?;
     let config = BearerConfig::new(&resource)
+        .map(|c| c.with_challenge(challenge))
         .and_then(|c| c.with_metadata(metadata))
         .map_err(|e| config_err(&e))?;
 

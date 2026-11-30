@@ -156,12 +156,26 @@ pub fn register(fx: &Fixture, input: RegisterClient) -> Registered {
 /// Stores a dynamically registered client (RFC 7591) with the one redirect URI: confidential
 /// for an `https` URI, public otherwise (loopback and private-use URIs are for native apps).
 pub fn insert_dynamic_client(fx: &Fixture, id: &str, redirect_uri: &str) -> ClientId {
+    insert_dynamic(fx, id, &[redirect_uri], redirect_uri.starts_with("https:"))
+}
+
+/// A dynamically registered public client with these redirect URIs.
+pub fn insert_dynamic_public_client(fx: &Fixture, id: &str, redirect_uris: &[&str]) -> ClientId {
+    insert_dynamic(fx, id, redirect_uris, false)
+}
+
+fn insert_dynamic(
+    fx: &Fixture,
+    id: &str,
+    redirect_uris: &[&str],
+    confidential_client: bool,
+) -> ClientId {
     let hash = |seed: &str| {
         OpaqueToken::try_new(Secret::new(format!("{seed:0<43}")))
             .unwrap()
             .hash()
     };
-    let template = if redirect_uri.starts_with("https:") {
+    let template = if confidential_client {
         confidential(&ALL_GRANTS)
     } else {
         public(&[GrantType::AuthorizationCode])
@@ -174,7 +188,10 @@ pub fn insert_dynamic_client(fx: &Fixture, id: &str, redirect_uri: &str) -> Clie
             name: ClientName::try_new("Dynamic App".to_owned()).unwrap(),
             client_type: template.client_type,
             auth_method: template.auth_method,
-            redirect_uris: vec![RedirectUri::try_new(redirect_uri.to_owned()).unwrap()],
+            redirect_uris: redirect_uris
+                .iter()
+                .map(|u| RedirectUri::try_new((*u).to_owned()).unwrap())
+                .collect(),
             grant_types: template.grant_types,
             allowed_scopes: template.allowed_scopes,
             default_scopes: template.default_scopes,
