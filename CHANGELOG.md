@@ -287,8 +287,11 @@ a breaking change bumps the minor version.
   (empty means every defined scope), `access_token_audiences`, `max_document_bytes` (default 5120,
   1 to 65536) and `unused_client_ttl_secs` (default 86400; `0` never deletes, otherwise at least
   3600). Unused CIMD clients are deleted by the cleanup job (`kind="unused_metadata_document_clients"`).
-- `KomainuBuilder::with_metadata_document_fetcher` and `komainu::BuildError::MetadataDocumentFetcher`.
+- `KomainuBuilder::with_metadata_document_fetcher`, `komainu::BuildError::MetadataDocumentFetcher`
+  and `komainu::BuildError::MissingMetadataDocumentFetcher`.
   With the `jwks-uri` feature the builder uses a `ReqwestMetadataDocumentFetcher` by default.
+  Without the feature, `build` returns `BuildError::MissingMetadataDocumentFetcher` when the policy
+  is enabled and no fetcher is given.
 - `ReqwestMetadataDocumentFetcher` and `MetadataDocumentFetcherConfig` in `komainu-adapter-http`,
   and the port `MetadataDocumentFetcher` (with `FetchedMetadataDocument` and
   `MetadataDocumentFetchError`) in `komainu-application`.
@@ -531,8 +534,9 @@ a breaking change bumps the minor version.
   literal must set it), `AuthorizationServerMetadata` has the new field
   `client_id_metadata_document_supported`, and `AuditKind` has the new variant
   `ClientMetadataInvalidated` (`client.metadata_invalidated`).
-- When `[client_metadata_document]` is disabled, or no fetcher is available, a CIMD client that
-  is already stored is treated as an unknown client. Nothing is revoked or deleted, and access
+- When `[client_metadata_document]` is disabled, or a `ClientMetadataDocumentResolver` has no
+  fetcher (`KomainuBuilder` refuses an enabled policy without a fetcher), a CIMD client that is
+  already stored is treated as an unknown client. Nothing is revoked or deleted, and access
   tokens already issued stay valid until they expire. Turning the feature on again restores the
   client.
 - Breaking (new values): `ApplicationConfigError` has the new variant `DurationTooLong`, and

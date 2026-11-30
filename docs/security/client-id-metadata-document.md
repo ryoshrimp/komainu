@@ -79,7 +79,7 @@ token endpoints), [client_metadata_admin.rs](../../crates/application/tests/clie
 | §6.2 | MUST NOT: cache error responses or invalid documents | Met | A failed or invalid fetch does not change the stored document or its expiry. The server remembers only the failure kind for 10 seconds (`FAILURE_BACKOFF`) to limit load, not the content. Tests `invalid_refetch_revokes_grants_but_keeps_the_row`, `failures_are_remembered_for_ten_seconds` |
 | §6.2 | MAY: rate-limit fetches | Met | One fetch per URL at a time (a second request does not wait and gets a transient failure), and a failure is not retried within 10 seconds. Tests `a_concurrent_request_does_not_wait`, `a_dropped_request_leaves_no_state`, `expired_failures_of_other_urls_are_swept` |
 | §7 | MUST: the authorization response includes `iss` | Met | The issuer is added to every authorization response (`error_location` and `issue_code` in [authorization/mod.rs](../../crates/application/src/authorization/mod.rs), RFC 9207) |
-| §8 | `client_id_metadata_document_supported` in the AS metadata | Met | `true` only when `[client_metadata_document] enabled = true`; left out otherwise. Test `the_metadata_advertises_support_only_when_enabled`. See note 2 for a build without a fetcher |
+| §8 | `client_id_metadata_document_supported` in the AS metadata | Met | `true` only when `[client_metadata_document] enabled = true`; left out otherwise. Test `the_metadata_advertises_support_only_when_enabled`. `KomainuBuilder::build` refuses to build when it is enabled and there is no fetcher (`BuildError::MissingMetadataDocumentFetcher`, note 2), so a `KomainuBuilder` build never advertises it without a fetcher. Test `enabled_without_a_fetcher_is_a_build_error` |
 | §9.1 | SHOULD: generated `client_id` strings do not start with `https://` | Met | komainu generates UUID v7 identifiers |
 | §9.2 | MAY: pre-register Client Identifier URLs; SHOULD: fetch at that time | Not implemented | No pre-registration. A URL becomes a client at its first `/authorize` |
 | §10.1 | SHOULD: reject a URL equal to the server's own `issuer` | Met | The issuer, the ID of a registered trusted issuer and the configured `access_token_audiences` (both the CIMD and the registration list) are refused. Tests `urls_of_this_server_are_not_allowed`, `trusted_issuer_urls_are_not_allowed`. Comparison is a raw string comparison (note 8) |
@@ -119,7 +119,9 @@ allowed_hosts = ["*.example.com"]
 - `max_document_bytes` is 5120 by default, range 1 to 65536. `unused_client_ttl_secs` is 86400 by
   default; `0` never deletes, any other value must be at least 3600.
 - The feature needs a fetcher. The server binary builds one. The `komainu` crate builds one with
-  its `jwks-uri` feature (on by default). Without the feature, pass one with `KomainuBuilder::with_metadata_document_fetcher`.
+  its `jwks-uri` feature (on by default). Without the feature, pass one with
+  `KomainuBuilder::with_metadata_document_fetcher`; otherwise `KomainuBuilder::build` returns
+  `BuildError::MissingMetadataDocumentFetcher`.
 
 ### Admin: delete and disable
 
@@ -135,15 +137,19 @@ use `disable`.
 
 1. `client_id_host` on the consent and login screens is the host without the port; the redirect
    host has the port. Two URLs that differ only in the port look the same.
-2. A build without the `jwks-uri` feature and with no fetcher passed still advertises
-   `client_id_metadata_document_supported` when `enabled = true`, but URL `client_id`s are unknown.
+2. A program that embeds komainu without the `jwks-uri` feature must pass a fetcher to turn the
+   feature on; otherwise `KomainuBuilder::build` returns
+   `BuildError::MissingMetadataDocumentFetcher`. A program that builds `komainu_http::AppState`
+   itself decides the advertisement with `AppState::with_client_metadata_document`, and must pass
+   `true` only when its resolver has a fetcher.
 3. `allowed_scopes = []` in `[client_metadata_document]` means all defined scopes; in
    `[registration]` leaving the key out means all.
 4. Access tokens that were already issued to a CIMD client stay valid until they expire after the
    feature is turned off.
-5. Turning the feature off (or removing the fetcher) makes stored CIMD clients unknown. Nothing is
-   revoked or deleted (tests `stored_clients_are_unusable_when_the_policy_is_disabled`,
-   `stored_clients_are_unusable_without_a_fetcher`).
+5. Turning the feature off makes stored CIMD clients unknown. Nothing is revoked or deleted (test
+   `stored_clients_are_unusable_when_the_policy_is_disabled`). A `ClientMetadataDocumentResolver`
+   with no fetcher behaves the same (test `stored_clients_are_unusable_without_a_fetcher`);
+   `KomainuBuilder` refuses an enabled policy without a fetcher (note 2).
 6. At `/token`, when credentials are presented and the document fails for good, the failure is
    audited as `client.authentication_failed` without a reason, like an unknown client. On the
    assertion path (`private_key_jwt`) the reason is `metadata_document_rejected` (test

@@ -305,7 +305,8 @@ To turn it on:
    accepts every host, so any site on the Internet can make a client; use a list in production.
 3. The server binary fetches documents by itself. A program that embeds the `komainu` crate needs
    its `jwks-uri` feature (on by default), or its own fetcher passed with
-   `KomainuBuilder::with_metadata_document_fetcher`.
+   `KomainuBuilder::with_metadata_document_fetcher`. Without either, `KomainuBuilder::build`
+   returns `BuildError::MissingMetadataDocumentFetcher`.
 
 ```toml
 [client_metadata_document]
@@ -328,10 +329,8 @@ CLIENT_ID` is a soft delete that frees the URL only after the cleanup job purges
 then the URL cannot be used. A client that was never used is deleted by the cleanup job after
 `unused_client_ttl_secs`, only while `[client_metadata_document] enabled = true`.
 
-Limits to know: the `client_id` host on the screens has no port; turning the feature off makes the
-stored clients unknown (tokens already issued stay valid until they expire); and a build with
-neither the `jwks-uri` feature nor a fetcher still advertises `client_id_metadata_document_supported`
-but treats URL client IDs as unknown. See the notes in
+Limits to know: the `client_id` host on the screens has no port, and turning the feature off makes
+the stored clients unknown (tokens already issued stay valid until they expire). See the notes in
 [docs/security/client-id-metadata-document.md](docs/security/client-id-metadata-document.md).
 
 ## JWT access tokens
