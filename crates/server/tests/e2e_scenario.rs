@@ -18,9 +18,6 @@ use reqwest::{Client, Response, StatusCode, redirect::Policy};
 use url::Url;
 use url::form_urlencoded;
 
-/// `CODE_CHALLENGE` is the S256 challenge of `CODE_VERIFIER`.
-const CODE_VERIFIER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const CODE_CHALLENGE: &str = "ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA";
 const REDIRECT_URI: &str = "https://app.example/cb";
 const PASSWORD: &str = "e2e-correct-horse-battery";
 const WRONG_PASSWORD: &str = "e2e-wrong-password-value";
@@ -199,17 +196,28 @@ struct Harness {
     token_endpoint: String,
     /// `revocation_endpoint` taken from the metadata document.
     revocation_endpoint: String,
+    /// `code_verifier` of every authorization request sent so far; the last one belongs to the
+    /// latest request. Each request needs its own PKCE pair because the server rejects a
+    /// `code_challenge` that was already used.
+    verifiers: std::sync::Mutex<Vec<String>>,
 }
 
 impl Harness {
+    /// The `code_verifier` matching the latest authorization request.
+    fn verifier(&self) -> String {
+        self.verifiers.lock().unwrap().last().cloned().unwrap()
+    }
+
     fn authorize_url(&self, client_id: &str, scope: &str, extra: &[(&str, &str)]) -> String {
+        let (verifier, challenge) = komainu_testkit::pkce::fresh_pair();
+        self.verifiers.lock().unwrap().push(verifier);
         let mut pairs = vec![
             ("response_type", "code"),
             ("client_id", client_id),
             ("redirect_uri", REDIRECT_URI),
             ("scope", scope),
             ("state", "xyz"),
-            ("code_challenge", CODE_CHALLENGE),
+            ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
         ];
         pairs.extend_from_slice(extra);
@@ -283,7 +291,7 @@ impl Harness {
                     ("grant_type", "authorization_code"),
                     ("code", code),
                     ("redirect_uri", REDIRECT_URI),
-                    ("code_verifier", CODE_VERIFIER),
+                    ("code_verifier", &self.verifier()),
                 ],
                 None,
             )
@@ -417,6 +425,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
         base,
         token_endpoint,
         revocation_endpoint,
+        verifiers: Default::default(),
     };
 
     // Library access for F-4 / F-10 (verify_access_token) on the same database.
@@ -439,7 +448,6 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
 
     let web = (web_id.as_str(), web_secret.as_str());
     let mut secrets: Vec<(&str, String)> = vec![
-        ("code verifier", CODE_VERIFIER.to_owned()),
         ("password", PASSWORD.into()),
         ("wrong password", WRONG_PASSWORD.into()),
         ("wrong client secret", WRONG_SECRET.into()),
@@ -630,7 +638,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
                 ("grant_type", "authorization_code"),
                 ("code", &code1),
                 ("redirect_uri", REDIRECT_URI),
-                ("code_verifier", CODE_VERIFIER),
+                ("code_verifier", &h.verifier()),
             ],
             None,
         )
@@ -940,6 +948,13 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
     assert!(
         logs.contains("\"level\":\"DEBUG\""),
         "the debug filter produced no DEBUG line"
+    );
+    secrets.extend(
+        h.verifiers
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|verifier| ("code verifier", verifier.clone())),
     );
     for (label, value) in &secrets {
         assert!(value.len() >= 8, "{label} is too short to be meaningful");
