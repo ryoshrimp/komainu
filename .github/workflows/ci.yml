@@ -54,3 +54,34 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories
+
+  mcp-e2e:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: komainu
+          POSTGRES_PASSWORD: komainu
+          POSTGRES_DB: komainu
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U komainu" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/mcp-e2e/package-lock.json
+      - run: npm ci
+        working-directory: scripts/mcp-e2e
+      - run: scripts/mcp-e2e/run.sh
+        env:
+          KOMAINU_DATABASE__URL: postgres://komainu:komainu@localhost:5432/komainu
