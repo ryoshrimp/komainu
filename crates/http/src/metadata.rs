@@ -1,11 +1,12 @@
 //! `GET /.well-known/oauth-authorization-server` (RFC 8414).
 
 use axum::extract::State;
-use axum::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE, PRAGMA};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use komainu_application::ServerCapabilities;
 use serde::Serialize;
+use url::Url;
 
 use crate::oauth_error::JSON_CONTENT_TYPE;
 use crate::state::{AppState, HttpConfig};
@@ -54,6 +55,18 @@ pub struct AuthorizationServerMetadata {
     /// documents are enabled (see `AppState::with_client_metadata_document`); omitted otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub client_id_metadata_document_supported: bool,
+    /// RFC 8414 §2. From `MetadataConfig::service_documentation`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_documentation: Option<String>,
+    /// RFC 8414 §2. From `MetadataConfig::ui_locales_supported`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ui_locales_supported: Vec<String>,
+    /// RFC 8414 §2. From `MetadataConfig::op_policy_uri`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub op_policy_uri: Option<String>,
+    /// RFC 8414 §2. From `MetadataConfig::op_tos_uri`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub op_tos_uri: Option<String>,
 }
 
 impl AuthorizationServerMetadata {
@@ -127,6 +140,10 @@ impl AuthorizationServerMetadata {
                 .map(|v| v.as_str().to_owned())
                 .collect(),
             client_id_metadata_document_supported: false,
+            service_documentation: None,
+            ui_locales_supported: Vec::new(),
+            op_policy_uri: None,
+            op_tos_uri: None,
         }
     }
 }
@@ -143,21 +160,236 @@ impl IntoResponse for AuthorizationServerMetadata {
 pub(crate) fn metadata_response(metadata: &AuthorizationServerMetadata) -> Response {
     // Plain strings and vectors of strings always serialize.
     let body = serde_json::to_vec(metadata).expect("metadata always serializes");
-    (
+    json_response(body, "public, max-age=3600", false)
+}
+
+pub(crate) async fn serve(State(state): State<AppState>) -> Response {
+    state.metadata_response().await
+}
+
+impl AppState {
+    /// The response of `GET /.well-known/oauth-authorization-server`, including
+    /// `signed_metadata` when it is enabled. For embedders that serve the metadata from their
+    /// own route (for example when the issuer has a path).
+    ///
+    /// When `signed_metadata` cannot be produced the response is still 200 with the unsigned
+    /// body, but with `Cache-Control: no-store` and `Pragma: no-cache`.
+    pub async fn metadata_response(&self) -> Response {
+        let metadata = &*self.metadata;
+        let Some(signer) = &self.metadata_signer else {
+            return metadata_response(metadata);
+        };
+        match signer.get_or_sign(&metadata.issuer, metadata).await {
+            Ok(signed) => {
+                #[derive(Serialize)]
+                struct Signed<'a> {
+                    #[serde(flatten)]
+                    metadata: &'a AuthorizationServerMetadata,
+                    signed_metadata: &'a str,
+                }
+                let body = serde_json::to_vec(&Signed {
+                    metadata,
+                    signed_metadata: &signed,
+                })
+                .expect("metadata always serializes");
+                json_response(body, "public, max-age=3600", false)
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, "signed metadata could not be produced");
+                let body = serde_json::to_vec(metadata).expect("metadata always serializes");
+                json_response(body, "no-store", true)
+            }
+        }
+    }
+}
+
+fn json_response(body: Vec<u8>, cache_control: &'static str, pragma: bool) -> Response {
+    let mut response = (
         StatusCode::OK,
         [
             (CONTENT_TYPE, HeaderValue::from_static(JSON_CONTENT_TYPE)),
-            (
-                CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=3600"),
-            ),
+            (CACHE_CONTROL, HeaderValue::from_static(cache_control)),
             (ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*")),
         ],
         body,
     )
-        .into_response()
+        .into_response();
+    if pragma {
+        response
+            .headers_mut()
+            .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    }
+    response
 }
 
-pub(crate) async fn serve(State(state): State<AppState>) -> Response {
-    metadata_response(&state.metadata)
+/// Optional members of the authorization server metadata. The default publishes no extra
+/// member, publishes `scopes_supported` and does not sign.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetadataConfig {
+    service_documentation: Option<Url>,
+    op_policy_uri: Option<Url>,
+    op_tos_uri: Option<Url>,
+    ui_locales_supported: Vec<String>,
+    publish_scopes: bool,
+    signed_metadata: bool,
+}
+
+impl Default for MetadataConfig {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn check_scheme(url: &Url) -> Result<(), MetadataConfigError> {
+    if matches!(url.scheme(), "http" | "https") {
+        Ok(())
+    } else {
+        Err(MetadataConfigError::InvalidDocumentUrl)
+    }
+}
+
+/// Simplified BCP 47 shape: `-` separated subtags of 1 to 8 ASCII alphanumerics, the first
+/// one 2 to 8 ASCII letters.
+fn is_well_formed_tag(tag: &str) -> bool {
+    let mut subtags = tag.split('-');
+    let first = subtags.next().unwrap_or("");
+    (2..=8).contains(&first.len())
+        && first.bytes().all(|b| b.is_ascii_alphabetic())
+        && subtags
+            .all(|s| (1..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+impl MetadataConfig {
+    /// No optional member, `publish_scopes = true`, `signed_metadata = false`.
+    pub fn new() -> Self {
+        Self {
+            service_documentation: None,
+            op_policy_uri: None,
+            op_tos_uri: None,
+            ui_locales_supported: Vec::new(),
+            publish_scopes: true,
+            signed_metadata: false,
+        }
+    }
+
+    /// Sets `service_documentation`, replacing an earlier value.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidDocumentUrl` unless the scheme is `http` or `https`.
+    pub fn with_service_documentation(mut self, url: Url) -> Result<Self, MetadataConfigError> {
+        check_scheme(&url)?;
+        self.service_documentation = Some(url);
+        Ok(self)
+    }
+
+    /// Sets `op_policy_uri`. Same rules as [`MetadataConfig::with_service_documentation`].
+    ///
+    /// # Errors
+    ///
+    /// `InvalidDocumentUrl` unless the scheme is `http` or `https`.
+    pub fn with_op_policy_uri(mut self, url: Url) -> Result<Self, MetadataConfigError> {
+        check_scheme(&url)?;
+        self.op_policy_uri = Some(url);
+        Ok(self)
+    }
+
+    /// Sets `op_tos_uri`. Same rules as [`MetadataConfig::with_service_documentation`].
+    ///
+    /// # Errors
+    ///
+    /// `InvalidDocumentUrl` unless the scheme is `http` or `https`.
+    pub fn with_op_tos_uri(mut self, url: Url) -> Result<Self, MetadataConfigError> {
+        check_scheme(&url)?;
+        self.op_tos_uri = Some(url);
+        Ok(self)
+    }
+
+    /// Sets `ui_locales_supported` (replacing an earlier value), keeping order and case.
+    /// An empty list omits the member.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidUiLocale(tag)` for a tag that is not well-formed (`-` separated subtags of 1 to
+    /// 8 ASCII alphanumerics, the first one 2 to 8 ASCII letters);
+    /// `DuplicateUiLocale(tag)` for the second of two tags that are equal ignoring ASCII case.
+    pub fn with_ui_locales_supported<I, S>(mut self, tags: I) -> Result<Self, MetadataConfigError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut accepted: Vec<String> = Vec::new();
+        for tag in tags {
+            let tag = tag.into();
+            if !is_well_formed_tag(&tag) {
+                return Err(MetadataConfigError::InvalidUiLocale(tag));
+            }
+            if accepted.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+                return Err(MetadataConfigError::DuplicateUiLocale(tag));
+            }
+            accepted.push(tag);
+        }
+        self.ui_locales_supported = accepted;
+        Ok(self)
+    }
+
+    /// `false` omits `scopes_supported`. Default `true`.
+    #[must_use]
+    pub fn with_publish_scopes(mut self, publish: bool) -> Self {
+        self.publish_scopes = publish;
+        self
+    }
+
+    /// `true` adds `signed_metadata` when signing keys are given
+    /// (`AppState::with_signing_keys`). Default `false`.
+    #[must_use]
+    pub fn with_signed_metadata(mut self, enabled: bool) -> Self {
+        self.signed_metadata = enabled;
+        self
+    }
+
+    /// The `service_documentation` URL.
+    pub fn service_documentation(&self) -> Option<&Url> {
+        self.service_documentation.as_ref()
+    }
+
+    /// The `op_policy_uri` URL.
+    pub fn op_policy_uri(&self) -> Option<&Url> {
+        self.op_policy_uri.as_ref()
+    }
+
+    /// The `op_tos_uri` URL.
+    pub fn op_tos_uri(&self) -> Option<&Url> {
+        self.op_tos_uri.as_ref()
+    }
+
+    /// The `ui_locales_supported` tags.
+    pub fn ui_locales_supported(&self) -> &[String] {
+        &self.ui_locales_supported
+    }
+
+    /// Whether `scopes_supported` is published.
+    pub fn publish_scopes(&self) -> bool {
+        self.publish_scopes
+    }
+
+    /// Whether `signed_metadata` is requested.
+    pub fn signed_metadata(&self) -> bool {
+        self.signed_metadata
+    }
+}
+
+/// Why a [`MetadataConfig`] value was rejected.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum MetadataConfigError {
+    /// A documentation, policy or terms of service URL is not `http` or `https`.
+    #[error("documentation, policy and terms of service URLs must be http or https")]
+    InvalidDocumentUrl,
+    /// A `ui_locales_supported` tag is not well-formed.
+    #[error("not a well-formed language tag: {0:?}")]
+    InvalidUiLocale(String),
+    /// A `ui_locales_supported` tag repeats an earlier one (ignoring ASCII case).
+    #[error("duplicate language tag: {0:?}")]
+    DuplicateUiLocale(String),
 }

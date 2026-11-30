@@ -1,6 +1,7 @@
 //! Server signing keys: rotation, revocation, the JWKS and signing.
 
 mod cache;
+mod cached;
 mod config;
 mod error;
 
@@ -19,6 +20,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use self::cache::{Cached, KeyCache};
+pub use self::cached::CachedJwtSigner;
 pub use self::config::{SigningConfig, SigningConfigError};
 pub use self::error::SigningKeyError;
 use crate::audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
@@ -102,6 +104,11 @@ impl SigningKeyService {
             config,
             cache: KeyCache::default(),
         }
+    }
+
+    /// The current time of the service's clock.
+    pub(crate) fn now(&self) -> OffsetDateTime {
+        self.clock.now()
     }
 
     pub fn config(&self) -> &SigningConfig {

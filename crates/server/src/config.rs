@@ -14,7 +14,9 @@ use komainu::application::{HostPattern, RegistrationMode};
 use komainu::domain::{
     GrantType, ResourceUri, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
 };
-use komainu::http::{ContentSecurityPolicy, HttpConfig, HttpConfigError};
+use komainu::http::{
+    ContentSecurityPolicy, HttpConfig, HttpConfigError, MetadataConfig, MetadataConfigError, Url,
+};
 use serde::Deserialize;
 
 /// Defaults of every item that has one. `server.public_base_url` and `database.url` have
@@ -71,6 +73,11 @@ access_token_audiences = []
 max_document_bytes = 5120
 unused_client_ttl_secs = 86400
 
+[metadata]
+ui_locales_supported = []
+publish_scopes = true
+signed_metadata = false
+
 [cleanup]
 enabled = true
 interval_secs = 600
@@ -113,6 +120,7 @@ pub struct Config {
     pub clients: ClientsConfig,
     pub registration: RegistrationConfig,
     pub client_metadata_document: ClientMetadataDocumentConfig,
+    pub metadata: MetadataSection,
     #[serde(default)]
     pub scopes: Vec<ScopeConfig>,
     pub cleanup: CleanupConfig,
@@ -211,6 +219,24 @@ pub struct ClientMetadataDocumentConfig {
     pub max_document_bytes: usize,
     /// 0 turns the automatic deletion of unused clients off; otherwise 3600 to 3153600000.
     pub unused_client_ttl_secs: u64,
+}
+
+/// Optional authorization server metadata members (`[metadata]`).
+#[derive(Debug, Deserialize)]
+pub struct MetadataSection {
+    /// `service_documentation`: an absolute http(s) URL.
+    #[serde(default)]
+    pub service_documentation: Option<String>,
+    #[serde(default)]
+    pub op_policy_uri: Option<String>,
+    #[serde(default)]
+    pub op_tos_uri: Option<String>,
+    /// Well-formed language tags, e.g. `["ja", "en-US"]`.
+    pub ui_locales_supported: Vec<String>,
+    /// `false` omits `scopes_supported`.
+    pub publish_scopes: bool,
+    /// `true` adds `signed_metadata`; `[signing]` must be enabled.
+    pub signed_metadata: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -426,6 +452,12 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
 
     validate_extension_points(&config.oauth)?;
     validate_signing(&config.signing)?;
+    metadata_config(&config.metadata)?;
+    if config.metadata.signed_metadata && !config.signing.enabled() {
+        return Err(invalid(
+            "metadata.signed_metadata requires signing to be enabled (set signing.encryption_key)",
+        ));
+    }
 
     validate_log_filter(&config.log)?;
 
@@ -561,6 +593,46 @@ pub fn client_metadata_document_parts(
         scopes,
         unused_client_ttl_secs,
     })
+}
+
+/// Validates `[metadata]` and returns the typed value. `validate` and the wiring both call it.
+pub fn metadata_config(section: &MetadataSection) -> Result<MetadataConfig, ConfigError> {
+    let url = |key: &str, value: &Option<String>| -> Result<Option<Url>, ConfigError> {
+        value
+            .as_deref()
+            .map(|text| {
+                Url::parse(text)
+                    .map_err(|e| invalid(format!("metadata.{key}: not an absolute URL: {e}")))
+            })
+            .transpose()
+    };
+    let document = |key: &str, error: MetadataConfigError| match error {
+        MetadataConfigError::InvalidDocumentUrl => {
+            invalid(format!("metadata.{key}: must be http or https"))
+        }
+        other => invalid(format!("metadata.{key}: {other}")),
+    };
+    let mut config = MetadataConfig::new();
+    if let Some(value) = url("service_documentation", &section.service_documentation)? {
+        config = config
+            .with_service_documentation(value)
+            .map_err(|e| document("service_documentation", e))?;
+    }
+    if let Some(value) = url("op_policy_uri", &section.op_policy_uri)? {
+        config = config
+            .with_op_policy_uri(value)
+            .map_err(|e| document("op_policy_uri", e))?;
+    }
+    if let Some(value) = url("op_tos_uri", &section.op_tos_uri)? {
+        config = config
+            .with_op_tos_uri(value)
+            .map_err(|e| document("op_tos_uri", e))?;
+    }
+    Ok(config
+        .with_ui_locales_supported(section.ui_locales_supported.iter().cloned())
+        .map_err(|e| invalid(format!("metadata.ui_locales_supported: {e}")))?
+        .with_publish_scopes(section.publish_scopes)
+        .with_signed_metadata(section.signed_metadata))
 }
 
 /// Parses `registration.mode`.
@@ -1125,6 +1197,114 @@ mod tests {
             assert_eq!(parts.hosts.len(), 2);
             assert_eq!(parts.unused_client_ttl_secs, Some(3600));
             assert!(parts.scopes.is_none());
+            Ok(())
+        });
+    }
+
+    fn metadata_text(extra: &str) -> Result<Config, ConfigError> {
+        let mut result = None;
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", &format!("{EXAMPLE}\n[metadata]\n{extra}\n"))?;
+            result = Some(load_validated(jail));
+            Ok(())
+        });
+        result.expect("ran")
+    }
+
+    #[test]
+    fn metadata_defaults_publish_scopes_and_do_not_sign() {
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", EXAMPLE)?;
+            let config = load_validated(jail).expect("valid");
+            let parts = metadata_config(&config.metadata).expect("parts");
+            assert!(parts.publish_scopes());
+            assert!(!parts.signed_metadata());
+            assert!(parts.service_documentation().is_none());
+            assert!(parts.op_policy_uri().is_none());
+            assert!(parts.op_tos_uri().is_none());
+            assert!(parts.ui_locales_supported().is_empty());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn metadata_keys_reach_the_config() {
+        let config = metadata_text(
+            "service_documentation = \"https://docs.example.com/\"\n\
+             op_policy_uri = \"https://example.com/policy\"\n\
+             op_tos_uri = \"http://example.com/tos\"\n\
+             ui_locales_supported = [\"ja\", \"en-US\"]\n\
+             publish_scopes = false",
+        )
+        .expect("valid");
+        let parts = metadata_config(&config.metadata).expect("parts");
+        assert_eq!(
+            parts.service_documentation().map(Url::as_str),
+            Some("https://docs.example.com/")
+        );
+        assert_eq!(
+            parts.op_policy_uri().map(Url::as_str),
+            Some("https://example.com/policy")
+        );
+        assert_eq!(
+            parts.op_tos_uri().map(Url::as_str),
+            Some("http://example.com/tos")
+        );
+        assert_eq!(parts.ui_locales_supported(), ["ja", "en-US"]);
+        assert!(!parts.publish_scopes());
+        assert!(!parts.signed_metadata());
+        Jail::expect_with(|jail| {
+            let file = with_section("[signing]", &format!("encryption_key = \"{KEY}\""))
+                + "\n[metadata]\nsigned_metadata = true\n";
+            jail.create_file("komainu.toml", &file).expect("write");
+            let config = load_validated(jail).expect("valid");
+            let parts = metadata_config(&config.metadata).expect("parts");
+            assert!(parts.signed_metadata());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn metadata_values_are_checked() {
+        for (extra, key) in [
+            (
+                "service_documentation = \"docs\"",
+                "metadata.service_documentation",
+            ),
+            ("op_tos_uri = \"ftp://x\"", "metadata.op_tos_uri"),
+            (
+                "op_policy_uri = \"mailto:a@example.com\"",
+                "metadata.op_policy_uri",
+            ),
+            (
+                "ui_locales_supported = [\"ja_JP\"]",
+                "metadata.ui_locales_supported",
+            ),
+            (
+                "ui_locales_supported = [\"en\", \"EN\"]",
+                "metadata.ui_locales_supported",
+            ),
+        ] {
+            let text = metadata_text(extra).expect_err("rejected").to_string();
+            assert!(text.starts_with(key), "{extra}: {text}");
+        }
+    }
+
+    #[test]
+    fn signed_metadata_requires_signing() {
+        let text = metadata_text("signed_metadata = true")
+            .expect_err("rejected")
+            .to_string();
+        assert_eq!(
+            text,
+            "metadata.signed_metadata requires signing to be enabled (set signing.encryption_key)"
+        );
+        Jail::expect_with(|jail| {
+            let file = with_section("[signing]", &format!("encryption_key = \"{KEY}\""))
+                + "\n[metadata]\nsigned_metadata = true\n";
+            jail.create_file("komainu.toml", &file).expect("write");
+            let config = load_validated(jail).expect("valid");
+            assert!(config.metadata.signed_metadata);
             Ok(())
         });
     }

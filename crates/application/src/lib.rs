@@ -54,8 +54,8 @@ pub use registration::{
     RegistrationService,
 };
 pub use signing::{
-    RevokeOutcome, RotationReport, SigningConfig, SigningConfigError, SigningKeyError,
-    SigningKeyService, SigningKeySummary,
+    CachedJwtSigner, RevokeOutcome, RotationReport, SigningConfig, SigningConfigError,
+    SigningKeyError, SigningKeyService, SigningKeySummary,
 };
 pub use token::{
     AccessTokenInfo, ClientAuthentication, IntrospectedToken, Introspection, IntrospectionError,

@@ -54,7 +54,9 @@ Grants and endpoints:
   also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
   `private_key_jwt`, the jwt-bearer grant and the signing algorithms, and `registration_endpoint`
   when dynamic client registration is on, and `client_id_metadata_document_supported` when client ID
-  metadata documents are on
+  metadata documents are on. The `[metadata]` section adds `service_documentation`, `op_policy_uri`,
+  `op_tos_uri` and `ui_locales_supported`, can hide `scopes_supported`, and can add a signed
+  `signed_metadata` (RFC 8414 §2.1)
 - Dynamic client registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591) and
   [RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)): `POST /register` and
   `GET`, `PUT` and `DELETE /register/{client_id}`. Off by default; see
@@ -131,11 +133,12 @@ Introspection), [docs/security/rfc6750.md](docs/security/rfc6750.md) for RFC 675
 Token Usage, the resource server side), [docs/security/rfc7591.md](docs/security/rfc7591.md) for
 RFC 7591 (Dynamic Client Registration), [docs/security/rfc7592.md](docs/security/rfc7592.md)
 for RFC 7592 (Registration Management) and [docs/security/rfc9728.md](docs/security/rfc9728.md)
-for RFC 9728 (Protected Resource Metadata) and
+for RFC 9728 (Protected Resource Metadata),
+[docs/security/rfc8414.md](docs/security/rfc8414.md) for RFC 8414 (Authorization Server Metadata) and
 [docs/security/client-id-metadata-document.md](docs/security/client-id-metadata-document.md) for the
 OAuth Client ID Metadata Document draft (version 03).
 
-Not supported (yet): OpenID Connect, signed metadata, the implicit
+Not supported (yet): OpenID Connect, the implicit
 and password grants, external identity providers, rate limiting of logins and of `POST /register` (do both in the reverse proxy), TLS termination (use a reverse proxy),
 translations of the built-in screens (they are English only; see
 [Embedding](#embedding-as-a-library) to replace them), and a REST/UI for administration.
@@ -199,6 +202,7 @@ Environment variables override the file: `KOMAINU_<SECTION>__<KEY>`, for example
 | `[clients]` | `allow_public` |
 | `[registration]` | `mode` (`disabled`, `initial_access_token` or `open`), `allowed_scopes`, `access_token_audiences`, `unused_client_ttl_secs`, `require_software_statement` |
 | `[client_metadata_document]` | `enabled`, `allowed_hosts`, `allowed_scopes`, `access_token_audiences`, `max_document_bytes`, `unused_client_ttl_secs` |
+| `[metadata]` | `service_documentation`, `op_policy_uri`, `op_tos_uri`, `ui_locales_supported`, `publish_scopes`, `signed_metadata` |
 | `[[scopes]]` | `name` and `description` of every scope clients may use |
 | `[cleanup]` | `enabled`, `interval_secs`, `grace_secs`, `audit_retention_days` |
 | `[log]` | `format` (`json` or `pretty`), `filter` (`RUST_LOG` takes precedence) |

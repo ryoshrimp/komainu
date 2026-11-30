@@ -126,6 +126,7 @@ async fn connect_services(settings: Settings) -> Result<wiring::Services, Exit> 
         settings.http,
         settings.key_sealer,
         settings.metadata_document_fetcher,
+        settings.metadata,
     )
     .map_err(Exit::runtime)
 }

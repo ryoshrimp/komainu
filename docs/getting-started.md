@@ -109,6 +109,30 @@ without the `jwks-uri` feature must call
 `KomainuBuilder::with_metadata_document_fetcher`, or `KomainuBuilder::build` fails with
 `BuildError::MissingMetadataDocumentFetcher`.
 
+Optional members of the authorization server metadata ([RFC 8414](https://www.rfc-editor.org/rfc/rfc8414))
+are set in `[metadata]` (every key is optional):
+
+```toml
+[metadata]
+service_documentation = "https://docs.example.com/"  # absolute http(s) URL
+op_policy_uri = "https://example.com/policy"         # policy for client registrants
+op_tos_uri = "https://example.com/terms"             # terms of service
+ui_locales_supported = ["ja", "en-US"]               # language tags of the UI; default []
+publish_scopes = true                                # default true; false leaves scopes_supported out
+signed_metadata = false                              # default false; true adds signed_metadata
+```
+
+`signed_metadata = true` needs `[signing]` to be on (`signing.encryption_key`, see
+[7. Enable signing keys](#7-enable-signing-keys-optional)); otherwise the
+configuration check fails with `metadata.signed_metadata requires signing to be enabled (set
+signing.encryption_key)`. The signed JWT is reused while the same signing key is active. If komainu
+cannot sign, `GET /.well-known/oauth-authorization-server` still answers `200` with the document
+without `signed_metadata`, and with `Cache-Control: no-store` and `Pragma: no-cache`. If the key
+store fails after a first signing, komainu keeps using the last signed JWT and answers with
+`public, max-age=3600`. A URL that is not an absolute `http`
+or `https` URL, or a malformed language tag, stops the server at startup with
+`metadata.<key>: <reason>`. See the [RFC 8414 checklist](security/rfc8414.md).
+
 ## 5. Client credentials
 
 ```sh
@@ -424,7 +448,8 @@ see the [checklist](security/rfc10017.md)).
   defines. If it has a path (for example `https://example.com/auth`), RFC 8414 section 3.1 puts
   the document at `/.well-known/oauth-authorization-server/auth`, so the reverse proxy must
   forward that URL to the backend's `/.well-known/oauth-authorization-server`. This assumes the
-  proxy strips `/auth` before passing requests to the backend. With nginx:
+  proxy strips `/auth` before passing requests to the backend. A program that embeds komainu can
+  return the same response from its own route with `Komainu::metadata_response`. With nginx:
 
   ```nginx
   location = /.well-known/oauth-authorization-server/auth {

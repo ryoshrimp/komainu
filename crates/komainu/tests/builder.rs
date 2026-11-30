@@ -337,6 +337,45 @@ mod flow {
     }
 
     #[tokio::test]
+    async fn metadata_config_is_served_and_metadata_response_matches_the_router() {
+        use komainu::http::{MetadataConfig, Url};
+        let config = MetadataConfig::new()
+            .with_service_documentation(Url::parse("https://docs.example.com/").unwrap())
+            .unwrap();
+        let komainu = builder().with_metadata_config(config).build().unwrap();
+        let routed = send(&komainu, get("/.well-known/oauth-authorization-server", "")).await;
+        assert_eq!(routed.status, StatusCode::OK);
+        let json: serde_json::Value = serde_json::from_str(&routed.body).unwrap();
+        assert_eq!(json["service_documentation"], "https://docs.example.com/");
+
+        let direct = komainu.metadata_response().await;
+        assert_eq!(direct.status(), routed.status);
+        for name in [
+            "cache-control",
+            "content-type",
+            "access-control-allow-origin",
+        ] {
+            assert_eq!(direct.headers().get(name).unwrap(), routed.header(name));
+        }
+        let body = direct.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(String::from_utf8_lossy(&body), routed.body);
+    }
+
+    #[test]
+    fn signed_metadata_without_signing_is_reported() {
+        use komainu::http::MetadataConfig;
+        let error = builder()
+            .with_metadata_config(MetadataConfig::new().with_signed_metadata(true))
+            .build()
+            .err()
+            .unwrap();
+        assert!(matches!(
+            error,
+            komainu::BuildError::SignedMetadataRequiresSigning
+        ));
+    }
+
+    #[tokio::test]
     async fn csrf_cookie_lives_as_long_as_the_authorization_request() {
         let komainu = builder()
             .application_config(
