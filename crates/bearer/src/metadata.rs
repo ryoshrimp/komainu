@@ -265,6 +265,16 @@ impl ProtectedResourceMetadata {
         &self.scopes_supported
     }
 
+    /// Keeps `bearer_methods_supported` in step with the form body setting of a
+    /// [`BearerConfig`](crate::BearerConfig).
+    pub(crate) fn set_form_body_method(&mut self, allow: bool) {
+        self.bearer_methods_supported = if allow {
+            vec!["header", "body"]
+        } else {
+            vec!["header"]
+        };
+    }
+
     /// `"header"`, then `"body"` when the form body is allowed.
     pub fn bearer_methods_supported(&self) -> &[&'static str] {
         &self.bearer_methods_supported
