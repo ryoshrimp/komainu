@@ -53,6 +53,8 @@ let app = Router::new().route("/items", get(list_items)).route_layer(layer);
 
 A token is accepted when its header `typ` is `at+jwt` (compared without regard to case; `application/at+jwt` is also fine), its `alg` is allowed, the signature is valid for the key that `kid` selects (or, without `kid`, for one of the keys of its `alg`), `iss` is the issuer, `aud` contains the resource, `exp` is in the future (`nbf` and `iat` are checked too when present), and it has `client_id` and `sub`. `leeway` (60 s by default) is the allowed clock skew. Anything else is `Ok(None)` from `verify`, which `BearerLayer` answers with `401 invalid_token`. The token is never written to a log or an error.
 
+The `Clock` (and `SystemClock`) that the builder takes are those of `komainu-bearer`, which `komainu-bearer-jwt` re-exports, so one implementation serves this verifier and `komainu-bearer-introspection`.
+
 The verified token is mapped as follows: `client_id` and `scopes` (from the space-separated `scope`, empty when absent) are copied, `audiences` keeps the order of `aud`, and `expires_at` is `exp`. `subject` is `None` when `sub` equals `client_id` (the token was issued to the client itself by the client credentials grant, as with `komainu_http::TokenServiceVerifier`), and `Some(sub)` otherwise.
 
 ## Key cache
@@ -64,7 +66,7 @@ The verified token is mapped as follows: `client_id` and `scopes` (from the spac
 
 ## Revocation is not detected
 
-This crate verifies the token with public keys on the resource server. It cannot know that the token was revoked (`POST /revoke`, a reused authorization code, a disabled client or user). It accepts the token until `exp`, which is `access_token_ttl_secs` (1 hour by default) after issue. Keep the lifetime of access tokens short, or use token introspection ([RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)) when a revocation must take effect at once.
+This crate verifies the token with public keys on the resource server. It cannot know that the token was revoked (`POST /revoke`, a reused authorization code, a disabled client or user). It accepts the token until `exp`, which is `access_token_ttl_secs` (1 hour by default) after issue. Keep the lifetime of access tokens short, or use token introspection ([RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)) when a revocation must take effect at once: `komainu-bearer-introspection` provides `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server about every token.
 
 ## URLs
 

@@ -2,10 +2,10 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use komainu_bearer::Clock;
 use komainu_jose::{Algorithm, JwkSet};
 use time::{Duration, OffsetDateTime};
 
-use crate::clock::Clock;
 use crate::error::KeyFetchError;
 use crate::fetch;
 
