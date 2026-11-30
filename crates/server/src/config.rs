@@ -209,7 +209,7 @@ pub struct ClientMetadataDocumentConfig {
     pub access_token_audiences: Vec<String>,
     /// Largest document body in bytes, `1..=65536`.
     pub max_document_bytes: usize,
-    /// 0 turns the automatic deletion of unused clients off; otherwise at least 3600.
+    /// 0 turns the automatic deletion of unused clients off; otherwise 3600 to 3153600000.
     pub unused_client_ttl_secs: u64,
 }
 
@@ -353,6 +353,53 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
         return Err(invalid(
             "oauth.refresh_token_max_lifetime_secs must be 1 or greater",
         ));
+    }
+
+    let secs_limited = [
+        ("server.shutdown_timeout_secs", server.shutdown_timeout_secs),
+        (
+            "database.acquire_timeout_secs",
+            config.database.acquire_timeout_secs,
+        ),
+        ("session.ttl_secs", config.session.ttl_secs),
+        (
+            "oauth.authorization_code_ttl_secs",
+            config.oauth.authorization_code_ttl_secs,
+        ),
+        (
+            "oauth.access_token_ttl_secs",
+            config.oauth.access_token_ttl_secs,
+        ),
+        (
+            "oauth.refresh_token_ttl_secs",
+            config.oauth.refresh_token_ttl_secs,
+        ),
+        (
+            "oauth.refresh_token_max_lifetime_secs",
+            config.oauth.refresh_token_max_lifetime_secs.unwrap_or(0),
+        ),
+        (
+            "oauth.authorization_request_ttl_secs",
+            config.oauth.authorization_request_ttl_secs,
+        ),
+        (
+            "registration.unused_client_ttl_secs",
+            config.registration.unused_client_ttl_secs,
+        ),
+        ("cleanup.interval_secs", config.cleanup.interval_secs),
+        ("cleanup.grace_secs", config.cleanup.grace_secs),
+    ];
+    for (name, value) in secs_limited {
+        if value > MAX_DURATION_SECS {
+            return Err(invalid(format!(
+                "{name} must be {MAX_DURATION_SECS} or less"
+            )));
+        }
+    }
+    if config.cleanup.audit_retention_days > MAX_DURATION_DAYS {
+        return Err(invalid(format!(
+            "cleanup.audit_retention_days must be {MAX_DURATION_DAYS} or less"
+        )));
     }
 
     let mut seen = BTreeSet::new();
@@ -500,11 +547,11 @@ pub fn client_metadata_document_parts(
     }
     let unused_client_ttl_secs = match config.unused_client_ttl_secs {
         0 => None,
-        value if value >= MIN_UNUSED_CLIENT_TTL_SECS => Some(value),
+        value if (MIN_UNUSED_CLIENT_TTL_SECS..=MAX_DURATION_SECS).contains(&value) => Some(value),
         _ => {
             return Err(invalid(format!(
-                "client_metadata_document.unused_client_ttl_secs must be 0 or at least \
-                 {MIN_UNUSED_CLIENT_TTL_SECS}"
+                "client_metadata_document.unused_client_ttl_secs must be 0 or \
+                 {MIN_UNUSED_CLIENT_TTL_SECS} to {MAX_DURATION_SECS}"
             )));
         }
     };
@@ -554,10 +601,12 @@ fn validate_extension_points(oauth: &OauthConfig) -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// Never puts `signing.encryption_key` into a message.
-/// Upper bound for the `signing.*_days` settings, so date arithmetic cannot overflow.
-const MAX_SIGNING_DAYS: u64 = 36_500;
+/// Largest value of a `*_days` duration setting: 100 years, as `ApplicationConfig::MAX_DURATION`.
+const MAX_DURATION_DAYS: u64 = 36_500;
+/// Largest value of a `*_secs` duration setting: 100 years, as `ApplicationConfig::MAX_DURATION`.
+const MAX_DURATION_SECS: u64 = MAX_DURATION_DAYS * 86_400; // 3_153_600_000
 
+/// Never puts `signing.encryption_key` into a message.
 fn validate_signing(signing: &SigningSection) -> Result<(), ConfigError> {
     if signing.enabled()
         && AesGcmKeySealer::from_base64(&signing.encryption_key, Arc::new(OsSecureRandom)).is_err()
@@ -586,9 +635,9 @@ fn validate_signing(signing: &SigningSection) -> Result<(), ConfigError> {
         ("signing.prepublish_days", signing.prepublish_days),
         ("signing.retire_overlap_days", signing.retire_overlap_days),
     ] {
-        if value > MAX_SIGNING_DAYS {
+        if value > MAX_DURATION_DAYS {
             return Err(invalid(format!(
-                "{name} must be {MAX_SIGNING_DAYS} or less"
+                "{name} must be {MAX_DURATION_DAYS} or less"
             )));
         }
     }
@@ -919,6 +968,147 @@ mod tests {
         }
         let text = client_metadata_document_error("unused_client_ttl_secs = 60");
         assert!(text.contains("unused_client_ttl_secs"), "{text}");
+    }
+
+    #[test]
+    fn max_duration_matches_the_application_limit() {
+        assert_eq!(
+            MAX_DURATION_SECS,
+            komainu::application::ApplicationConfig::MAX_DURATION.whole_seconds() as u64
+        );
+    }
+
+    /// The example file with `line` in a section appended at the end.
+    fn appended(section: &str, line: &str) -> String {
+        format!("{EXAMPLE}\n{section}\n{line}\n")
+    }
+
+    /// The example file with `key` set to `value` (replacing the line the example has, if any).
+    fn set_value(header: &str, key: &str, value: u64) -> String {
+        let line = EXAMPLE
+            .lines()
+            .find(|line| line.starts_with(&format!("{key} = ")));
+        match line {
+            Some(line) => EXAMPLE.replace(&format!("\n{line}\n"), &format!("\n{key} = {value}\n")),
+            None => with_section(header, &format!("{key} = {value}")),
+        }
+    }
+
+    fn load_text(file: &str) -> Result<Config, ConfigError> {
+        let mut result = None;
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", file)?;
+            result = Some(load_validated(jail));
+            Ok(())
+        });
+        result.expect("ran")
+    }
+
+    #[test]
+    fn duration_settings_are_limited_to_100_years() {
+        let over_secs = MAX_DURATION_SECS + 1;
+        let over_days = MAX_DURATION_DAYS + 1;
+        let cases: [(&str, &str, u64, u64); 11] = [
+            (
+                "server",
+                "shutdown_timeout_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            (
+                "database",
+                "acquire_timeout_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            ("session", "ttl_secs", over_secs, MAX_DURATION_SECS),
+            (
+                "oauth",
+                "authorization_code_ttl_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            (
+                "oauth",
+                "access_token_ttl_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            (
+                "oauth",
+                "refresh_token_ttl_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            (
+                "oauth",
+                "refresh_token_max_lifetime_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            (
+                "oauth",
+                "authorization_request_ttl_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            ("cleanup", "interval_secs", over_secs, MAX_DURATION_SECS),
+            ("cleanup", "grace_secs", over_secs, MAX_DURATION_SECS),
+            (
+                "cleanup",
+                "audit_retention_days",
+                over_days,
+                MAX_DURATION_DAYS,
+            ),
+        ];
+        for (section, key, over, limit) in cases {
+            let header = format!("[{section}]");
+            let header = header.as_str();
+            let name = format!("{section}.{key}");
+            let bad = set_value(header, key, over);
+            let text = load_text(&bad).expect_err(&name).to_string();
+            assert!(
+                text.contains(&format!("{name} must be {limit} or less")),
+                "{text}"
+            );
+            let ok = set_value(header, key, limit);
+            load_text(&ok).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+
+        let name = "registration.unused_client_ttl_secs";
+        let bad = appended(
+            "[registration]",
+            &format!("unused_client_ttl_secs = {over_secs}"),
+        );
+        let text = load_text(&bad).expect_err(name).to_string();
+        assert!(
+            text.contains(&format!("{name} must be {MAX_DURATION_SECS} or less")),
+            "{text}"
+        );
+        for value in [0, MAX_DURATION_SECS] {
+            let ok = appended(
+                "[registration]",
+                &format!("unused_client_ttl_secs = {value}"),
+            );
+            load_text(&ok).unwrap_or_else(|e| panic!("{name} = {value}: {e}"));
+        }
+    }
+
+    #[test]
+    fn client_metadata_document_unused_client_ttl_has_an_upper_limit() {
+        let message =
+            "client_metadata_document.unused_client_ttl_secs must be 0 or 3600 to 3153600000";
+        for value in ["60", "3153600001"] {
+            let text = client_metadata_document_error(&format!("unused_client_ttl_secs = {value}"));
+            assert!(text.contains(message), "{value}: {text}");
+        }
+        for value in [0, 3600, MAX_DURATION_SECS] {
+            let ok = appended(
+                "[client_metadata_document]",
+                &format!("unused_client_ttl_secs = {value}"),
+            );
+            load_text(&ok).unwrap_or_else(|e| panic!("{value}: {e}"));
+        }
     }
 
     #[test]

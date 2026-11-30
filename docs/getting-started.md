@@ -48,6 +48,8 @@ description = "Modify your data"
 
 All other items have defaults; see [config/komainu.example.toml](../config/komainu.example.toml).
 
+Duration settings (`*_secs`, `*_days`) are at most 100 years (`3153600000` seconds, `36500` days).
+
 ## 3. Migrate and register clients
 
 ```sh
@@ -98,7 +100,7 @@ A client can also use an `https` URL as its `client_id`, with no registration, b
 enabled = true
 allowed_hosts = ["*.example.com"]   # empty accepts every host
 allowed_scopes = ["read"]           # empty: every scope of [[scopes]]
-unused_client_ttl_secs = 86400      # 0 turns the deletion off, otherwise at least 3600
+unused_client_ttl_secs = 86400      # 0 turns the deletion off, otherwise 3600 to 3153600000
 ```
 
 The first `/authorize` for `https://app.example.com/oauth/client.json` fetches that document. The

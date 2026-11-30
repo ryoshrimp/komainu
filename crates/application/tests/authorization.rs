@@ -1210,3 +1210,12 @@ fn admin_client_consent_is_not_unverified() {
     assert!(!prompt.unverified);
     assert_eq!(prompt.redirect_host, "app.example");
 }
+
+#[test]
+fn login_session_ttl_that_overflows_does_not_panic() {
+    // Not validated: `Fixture` does not call `ApplicationConfig::validate`.
+    let fx = Fixture::with_config(config().with_login_session_ttl(time::Duration::MAX));
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    live_session(&fx, &client.id);
+}

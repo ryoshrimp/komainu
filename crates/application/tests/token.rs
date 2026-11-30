@@ -1462,3 +1462,16 @@ mod cors_allowed {
         assert!(!allowed(&fx, id.as_inner(), "https://app.example"));
     }
 }
+
+#[test]
+fn access_token_ttl_that_overflows_does_not_panic() {
+    // Not validated: `Fixture` does not call `ApplicationConfig::validate`.
+    let fx = Fixture::with_config(config().with_access_token_ttl(time::Duration::MAX));
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    exchange(
+        &fx,
+        client.basic(),
+        grant_request("client_credentials", None),
+    )
+    .unwrap();
+}

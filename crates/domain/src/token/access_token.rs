@@ -62,7 +62,7 @@ impl AccessToken {
             scope,
             audiences,
             issued_at: now,
-            expires_at: now + ttl,
+            expires_at: now.saturating_add(ttl),
             events: Vec::new(),
         };
         token.record_event(AccessTokenEvent::Issued {
@@ -228,6 +228,23 @@ mod tests {
         assert_eq!(
             ok.audiences(),
             [res("https://b.example"), res("https://a.example")]
+        );
+    }
+
+    #[test]
+    fn issue_with_max_ttl_saturates() {
+        let token = AccessToken::issue(
+            HASH,
+            &code_grant(),
+            scopes("read"),
+            Vec::new(),
+            t0(),
+            Duration::MAX,
+        )
+        .unwrap();
+        assert_eq!(
+            token.to_record().expires_at,
+            t0().saturating_add(Duration::MAX)
         );
     }
 }

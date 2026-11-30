@@ -535,6 +535,15 @@ a breaking change bumps the minor version.
   is already stored is treated as an unknown client. Nothing is revoked or deleted, and access
   tokens already issued stay valid until they expire. Turning the feature on again restores the
   client.
+- Breaking (new values): `ApplicationConfigError` has the new variant `DurationTooLong`, and
+  `ApplicationConfig` has the new constant `MAX_DURATION` (100 years). `ApplicationConfig::validate`
+  and the settings of the server (`*_secs` and `*_days`) now refuse a duration longer than 100
+  years (`3153600000` seconds, `36500` days).
+
+### Fixed
+
+- An extremely large duration setting no longer makes cleanup, token issuing or start-up panic
+  (#76).
 
 ## [0.1.0-alpha.3] - 2026-11-24
 

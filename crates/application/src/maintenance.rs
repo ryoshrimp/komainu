@@ -41,13 +41,20 @@ impl MaintenanceService {
     /// than the TTL are physically deleted with the rows that refer to them. Each one gets a
     /// `client.deleted` audit event with actor `system` and details `reason = unused` and
     /// `origin = metadata_document`. Nothing else writes an audit event.
+    ///
+    /// A cutoff that would overflow the date range skips that deletion (nothing is that old).
     pub async fn purge_expired(&self, ctx: &RequestContext) -> Result<PurgeReport, StoreError> {
         let deps = &self.deps;
         let now = deps.clock.now();
         let mut uow = deps.store.begin().await?;
         let mut unused_clients_deleted = 0;
-        if let Some(ttl) = deps.config.registration.unused_client_ttl {
-            let ids = uow.clients().delete_unused_dynamic(now - ttl, now).await?;
+        if let Some(cutoff) = deps
+            .config
+            .registration
+            .unused_client_ttl
+            .and_then(|ttl| now.checked_sub(ttl))
+        {
+            let ids = uow.clients().delete_unused_dynamic(cutoff, now).await?;
             unused_clients_deleted = ids.len() as u64;
             let events = ids
                 .iter()
@@ -67,10 +74,13 @@ impl MaintenanceService {
         }
         let mut unused_metadata_document_clients_deleted = 0;
         let cimd = &deps.config.client_metadata_document;
-        if let (true, Some(ttl)) = (cimd.enabled, cimd.unused_client_ttl) {
+        if let (true, Some(cutoff)) = (
+            cimd.enabled,
+            cimd.unused_client_ttl.and_then(|ttl| now.checked_sub(ttl)),
+        ) {
             let ids = uow
                 .clients()
-                .delete_unused_metadata_document(now - ttl)
+                .delete_unused_metadata_document(cutoff)
                 .await?;
             unused_metadata_document_clients_deleted = ids.len() as u64;
             let events = ids
@@ -90,14 +100,14 @@ impl MaintenanceService {
                 .collect();
             append_all(uow.as_mut(), events).await?;
         }
-        let counts = uow
-            .purge()
-            .purge_expired(now - deps.config.purge_grace)
-            .await?;
-        let audit_events = uow
-            .purge()
-            .purge_audit_events(now - deps.config.audit_retention)
-            .await?;
+        let counts = match now.checked_sub(deps.config.purge_grace) {
+            Some(cutoff) => uow.purge().purge_expired(cutoff).await?,
+            None => PurgeCounts::default(),
+        };
+        let audit_events = match now.checked_sub(deps.config.audit_retention) {
+            Some(cutoff) => uow.purge().purge_audit_events(cutoff).await?,
+            None => 0,
+        };
         uow.commit().await?;
         Ok(PurgeReport {
             counts,

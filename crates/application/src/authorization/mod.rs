@@ -600,7 +600,7 @@ impl AuthorizationService {
         uow.commit().await?;
         Ok(LoggedIn {
             session_token: token,
-            expires_at: now + deps.config.login_session_ttl,
+            expires_at: now.saturating_add(deps.config.login_session_ttl),
             max_age: deps.config.login_session_ttl,
         })
     }

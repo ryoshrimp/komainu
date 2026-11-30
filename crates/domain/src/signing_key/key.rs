@@ -223,8 +223,10 @@ impl ServerSigningKey {
                     self.record.activates_at = now;
                 }
                 self.record.retires_at = self.record.retires_at.min(now);
-                self.record.deletes_at =
-                    self.record.deletes_at.min(self.record.retires_at + overlap);
+                self.record.deletes_at = self
+                    .record
+                    .deletes_at
+                    .min(self.record.retires_at.saturating_add(overlap));
                 true
             }
         }
@@ -429,5 +431,12 @@ pub(super) mod tests {
             (p.activates_at(), p.retires_at(), p.deletes_at()),
             (t(5), t(5), t(12))
         );
+    }
+
+    #[test]
+    fn retire_with_max_overlap_keeps_deletes_at() {
+        let mut k = key("k", E, 10, 20, 30);
+        assert!(k.retire(t(15), Duration::MAX));
+        assert_eq!(k.to_record().deletes_at, t(30));
     }
 }

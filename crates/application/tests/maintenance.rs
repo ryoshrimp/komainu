@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use komainu_application::AuditKind;
+use komainu_application::{AuditKind, PurgeCounts};
 use time::Duration;
 
 #[test]
@@ -46,4 +46,33 @@ fn purge_expired_removes_audit_events_older_than_retention() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].kind, AuditKind::ClientRegistered);
     block_on(fx.maintenance.check_ready()).unwrap();
+}
+
+#[test]
+fn purge_grace_that_overflows_deletes_nothing() {
+    // Not validated: `Fixture` does not call `ApplicationConfig::validate`.
+    let fx = Fixture::with_config(config().with_purge_grace(Duration::MAX));
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    exchange(
+        &fx,
+        client.basic(),
+        grant_request("client_credentials", None),
+    )
+    .unwrap();
+    // Far past the 24 hour grace of the default config.
+    fx.env.clock.advance(Duration::days(2));
+    let report = block_on(fx.maintenance.purge_expired(&ctx())).unwrap();
+    assert_eq!(report.counts, PurgeCounts::default());
+    assert_eq!(fx.env.store.state().access_tokens.len(), 1);
+}
+
+#[test]
+fn audit_retention_that_overflows_deletes_nothing() {
+    // Not validated: `Fixture` does not call `ApplicationConfig::validate`.
+    let fx = Fixture::with_config(config().with_audit_retention(Duration::MAX));
+    register(&fx, confidential(&ALL_GRANTS));
+    fx.env.clock.advance(Duration::days(200));
+    let report = block_on(fx.maintenance.purge_expired(&ctx())).unwrap();
+    assert_eq!(report.audit_events, 0);
+    assert_eq!(fx.env.store.audit_events().len(), 1);
 }

@@ -564,3 +564,20 @@ fn a_jwt_over_8192_bytes_is_a_server_error_and_nothing_is_stored() {
     assert!(state.refresh_tokens.is_empty());
     assert!(state.grants.is_empty());
 }
+
+#[test]
+fn access_token_ttl_that_overflows_does_not_panic_for_jwt() {
+    // Not validated: `Fixture` does not call `ApplicationConfig::validate`.
+    let fx = signing_env(
+        config().with_access_token_ttl(Duration::MAX),
+        &[SigningAlgorithm::Rs256],
+    );
+    rotate(&fx);
+    let client = register(&fx, jwt_client(&[API], SigningAlgorithm::Rs256));
+    exchange(
+        &fx,
+        client.basic(),
+        grant_request("client_credentials", None),
+    )
+    .unwrap();
+}

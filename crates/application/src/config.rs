@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use komainu_domain::{GrantType, ResourceUri, ScopeToken, TokenEndpointAuthMethod};
+use komainu_domain::{GrantType, ResourceUri, ScopeToken, SigningPolicy, TokenEndpointAuthMethod};
 use time::Duration;
 
 use crate::signing::SigningConfig;
@@ -265,6 +265,9 @@ pub struct ApplicationConfig {
 }
 
 impl ApplicationConfig {
+    /// Longest duration any setting may have: 100 years (36 500 days).
+    pub const MAX_DURATION: Duration = Duration::days(36_500);
+
     /// Sets `authorization_code_ttl`.
     #[must_use]
     pub fn with_authorization_code_ttl(mut self, value: Duration) -> Self {
@@ -377,8 +380,8 @@ impl ApplicationConfig {
         self
     }
 
-    /// Checks combinations of settings that cannot work together. Returns the first
-    /// violation.
+    /// Checks combinations of settings that cannot work together, and that no duration setting
+    /// is longer than [`Self::MAX_DURATION`]. Returns the first violation.
     pub fn validate(&self) -> Result<(), ApplicationConfigError> {
         if self.issuer.is_empty() {
             return Err(ApplicationConfigError::EmptyIssuer);
@@ -432,6 +435,44 @@ impl ApplicationConfig {
             .is_some_and(|ttl| ttl < Duration::hours(1))
         {
             return Err(ApplicationConfigError::ClientMetadataUnusedTtlTooShort);
+        }
+        let signing = self.signing.as_ref().map(SigningConfig::policy);
+        let durations = [
+            ("authorization_code_ttl", Some(self.authorization_code_ttl)),
+            ("access_token_ttl", Some(self.access_token_ttl)),
+            ("refresh_token_ttl", Some(self.refresh_token_ttl)),
+            (
+                "refresh_token_max_lifetime",
+                self.refresh_token_max_lifetime,
+            ),
+            (
+                "authorization_request_ttl",
+                Some(self.authorization_request_ttl),
+            ),
+            ("login_session_ttl", Some(self.login_session_ttl)),
+            ("purge_grace", Some(self.purge_grace)),
+            ("audit_retention", Some(self.audit_retention)),
+            (
+                "registration.unused_client_ttl",
+                registration.unused_client_ttl,
+            ),
+            (
+                "client_metadata_document.unused_client_ttl",
+                metadata.unused_client_ttl,
+            ),
+            (
+                "signing.active_period",
+                signing.map(SigningPolicy::active_period),
+            ),
+            (
+                "signing.retire_overlap",
+                signing.map(SigningPolicy::retire_overlap),
+            ),
+        ];
+        for (name, value) in durations {
+            if value.is_some_and(|value| value > Self::MAX_DURATION) {
+                return Err(ApplicationConfigError::DurationTooLong(name));
+            }
         }
         Ok(())
     }
@@ -493,6 +534,10 @@ pub enum ApplicationConfigError {
     /// An `allowed_hosts` entry is not `host` or `*.host`.
     #[error("invalid client_metadata_document host pattern: {0:?}")]
     ClientMetadataHostPatternInvalid(String),
+    /// A duration setting is longer than [`ApplicationConfig::MAX_DURATION`]. Holds the
+    /// setting's name.
+    #[error("{0} must be at most 100 years")]
+    DurationTooLong(&'static str),
 }
 
 #[cfg(test)]
@@ -575,6 +620,68 @@ mod tests {
         assert_eq!(
             undefined.validate(),
             Err(ApplicationConfigError::ClientMetadataScopeUndefined)
+        );
+    }
+
+    fn signing(active: Duration, overlap: Duration) -> SigningConfig {
+        SigningConfig::new(
+            vec![komainu_domain::SigningAlgorithm::Es256],
+            SigningPolicy::new(active, Duration::days(7), overlap).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn validate_limits_every_duration() {
+        let max = ApplicationConfig::MAX_DURATION;
+        let over = max + Duration::seconds(1);
+        let base = || ApplicationConfig::new("https://as.example.com");
+        type Set = fn(ApplicationConfig, Duration) -> ApplicationConfig;
+        let cases: [(&str, Set); 12] = [
+            ("authorization_code_ttl", |c, d| {
+                c.with_authorization_code_ttl(d)
+            }),
+            ("access_token_ttl", |c, d| c.with_access_token_ttl(d)),
+            ("refresh_token_ttl", |c, d| c.with_refresh_token_ttl(d)),
+            ("refresh_token_max_lifetime", |c, d| {
+                c.with_refresh_token_max_lifetime(d)
+            }),
+            ("authorization_request_ttl", |c, d| {
+                c.with_authorization_request_ttl(d)
+            }),
+            ("login_session_ttl", |c, d| c.with_login_session_ttl(d)),
+            ("purge_grace", |c, d| c.with_purge_grace(d)),
+            ("audit_retention", |c, d| c.with_audit_retention(d)),
+            ("registration.unused_client_ttl", |c, d| {
+                c.with_registration(RegistrationPolicy::default().with_unused_client_ttl(Some(d)))
+            }),
+            ("client_metadata_document.unused_client_ttl", |c, d| {
+                c.with_client_metadata_document(
+                    ClientMetadataDocumentPolicy::new(true).with_unused_client_ttl(Some(d)),
+                )
+            }),
+            ("signing.active_period", |c, d| {
+                c.with_signing(signing(d, Duration::days(7)))
+            }),
+            ("signing.retire_overlap", |c, d| {
+                c.with_signing(signing(Duration::days(90), d))
+            }),
+        ];
+        for (name, set) in cases {
+            assert_eq!(set(base(), max).validate(), Ok(()), "{name} at max");
+            assert_eq!(
+                set(base(), over).validate(),
+                Err(ApplicationConfigError::DurationTooLong(name)),
+                "{name} over max"
+            );
+        }
+    }
+
+    #[test]
+    fn duration_too_long_message_names_the_setting() {
+        assert_eq!(
+            ApplicationConfigError::DurationTooLong("access_token_ttl").to_string(),
+            "access_token_ttl must be at most 100 years"
         );
     }
 }
