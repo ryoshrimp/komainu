@@ -521,3 +521,38 @@ pub fn failure_reasons(fx: &Fixture) -> Vec<String> {
         .map(|e| e.details.get("reason").cloned().unwrap_or_default())
         .collect()
 }
+
+// ---- JWT access tokens of dynamic and metadata document clients ----
+
+/// An env whose signing keys (ES256 and RS256) are already created.
+pub fn rotated_signing_env(config: ApplicationConfig) -> TestEnv {
+    let signing = komainu_application::SigningConfig::new(
+        vec![SigningAlgorithm::Es256, SigningAlgorithm::Rs256],
+        komainu_domain::SigningPolicy::default(),
+    )
+    .unwrap();
+    let env = TestEnv::new(config).with_signing(signing);
+    let service = env.deps.signing_keys.clone().unwrap();
+    block_on(service.rotate_due(&ctx())).unwrap();
+    env
+}
+
+/// The dependencies of `fx` (same store and signing keys) with `config`.
+pub fn reconfigured(fx: &Fixture, config: ApplicationConfig) -> komainu_application::Dependencies {
+    let mut deps = fx.env.deps.clone();
+    deps.config = std::sync::Arc::new(config);
+    deps
+}
+
+/// The decoded JSON object of the `index`th part (0: header, 1: payload) of a compact JWS.
+pub fn jws_part(token: &str, index: usize) -> serde_json::Map<String, serde_json::Value> {
+    use base64::Engine;
+    let raw = token.split('.').nth(index).expect("a JWS has three parts");
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(raw)
+        .expect("base64url");
+    match serde_json::from_slice(&bytes).unwrap() {
+        serde_json::Value::Object(map) => map,
+        other => panic!("not an object: {other}"),
+    }
+}

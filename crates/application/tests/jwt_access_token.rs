@@ -4,8 +4,6 @@ mod common;
 
 use std::sync::Arc;
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::*;
 use komainu_application::{
     ApplicationConfig, RegisterClient, RegisterIssuer, RevocationRequest, ScopeDefinition,
@@ -73,16 +71,6 @@ fn verify(fx: &Fixture, token: &str, audience: &str) -> Decoded<Value> {
 
 use komainu_application::Clock;
 
-/// The decoded JSON object of the `index`th part of a compact JWS.
-fn part(token: &str, index: usize) -> serde_json::Map<String, Value> {
-    let raw = token.split('.').nth(index).unwrap();
-    let bytes = URL_SAFE_NO_PAD.decode(raw).unwrap();
-    match serde_json::from_slice(&bytes).unwrap() {
-        Value::Object(map) => map,
-        other => panic!("not an object: {other}"),
-    }
-}
-
 fn keys(map: &serde_json::Map<String, Value>) -> Vec<&str> {
     let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
     keys.sort_unstable();
@@ -140,12 +128,12 @@ fn authorization_code_issues_a_verifiable_jwt() {
     assert_eq!(decoded.claims.custom["scope"], Value::from("read"));
     assert_eq!(tokens.token_type, "Bearer");
 
-    let header = part(&token, 0);
+    let header = jws_part(&token, 0);
     assert_eq!(keys(&header), ["alg", "kid", "typ"]);
     assert_eq!(header["alg"], "RS256");
     assert_eq!(header["typ"], "at+jwt");
     assert_eq!(
-        keys(&part(&token, 1)),
+        keys(&jws_part(&token, 1)),
         [
             "aud",
             "client_id",
@@ -200,7 +188,7 @@ fn client_credentials_subject_is_the_client_id() {
         grant_request("client_credentials", Some("read write")),
     )
     .unwrap();
-    assert_eq!(part(&access_of(&tokens), 1)["scope"], "read write");
+    assert_eq!(jws_part(&access_of(&tokens), 1)["scope"], "read write");
 }
 
 #[test]
@@ -300,7 +288,7 @@ fn several_audiences_are_an_array_in_request_order() {
         ),
     )
     .unwrap();
-    let claims = part(&access_of(&tokens), 1);
+    let claims = jws_part(&access_of(&tokens), 1);
     assert_eq!(
         claims["aud"],
         serde_json::json!(["https://b.example", API, "https://a.example"])
@@ -325,7 +313,7 @@ fn the_aud_follows_the_requested_resources() {
             with_resources(grant_request("client_credentials", None), resources),
         )
         .unwrap();
-        part(&access_of(&tokens), 1)["aud"].clone()
+        jws_part(&access_of(&tokens), 1)["aud"].clone()
     };
     // One value is a string, several are an array in request order.
     assert_eq!(get(&[API]), serde_json::json!(API));
@@ -352,7 +340,7 @@ fn es256_clients_get_es256_tokens() {
         )
         .unwrap();
         let token = access_of(&tokens);
-        assert_eq!(part(&token, 0)["alg"], alg);
+        assert_eq!(jws_part(&token, 0)["alg"], alg);
         verify(&fx, &token, API);
     }
 }
