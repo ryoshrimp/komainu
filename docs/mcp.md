@@ -140,10 +140,15 @@ What the example does:
 - **Protected resource metadata.** `ProtectedResourceMetadata::new(&resource)` with
   `with_authorization_server(&issuer)` and `with_scopes_supported(["mcp"])` is served at
   `/.well-known/oauth-protected-resource/mcp`, outside the layer. A request without a token gets
-  `401` with `WWW-Authenticate: Bearer resource_metadata="..."` pointing at it, which is how an MCP
-  client finds komainu.
+  `401` with `WWW-Authenticate: Bearer scope="mcp", resource_metadata="..."`, where
+  `resource_metadata` points at it, which is how an MCP client finds komainu. The `scope` comes from
+  `Challenge::with_scope(["mcp"])` (see `BearerLayer` below); the MCP specification has the client
+  use it for its first authorization request.
 - **`BearerLayer`.** `BearerLayer::new(config, verifier)` checks the token of every request to
-  `/mcp` (`POST`, `GET` and `DELETE`). A token that is missing or not valid gets `401`.
+  `/mcp` (`POST`, `GET` and `DELETE`). A token that is missing or not valid gets `401`. The example
+  passes `Challenge::new().with_scope(["mcp"])?` to `BearerConfig::with_challenge`, so every `401`
+  carries `scope="mcp"` (and `resource_metadata`) in `WWW-Authenticate`; the MCP specification has
+  the client use this `scope` for its first authorization request.
 - **Scope check.** A middleware calls `require_scopes(&["mcp"])`; a token without the scope gets
   `403` with `error="insufficient_scope"`.
 - **`allowed_hosts`.** `rmcp` rejects a `Host` header that is not loopback by default. The example
@@ -203,7 +208,6 @@ the same script in the `mcp-e2e` job.
 
 Where komainu does not yet meet the MCP specification, or MCP clients may be affected:
 
-- [#100](https://github.com/ryoshrimp/komainu/issues/100): a `401` from `komainu-bearer` cannot carry `scope` (the specification says it should).
 - [#101](https://github.com/ryoshrimp/komainu/issues/101): DCR and CIMD clients cannot get JWT access tokens, so a JWT-verifying resource server cannot serve them.
 - [#102](https://github.com/ryoshrimp/komainu/issues/102): no extra warning for a CIMD client whose redirect URIs are all on `localhost`.
 - [#103](https://github.com/ryoshrimp/komainu/issues/103): redirect URIs with a private-use scheme are accepted, but MCP allows only `localhost` and HTTPS.
