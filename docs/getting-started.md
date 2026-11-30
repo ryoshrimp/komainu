@@ -65,6 +65,10 @@ echo 'a-long-enough-password' | komainu user create alice
 Each `client create` prints `client_id` and `client_secret`. Copy the secret now; it cannot be
 shown again (`komainu client rotate-secret` issues a new one).
 
+To let a page show the login and consent screens in a frame, add `--frame-ancestor ORIGIN`
+(repeatable); without it the screens refuse framing. The page must be on the same site as the
+server: for a server at `https://auth.example.com`, use `--frame-ancestor https://app.example.com`.
+
 A confidential client cannot use an `http` redirect URI
 ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §2.6), so even for a local trial the `web`
 client registers an `https` one. Nothing needs to listen there; copy the `code` from the
@@ -152,6 +156,9 @@ VERIFIER=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
 CHALLENGE=$(printf %s "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 echo "$CHALLENGE"
 ```
+
+Make a new `code_verifier` for every authorization request: a request is rejected when a code was
+already issued with the same `code_challenge`.
 
 Open this URL in a browser (replace `WEB_ID` and `CHALLENGE`):
 

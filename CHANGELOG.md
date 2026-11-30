@@ -320,6 +320,17 @@ a breaking change bumps the minor version.
   `ClientRepository::delete_unused_metadata_document`.
 - `ConsentPrompt::client_id_host` and `LoginFormView::client_id_host`: the consent and login
   screens of a CIMD client show the host of its `client_id` (without the port).
+- `frame_ancestors` of a client: the origins that may show its login screen and consent screen in a
+  frame (RFC 9700 §4.16). Only clients registered by an administrator can have them (at most 10).
+  With origins set, these two screens send no `X-Frame-Options` and a `frame-ancestors` of that
+  list; all other screens are unchanged. `komainu client create --frame-ancestor` (repeatable),
+  `komainu client update --frame-ancestor` and `--clear-frame-ancestors`, the field in the output
+  of `komainu client show` and in the JSON of `komainu client list`, and the accessor
+  `Client::frame_ancestors()`.
+- Detection of a reused PKCE challenge (RFC 9700 §2.1.1): `start` rejects an authorization request
+  whose `code_challenge` was already used for an issued code of the same client, and writes the
+  audit event `authorization.pkce_challenge_reused` (`AuditKind::AuthorizationPkceChallengeReused`).
+  `AuthorizationCodeRepository::exists_with_challenge`.
 
 ### Changed
 
@@ -559,6 +570,22 @@ a breaking change bumps the minor version.
   `ApplicationConfig` has the new constant `MAX_DURATION` (100 years). `ApplicationConfig::validate`
   and the settings of the server (`*_secs` and `*_days`) now refuse a duration longer than 100
   years (`3153600000` seconds, `36500` days).
+- Breaking: `AuthorizationCodeRepository` has the new method `exists_with_challenge`, so every
+  implementation must add it (the in-memory store of `komainu-testkit`, the PostgreSQL adapter and
+  the conformance suite are updated).
+- Breaking (new fields): `NewClient`, `ClientUpdate`, `ClientRecord`, `RegisterClient`,
+  `ClientView`, `LoginFormView` and `ConsentPrompt` have a new public field `frame_ancestors`; code
+  that builds them with a struct literal must set it.
+- Breaking (new values): `AuditKind` has the new variant `AuthorizationPkceChallengeReused`. The
+  enum is exhaustive, so a `match` over it without a wildcard arm no longer compiles.
+- A store adapter outside this repository must save and read `frame_ancestors` of a client. The
+  conformance suite of `komainu-testkit` (`client_frame_ancestors_roundtrip`) checks it.
+- Migrations `0014` (an index on `authorization_codes (client_id, code_challenge)`) and `0015` (the
+  `frame_ancestors` column of `clients`; existing clients get an empty list) are applied
+  automatically by `migrate`.
+- An authorization request whose `code_challenge` was already used for an issued code of the same
+  client is now rejected with `invalid_request`. Clients that send a constant `code_verifier`
+  must make a new one for each request.
 
 ### Fixed
 
