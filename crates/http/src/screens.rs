@@ -6,7 +6,9 @@ use axum::http::header::{ACCEPT_LANGUAGE, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use komainu_application::{NonRedirectableError, ScopeView};
+use komainu_domain::Origin;
 
+use crate::security_headers::FrameAncestors;
 use crate::state::AppState;
 
 /// Names of the form fields the screens must send back.
@@ -453,6 +455,23 @@ impl<'a> ScreenCtx<'a> {
                 internal_error()
             }
         }
+    }
+
+    /// Like [`render`](Self::render), and attaches [`FrameAncestors`] to a successful response
+    /// when `frame_ancestors` is not empty.
+    pub(crate) fn render_framed(
+        &self,
+        status: StatusCode,
+        frame_ancestors: &[Origin],
+        f: impl FnOnce(&dyn ScreenRenderer) -> Result<String, RenderError>,
+    ) -> Response {
+        let mut response = self.render(status, f);
+        if !frame_ancestors.is_empty() && response.status() == status {
+            response
+                .extensions_mut()
+                .insert(FrameAncestors(frame_ancestors.to_vec()));
+        }
+        response
     }
 
     /// The error screen with `status` (400 or 500).
