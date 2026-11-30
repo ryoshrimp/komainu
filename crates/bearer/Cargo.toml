@@ -1,6 +1,6 @@
 [package]
 name = "komainu-bearer"
-description = "Bearer token (RFC 6750) helpers for resource servers that accept komainu access tokens"
+description = "Bearer token (RFC 6750) helpers for resource servers that accept komainu access tokens, and RFC 9728 protected resource metadata"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
