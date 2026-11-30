@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use common::*;
 use komainu_application::{
-    ApplicationConfig, ApplicationConfigError, AuditActor, AuditKind, KeySealer, SigningConfig,
-    SigningKeyError, SigningKeyService,
+    ApplicationConfig, ApplicationConfigError, AuditActor, AuditKind, CachedJwtSigner, KeySealer,
+    SigningConfig, SigningKeyError, SigningKeyService,
 };
 use komainu_domain::{KeyStatus, SigningAlgorithm, SigningKeyId, SigningPolicy};
 use komainu_jose::JwkSet;
@@ -514,4 +514,78 @@ fn sealed_key_is_bound_to_its_kid() {
             .open(key.sealed_private_key(), &other)
             .is_err()
     );
+}
+
+fn payload_of(token: &str) -> serde_json::Value {
+    serde_json::from_slice(&base64_url_decode(token.split('.').nth(1).unwrap())).unwrap()
+}
+
+#[test]
+fn cached_signer_reuses_the_jwt_while_the_key_is_active() {
+    let (_env, service) = es_env();
+    block_on(service.rotate_due(&ctx())).unwrap();
+    let signer = CachedJwtSigner::new(service, SigningAlgorithm::Es256);
+    assert_eq!(signer.algorithm(), SigningAlgorithm::Es256);
+    let first =
+        block_on(signer.get_or_sign("https://as.example", &serde_json::json!({"a": 1}))).unwrap();
+    let second =
+        block_on(signer.get_or_sign("https://as.example", &serde_json::json!({"a": 2}))).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(payload_of(&first)["a"], 1);
+    let header = String::from_utf8(base64_url_decode(first.split('.').next().unwrap())).unwrap();
+    assert!(!header.contains("\"typ\""));
+}
+
+#[test]
+fn cached_signer_signs_again_after_rotation() {
+    let (env, service) = es_env();
+    block_on(service.rotate_due(&ctx())).unwrap();
+    let signer = CachedJwtSigner::new(service.clone(), SigningAlgorithm::Es256);
+    let first = block_on(signer.get_or_sign("https://as.example", &serde_json::json!({}))).unwrap();
+    env.clock.advance(Duration::seconds(90));
+    block_on(service.rotate_now(&ctx(), SigningAlgorithm::Es256)).unwrap();
+    let second =
+        block_on(signer.get_or_sign("https://as.example", &serde_json::json!({}))).unwrap();
+    assert_ne!(kid_of(&first), kid_of(&second));
+    let iat = komainu_application::Clock::now(&env.clock).unix_timestamp();
+    let payload = payload_of(&second);
+    assert_eq!(payload["iat"], iat);
+    assert_eq!(payload["iss"], "https://as.example");
+}
+
+#[test]
+fn cached_signer_does_not_cache_errors() {
+    let (_env, service) = es_env();
+    let rs = CachedJwtSigner::new(service.clone(), SigningAlgorithm::Rs256);
+    assert!(matches!(
+        block_on(rs.get_or_sign("https://as.example", &serde_json::json!({}))),
+        Err(SigningKeyError::AlgorithmNotEnabled(
+            SigningAlgorithm::Rs256
+        ))
+    ));
+    let es = CachedJwtSigner::new(service.clone(), SigningAlgorithm::Es256);
+    assert!(matches!(
+        block_on(es.get_or_sign("https://as.example", &serde_json::json!({}))),
+        Err(SigningKeyError::NoActiveKey(SigningAlgorithm::Es256))
+    ));
+    block_on(service.rotate_due(&ctx())).unwrap();
+    block_on(es.get_or_sign("https://as.example", &serde_json::json!({}))).unwrap();
+}
+
+#[test]
+fn cached_signer_falls_back_to_the_last_jwt_on_store_failure() {
+    let (env, service) = es_env();
+    block_on(service.rotate_due(&ctx())).unwrap();
+    let signer = CachedJwtSigner::new(service.clone(), SigningAlgorithm::Es256);
+    env.clock.advance(Duration::seconds(60));
+    env.store.fail_next();
+    assert!(matches!(
+        block_on(signer.get_or_sign("https://as.example", &serde_json::json!({}))),
+        Err(SigningKeyError::Store(_))
+    ));
+    let first = block_on(signer.get_or_sign("https://as.example", &serde_json::json!({}))).unwrap();
+    env.clock.advance(Duration::seconds(60));
+    env.store.fail_next();
+    let again = block_on(signer.get_or_sign("https://as.example", &serde_json::json!({}))).unwrap();
+    assert_eq!(first, again);
 }
