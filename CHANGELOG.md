@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- The login screen and the consent screen show an extra warning when a DCR or CIMD client's redirect
+  URI is an `http` URI on loopback (`http://localhost`, `http://127.0.0.1` or `http://[::1]`). New fields: `LoginScreen::loopback_redirect`
+  and `ConsentScreen::loopback_redirect` in `komainu-http`, `ConsentPrompt::loopback_redirect` and
+  `LoginFormView::loopback_redirect` in `komainu-application`.
 - Support for protecting an MCP server with komainu as its authorization server: the example
   `mcp_server` in `komainu-bearer-introspection` (`cargo run -p komainu-bearer-introspection
   --example mcp_server`, an `rmcp` server that checks tokens by introspection), the checklist
@@ -578,6 +582,8 @@ a breaking change bumps the minor version.
   literal must set it), `AuthorizationServerMetadata` has the new field
   `client_id_metadata_document_supported`, and `AuditKind` has the new variant
   `ClientMetadataInvalidated` (`client.metadata_invalidated`).
+- Breaking: `ConsentPrompt` and `LoginFormView` have the new field `loopback_redirect` (a struct
+  literal must set it).
 - When `[client_metadata_document]` is disabled, or a `ClientMetadataDocumentResolver` has no
   fetcher (`KomainuBuilder` refuses an enabled policy without a fetcher), a CIMD client that is
   already stored is treated as an unknown client. Nothing is revoked or deleted, and access
