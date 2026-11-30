@@ -209,8 +209,10 @@ async function main() {
   if (!(first instanceof UnauthorizedError)) throw first ?? new Error("connected without a token");
 
   check(
-    "1 first request: 401 with resource_metadata",
-    seen.first?.status === 401 && /resource_metadata="[^"]+"/.test(seen.first.challenge),
+    "1 first request: 401 with scope mcp and resource_metadata",
+    seen.first?.status === 401 &&
+      seen.first.challenge.includes('scope="mcp"') &&
+      /resource_metadata="[^"]+"/.test(seen.first.challenge),
   );
   const prmUrl = /resource_metadata="([^"]+)"/.exec(seen.first.challenge)[1];
   const prm = await (await fetch(prmUrl)).json();

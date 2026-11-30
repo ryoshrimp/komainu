@@ -6,10 +6,11 @@ use url::{Host, Url};
 
 use crate::error::BearerError;
 
-/// The `realm` and `resource_metadata` attributes shared by every challenge of one resource.
+/// The `realm`, `scope` and `resource_metadata` attributes shared by every challenge of one resource.
 #[derive(Debug, Clone, Default)]
 pub struct Challenge {
     realm: Option<String>,
+    scope: Vec<String>,
     resource_metadata: Option<Url>,
 }
 
@@ -23,10 +24,16 @@ pub enum ChallengeError {
     /// The `resource_metadata` URL is not `https` (nor loopback `http`).
     #[error("resource_metadata must be an https URL (http only for loopback)")]
     InvalidResourceMetadata,
+    /// A scope is not an RFC 6749 scope-token.
+    #[error("scope must be an RFC 6749 scope-token")]
+    InvalidScope,
+    /// A scope is given twice.
+    #[error("scope must not be repeated")]
+    DuplicateScope,
 }
 
 impl Challenge {
-    /// A challenge without `realm` and `resource_metadata`.
+    /// A challenge without `realm`, `scope` and `resource_metadata`.
     pub fn new() -> Self {
         Self::default()
     }
@@ -50,6 +57,38 @@ impl Challenge {
         Ok(self)
     }
 
+    /// Sets the `scope` attribute of the 401 responses (`Missing` and `InvalidToken`),
+    /// replacing an earlier value. An empty list removes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChallengeError::InvalidScope`] when a scope is not an RFC 6749 scope-token,
+    /// and [`ChallengeError::DuplicateScope`] when one is repeated.
+    pub fn with_scope<I, S>(mut self, scopes: I) -> Result<Self, ChallengeError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut list: Vec<String> = Vec::new();
+        for scope in scopes {
+            let scope = scope.into();
+            if !is_scope_token(&scope) {
+                return Err(ChallengeError::InvalidScope);
+            }
+            if list.contains(&scope) {
+                return Err(ChallengeError::DuplicateScope);
+            }
+            list.push(scope);
+        }
+        self.scope = list;
+        Ok(self)
+    }
+
+    /// The scopes set with [`with_scope`](Self::with_scope), in order.
+    pub fn scope(&self) -> &[String] {
+        &self.scope
+    }
+
     /// Sets the `resource_metadata` attribute (RFC 9728 §5.1).
     ///
     /// # Errors
@@ -69,7 +108,9 @@ impl Challenge {
     /// The `WWW-Authenticate` value for `error`.
     ///
     /// Attributes are `realm`, `error`, `error_description`, `scope` and `resource_metadata`, in
-    /// that order; attributes that are not set or do not apply are left out.
+    /// that order; attributes that are not set or do not apply are left out. `scope` is the list
+    /// set with [`with_scope`](Self::with_scope) for a 401 (`Missing`, `InvalidToken`), `required`
+    /// for a 403, and absent for a 400.
     pub fn header_value(&self, error: &BearerError) -> HeaderValue {
         let mut attrs: Vec<String> = Vec::new();
         if let Some(realm) = &self.realm {
@@ -81,16 +122,24 @@ impl Challenge {
         if let Some(description) = error.description() {
             attrs.push(format!("error_description=\"{description}\""));
         }
-        if let BearerError::InsufficientScope { required } = error {
-            let mut scopes: Vec<&str> = Vec::new();
-            for scope in required {
-                if is_scope_token(scope) && !scopes.contains(&scope.as_str()) {
-                    scopes.push(scope);
+        match error {
+            BearerError::Missing | BearerError::InvalidToken => {
+                if !self.scope.is_empty() {
+                    attrs.push(format!("scope=\"{}\"", self.scope.join(" ")));
                 }
             }
-            if !scopes.is_empty() {
-                attrs.push(format!("scope=\"{}\"", scopes.join(" ")));
+            BearerError::InsufficientScope { required } => {
+                let mut scopes: Vec<&str> = Vec::new();
+                for scope in required {
+                    if is_scope_token(scope) && !scopes.contains(&scope.as_str()) {
+                        scopes.push(scope);
+                    }
+                }
+                if !scopes.is_empty() {
+                    attrs.push(format!("scope=\"{}\"", scopes.join(" ")));
+                }
             }
+            BearerError::InvalidRequest(_) => {}
         }
         if let Some(url) = &self.resource_metadata {
             attrs.push(format!("resource_metadata=\"{}\"", url.as_str()));
@@ -193,6 +242,70 @@ mod tests {
         assert!(scope(&["a b", "c"]).ends_with("scope=\"c\""));
         assert!(!scope(&[""]).contains("scope="));
         assert!(!scope(&[]).contains("scope="));
+    }
+
+    #[test]
+    fn scope_on_401_only() {
+        let c = Challenge::new().with_scope(["read", "write"]).unwrap();
+        assert_eq!(c.scope(), ["read", "write"]);
+        assert!(Challenge::new().scope().is_empty());
+        assert_eq!(
+            value(&c, &BearerError::Missing),
+            "Bearer scope=\"read write\""
+        );
+        let full = c
+            .clone()
+            .with_realm("api")
+            .unwrap()
+            .with_resource_metadata(Url::parse("https://api.example/m").unwrap())
+            .unwrap();
+        assert_eq!(
+            value(&full, &BearerError::Missing),
+            "Bearer realm=\"api\", scope=\"read write\", resource_metadata=\"https://api.example/m\""
+        );
+        assert_eq!(
+            value(&c, &BearerError::InvalidToken),
+            "Bearer error=\"invalid_token\", error_description=\"The access token is invalid, expired, revoked, or not for this resource.\", scope=\"read write\""
+        );
+        let bad = BearerError::InvalidRequest(InvalidRequestReason::MalformedHeader);
+        assert!(!value(&c, &bad).contains("scope="));
+        assert_eq!(
+            value(&c, &scope_err(&["admin"])),
+            "Bearer error=\"insufficient_scope\", error_description=\"The access token does not have the required scope.\", scope=\"admin\""
+        );
+    }
+
+    #[test]
+    fn scope_replace_and_clear() {
+        let c = Challenge::new().with_scope(["a"]).unwrap();
+        let cleared = c.clone().with_scope(Vec::<String>::new()).unwrap();
+        assert!(cleared.scope().is_empty());
+        assert_eq!(value(&cleared, &BearerError::Missing), "Bearer");
+        let c = Challenge::new()
+            .with_scope(["b"])
+            .unwrap()
+            .with_scope(["c"])
+            .unwrap();
+        assert_eq!(c.scope(), ["c"]);
+    }
+
+    #[test]
+    fn scope_validation() {
+        for bad in ["", "a b", "a\"b", "a\\b", "é"] {
+            assert_eq!(
+                Challenge::new().with_scope([bad]).unwrap_err(),
+                ChallengeError::InvalidScope,
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            Challenge::new().with_scope(["a", "a"]).unwrap_err(),
+            ChallengeError::DuplicateScope
+        );
+        assert_eq!(
+            Challenge::new().with_scope(["a b", "x", "x"]).unwrap_err(),
+            ChallengeError::InvalidScope
+        );
     }
 
     #[test]
