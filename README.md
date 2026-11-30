@@ -34,7 +34,8 @@ Grants and endpoints:
   algorithm is the client's `introspection_signed_response_alg` (default `RS256`, so
   `[signing].algorithms` must contain `RS256`, or register the client with
   `--introspection-signed-response-alg ES256`; otherwise the request gets a `500`). The answer is
-  not encrypted
+  not encrypted. A resource server can call it with the `IntrospectionVerifier` of the
+  `komainu-bearer-introspection` crate (see its [README](crates/bearer-introspection/README.md))
 - Resource indicators ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)): `resource` on
   `/authorize` and `/token`, which can be repeated. Each value must be in the client's
   `--access-token-audience` list, else `invalid_target`; the requested values are the audience
@@ -450,6 +451,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-bearer` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer |
 | `komainu-bearer-jwt` | `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process |
+| `komainu-bearer-introspection` | `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
 | `komainu-adapter-http` | `ReqwestJwksFetcher`, which fetches client `jwks_uri` documents |

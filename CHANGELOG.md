@@ -25,6 +25,12 @@ a breaking change bumps the minor version.
   `iss`, `aud`, `exp`), with `JwtVerifierBuilder`, `KeySource` (`JwksUri`, `Discover` through RFC 8414
   metadata, `Static`), `BuildError`, `KeyFetchError`, and `Clock` with `SystemClock`. Keys are
   cached and fetched again for an unknown `kid`. A revocation is not detected before `exp`.
+- The `komainu-bearer-introspection` crate, for a resource server in another process:
+  `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's introspection
+  endpoint (RFC 7662) about every token, with `IntrospectionVerifierBuilder`,
+  `IntrospectionEndpoint` (`Url`, `Discover` through RFC 8414 metadata), `ClientCredentials`,
+  `ClientAuthMethod` (`ClientSecretBasic`, `ClientSecretPost`), `BuildError` and
+  `IntrospectionError`. Answers are not cached, so a revocation is seen on the next request.
 - `komainu-bearer`: the shared parts for token verifiers, `Clock` and `SystemClock`,
   `ServerUrlKind` with `check_server_url` (the URL rules for an authorization server's issuer,
   `jwks_uri` and endpoints) and `authorization_server_metadata_url` (the RFC 8414 §3.1 metadata
