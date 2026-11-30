@@ -75,7 +75,7 @@ RFC 9700 の点検（#28）で見つかった 2 つの不足を埋める。
 | F-5 | 同意画面で反映する | 同じクライアントで同意画面（`/authorize` または `/authorize/resume` の 200 応答）を表示すると、F-4 と同じヘッダーになる |
 | F-6 | 独自の CSP と組み合わせる | `HttpConfig` に `ContentSecurityPolicy::custom("default-src 'self'")` を設定したとき、F-4 の画面の CSP は `default-src 'self'; frame-ancestors https://app.example https://b.example` になる |
 | F-7 | 設定がなければ従来どおり | `frame_ancestors` が空のクライアントのログイン・同意画面、および不明なクライアントのエラー画面、ログアウト後の画面、エラーのリダイレクト確認画面は、従来どおり `X-Frame-Options: DENY` と `frame-ancestors 'none'` を返す |
-| F-8 | CLI で設定できる | `komainu client create ... --frame-ancestor https://app.example --frame-ancestor https://b.example` で作成でき、`client show` のテキスト出力に `frame_ancestors: https://app.example, https://b.example`（空なら既存の項目と同じ空表記）、JSON 出力に `"frame_ancestors": ["https://app.example", "https://b.example"]` が出る。`client update --frame-ancestor X` で置き換え、`--clear-frame-ancestors` で空にできる。両方を同時に指定すると clap のエラーになる |
+| F-8 | CLI で設定できる | `komainu client create ... --frame-ancestor https://app.example --frame-ancestor https://b.example` で作成でき、`client show` のテキスト出力に `frame_ancestors: https://app.example https://b.example`（既存の項目と同じスペース区切り）（空なら既存の項目と同じ空表記）、JSON 出力に `"frame_ancestors": ["https://app.example", "https://b.example"]` が出る。`client update --frame-ancestor X` で置き換え、`--clear-frame-ancestors` で空にできる。両方を同時に指定すると clap のエラーになる |
 | F-9 | 保存できる | PostgreSQL とインメモリのどちらでも、`frame_ancestors` を保存・更新・読み出しでき、順序が保たれる |
 
 ### 2.4 非機能要件
