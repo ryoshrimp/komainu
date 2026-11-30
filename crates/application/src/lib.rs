@@ -11,6 +11,7 @@ pub mod audit;
 pub mod authentication;
 pub mod authorization;
 pub mod capabilities;
+pub mod client_metadata;
 pub mod config;
 pub mod context;
 pub mod deps;
@@ -40,8 +41,8 @@ pub use authorization::{
 };
 pub use capabilities::{ResponseMode, ResponseType, ServerCapabilities};
 pub use config::{
-    ApplicationConfig, ApplicationConfigError, RegistrationMode, RegistrationPolicy,
-    ScopeDefinition,
+    ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, HostPattern,
+    RegistrationMode, RegistrationPolicy, ScopeDefinition,
 };
 pub use context::RequestContext;
 pub use deps::Dependencies;

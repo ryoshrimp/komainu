@@ -93,6 +93,137 @@ impl Default for RegistrationPolicy {
     }
 }
 
+/// Policy for client ID metadata documents
+/// (draft-ietf-oauth-client-id-metadata-document-03).
+///
+/// Start from [`ClientMetadataDocumentPolicy::new`] and adjust with the `with_*` methods; the
+/// struct is `#[non_exhaustive]`.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ClientMetadataDocumentPolicy {
+    /// `false` (default): URL client ids are unknown clients and nothing is fetched.
+    pub enabled: bool,
+    /// Empty: every host. `*.example.com` matches subdomains of `example.com` (not itself).
+    pub allowed_hosts: Vec<HostPattern>,
+    /// `None`: every scope the server defines.
+    pub allowed_scopes: Option<Vec<ScopeToken>>,
+    /// `access_token_audiences` given to every metadata document client.
+    pub access_token_audiences: Vec<ResourceUri>,
+    /// Never-used metadata document clients older than this are deleted by
+    /// `MaintenanceService::purge_expired`. `None`: never. Default 24 hours, at least 1 hour.
+    /// Independent of [`RegistrationPolicy::unused_client_ttl`].
+    pub unused_client_ttl: Option<Duration>,
+}
+
+impl ClientMetadataDocumentPolicy {
+    /// Empty `allowed_hosts`, `allowed_scopes: None`, no audiences and
+    /// `unused_client_ttl: Some(24 hours)`.
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            allowed_hosts: Vec::new(),
+            allowed_scopes: None,
+            access_token_audiences: Vec::new(),
+            unused_client_ttl: Some(Duration::hours(24)),
+        }
+    }
+
+    /// Sets `allowed_hosts`.
+    #[must_use]
+    pub fn with_allowed_hosts(mut self, value: Vec<HostPattern>) -> Self {
+        self.allowed_hosts = value;
+        self
+    }
+
+    /// Sets `allowed_scopes`.
+    #[must_use]
+    pub fn with_allowed_scopes(mut self, value: Vec<ScopeToken>) -> Self {
+        self.allowed_scopes = Some(value);
+        self
+    }
+
+    /// Sets `access_token_audiences`.
+    #[must_use]
+    pub fn with_access_token_audiences(mut self, value: Vec<ResourceUri>) -> Self {
+        self.access_token_audiences = value;
+        self
+    }
+
+    /// Sets `unused_client_ttl`. `None` turns the automatic deletion off.
+    #[must_use]
+    pub fn with_unused_client_ttl(mut self, value: Option<Duration>) -> Self {
+        self.unused_client_ttl = value;
+        self
+    }
+}
+
+impl Default for ClientMetadataDocumentPolicy {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
+
+/// An `allowed_hosts` entry: `example.com` (exact, ASCII case-insensitive) or `*.example.com`
+/// (proper subdomains of `example.com`).
+///
+/// A host with a trailing dot (`example.com.`) is matched literally, so it matches neither form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostPattern {
+    /// Lower-cased host name without the `*.` prefix.
+    host: String,
+    wildcard: bool,
+}
+
+impl HostPattern {
+    /// Parses `example.com` or `*.example.com`. Empty input, a bare `*.`, a `*` anywhere but a
+    /// leading `*.`, and values that are not host names (IP literals, ports, a trailing dot, ...)
+    /// are [`ApplicationConfigError::ClientMetadataHostPatternInvalid`].
+    pub fn parse(value: &str) -> Result<Self, ApplicationConfigError> {
+        let invalid = || ApplicationConfigError::ClientMetadataHostPatternInvalid(value.to_owned());
+        let (wildcard, host) = match value.strip_prefix("*.") {
+            Some(rest) => (true, rest),
+            None => (false, value),
+        };
+        if !is_host_name(host) {
+            return Err(invalid());
+        }
+        Ok(Self {
+            host: host.to_ascii_lowercase(),
+            wildcard,
+        })
+    }
+
+    /// Whether `host` (as `url` parses it: lower-case, IDN in punycode) matches.
+    pub fn matches(&self, host: &str) -> bool {
+        let host = host.to_ascii_lowercase();
+        if self.wildcard {
+            host.strip_suffix(&self.host)
+                .and_then(|prefix| prefix.strip_suffix('.'))
+                .is_some_and(|label| !label.is_empty())
+        } else {
+            host == self.host
+        }
+    }
+}
+
+/// Dot-separated labels of 1..=63 ASCII letters, digits and inner hyphens (253 bytes at most).
+/// Not an IPv4 literal: the last label must contain a letter.
+fn is_host_name(host: &str) -> bool {
+    host.len() <= 253
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
+        && host
+            .rsplit('.')
+            .next()
+            .is_some_and(|last| last.bytes().any(|b| b.is_ascii_alphabetic()))
+}
+
 /// Settings of the use cases.
 ///
 /// Start from [`ApplicationConfig::new`] and adjust with the `with_*` methods; the struct is
@@ -129,6 +260,8 @@ pub struct ApplicationConfig {
     pub disabled_auth_methods: BTreeSet<TokenEndpointAuthMethod>,
     /// Dynamic client registration. Defaults to [`RegistrationMode::Disabled`].
     pub registration: RegistrationPolicy,
+    /// Client ID metadata documents. Defaults to disabled.
+    pub client_metadata_document: ClientMetadataDocumentPolicy,
 }
 
 impl ApplicationConfig {
@@ -237,6 +370,13 @@ impl ApplicationConfig {
         self
     }
 
+    /// Sets `client_metadata_document`.
+    #[must_use]
+    pub fn with_client_metadata_document(mut self, value: ClientMetadataDocumentPolicy) -> Self {
+        self.client_metadata_document = value;
+        self
+    }
+
     /// Checks combinations of settings that cannot work together. Returns the first
     /// violation.
     pub fn validate(&self) -> Result<(), ApplicationConfigError> {
@@ -278,6 +418,21 @@ impl ApplicationConfig {
         {
             return Err(ApplicationConfigError::UnusedClientTtlTooShort);
         }
+        let metadata = &self.client_metadata_document;
+        if metadata
+            .allowed_scopes
+            .iter()
+            .flatten()
+            .any(|scope| !self.scopes.iter().any(|d| d.name == *scope))
+        {
+            return Err(ApplicationConfigError::ClientMetadataScopeUndefined);
+        }
+        if metadata
+            .unused_client_ttl
+            .is_some_and(|ttl| ttl < Duration::hours(1))
+        {
+            return Err(ApplicationConfigError::ClientMetadataUnusedTtlTooShort);
+        }
         Ok(())
     }
 
@@ -300,6 +455,7 @@ impl ApplicationConfig {
             disabled_grant_types: BTreeSet::new(),
             disabled_auth_methods: BTreeSet::new(),
             registration: RegistrationPolicy::default(),
+            client_metadata_document: ClientMetadataDocumentPolicy::default(),
         }
     }
 }
@@ -328,4 +484,97 @@ pub enum ApplicationConfigError {
     /// `registration.unused_client_ttl` is shorter than one hour.
     #[error("registration unused_client_ttl must be at least one hour")]
     UnusedClientTtlTooShort,
+    /// `client_metadata_document.allowed_scopes` names a scope that is not in `scopes`.
+    #[error("client_metadata_document allowed_scopes must be defined in scopes")]
+    ClientMetadataScopeUndefined,
+    /// `client_metadata_document.unused_client_ttl` is shorter than one hour.
+    #[error("client_metadata_document unused_client_ttl must be at least one hour")]
+    ClientMetadataUnusedTtlTooShort,
+    /// An `allowed_hosts` entry is not `host` or `*.host`.
+    #[error("invalid client_metadata_document host pattern: {0:?}")]
+    ClientMetadataHostPatternInvalid(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pattern(value: &str) -> HostPattern {
+        HostPattern::parse(value).unwrap()
+    }
+
+    #[test]
+    fn exact_pattern_matches_case_insensitively() {
+        let p = pattern("Example.COM");
+        assert!(p.matches("example.com"));
+        assert!(p.matches("EXAMPLE.com"));
+        assert!(!p.matches("app.example.com"));
+    }
+
+    #[test]
+    fn wildcard_matches_proper_subdomains_only() {
+        let p = pattern("*.example.com");
+        assert!(p.matches("app.example.com"));
+        assert!(p.matches("a.b.example.com"));
+        assert!(!p.matches("example.com"));
+        assert!(!p.matches("badexample.com"));
+        assert!(!p.matches(".example.com"));
+    }
+
+    #[test]
+    fn trailing_dot_host_matches_nothing() {
+        assert!(!pattern("example.com").matches("example.com."));
+        assert!(!pattern("*.example.com").matches("example.com."));
+        assert!(!pattern("*.example.com").matches("app.example.com."));
+    }
+
+    #[test]
+    fn invalid_patterns_are_rejected() {
+        for bad in [
+            "",
+            "*.",
+            "*",
+            "*.*.example.com",
+            "a.*.example.com",
+            "*example.com",
+            "example.com.",
+            "example..com",
+            "-a.example.com",
+            "a_b.example.com",
+            "example.com:443",
+            "127.0.0.1",
+            "[::1]",
+            "https://example.com",
+        ] {
+            assert_eq!(
+                HostPattern::parse(bad),
+                Err(ApplicationConfigError::ClientMetadataHostPatternInvalid(
+                    bad.to_owned()
+                )),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_checks_client_metadata_document_policy() {
+        let base = ApplicationConfig::new("https://as.example.com");
+        assert_eq!(base.validate(), Ok(()));
+        let short = base.clone().with_client_metadata_document(
+            ClientMetadataDocumentPolicy::new(true)
+                .with_unused_client_ttl(Some(Duration::minutes(59))),
+        );
+        assert_eq!(
+            short.validate(),
+            Err(ApplicationConfigError::ClientMetadataUnusedTtlTooShort)
+        );
+        let undefined = base.with_client_metadata_document(
+            ClientMetadataDocumentPolicy::new(true)
+                .with_allowed_scopes(vec![ScopeToken::try_new("read".to_owned()).unwrap()]),
+        );
+        assert_eq!(
+            undefined.validate(),
+            Err(ApplicationConfigError::ClientMetadataScopeUndefined)
+        );
+    }
 }

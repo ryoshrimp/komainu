@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 
 pub use error::{RegistrationError, RegistrationErrorCode};
 use software_statement::Rejection;
+pub(crate) use validate::display_metadata;
 
 use crate::admin::{AdminError, checks, delete_client_in};
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};

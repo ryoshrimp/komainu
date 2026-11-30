@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use komainu_application::client_metadata::ClientMetadataDocumentResolver;
 use komainu_application::{
     AdminService, ApplicationConfig, ApplicationConfigError, AssertionSubjectResolver,
     AuthorizationService, BuiltinAuthenticator, Clock, Dependencies, JwksFetcher, JwksResolver,
@@ -305,6 +306,10 @@ impl KomainuBuilder {
         let deps = Dependencies {
             store,
             jwks: Arc::new(JwksResolver::new(jwks_fetcher, clock.clone())),
+            client_metadata_documents: Arc::new(ClientMetadataDocumentResolver::new(
+                None,
+                clock.clone(),
+            )),
             subject_resolver: self
                 .subject_resolver
                 .unwrap_or_else(|| Arc::new(MappingTableSubjectResolver)),

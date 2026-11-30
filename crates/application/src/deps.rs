@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::assertion::JwksResolver;
+use crate::client_metadata::ClientMetadataDocumentResolver;
 use crate::config::ApplicationConfig;
 use crate::port::{
     AssertionSubjectResolver, Clock, PasswordHasher, ResourceOwnerAuthenticator, SecureRandom,
@@ -19,6 +20,8 @@ pub struct Dependencies {
     pub config: Arc<ApplicationConfig>,
     /// Shared by every clone of `Dependencies`, so the `jwks_uri` cache is one.
     pub jwks: Arc<JwksResolver>,
+    /// Shared by every clone of `Dependencies`, so single-flight and the failure throttle are one.
+    pub client_metadata_documents: Arc<ClientMetadataDocumentResolver>,
     pub subject_resolver: Arc<dyn AssertionSubjectResolver>,
     /// `None` when signing keys are not configured.
     pub signing_keys: Option<Arc<SigningKeyService>>,

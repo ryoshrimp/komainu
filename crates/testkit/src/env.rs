@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
+use komainu_application::client_metadata::ClientMetadataDocumentResolver;
 use komainu_application::{
     ApplicationConfig, AssertionSubjectResolver, BuiltinAuthenticator, Dependencies, JwksFetcher,
-    JwksResolver, MappingTableSubjectResolver, SigningConfig, SigningKeyService,
+    JwksResolver, MappingTableSubjectResolver, MetadataDocumentFetcher, SigningConfig,
+    SigningKeyService,
 };
 use time::{Date, Month};
 
@@ -35,6 +37,10 @@ impl TestEnv {
             authenticator: Arc::new(BuiltinAuthenticator::new(hasher)),
             config: Arc::new(config),
             jwks: Arc::new(JwksResolver::new(None, Arc::new(clock.clone()))),
+            client_metadata_documents: Arc::new(ClientMetadataDocumentResolver::new(
+                None,
+                Arc::new(clock.clone()),
+            )),
             subject_resolver: Arc::new(MappingTableSubjectResolver),
             signing_keys: None,
         };
@@ -45,6 +51,19 @@ impl TestEnv {
     /// (sharing this env's clock).
     pub fn with_jwks_fetcher(mut self, fetcher: Arc<dyn JwksFetcher>) -> Self {
         self.deps.jwks = Arc::new(JwksResolver::new(
+            Some(fetcher),
+            Arc::new(self.clock.clone()),
+        ));
+        self
+    }
+
+    /// Replaces the client metadata document resolver with one that fetches through `fetcher`
+    /// (sharing this env's clock). Enable the policy in the config as well.
+    pub fn with_metadata_document_fetcher(
+        mut self,
+        fetcher: Arc<dyn MetadataDocumentFetcher>,
+    ) -> Self {
+        self.deps.client_metadata_documents = Arc::new(ClientMetadataDocumentResolver::new(
             Some(fetcher),
             Arc::new(self.clock.clone()),
         ));
