@@ -2220,6 +2220,7 @@ dependencies = [
 name = "komainu-bearer-jwt"
 version = "0.1.0-alpha.3"
 dependencies = [
+ "axum",
  "komainu-bearer",
  "komainu-jose",
  "reqwest",

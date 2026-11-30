@@ -4,6 +4,7 @@
 mod claims;
 mod clock;
 mod error;
+mod fetch;
 mod keys;
 mod url_rules;
 mod verifier;

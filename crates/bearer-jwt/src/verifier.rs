@@ -1,5 +1,5 @@
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use komainu_bearer::{BearerToken, BoxFuture, TokenVerifier, VerifiedToken, VerifyError};
@@ -9,7 +9,8 @@ use komainu_jose::{Algorithm, JoseError, JwkSet, VerifyingKey, jws};
 use crate::claims::{AccessTokenClaims, to_verified};
 use crate::clock::{Clock, SystemClock};
 use crate::error::{BuildError, KeyFetchError};
-use crate::keys::{KeyStore, KeysOutcome};
+use crate::fetch;
+use crate::keys::{KeyStore, KeysOutcome, Remote, State, Target};
 use crate::url_rules;
 
 const ONE_SECOND: Duration = Duration::from_secs(1);
@@ -93,9 +94,6 @@ impl JwtVerifier {
     /// Makes sure that keys are cached: does nothing while the cache is valid, fetches
     /// otherwise. Does nothing for [`KeySource::Static`]. Call it at start-up to fail early.
     pub async fn warm_up(&self) -> Result<(), KeyFetchError> {
-        if self.inner.keys.is_static() {
-            return Ok(());
-        }
         self.inner.keys.cached().await.map(|_| ())
     }
 
@@ -273,18 +271,30 @@ impl JwtVerifierBuilder {
         if self.max_body_bytes == 0 {
             return invalid("max_body_bytes");
         }
-        match &self.source {
+        let to_time =
+            |name, d| time::Duration::try_from(d).map_err(|_| BuildError::InvalidSetting { name });
+        let cache_ttl = to_time("cache_ttl", self.cache_ttl)?;
+        let min_refetch_interval = to_time("min_refetch_interval", self.min_refetch_interval)?;
+        let source_kind = self.source.kind();
+        let prepared = match &self.source {
             KeySource::Discover => {
-                url_rules::check(&self.issuer, true).map_err(|reason| BuildError::InvalidUrl {
-                    field: "issuer",
-                    reason,
+                let issuer = url_rules::check(&self.issuer, true).map_err(|reason| {
+                    BuildError::InvalidUrl {
+                        field: "issuer",
+                        reason,
+                    }
                 })?;
+                Err(Target::Discover {
+                    metadata_url: fetch::metadata_url(&issuer),
+                    issuer: self.issuer.clone(),
+                })
             }
             KeySource::JwksUri(uri) => {
                 url_rules::check(uri, false).map_err(|reason| BuildError::InvalidUrl {
                     field: "jwks_uri",
                     reason,
                 })?;
+                Err(Target::Fixed(uri.clone()))
             }
             KeySource::Static(set) => {
                 if !set
@@ -294,20 +304,30 @@ impl JwtVerifierBuilder {
                 {
                     return Err(BuildError::NoUsableStaticKey);
                 }
+                Ok(Arc::new(set.clone()))
             }
-        }
+        };
 
-        let source_kind = self.source.kind();
-        let keys = match self.source {
-            KeySource::Static(set) => KeyStore::Static(Arc::new(set)),
-            KeySource::JwksUri(_) | KeySource::Discover => {
+        // `Ok` is a static key set, `Err` a place to fetch from.
+        let keys = match prepared {
+            Ok(set) => KeyStore::Static(set),
+            Err(target) => {
                 let client = reqwest::Client::builder()
                     .redirect(reqwest::redirect::Policy::none())
                     .timeout(self.http_timeout)
                     .user_agent(concat!("komainu-bearer-jwt/", env!("CARGO_PKG_VERSION")))
                     .build()
                     .map_err(|e| BuildError::HttpClient(e.to_string()))?;
-                KeyStore::Remote { client }
+                KeyStore::Remote(Box::new(Remote {
+                    client,
+                    target,
+                    algorithms: self.algorithms.clone(),
+                    cache_ttl,
+                    min_refetch_interval,
+                    max_body_bytes: self.max_body_bytes,
+                    clock: Arc::clone(&self.clock),
+                    state: Mutex::new(State::default()),
+                }))
             }
         };
         let validation = Validation::new(self.issuer.clone(), self.resource.clone())

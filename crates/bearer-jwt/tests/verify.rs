@@ -411,7 +411,12 @@ async fn errors_do_not_contain_tokens() {
     assert!(!rendered.contains(&token));
 
     // A failure of the key source, carrying a token in the request, must not leak it either.
-    let remote = build_with(uri("http://127.0.0.1:1/jwks"), ISSUER).unwrap();
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let remote = build_with(uri(&format!("http://{closed}/jwks")), ISSUER).unwrap();
     let t = bearer(token.clone());
     let err = remote.verify(&t).await.unwrap_err();
     assert!(!err.to_string().contains(&token));
