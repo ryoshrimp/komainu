@@ -2328,8 +2328,10 @@ dependencies = [
 name = "komainu-testkit"
 version = "0.1.0-alpha.3"
 dependencies = [
+ "base64 0.23.1",
  "komainu-application",
  "komainu-domain",
+ "sha2",
  "time",
  "tokio",
  "uuid",

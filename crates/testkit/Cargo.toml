@@ -10,8 +10,10 @@ keywords = ["oauth2", "testing", "in-memory", "conformance", "authorization-serv
 categories = ["authentication", "development-tools::testing"]
 
 [dependencies]
+base64.workspace = true
 komainu-application.workspace = true
 komainu-domain.workspace = true
+sha2.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["macros"] }
 uuid.workspace = true

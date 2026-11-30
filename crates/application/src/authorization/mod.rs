@@ -398,6 +398,30 @@ impl AuthorizationService {
             }
         };
 
+        // 10b: a challenge of an issued code must not be reused (RFC 9700 §2.1.1).
+        if uow
+            .authorization_codes()
+            .exists_with_challenge(client.id(), &challenge)
+            .await?
+        {
+            let event = audit_event(
+                deps,
+                ctx,
+                AuditKind::AuthorizationPkceChallengeReused,
+                AuditOutcome::Failure,
+                AuditActor::Client,
+            )
+            .client(client.id());
+            uow.audit_log().append(&event).await?;
+            let rejection = Rejection {
+                code: AuthorizeErrorCode::InvalidRequest,
+                description: "code_challenge was already used".to_owned(),
+            };
+            return self
+                .reject(uow, client, redirect_uri, echo, rejection, session)
+                .await;
+        }
+
         // 11: the pending request.
         let csrf = new_opaque_token(deps.random.as_ref());
         let request = AuthorizationRequest::create(
@@ -454,6 +478,8 @@ impl AuthorizationService {
         // A dynamic or metadata document client's redirect URI is self-asserted, so even a
         // signed-in user is asked first.
         if signed_in && !is_unverified(&client) {
+            // Persists audit events appended by the caller.
+            uow.commit().await?;
             return Err(redirect_error(
                 &redirect_uri,
                 rejection.code,

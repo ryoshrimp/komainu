@@ -9,6 +9,7 @@ mod env;
 mod jwks;
 mod metadata_document;
 mod password;
+pub mod pkce;
 mod random;
 mod sealer;
 mod store;
