@@ -80,6 +80,11 @@ pub struct CreateArgs {
     redirect_uris: Vec<String>,
     #[arg(long = "allowed-origin", value_name = "ORIGIN")]
     allowed_origins: Vec<String>,
+    /// Origin that may show the login and consent screens in a frame (repeatable). Framing works
+    /// only from the same site as the server, and it weakens clickjacking protection; see
+    /// docs/security/rfc9700.md.
+    #[arg(long = "frame-ancestor", value_name = "ORIGIN")]
+    frame_ancestors: Vec<String>,
     #[arg(long, value_parser = ACCESS_TOKEN_FORMATS, default_value = "opaque")]
     access_token_format: String,
     /// Resource servers this client may request (RFC 8707); also the aud of JWT access tokens.
@@ -141,6 +146,18 @@ pub struct UpdateArgs {
     /// Remove all allowed origins.
     #[arg(long)]
     clear_allowed_origins: bool,
+    /// Origin that may show the login and consent screens in a frame (repeatable). Framing works
+    /// only from the same site as the server, and it weakens clickjacking protection; see
+    /// docs/security/rfc9700.md.
+    #[arg(
+        long = "frame-ancestor",
+        value_name = "ORIGIN",
+        conflicts_with = "clear_frame_ancestors"
+    )]
+    frame_ancestors: Vec<String>,
+    /// Remove all frame ancestors.
+    #[arg(long)]
+    clear_frame_ancestors: bool,
     #[arg(long, value_parser = ACCESS_TOKEN_FORMATS)]
     access_token_format: Option<String>,
     /// Replaces the resource servers this client may request (RFC 8707); also the aud of JWT
@@ -288,7 +305,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 skip_consent: args.skip_consent,
                 keys,
                 allowed_origins: origins(&args.allowed_origins)?,
-                frame_ancestors: Vec::new(),
+                frame_ancestors: origins(&args.frame_ancestors)?,
                 access_token_format: parse::<AccessTokenFormat>(&args.access_token_format)?,
                 access_token_audiences: resource_uris(&args.access_token_audiences)?,
                 access_token_signing_alg: parse::<SigningAlgorithm>(
@@ -359,7 +376,13 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 } else {
                     Some(origins(&args.allowed_origins)?)
                 },
-                frame_ancestors: None,
+                frame_ancestors: if args.clear_frame_ancestors {
+                    Some(Vec::new())
+                } else if args.frame_ancestors.is_empty() {
+                    None
+                } else {
+                    Some(origins(&args.frame_ancestors)?)
+                },
                 access_token_format: args
                     .access_token_format
                     .as_deref()

@@ -90,6 +90,7 @@ struct ClientJson<'a> {
     auth_method: &'static str,
     redirect_uris: Vec<&'a str>,
     allowed_origins: Vec<&'a str>,
+    frame_ancestors: Vec<&'a str>,
     access_token_format: &'static str,
     access_token_audiences: Vec<&'a str>,
     access_token_signing_alg: &'static str,
@@ -118,6 +119,7 @@ impl<'a> ClientJson<'a> {
             auth_method: view.auth_method.as_str(),
             redirect_uris: view.redirect_uris.iter().map(|u| u.as_str()).collect(),
             allowed_origins: view.allowed_origins.iter().map(|o| o.as_str()).collect(),
+            frame_ancestors: view.frame_ancestors.iter().map(|o| o.as_str()).collect(),
             access_token_format: view.access_token_format.as_str(),
             access_token_audiences: view
                 .access_token_audiences
@@ -268,6 +270,10 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
             println!(
                 "allowed_origins: {}",
                 join(view.allowed_origins.iter().map(|o| o.as_str()).collect())
+            );
+            println!(
+                "frame_ancestors: {}",
+                join(view.frame_ancestors.iter().map(|o| o.as_str()).collect())
             );
             println!("access_token_format: {}", view.access_token_format.as_str());
             println!(
