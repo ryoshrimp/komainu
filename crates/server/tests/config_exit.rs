@@ -109,3 +109,70 @@ fn invalid_encryption_key_exits_2_without_echoing_it() {
     assert_eq!(code, Some(2), "{stderr}");
     assert!(!stderr.contains(secret), "{stderr}");
 }
+
+const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+#[test]
+fn unknown_access_token_values_exit_2() {
+    for (section, extra, message) in [
+        (
+            "registration",
+            "access_token_format = \"JWT\"",
+            "registration.access_token_format: unknown format: JWT",
+        ),
+        (
+            "registration",
+            "access_token_signing_alg = \"es256\"",
+            "registration.access_token_signing_alg: unknown algorithm: es256",
+        ),
+        (
+            "client_metadata_document",
+            "access_token_format = \"x\"",
+            "client_metadata_document.access_token_format: unknown format: x",
+        ),
+        (
+            "client_metadata_document",
+            "access_token_signing_alg = \"HS256\"",
+            "client_metadata_document.access_token_signing_alg: unknown algorithm: HS256",
+        ),
+    ] {
+        let path = write("unknown-at", &format!("{BASE}\n[{section}]\n{extra}\n"));
+        let (code, stderr) = exit_code(&path);
+        assert_eq!(code, Some(2), "{stderr}");
+        assert!(stderr.contains(message), "{stderr}");
+    }
+}
+
+#[test]
+fn contradictory_jwt_access_token_settings_exit_2() {
+    let signing = format!("\n[signing]\nencryption_key = \"{KEY}\"\n");
+    let audience = "access_token_audiences = [\"https://api.example.com/\"]\n";
+    for (name, body, message) in [
+        (
+            "jwt-aud",
+            format!(
+                "{BASE}{signing}[registration]\nmode = \"open\"\naccess_token_format = \"jwt\"\n"
+            ),
+            "registration.access_token_format = \"jwt\" requires registration.access_token_audiences",
+        ),
+        (
+            "jwt-signing",
+            format!(
+                "{BASE}\n[client_metadata_document]\nenabled = true\n{audience}access_token_format = \"jwt\"\n"
+            ),
+            "client_metadata_document.access_token_format = \"jwt\" requires signing to be enabled",
+        ),
+        (
+            "jwt-alg",
+            format!(
+                "{BASE}\n[signing]\nencryption_key = \"{KEY}\"\nalgorithms = [\"RS256\"]\n[registration]\nmode = \"open\"\n{audience}access_token_format = \"jwt\"\n"
+            ),
+            "registration.access_token_signing_alg ES256 is not in signing.algorithms",
+        ),
+    ] {
+        let path = write(name, &body);
+        let (code, stderr) = exit_code(&path);
+        assert_eq!(code, Some(2), "{stderr}");
+        assert!(stderr.contains(message), "{stderr}");
+    }
+}

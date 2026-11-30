@@ -53,6 +53,8 @@ allow_public = false
 # mode = "disabled"               # "disabled" | "initial_access_token" | "open"
 # allowed_scopes = ["read"]       # omit to allow every scope defined below
 # access_token_audiences = []     # resource URIs given to every dynamic client
+# access_token_format = "opaque"      # "opaque" | "jwt": format of their access tokens; "jwt" needs access_token_audiences and [signing]
+# access_token_signing_alg = "ES256"  # "ES256" | "RS256": used only when access_token_format is "jwt"; must be in signing.algorithms
 # unused_client_ttl_secs = 86400  # delete never-used dynamic clients after this; 0 turns it off, else 3600 to 3153600000
 # require_software_statement = false
 
@@ -63,6 +65,8 @@ allow_public = false
 # allowed_hosts = []              # "app.example.com" or "*.example.com"; empty allows every host
 # allowed_scopes = []             # empty allows every scope defined below
 # access_token_audiences = []     # resource URIs given to every such client
+# access_token_format = "opaque"      # "opaque" | "jwt": format of their access tokens; "jwt" needs access_token_audiences and [signing]
+# access_token_signing_alg = "ES256"  # "ES256" | "RS256": used only when access_token_format is "jwt"; must be in signing.algorithms
 # max_document_bytes = 5120       # 1 to 65536
 # unused_client_ttl_secs = 86400  # delete never-used clients after this; 0 turns it off, else 3600 to 3153600000
 

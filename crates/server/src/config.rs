@@ -12,7 +12,8 @@ use komainu::AesGcmKeySealer;
 use komainu::adapter_std::OsSecureRandom;
 use komainu::application::{HostPattern, RegistrationMode};
 use komainu::domain::{
-    GrantType, ResourceUri, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
+    AccessTokenFormat, GrantType, ResourceUri, ScopeToken, Secret, SigningAlgorithm,
+    TokenEndpointAuthMethod,
 };
 use komainu::http::{
     ContentSecurityPolicy, HttpConfig, HttpConfigError, MetadataConfig, MetadataConfigError, Url,
@@ -62,6 +63,8 @@ allow_public = false
 [registration]
 mode = "disabled"
 access_token_audiences = []
+access_token_format = "opaque"
+access_token_signing_alg = "ES256"
 unused_client_ttl_secs = 86400
 require_software_statement = false
 
@@ -70,6 +73,8 @@ enabled = false
 allowed_hosts = []
 allowed_scopes = []
 access_token_audiences = []
+access_token_format = "opaque"
+access_token_signing_alg = "ES256"
 max_document_bytes = 5120
 unused_client_ttl_secs = 86400
 
@@ -201,6 +206,10 @@ pub struct RegistrationConfig {
     /// Scopes a dynamic client may request. Omitted: every defined scope.
     pub allowed_scopes: Option<Vec<String>>,
     pub access_token_audiences: Vec<String>,
+    /// `opaque` or `jwt`.
+    pub access_token_format: String,
+    /// `ES256` or `RS256`. Used only when `access_token_format` is `jwt`.
+    pub access_token_signing_alg: String,
     /// 0 turns the automatic deletion of unused dynamic clients off.
     pub unused_client_ttl_secs: u64,
     pub require_software_statement: bool,
@@ -215,6 +224,10 @@ pub struct ClientMetadataDocumentConfig {
     /// Scopes such a client may request. Empty: every defined scope.
     pub allowed_scopes: Vec<String>,
     pub access_token_audiences: Vec<String>,
+    /// `opaque` or `jwt`.
+    pub access_token_format: String,
+    /// `ES256` or `RS256`. Used only when `access_token_format` is `jwt`.
+    pub access_token_signing_alg: String,
     /// Largest document body in bytes, `1..=65536`.
     pub max_document_bytes: usize,
     /// 0 turns the automatic deletion of unused clients off; otherwise 3600 to 3153600000.
@@ -471,15 +484,36 @@ fn validate_registration(registration: &RegistrationConfig) -> Result<(), Config
     registration_parts(registration).map(|_| ())
 }
 
+/// Parses `{section}.access_token_format` and `{section}.access_token_signing_alg`.
+fn access_token_parts(
+    section: &str,
+    format: &str,
+    alg: &str,
+) -> Result<(AccessTokenFormat, SigningAlgorithm), ConfigError> {
+    let format = format.parse().map_err(|_| {
+        invalid(format!(
+            "{section}.access_token_format: unknown format: {format}"
+        ))
+    })?;
+    let alg = alg.parse().map_err(|_| {
+        invalid(format!(
+            "{section}.access_token_signing_alg: unknown algorithm: {alg}"
+        ))
+    })?;
+    Ok((format, alg))
+}
+
 /// The typed values of [`registration_parts`].
 pub struct RegistrationParts {
     pub mode: RegistrationMode,
     pub audiences: Vec<ResourceUri>,
     pub scopes: Option<Vec<ScopeToken>>,
+    pub access_token_format: AccessTokenFormat,
+    pub access_token_signing_alg: SigningAlgorithm,
 }
 
-/// The typed `mode`, `access_token_audiences` and `allowed_scopes` of `[registration]`.
-/// `validate` and the wiring both use it, so they cannot disagree.
+/// Validates `[registration]` and returns its typed values. `validate` and the wiring both use
+/// it, so they cannot disagree.
 pub fn registration_parts(
     registration: &RegistrationConfig,
 ) -> Result<RegistrationParts, ConfigError> {
@@ -508,10 +542,17 @@ pub fn registration_parts(
                 .collect::<Result<Vec<_>, _>>()
         })
         .transpose()?;
+    let (access_token_format, access_token_signing_alg) = access_token_parts(
+        "registration",
+        &registration.access_token_format,
+        &registration.access_token_signing_alg,
+    )?;
     Ok(RegistrationParts {
         mode,
         audiences,
         scopes,
+        access_token_format,
+        access_token_signing_alg,
     })
 }
 
@@ -523,6 +564,8 @@ pub struct ClientMetadataDocumentParts {
     pub scopes: Option<Vec<ScopeToken>>,
     /// `None`: never delete.
     pub unused_client_ttl_secs: Option<u64>,
+    pub access_token_format: AccessTokenFormat,
+    pub access_token_signing_alg: SigningAlgorithm,
 }
 
 /// Smallest non-zero `client_metadata_document.unused_client_ttl_secs` (one hour).
@@ -587,11 +630,18 @@ pub fn client_metadata_document_parts(
             )));
         }
     };
+    let (access_token_format, access_token_signing_alg) = access_token_parts(
+        "client_metadata_document",
+        &config.access_token_format,
+        &config.access_token_signing_alg,
+    )?;
     Ok(ClientMetadataDocumentParts {
         hosts,
         audiences,
         scopes,
         unused_client_ttl_secs,
+        access_token_format,
+        access_token_signing_alg,
     })
 }
 
@@ -733,6 +783,24 @@ mod tests {
     use figment::Jail;
 
     use super::*;
+
+    #[test]
+    fn unknown_access_token_values_are_rejected() {
+        for section in ["registration", "client_metadata_document"] {
+            let message = |format: &str, alg: &str| {
+                access_token_parts(section, format, alg)
+                    .expect_err("rejected")
+                    .to_string()
+            };
+            assert!(message("JWT", "ES256").contains(&format!(
+                "{section}.access_token_format: unknown format: JWT"
+            )));
+            assert!(message("jwt", "es256").contains(&format!(
+                "{section}.access_token_signing_alg: unknown algorithm: es256"
+            )));
+            assert!(access_token_parts(section, "jwt", "RS256").is_ok());
+        }
+    }
 
     const EXAMPLE: &str = include_str!("../../../config/komainu.example.toml");
 
