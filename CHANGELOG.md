@@ -11,6 +11,8 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu-jose`: `jws::peek_header`, which reads the header of a JWS Compact string without
+  verifying the signature (it fails like `jws::verify` on a malformed token, `alg: none` or `crit`).
 - The `komainu-bearer` crate (RFC 6750, for a resource server): `bearer_from_headers`,
   `bearer_from_form`, `BearerToken`, `BearerError`, `Challenge` (with `realm` and RFC 9728
   `resource_metadata`), `BearerConfig` (the resource server's own Resource URI is required;

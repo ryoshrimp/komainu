@@ -67,7 +67,7 @@ impl Default for VerifyOptions {
     }
 }
 
-/// A verified header. Only `alg`, `kid`, `typ` and `cty` are read.
+/// A JWS header. Only `alg`, `kid`, `typ` and `cty` are read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
     alg: Algorithm,
@@ -233,6 +233,16 @@ pub(crate) fn split(token: &str, max_token_len: usize) -> Result<Segments<'_>, J
         payload: decode(payload_b64)?,
         signature: decode(signature_b64)?,
     })
+}
+
+/// Reads the header of a JWS Compact string **without verifying the signature**.
+///
+/// Use it only to decide how to verify (which key, which algorithm). Fails like
+/// [`verify`] does before it looks at the keys: `Malformed` for the length, the segments,
+/// base64url or JSON, `UnsupportedAlgorithm` for `none` and unknown `alg`, and
+/// `UnsupportedHeader("crit")`.
+pub fn peek_header(token: &str, max_token_len: usize) -> Result<Header, JoseError> {
+    parse_header(&split(token, max_token_len)?.header_bytes)
 }
 
 /// Verifies a JWS Compact string against `keys`.
@@ -414,6 +424,50 @@ mod tests {
         let big = "a".repeat(DEFAULT_MAX_TOKEN_LEN + 1);
         assert_eq!(
             verify(&big, &[], &opts()).unwrap_err(),
+            JoseError::Malformed("token too long")
+        );
+    }
+
+    #[test]
+    fn peek_header_reads_without_verifying() {
+        let key = es().with_kid(kid("k1"));
+        let token = sign(b"x", &key, &SignOptions::new().typ("at+jwt")).unwrap();
+        let header = peek_header(&token, DEFAULT_MAX_TOKEN_LEN).unwrap();
+        assert_eq!(header.algorithm(), Algorithm::Es256);
+        assert_eq!(header.kid(), Some(&kid("k1")));
+        assert_eq!(header.typ(), Some("at+jwt"));
+        let mut broken = token.clone();
+        broken.pop();
+        broken.push(if token.ends_with('A') { 'Q' } else { 'A' });
+        assert_eq!(
+            verify(&broken, &[key.verifying_key()], &opts()).unwrap_err(),
+            JoseError::InvalidSignature
+        );
+        assert_eq!(peek_header(&broken, DEFAULT_MAX_TOKEN_LEN).unwrap(), header);
+    }
+
+    #[test]
+    fn peek_header_fails_like_verify() {
+        let key = es();
+        let mut tokens = vec![
+            token_with_header(r#"{"alg":"none"}"#, b"", &key),
+            token_with_header(r#"{"alg":"ES256","crit":["exp"]}"#, b"", &key),
+            token_with_header(r#"{"alg":1}"#, b"", &key),
+            "a.b".to_string(),
+            "a.b.c".to_string(),
+        ];
+        tokens.push("a".repeat(DEFAULT_MAX_TOKEN_LEN + 1));
+        for token in &tokens {
+            let expected = verify(token, &[], &opts()).unwrap_err();
+            assert_eq!(
+                peek_header(token, DEFAULT_MAX_TOKEN_LEN).unwrap_err(),
+                expected,
+                "{token}"
+            );
+        }
+        let ok = sign(b"x", &key, &SignOptions::new()).unwrap();
+        assert_eq!(
+            peek_header(&ok, ok.len() - 1).unwrap_err(),
             JoseError::Malformed("token too long")
         );
     }
