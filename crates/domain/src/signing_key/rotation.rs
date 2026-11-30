@@ -30,12 +30,12 @@ fn key_to_create(
     activates_at: OffsetDateTime,
     policy: &SigningPolicy,
 ) -> KeyToCreate {
-    let retires_at = activates_at + policy.active_period();
+    let retires_at = activates_at.saturating_add(policy.active_period());
     KeyToCreate {
         algorithm,
         activates_at,
         retires_at,
-        deletes_at: retires_at + policy.retire_overlap(),
+        deletes_at: retires_at.saturating_add(policy.retire_overlap()),
     }
 }
 
@@ -76,7 +76,7 @@ pub fn plan_rotation(
             },
             Some(cur) => {
                 let next_exists = pending().any(|p| p.activates_at() >= cur.retires_at());
-                if !next_exists && now >= cur.retires_at() - policy.prepublish() {
+                if !next_exists && now >= cur.retires_at().saturating_sub(policy.prepublish()) {
                     plan.create.push(key_to_create(a, cur.retires_at(), policy));
                 }
             }
@@ -182,5 +182,29 @@ mod tests {
         let plan = plan_rotation(&keys, &[E], t(10), &policy());
         assert!(plan.create.is_empty());
         assert_eq!(plan.activate, vec![kid("a")]);
+    }
+
+    #[test]
+    fn huge_periods_saturate_when_creating_a_key() {
+        let p = SigningPolicy::new(Duration::MAX, Duration::days(7), Duration::MAX).unwrap();
+        let plan = plan_rotation(&[], &[E], t(1000), &p);
+        let c = &plan.create[0];
+        let retires_at = t(1000).saturating_add(Duration::MAX);
+        assert_eq!(c.retires_at, retires_at);
+        assert_eq!(c.deletes_at, retires_at.saturating_add(Duration::MAX));
+    }
+
+    #[test]
+    fn huge_prepublish_saturates_and_plans_the_successor() {
+        let p = SigningPolicy::new(
+            Duration::MAX,
+            Duration::MAX - Duration::seconds(1),
+            Duration::ZERO,
+        )
+        .unwrap();
+        let keys = [key("a", E, 0, 90 * DAY, 97 * DAY)];
+        let plan = plan_rotation(&keys, &[E], t(1000), &p);
+        assert_eq!(plan.create.len(), 1);
+        assert_eq!(plan.create[0].activates_at, t(90 * DAY));
     }
 }

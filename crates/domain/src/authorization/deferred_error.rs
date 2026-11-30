@@ -57,7 +57,7 @@ impl DeferredAuthorizationError {
             error_description: new.error_description,
             csrf_token_hash: new.csrf_token_hash,
             created_at: now,
-            expires_at: now + ttl,
+            expires_at: now.saturating_add(ttl),
         }
     }
 
@@ -173,5 +173,24 @@ mod tests {
             DeferredAuthorizationError::from_record(record.clone()).to_record(),
             record
         );
+    }
+
+    #[test]
+    fn create_with_max_ttl_saturates() {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let e = DeferredAuthorizationError::create(
+            NewDeferredAuthorizationError {
+                id: AuthorizationRequestId::new(uuid::Uuid::from_u128(1)),
+                client_id: ClientId::try_new("c1".to_owned()).unwrap(),
+                redirect_uri: RedirectUri::try_new("https://a.example/cb".to_owned()).unwrap(),
+                state: None,
+                error: "invalid_scope".to_owned(),
+                error_description: "scope is not allowed".to_owned(),
+                csrf_token_hash: token("csrf").hash(),
+            },
+            now,
+            Duration::MAX,
+        );
+        assert_eq!(e.expires_at(), now.saturating_add(Duration::MAX));
     }
 }
