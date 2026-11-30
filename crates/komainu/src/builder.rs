@@ -11,7 +11,7 @@ use komainu_application::{
     SigningKeyService, TokenService, UnitOfWorkFactory,
 };
 #[cfg(feature = "http")]
-use komainu_http::{AppState, HttpConfig, ScreenRenderer};
+use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
 
 /// The use case services and, with the `http` feature, the HTTP router.
 ///
@@ -73,8 +73,9 @@ impl Komainu {
         komainu_http::router(self.state.clone())
     }
 
-    /// The RFC 8414 metadata. It is the same value the router serves at
-    /// `/.well-known/oauth-authorization-server`, and it implements
+    /// The RFC 8414 metadata, without `signed_metadata`. It is the body the router serves at
+    /// `/.well-known/oauth-authorization-server`, except that when `signed_metadata` is
+    /// enabled the router's body also has that member. It implements
     /// `axum::response::IntoResponse`.
     ///
     /// The router always serves the metadata at that path relative to where it is mounted.
@@ -82,10 +83,18 @@ impl Komainu {
     /// `Router::nest("/auth", komainu.router())`, RFC 8414 §3.1 expects the metadata at
     /// `/.well-known/oauth-authorization-server/auth` on the host. Route that URL to
     /// `/auth/.well-known/oauth-authorization-server`, or add your own route that returns
-    /// this value.
+    /// [`Self::metadata_response`], which is the router's response including
+    /// `signed_metadata`. Returning this value directly omits `signed_metadata`.
     #[cfg(feature = "http")]
     pub fn metadata(&self) -> &komainu_http::AuthorizationServerMetadata {
         self.state.metadata()
+    }
+
+    /// Same response as the router's `GET /.well-known/oauth-authorization-server`
+    /// (including `signed_metadata` when it is enabled). Use it from your own route when the issuer has a path.
+    #[cfg(feature = "http")]
+    pub async fn metadata_response(&self) -> axum::response::Response {
+        self.state.metadata_response().await
     }
 
     /// Protected resource metadata (RFC 9728) for a resource server that accepts this
@@ -133,6 +142,8 @@ pub struct KomainuBuilder {
     http_config: Option<HttpConfig>,
     #[cfg(feature = "http")]
     screens: Option<Arc<dyn ScreenRenderer>>,
+    #[cfg(feature = "http")]
+    metadata_config: Option<MetadataConfig>,
 }
 
 impl KomainuBuilder {
@@ -235,6 +246,15 @@ impl KomainuBuilder {
         self
     }
 
+    /// Optional metadata members (RFC 8414). Default: `MetadataConfig::new()`.
+    /// With `signed_metadata`, `ApplicationConfig::signing` must be set
+    /// (otherwise `BuildError::SignedMetadataRequiresSigning`).
+    #[cfg(feature = "http")]
+    pub fn with_metadata_config(mut self, config: MetadataConfig) -> Self {
+        self.metadata_config = Some(config);
+        self
+    }
+
     /// Assembles the parts. Does no I/O: connect and migrate the store beforehand.
     ///
     /// # Errors
@@ -290,6 +310,13 @@ impl KomainuBuilder {
         #[cfg(feature = "http")]
         let http_config =
             http_config.with_csrf_cookie_ttl(application_config.authorization_request_ttl);
+
+        #[cfg(feature = "http")]
+        let metadata_config = self.metadata_config.unwrap_or_default();
+        #[cfg(feature = "http")]
+        if metadata_config.signed_metadata() && application_config.signing.is_none() {
+            return Err(BuildError::SignedMetadataRequiresSigning);
+        }
 
         let jwks_fetcher = self.jwks_fetcher;
         #[cfg(feature = "jwks-uri")]
@@ -364,7 +391,8 @@ impl KomainuBuilder {
             let state = AppState::new(authorization.clone(), token.clone(), http_config)
                 .map_err(BuildError::IssuerMismatch)?
                 .with_registration(registration.clone())
-                .with_client_metadata_document(deps.config.client_metadata_document.enabled);
+                .with_client_metadata_document(deps.config.client_metadata_document.enabled)
+                .with_metadata_config(metadata_config);
             let state = match &signing_keys {
                 Some(service) => state.with_signing_keys(service.clone()),
                 None => state,
@@ -419,6 +447,10 @@ pub enum BuildError {
     /// `ApplicationConfig::validate` failed.
     #[error("invalid application configuration: {0}")]
     InvalidConfig(#[source] ApplicationConfigError),
+    /// `MetadataConfig::signed_metadata` is on but `ApplicationConfig::signing` is `None`.
+    #[cfg(feature = "http")]
+    #[error("signed metadata requires signing; set ApplicationConfig::signing")]
+    SignedMetadataRequiresSigning,
     /// The Argon2 hasher could not be initialized.
     #[error("failed to initialize the password hasher: {0}")]
     PasswordHasher(#[source] Box<dyn std::error::Error + Send + Sync>),
