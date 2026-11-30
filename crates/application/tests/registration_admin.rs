@@ -263,3 +263,34 @@ fn registration_policy_is_validated() {
     ));
     assert!(config().validate().is_ok());
 }
+
+#[test]
+fn purge_skips_unused_dynamic_clients_when_the_ttl_overflows() {
+    // Not validated: `Fixture` does not call `ApplicationConfig::validate`.
+    let normal = config().with_registration(
+        RegistrationPolicy::new(RegistrationMode::Open)
+            .with_unused_client_ttl(Some(Duration::hours(24))),
+    );
+    let fx = Fixture::with_config(normal);
+    insert_dynamic(&fx, "probe");
+    fx.env.clock.advance(Duration::hours(25));
+    assert_eq!(
+        block_on(fx.maintenance.purge_expired(&ctx()))
+            .unwrap()
+            .unused_clients_deleted,
+        1
+    );
+
+    let huge = config().with_registration(
+        RegistrationPolicy::new(RegistrationMode::Open).with_unused_client_ttl(Some(Duration::MAX)),
+    );
+    let fx = Fixture::with_config(huge);
+    let id = insert_dynamic(&fx, "unused");
+    fx.env.clock.advance(Duration::hours(25));
+    let report = block_on(fx.maintenance.purge_expired(&ctx())).unwrap();
+    assert_eq!(report.unused_clients_deleted, 0);
+    assert_eq!(
+        fx.env.store.state().clients[&id].status,
+        ClientStatus::Active
+    );
+}

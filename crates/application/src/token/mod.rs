@@ -1321,7 +1321,7 @@ impl TokenService {
                     None => client.id().as_inner().clone(),
                 }),
                 aud: Some(aud),
-                exp: Some(at.now + deps.config.access_token_ttl),
+                exp: Some(at.now.saturating_add(deps.config.access_token_ttl)),
                 nbf: None,
                 iat: Some(at.now),
                 jti: Some(jti),

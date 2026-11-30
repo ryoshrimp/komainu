@@ -366,3 +366,15 @@ fn signed_in_scope_error_of_a_metadata_document_client_asks_for_confirmation() {
     assert_eq!(prompt.redirect_host, "app.example.com");
     assert_eq!(prompt.error, "invalid_scope");
 }
+
+#[test]
+fn purge_skips_metadata_document_clients_when_the_ttl_overflows() {
+    // Not validated: `Fixture` does not call `ApplicationConfig::validate`.
+    let f = flow_with(base_config().with_client_metadata_document(
+        ClientMetadataDocumentPolicy::new(true).with_unused_client_ttl(Some(Duration::MAX)),
+    ));
+    f.start_with(&[], None).unwrap();
+    f.fx.env.clock.advance(Duration::hours(25));
+    assert_eq!(purge(&f).unused_metadata_document_clients_deleted, 0);
+    assert!(f.fx.env.store.state().clients.contains_key(&id()));
+}
