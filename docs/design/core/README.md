@@ -33,7 +33,7 @@ komainu は Rust で書く OAuth 2.0 認可サーバーである。RFC 6749 の�
 - OpenID Connect。まだ設計していない（順番は[ロードマップ](../README.md#ロードマップ)の「未定」）
 - Implicit グラント（§4.2）と Resource Owner Password Credentials グラント（§4.3）。どちらも RFC 9700 が使わないよう求めており、アクセストークンを URL やパスワードで扱う危険があるため、永続的に実装しない
 - 認可リクエストの部分的な同意。同意は要求したスコープ全体への承認か拒否だけである。クライアントが要求していないスコープをユーザーが選び直す体験は、仕様が求めておらず、画面と状態が増えるため採らない
-- 同梱の画面の多言語化。同梱の `DefaultScreens` は英語だけである。差し替えと多言語化は `ScreenRenderer` の実装で行う（→ `library/`）
+- 同梱の画面の多言語化。同梱の `DefaultScreens` は英語だけである。差し替えと多言語化は `ScreenRenderer` の実装で行う（→ [library §4.2](../library/README.md#42-画面の差し替え)）
 - ログイン試行の回数制限。失敗は監査に残すだけで、制限はリバースプロキシや WAF に任せる。認可サーバーが持つとクライアント IP の信頼境界（→ §6 の `X-Forwarded-For`）まで抱えることになるため
 - TLS の終端。リバースプロキシに任せる。`public_base_url` は `https` を必須とし、ローカル開発のときだけ `server.allow_insecure_http = true` で `http` を許す
 - PostgreSQL 以外の DB の adapter。インメモリ実装と store の適合性テストは公開 crate `komainu-testkit` で提供する。組み込み利用者は port を実装して差し替えられ、その実装を適合性テストで確かめられる
@@ -236,8 +236,8 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 
 ### 4.12 画面とセキュリティヘッダー
 
-- 同梱の画面 `DefaultScreens` は askama のテンプレートで、ログイン、同意、エラー、ログアウト完了と、未確認クライアントへのエラーリダイレクトの確認（RFC 9700 §4.11.2）がある。外部の CSS・JS・画像を読まず、最小限のインライン CSS だけを持つ。自動エスケープにより、クライアント名の `<script>` は無害化される。画面は `ScreenRenderer` で差し替えられ、`Accept-Language` は `ScreenRequest` で renderer に渡る（→ `library/`）。
-- HTML を返すレスポンスには、`X-Frame-Options: DENY`、`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'`、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff` を付ける。クリックジャッキングを防ぐためである。CSP は既定が厳格な値で、`ContentSecurityPolicy` で差し替えられる（→ `library/`）。
+- 同梱の画面 `DefaultScreens` は askama のテンプレートで、ログイン、同意、エラー、ログアウト完了と、未確認クライアントへのエラーリダイレクトの確認（RFC 9700 §4.11.2）がある。外部の CSS・JS・画像を読まず、最小限のインライン CSS だけを持つ。自動エスケープにより、クライアント名の `<script>` は無害化される。画面は `ScreenRenderer` で差し替えられ、`Accept-Language` は `ScreenRequest` で renderer に渡る（→ [library §4.2](../library/README.md#42-画面の差し替え)）。
+- HTML を返すレスポンスには、`X-Frame-Options: DENY`、`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'`、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff` を付ける。クリックジャッキングを防ぐためである。CSP は既定が厳格な値で、`ContentSecurityPolicy` で差し替えられる（→ [library §4.3](../library/README.md#43-httpconfig-と-csp)）。
 - クライアントに `frame_ancestors` を登録すると、そのクライアントの画面に限り `X-Frame-Options` を外し、CSP の `frame-ancestors` をその一覧にする（→ [§4.21](#画面の埋め込みframe_ancestors)）。
 - CSP に `form-action` を入れない。同意後のクライアントへのリダイレクトを妨げるブラウザがあるためである。
 - テンプレートの構造体は CSRF トークンの平文を持つので `Debug` を derive しない。

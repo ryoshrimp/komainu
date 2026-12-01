@@ -9,6 +9,7 @@
 | [metadata/](metadata/README.md) 認可サーバーメタデータ | `GET /.well-known/oauth-authorization-server`（RFC 8414）のメンバーと出どころ、運用者が書くメンバー、`signed_metadata`、パスを持つ issuer |
 | [keys/](keys/README.md) 署名鍵と JOSE | AS の署名鍵の生成・暗号化保存・ローテーション・`GET /jwks`、グラント種別と認証方式の内部レジストリ、`komainu-jose`（JWS・JWK・JWT） |
 | [resource-server/](resource-server/README.md) リソースサーバー | `komainu-resource-server`（`BearerLayer`、JWT と Introspection の検証器）、RFC 9728 のメタデータ、MCP サーバーの example・結合確認・手引き |
+| [library/](library/README.md) ライブラリ facade | facade crate `komainu` と `KomainuBuilder`、feature と crate の構成、`ScreenRenderer` による画面の差し替え、`komainu-testkit`、公開順の検証 |
 
 ## 運用
 - 領域の文書は main の実装の現状を表し、状態欄を持たない
@@ -76,6 +77,9 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | `jwt-access-tokens/` | #29, PR #61 | [tokens §4.1 アクセストークンの形式](tokens/README.md#41-アクセストークンの形式)、[tokens §4.3 失効と JWT](tokens/README.md#43-失効と-jwt)、[tokens §4.8 運用](tokens/README.md#48-運用)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
 | `jwt-bearer-mark-used/` | #115, #30, PR #123 | [clients §5 jwt-bearer でも使用を記録する（mark_used）](clients/README.md#jwt-bearer-でも使用を記録するmark_used) | |
 | `jwt-introspection-response/` | #29, PR #65 | [tokens §4.5 JWT 形式の Introspection 応答](tokens/README.md#45-jwt-形式の-introspection-応答)、[tokens §4.7 メタデータ](tokens/README.md#47-メタデータ)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録)、[tokens §6 未対応と今後](tokens/README.md#6-未対応と今後) | |
+| `library-facade/` | PR #6 | [library §1 概要](library/README.md#1-概要)、[library §2 責務と範囲](library/README.md#2-責務と範囲)、[library §3 構成](library/README.md#3-構成)、[library §4.1 builder と組み立て](library/README.md#41-builder-と組み立て)、[library §4.2 画面の差し替え](library/README.md#42-画面の差し替え)、[library §4.3 HttpConfig と CSP](library/README.md#43-httpconfig-と-csp)、[library §4.4 公開上の API の形](library/README.md#44-公開上の-api-の形)、[library §4.5 testkit](library/README.md#45-testkit)、[library §5 設計判断の記録](library/README.md#5-設計判断の記録)、[library §6 未対応と今後](library/README.md#6-未対応と今後) | |
+| `library-facade/README.md` Q-5 | #92 | [library §6 未対応と今後](library/README.md#6-未対応と今後) | #92 |
+| `library-facade/README.md` Q-6 | #92 | [library §6 未対応と今後](library/README.md#6-未対応と今後) | #92 |
 | `mcp-authorization/` | #88, #70, #80, PR #106 | [resource-server §4.9 MCP サーバーの example](resource-server/README.md#49-mcp-サーバーの-example)、[resource-server §4.10 結合確認](resource-server/README.md#410-結合確認)、[resource-server §4.11 手引き docs/mcp.md](resource-server/README.md#411-手引き-docsmcpmd)、[resource-server §5 設計判断の記録](resource-server/README.md#5-設計判断の記録)、[resource-server §6 未対応と今後](resource-server/README.md#6-未対応と今後) | |
 | `native-apps/` | #28, PR #54 | [core §4.21 クライアントが動く環境（リダイレクト URI の照合と登録）](core/README.md#リダイレクト-uri-の照合と登録) | |
 | `pkce/` | PR #21 | [core §4.20 PKCE](core/README.md#420-pkce) | |
@@ -83,6 +87,7 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | `policy-access-token-audiences-validation/` | #109, #101, PR #112 | [clients §4.9 ポリシーの設定と検査](clients/README.md#49-ポリシーの設定と検査) | |
 | `private-use-redirect-schemes/` | #103, PR #122 | [core §4.21 クライアントが動く環境（リダイレクト URI の照合と登録）](core/README.md#リダイレクト-uri-の照合と登録) | |
 | `protected-resource-metadata/` | #30, PR #73 | [resource-server §4.4 Protected Resource Metadata](resource-server/README.md#44-protected-resource-metadata)、[resource-server §5 設計判断の記録](resource-server/README.md#5-設計判断の記録)、[resource-server §6 未対応と今後](resource-server/README.md#6-未対応と今後) | |
+| `rename-adapter-reqwest/` | #114, #87, #35, PR #124 | [library §1 概要](library/README.md#1-概要)、[library §3 構成](library/README.md#3-構成)、[library §4.6 公開の順序の検証](library/README.md#46-公開の順序の検証)、[library §5 設計判断の記録](library/README.md#5-設計判断の記録) | |
 | `resource-indicators/` | #28, PR #68 | [tokens §4.2 audience と Resource Indicators](tokens/README.md#42-audience-と-resource-indicators)、[tokens §4.4 Introspection](tokens/README.md#44-introspection)、[tokens §4.8 運用](tokens/README.md#48-運用)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録)、[tokens §6 未対応と今後](tokens/README.md#6-未対応と今後) | #67 |
 | `resource-server-crate/` | #113, PR #125 | [resource-server §1 概要](resource-server/README.md#1-概要)、[resource-server §2 責務と範囲](resource-server/README.md#2-責務と範囲)、[resource-server §3 構成](resource-server/README.md#3-構成)、[resource-server §5 設計判断の記録](resource-server/README.md#5-設計判断の記録) | |
 | `security-bcp/` | #28, PR #58 | [core §4.21 クライアントが動く環境（リダイレクト URI の照合と登録）](core/README.md#リダイレクト-uri-の照合と登録)、[core §4.21 クライアントが動く環境（リダイレクトの状態コード）](core/README.md#リダイレクトの状態コード) | |
