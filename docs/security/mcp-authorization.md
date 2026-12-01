@@ -14,7 +14,7 @@ and says whether komainu meets them. Requirements for an MCP client are in one r
 - Checked on: 2026-12-01, against the code at the commit that adds this file. The rows marked Gap, Partially met, Not implemented and Met when configured, and all links, were re-checked on 2026-12-01.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
-- Design notes: [MCP authorization design](../design/mcp-authorization/README.md).
+- Design notes: [MCP server example design](../design/resource-server/README.md#49-mcp-サーバーの-example) and [MCP guide design](../design/resource-server/README.md#411-手引き-docsmcpmd).
 - See also: the [RFC 8414 checklist](rfc8414.md), the [RFC 9728 checklist](rfc9728.md), the
   [RFC 8707 checklist](rfc8707.md), the [RFC 6750 checklist](rfc6750.md), the
   [RFC 9700 checklist](rfc9700.md), the [RFC 7591 checklist](rfc7591.md) and the
@@ -108,7 +108,7 @@ operator and the author of the server still make some choices, and `Notes` says 
 
 | Section | Requirement | Status | Notes |
 |---|---|---|---|
-| Authorization, Resource Parameter; Security, Authorization Code Protection; Authorization Response Validation; Discovery; Registration | Rules for the MCP client: send `resource` in both requests, use PKCE with `S256` after checking `code_challenge_methods_supported`, validate `iss` (RFC 9207) before the token request, try RFC 8414 and OIDC Discovery in the order the spec gives, choose pre-registration, CIMD, then DCR, and key credentials by the issuer | Not applicable | komainu is not an MCP client. These are the client's work. Which of them the TypeScript SDK follows is in the design notes ([MCP authorization design](../design/mcp-authorization/README.md)) |
+| Authorization, Resource Parameter; Security, Authorization Code Protection; Authorization Response Validation; Discovery; Registration | Rules for the MCP client: send `resource` in both requests, use PKCE with `S256` after checking `code_challenge_methods_supported`, validate `iss` (RFC 9207) before the token request, try RFC 8414 and OIDC Discovery in the order the spec gives, choose pre-registration, CIMD, then DCR, and key credentials by the issuer | Not applicable | komainu is not an MCP client. These are the client's work. Which of them the TypeScript SDK follows is in the design notes ([MCP integration test design](../design/resource-server/README.md#410-結合確認)) |
 
 ## Using it
 

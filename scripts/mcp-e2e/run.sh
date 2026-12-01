@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end check: komainu + an MCP server example + an MCP client (TypeScript SDK).
 # Usage: run.sh [opaque|jwt|all]   (default: all)
-# See README.md and docs/design/mcp-authorization/README.md.
+# See README.md and docs/design/resource-server/README.md.
 set -euo pipefail
 
 usage() {

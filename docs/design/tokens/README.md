@@ -1,0 +1,563 @@
+# トークンの設計
+
+- 最終更新: 2026-12-01
+- 関連仕様: [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)（Resource Indicators）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Token Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)（Token Revocation）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（セキュリティ BCP）
+- 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-jose`、`komainu-adapter-postgres`、`komainu-server`
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)
+
+## 1. 概要
+
+アクセストークンの形式と、発行したトークンを使う側（リソースサーバー）と取り消す側（クライアント）に向けた 3 つのエンドポイントを扱う。
+
+- 形式。アクセストークンはクライアントごとに、不透明（opaque）か JWT（RFC 9068）のどちらかで発行する。JWT は `typ: at+jwt` で署名し、リソースサーバーが `GET /jwks` の鍵で自分で検証できる。
+- 対象の絞り込み。`resource` パラメータ（RFC 8707）で、トークンの `aud` を、クライアントが許されたリソースサーバーに絞る。`aud` は不透明トークンにも保存する。
+- Introspection（`POST /introspect`）。リソースサーバーがトークンの有効性と内容を問い合わせる。応答は JSON か、署名した JWT（RFC 9701）である。
+- 失効（`POST /revoke`）。クライアントが自分のトークンを取り消す。
+
+クライアントの登録内容の検証と管理 CLI は [core](../core/README.md)、DCR と CIMD で作るクライアントは [clients](../clients/README.md) が扱う。署名鍵の管理と `/jwks`、メタデータの公開内容、リソースサーバー側の検証ライブラリは、それぞれ別の領域の文書（[`keys/`](../keys/README.md)、[`metadata/`](../metadata/README.md)、[`resource-server/`](../resource-server/README.md)）が扱う。
+
+## 2. 責務と範囲
+
+### やっていること
+
+- クライアントごとの `access_token_format`（`opaque` か `jwt`）、`access_token_audiences`、`access_token_signing_alg`（`RS256` か `ES256`）
+- RFC 9068 の JWT アクセストークンの発行（全グラント）と、その SHA-256 ハッシュの保存
+- `resource`（RFC 8707）の受け付け、対象 resource の認可要求・同意・認可コード・グラントへの記録、トークンごとの audience の決定と保存
+- `POST /introspect`（RFC 7662）と、呼び出し元の権限 `introspection_allowed`、呼び出し元の resource の一覧 `introspection_resources`
+- `Accept: application/token-introspection+jwt` による JWT 形式の応答（RFC 9701）と、クライアントごとの署名アルゴリズム `introspection_signed_response_alg`
+- `POST /revoke`（RFC 7009）
+- DCR と CIMD のクライアントのアクセストークンの形式と署名アルゴリズムを、サーバー設定で選ぶこと
+- 管理 CLI の項目（`--access-token-format` など）と、起動時の警告
+
+### やらないこと
+
+- JWT に `auth_time`・`acr`・`amr`・`groups`・`roles`・`entitlements` などの任意クレームを入れない。認証コンテキストは #34 が扱う
+- JWT アクセストークンと JWT 形式の Introspection 応答を暗号化（JWE）しない。`komainu-jose` に JWE がなく、新しい依存を足さない方針である。RFC 9701 §6 の暗号化応答のメタデータには対応しない（#145）
+- resource に応じて scope を縮小（downscoping）しない。トークンの `scope` は認可した値のままである（#146）
+- アクセストークンの有効期間をクライアントごとに持たない。全クライアントで `access_token_ttl` を共通に使う（#144）
+- リフレッシュトークンを Introspection の対象にしない。リソースサーバーはリフレッシュトークンを持たず、他人のリフレッシュトークンの状態を見せないためである
+- Bearer トークンによる Introspection 呼び出し元の認証、public client による呼び出しを許さない
+- `/introspect` に CORS、レート制限、応答のキャッシュを付けない。成功した Introspection は監査に残さない。リソースサーバーが要求ごとに呼ぶので、監査の表が膨らむためである。メトリクスで数える
+- `resource` の正規化をしない。入力のまま保存し、バイト単位で完全一致を見る
+- サーバー全体のリソースの登録簿を持たない。許可する resource はクライアントごとの一覧である
+- クライアントによる形式の選択（登録メタデータで選ぶこと）を認めない。リソースサーバーが検証できる形式は運用者が知っている
+
+## 3. 構成
+
+- `komainu-domain`: `Client` の不変条件、`ResourceUri`（Resource URI の検証）、`OpaqueToken`（1〜8192 バイト）、`AccessToken`（audience を持つ）、`Grant`（対象 resource を持つ）。
+- `komainu-application`: `TokenService`（`token/` にトークン発行、`introspect`、`introspect_jwt`、`revoke`、`verify_access_token`）。JWT の組み立ては `token/access_jwt.rs`、audience の決定は `token/target.rs`。`admin`（クライアントの登録・更新と、起動時の検査用の問い合わせ）、`config`（DCR と CIMD のポリシーの検査）。
+- `komainu-http`: `POST /introspect`、`POST /revoke`、エラー応答の組み立て（`oauth_error.rs`）、メトリクス。`/revoke` は CORS に対応する（→ [core §4.21](../core/README.md#ブラウザベースのアプリcors)）。
+- `komainu-jose`: JWT の署名と、提示された JWT のペイロードの署名なしの読み取り（`jwt::peek_unverified`）。
+- `komainu-adapter-postgres`: `clients`・`access_tokens`・`grants`・`consents`・認可要求・認可コードの列。
+- `komainu-server`: 管理 CLI の `client create` / `client update`、`komainu serve` の起動時の警告、設定の `[registration]`・`[client_metadata_document]`。
+
+```mermaid
+flowchart LR
+    C[クライアント] -- /token resource --> T[TokenService]
+    T -- 発行 --> S[(access_tokens\nhash, audiences)]
+    T -- JWT の署名 --> K[署名鍵サービス]
+    RS[リソースサーバー] -- JWT を自分で検証 --> J[/jwks/]
+    RS -- POST /introspect --> T
+    C -- POST /revoke --> T
+    T -- 失効 --> G[(grants)]
+```
+
+不透明トークンも JWT も、トークンの SHA-256 ハッシュを `access_tokens` に保存する。`/revoke`・`/introspect`・`verify_access_token` は、署名を見ずにこのハッシュで引く。
+
+## 4. 振る舞いの決定
+
+### 4.1 アクセストークンの形式
+
+クライアントは次の 3 項目を持つ。
+
+| 項目 | 意味 | 既定 |
+|---|---|---|
+| `access_token_format` | `opaque` か `jwt` | `opaque` |
+| `access_token_audiences` | 許可する Resource URI の一覧 | 空 |
+| `access_token_signing_alg` | JWT の署名アルゴリズム（`RS256`、`ES256`） | `RS256` |
+
+不変条件は次のとおりである。
+
+- `access_token_audiences` は、`opaque` では 0〜10 件、`jwt` では 1〜10 件である。11 件以上と重複は許さない。
+- `access_token_signing_alg` は `opaque` でも保持し、使わない。ドメインの `SigningAlgorithm` に既定値はなく、呼び出し側が `RS256` を明示する。
+
+全グラント（`authorization_code`、`refresh_token`、`client_credentials`、`jwt-bearer`）が、この形式でアクセストークンを発行する。`token_type` は `Bearer` である。
+
+#### JWT の中身
+
+ヘッダーは `alg`・`typ`（`at+jwt`）・`kid` だけである。`alg` が `none` と HMAC は使わない。クレームは次のとおりである。`nbf` は付けない。秘密はクレームに入れない。
+
+| クレーム | 値 |
+|---|---|
+| `iss` | issuer（末尾の `/` を除く） |
+| `sub` | グラントの利用者。`client_credentials` では `client_id` |
+| `aud` | トークンの audience（§4.2）。1 件は文字列、2 件以上は登録順の配列 |
+| `iat`、`exp` | 発行時刻と `iat + access_token_ttl` |
+| `jti` | 乱数 16 バイトの UUID v4 |
+| `client_id` | 発行先のクライアント |
+| `scope` | 空白区切り。空なら省く |
+
+`client_credentials` の `sub` は `client_id` そのままである。リソースサーバーは `sub == client_id` のとき、利用者のトークンではないと見分けられる。
+
+#### 発行できないとき
+
+署名サービスがない、アルゴリズムが有効でない、有効な鍵がない、署名に失敗した、トークンが 8192 バイトを超える、のどれでも `server_error`（500）になる。作業単位を commit しないので、グラントもトークンも残らず、認可コードは未使用のままである。目安として、audience 10 件（各 255 バイト）、RS256、短いスコープは 8192 バイトに収まる。
+
+署名鍵の取り出し（`AccessTokenSigners::prepare`）は、作業単位を開く前に行う。鍵のキャッシュ（60 秒）が切れると接続をもう 1 本使うため、作業単位の中で呼ぶと、同時要求で接続プールが詰まる。代わりに、`[signing]` が有効なら opaque の要求にもキャッシュの確認がかかる（60 秒に 1 回、DB を読む）。
+
+#### 検証の手順（リソースサーバー）
+
+RFC 9068 §4 に従い、リソースサーバーは次を確かめる。`typ` が `at+jwt`（大文字小文字を区別せず、`application/at+jwt` も可）、`alg` が期待値（`none` を拒否）、`kid` で `/jwks` の鍵を選ぶ（未知の `kid` では取り直す）、`iss` がメタデータの issuer、`aud` に自分の Resource URI、`exp`、`scope`。実装は `komainu-resource-server` が持つ（→ [resource-server §4.5](../resource-server/README.md#45-jwt-の手元検証jwtverifier)）。
+
+### 4.2 audience と Resource Indicators
+
+#### 用語
+
+- Resource URI: `ResourceUri` の規則に合う、リソースサーバーを表す URI。
+- 許可リスト: クライアントの `access_token_audiences`。
+- 対象 resource: 認可の時点で決まる、そのグラントで使えるリソースサーバーの一覧。許可リストの部分集合である。
+- audience: 1 つのアクセストークンの `aud`。対象 resource の部分集合である。
+
+#### Resource URI の検証
+
+入力のまま保存し、比較は文字列の完全一致である。正規化しない。条件は次のとおりである。
+
+- 1〜255 バイト。空白、制御文字、`\`、`#`、`?` を含まない。非 ASCII（IDN）は不可
+- `https`、または loopback（`localhost`、`127.0.0.1`、`[::1]`）の `http`。userinfo は不可、port 0 は不可
+- `urn:` と相対参照は不可
+- 末尾の `/` の有無と、大文字小文字は別の値になる
+
+#### 認可要求
+
+`resource` は繰り返して指定できる（パラメータ重複の検査の対象外）。空の値（`resource=`）は「省略」ではなく `invalid_target` である。
+
+- 各値を `ResourceUri` として検査し、重複を除いて最初に現れた順に並べる。
+- 省略したときは、許可リスト全件を対象 resource にする（0 件なら空）。
+- 不正な値、または許可リストにない値が 1 つでもあれば、`redirect_uri` に `error=invalid_target`（`state` と `iss` 付き）を返す。ただし、すぐにリダイレクトするのは、ログイン済みで、DCR と CIMD 以外のクライアントのときだけである。それ以外は、エラーを保留として保存し、ログイン画面（`LoginRequired`）か、ログイン済みなら確認画面（`ErrorRedirectConfirmation`）を経てからリダイレクトする（→ [clients §4.8](../clients/README.md#48-自己申告のクライアントの画面と認可エラー)）。認可要求は作らず、監査しない。`error_description` は固定で、`resource is not a valid resource uri` か `resource is not allowed for this client` である。許可リストの中身は出さない。
+- 判定は、スコープの解決（`invalid_scope`）の後、PKCE の検査の前に行う。
+
+#### 同意
+
+同意画面に、対象 resource を「Resource servers」として表示する（空なら欄を出さない）。許可した同意は、スコープと resource のどちらも和集合にして保存する。保存済みの同意で画面を省くのは、機密クライアントで、要求のスコープが保存済みのスコープの部分集合、かつ要求の resource が保存済みの resource の部分集合のときだけである。公開クライアントは毎回画面を出す。監査 `consent.granted` の detail に resource が入る。
+
+#### トークン要求の audience の決定
+
+`authorization_code`・`refresh_token`・`client_credentials`・`jwt-bearer` のすべてで、次の手順で audience を決める。
+
+1. 候補を決める。`authorization_code` は認可コードの対象 resource、`refresh_token` はグラントの対象 resource、`client_credentials` と `jwt-bearer` は許可リスト全件である。
+2. `resource` が指定されていれば、各値が候補にあるかを調べる（なければ `invalid_target`、`resource is not allowed for this grant`。不正な URI は `resource is not a valid resource uri`）。
+3. 省略されていれば、候補が 0 件なら audience は空、1 件ならその 1 件、2 件以上なら `invalid_target`（`resource is required for this client`）である。
+4. 決まった audience が、今の許可リストにすべてあるかを調べる。なければ `invalid_target`（`resource is no longer allowed for this client`）。許可リストから外した値を含むグラントでも、残った値だけを指定すれば発行できる。
+5. `jwt` のクライアントで audience が空なら、`invalid_target`（`a jwt access token requires a resource`）である。
+
+`client_credentials` と `jwt-bearer` では、決まった audience をそのグラントの対象 resource にする。`refresh_token` はグラントの対象 resource を変えず、次のリフレッシュで別の部分集合を選べる。
+
+`invalid_target` は 400 で返し、グラントもトークンも作らない（認可コードは未使用のまま、commit しない）。リプレイの検知と `invalid_grant` が先に判定される。`invalid_target` は監査しない。メトリクス `komainu_token_requests_total` の `result` に `invalid_target` が入る。発行に成功したときの監査 `token.issued` に、audience（空白区切り）が入る。`AccessToken::issue` は、audience がグラントの対象 resource の部分集合でなければ `InvalidState` にする。
+
+境界値の例は次のとおりである。
+
+| 状況 | 結果 |
+|---|---|
+| 許可リスト `[A, B]`、認可要求 `resource=B&resource=A&resource=B` | 対象 resource は `[B, A]` |
+| 末尾の `/` だけが違う | `invalid_target` |
+| 許可リスト `[A]`、`resource` を省略 | `aud` は `[A]` |
+| 許可リスト `[]`、`resource=A` | `invalid_target` |
+| 対象 `[A, B]` のグラントで許可リストを `[A]` にしたあとのリフレッシュ | `resource=A` は発行できる。`B` と省略は `invalid_target` |
+
+#### 保存
+
+audience は `access_tokens.audiences` に、不透明トークンでも JWT でも保存する。Introspection と `verify_access_token` は、JWT を読まずにこの列を使う。
+
+### 4.3 失効と JWT
+
+JWT のハッシュも `access_tokens` に保存するので、`/revoke`、認可コードの再使用によるグラントの失効、クライアントの無効化は JWT にも効く。ただし、JWT を自分で検証するリソースサーバーには失効が届かず、`exp` までそのトークンを受け入れる。すぐに反映させたいリソースサーバーは `/introspect` を使う。短い `access_token_ttl` も対策になる。
+
+`ApplicationConfig::validate` は、`signing.retire_overlap >= access_token_ttl` を求める。退役した鍵でも、発行済みの JWT が期限まで検証できるためである。
+
+`OpaqueToken` の上限は 8192 バイトである。提示されたトークンを解析する入口が 1 つなので、JWT 用の別の型を作らない。client secret・認可コード・リフレッシュトークン・cookie・フォームの解析にもこの上限が及ぶが、いずれもハッシュで照合するだけなので害はない。
+
+### 4.4 Introspection
+
+`POST /introspect`（`application/x-www-form-urlencoded`）は、`token`（必須）と `token_type_hint`（任意）を受け取る。
+
+#### 呼び出し元
+
+呼び出し元のリソースサーバーは、クライアントとして登録する。次の 2 項目を持つ。
+
+| 項目 | 意味 | 不変条件 |
+|---|---|---|
+| `introspection_allowed` | Introspection を許す。既定は `false` | 機密クライアントだけ。public client で `true` にすると `ClientInvariant("introspection_allowed requires a confidential client")` |
+| `introspection_resources` | 呼び出し元のリソースサーバー自身を表す Resource URI | `introspection_allowed` が `true` なら 1〜10 件必須。`false` なら 1 件以上でエラー。重複不可 |
+
+認証は `/token` と同じ仕組み（`client_secret_basic`、`client_secret_post`、`private_key_jwt`）である。`private_key_jwt` の `aud` は、issuer、`{issuer}/token`、`{issuer}/introspect` のどれかを含めばよい。`{issuer}/revoke` は受け付けない。
+
+`introspection_allowed` を `false` にするとき、登録済みの `introspection_resources` を消すには `--clear-introspection-resources` を同時に指定する。
+
+#### 判定
+
+- トークンは、`verify_access_token` と同じ条件で有効と見なす。ハッシュが `access_tokens` にあり、期限内で、グラントが active で、発行先のクライアントが active である。利用者の無効化は見ない。
+- 有効なトークンの audience と、呼び出し元の `introspection_resources` に共通の値がなければ、`active: false` にする（RFC 9701 §5 の MUST）。audience が空のトークンと、`introspection_resources` が空の呼び出し元は、常に `active: false` になる。JSON 応答も JWT 応答も同じ判定である。
+- 未発行、形式不正、期限切れ、グラント失効（`/revoke`、認可コードの再使用、リフレッシュトークンの再使用など）、クライアントの無効化、リフレッシュトークンは、いずれも `{"active":false}` だけを返す。理由は区別しない。
+- `token_type_hint` は無視する。未知の値でもエラーにしない。
+
+#### 応答
+
+有効なトークンには 200 で次の JSON を返す。
+
+| メンバー | 値 |
+|---|---|
+| `active` | `true` |
+| `scope` | 発行したスコープ |
+| `client_id` | 発行先のクライアント |
+| `sub` | 利用者の UUID。`client_credentials` では `client_id` |
+| `iat`、`exp` | 発行時刻と期限 |
+| `iss` | issuer |
+| `aud` | 保存した audience 全件。1 件は文字列、2 件以上は配列 |
+| `jti` | JWT のときだけ。ペイロードを署名なしで読む（`jwt::peek_unverified`。ハッシュの一致で発行元が保証される） |
+
+`username` と `nbf` は返さない。応答に秘密（トークン、ハッシュ、client secret）を含めない。`aud` を JWT から読まず保存した値から返すので、不透明トークンも同じ形で答えられる。
+
+#### エラー
+
+| 状況 | 応答 |
+|---|---|
+| フォームでない `Content-Type`、`token` がない・空、パラメータの重複、認証の形が不正 | 400 `invalid_request`（`token` の欠落と重複は認証より先に判定する） |
+| 認証情報がまったくない | 400 `invalid_request`。`WWW-Authenticate` なし、監査なし（RFC 9701 §5 の Note） |
+| 認証に失敗 | 401 `invalid_client`。Basic を試みたときは `WWW-Authenticate: Basic realm="komainu"`。監査 `client_authentication.failed` |
+| `introspection_allowed = false`（public client も、認証が通った後にここに入る） | 401 `invalid_client`。監査 `token_introspection.not_allowed`。トークンは調べない |
+| クライアントのメタデータが一時的に使えない | 503 `temporarily_unavailable` |
+| ストアの障害 | 500 `server_error` |
+
+200 もエラーも `Content-Type: application/json;charset=UTF-8`、`Cache-Control: no-store`、`Pragma: no-cache` である。CORS のヘッダーは付けず、`OPTIONS` のルートもない。成功の Introspection は書き込まない。書くのは、認証失敗と権限なしの監査と、`private_key_jwt` の `jti` の記録だけである。
+
+メトリクス `komainu_introspection_requests_total` が、結果（`active`、`inactive`、エラーコード）を数える。
+
+#### アプリケーションの型
+
+`TokenService::introspect(ctx, auth, IntrospectionRequest)` が `Result<Introspection, IntrospectionError>` を返す。`Introspection` は `Inactive` か `Active(IntrospectedToken)` である。`IntrospectionError` は `InvalidRequest`・`InvalidClient { basic_attempted }`・`TemporarilyUnavailable`・`Server` で、`code()` がそれぞれ `invalid_request`・`invalid_client`・`temporarily_unavailable`・`server_error` を返す。
+
+### 4.5 JWT 形式の Introspection 応答
+
+リソースサーバーが `Accept: application/token-introspection+jwt` を付けると、署名した JWT で答える。
+
+#### 署名アルゴリズム
+
+クライアントごとの `introspection_signed_response_alg`（`RS256` か `ES256`、既定は RFC 9701 §6 の `RS256`）で署名する。`introspection_allowed` や public client かどうかによらず、どのクライアントにも設定できる。登録時に `[signing]` の有無やアルゴリズムの有効性は検査しない。
+
+#### 応答
+
+200、`Content-Type: application/token-introspection+jwt`（パラメータなし）、`Cache-Control: no-store`、`Pragma: no-cache`。本文は JWS Compact Serialization の JWT だけである。
+
+- ヘッダーは `alg`・`typ`（`token-introspection+jwt`）・`kid` だけである。
+- クレームはちょうど `iss`（issuer）、`aud`（呼び出し元の `client_id`。文字列）、`iat`、`token_introspection` の 4 つである。`token_introspection` は、同じトークンへの JSON 応答と同じオブジェクト（無効なら `{"active":false}`）である。`sub` と `exp` は入れない。JWT アクセストークン用の検証器は `exp` を必須とするので、取り違えて使えないようにするためである。
+- 無効なトークンも、200 の JWT で `{"active":false}` を返す。
+- 400・401・500 のエラーは、JWT を求めた要求でも JSON である。権限のない呼び出し元は 401 で、署名しない。
+
+#### 署名できないとき
+
+署名サービスがない（`[signing]` が無効）、クライアントのアルゴリズムが `[signing].algorithms` にない、そのアルゴリズムの有効な鍵がない、署名に失敗した、のどれでも 500 `server_error`（JSON）を返し、原因を `tracing::error!` で記録する。トークンが無効な場合も同じである。406 を返したり JSON に戻したりすると、設定の誤りを隠すので採らない。既定の `[signing].algorithms`（`["ES256"]`）と、クライアントの既定（`RS256`）の組み合わせでは、JWT を求める要求がすべて 500 になる（→ §6）。
+
+署名は、Introspection の作業単位を捨てた後に行う。`SigningKeyService::sign_jwt` は鍵のキャッシュが切れるとストアに接続するので、接続の入れ子を避けるためである。
+
+#### `Accept` の解釈
+
+`Accept` のすべてのヘッダー値を `,` で分け、`;` でパラメータを分ける。メディア範囲が `application/token-introspection+jwt`（ASCII の大文字小文字を区別しない）で、`q` が 0（`q=0`、`0.0`、`0.00`、`0.000`）でなければ JWT を求める要求とする。`*/*`、`application/json`、`Accept` なしは JSON である。`q` による優先度は比べない。`Vary` は付けない（`no-store` で共有キャッシュに残らない）。
+
+JSON の表現は `Introspection` の `Serialize` に置き、JSON 応答と JWT のクレームの同一性を型で保証する。メソッドは `TokenService::introspect_jwt` で、`SignedIntrospection { introspection, jwt }` を返す。
+
+### 4.6 失効
+
+`POST /revoke`（`application/x-www-form-urlencoded`）は、`token`（必須）と `token_type_hint`（任意）を受け取る。認証は `/token` と同じ（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、`clients.allow_public` が有効なときの public client の `client_id` だけの認証）である。
+
+- アクセストークンでもリフレッシュトークンでも、提示された時点で、そのグラントを失効させる。トークン単体の失効状態は持たない。トークンはグラントが active の間だけ有効なので、同じグラントのアクセストークンとリフレッシュトークンが同時に無効になる。理由は `client_request` で、監査 `grant.revoked` に残る。
+- 期限切れのトークンや、ローテーション済みのリフレッシュトークンでも、ハッシュが見つかれば、そのグラントを失効させる。このとき `refresh_token.replay_detected` は記録しない。消去（purge）済みのトークンは、見つからない扱いである。
+- 未知のトークンと形式が不正なトークンには、200 で何もしない。失効済みのグラントも 200 である。
+- 別のクライアントに発行されたトークンは、グラントの状態を見ずに 400 `invalid_grant`（`The token was issued to another client.`）である。監査 `token_revocation.client_mismatch`（details は `token_type` と `grant_id`）を残す。
+- パラメータの検査（`token` の欠落と重複）は、認証より先に行う（`/token` と同じ順）。`token_type_hint` の未知の値は無視する。
+- `token_type_hint` は検索の順序だけに使う（`refresh_token` ならリフレッシュトークンを先に探す）。`unsupported_token_type` は返さない。両方を失効できるためである。
+- エラーは 400 `invalid_request`、401 `invalid_client`（Basic を試みたときは `WWW-Authenticate`）、503 `temporarily_unavailable`、500 `server_error` である。RFC 7009 §2.2.1 の `Retry-After` は付けない。応答は `no-store` である。メトリクスは `komainu_revocation_requests_total` である。
+- `/revoke` は CORS に対応し、public client の `client_id` でオリジンを判定する（→ [core §4.21](../core/README.md#ブラウザベースのアプリcors)）。メタデータの `revocation_endpoint` で公開する。
+
+実装は `TokenService::revoke` と `komainu-http` の `revoke.rs` である。
+
+### 4.7 メタデータ
+
+`introspection_endpoint` は `{issuer}/introspect` である。`introspection_endpoint_auth_methods_supported` は、失効エンドポイントの方式から `none` を除いたものである。`introspection_endpoint_auth_signing_alg_values_supported` は、失効エンドポイントと同じである（空なら省く）。署名が有効なときは `introspection_signing_alg_values_supported` に、`[signing].algorithms` の順で名前を並べる。署名が無効なら省く。メタデータ全体は [metadata](../metadata/README.md#42-メンバーと出どころ) が扱う。
+
+### 4.8 運用
+
+#### 管理 CLI
+
+`komainu client create` と `komainu client update` に、次の項目がある。`client show` などの出力にも表示する。
+
+| オプション | 意味 |
+|---|---|
+| `--access-token-format <opaque\|jwt>` | 形式 |
+| `--access-token-audience <URI>` | 繰り返せる。`update` は全件を置き換える。opaque でも使える |
+| `--access-token-signing-alg <RS256\|ES256>` | JWT の署名アルゴリズム |
+| `--clear-access-token-audiences` | audience を空にする。`update` 専用で、`--access-token-audience` と同時には指定できない |
+| `--introspection-allowed` | `create` のフラグ。`update` は `<true\|false>` |
+| `--introspection-resource <URI>` | 繰り返せる。`update` は全件を置き換える |
+| `--clear-introspection-resources` | 呼び出し元の resource を空にする。`update` 専用で、`--introspection-resource` と同時には指定できない |
+| `--introspection-signed-response-alg <RS256\|ES256>` | Introspection の JWT 応答の署名アルゴリズム |
+
+不変条件に反する指定と `AccessTokenAlgorithmNotEnabled` は、終了コード 2 である。`register` と `update` は、`access_token_format` が `jwt` のとき、署名のアルゴリズムが、署名サービスが有効にしているアルゴリズムに含まれるかを（更新後の値で）検査する。署名鍵が実際にあるか（`NoActiveKey`）は、登録時には確かめない。起動後のローテーションで作られるので、足りなければ発行時に 500 になる。
+
+#### 起動時の警告
+
+`komainu serve` は、初回の鍵のローテーションの後、リスナーを開く前に次を調べ、該当するクライアントごとに警告をログに出す。起動は続ける。
+
+- 署名が有効でないアルゴリズムを指す JWT クライアント（`AdminService::clients_with_disabled_access_token_alg`。1000 件ずつページ送りで調べる）
+- `introspection_allowed` が `true` で、`introspection_resources` が空のクライアント（`AdminService::introspection_clients_without_resources`）。そのクライアントへの Introspection は、すべて `active: false` になる
+
+#### 永続化
+
+`clients` の列とマイグレーションは次のとおりである。0007 が `access_token_format`・`access_token_audiences`・`access_token_signing_alg`、0008 が `introspection_allowed`、0009 が `introspection_signed_response_alg`、0010 が `introspection_resources`（と、認可要求・認可コード・同意・グラントの `resources`、`access_tokens.audiences`）である。
+
+DCR と CIMD のクライアントの `introspection_signed_response_alg` は `RS256` に固定である。
+
+0010 は、既存のグラント、未使用の認可コード、処理中の認可要求の resource を、クライアントの `access_token_audiences` で埋める。以前のグラントは登録した全 audience 向けだったので、同じ意味になる。これを写さないと、JWT クライアントのリフレッシュが失敗する。同意とアクセストークンには resource を移さない（移すのはグラントなどだけである）。
+
+### 4.9 DCR と CIMD のクライアントのポリシー
+
+DCR（RFC 7591）と CIMD のクライアントは、既定では常に opaque のトークンを受け取る。JWT をローカルで検証するリソースサーバーは、これを受け付けられない。運用者は、サーバー設定で DCR と CIMD のそれぞれに形式と署名アルゴリズムを選べる。
+
+#### 設定
+
+`[registration]` と `[client_metadata_document]` に次の項目がある。値は大文字小文字を区別する（`signing.algorithms` と同じ）。
+
+| 項目 | 値 | 既定 |
+|---|---|---|
+| `access_token_format` | `"opaque"`、`"jwt"` | `opaque` |
+| `access_token_signing_alg` | `"ES256"`、`"RS256"`（`jwt` のときだけ使う） | `ES256` |
+
+知らない値は `ConfigError`（`registration.access_token_format: unknown format: {値}` など）で、終了コード 2 になる。署名の有効化には `encryption_key`（32 バイトの標準 base64）が必要である。
+
+#### ポリシーとクライアントの組み立て
+
+`RegistrationPolicy` と `ClientMetadataDocumentPolicy`（どちらも `#[non_exhaustive]`）が `access_token_format` と `access_token_signing_alg` を持ち、builder の `with_access_token_format` と `with_access_token_signing_alg` で設定する。クライアントを組み立てるとき、`jwt` ならポリシーのアルゴリズムを、`opaque` なら必ず `RS256` を入れる。opaque のクライアントの行を、設定の既定値によらず同じに保つためである。CIMD の再取得で、アルゴリズムだけの違いが `client.updated` の監査を生まないようにする。
+
+形式は、DCR の登録と `PUT`、CIMD の取得と再取得で保存する。設定を変えた後は、既存のクライアントが次の `PUT` か次の再取得（キャッシュの `expires_at` 後）で置き換わる。グラント（リフレッシュトークン）は失効しない。既存のクライアントの一括移行はしない。
+
+#### 起動時の検査
+
+`ApplicationConfig::validate` は、使われるポリシー（DCR は mode が `Disabled` 以外、CIMD は有効）で `access_token_format` が `jwt` のとき、順に次を検査する。DCR を先に検査する。
+
+1. `access_token_audiences` が空 → `JwtAccessTokenWithoutAudience(section)`
+2. `signing` がない → `JwtAccessTokenWithoutSigning(section)`
+3. アルゴリズムが `signing.algorithms()` にない → `JwtAccessTokenAlgorithmDisabled { section, alg }`
+
+`section` は `"registration"` か `"client_metadata_document"` である。`ApplicationConfigError` は `#[non_exhaustive]` でなく、変種の追加は破壊的な変更である。`komainu-server` は `Settings::from_config` 経由で終了コード 2 にする。`access_token_audiences` の件数の上限（10）と重複の検査も、起動時に行う（→ [clients §4.9](../clients/README.md#49-ポリシーの設定と検査)）。
+
+MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e2e/run.sh` は、この形式の組み合わせの動作を確かめる（→ [resource-server §4.10](../resource-server/README.md#410-結合確認)）。
+
+## 5. 設計判断の記録
+
+### アクセストークンの形式をクライアントごとに選ぶ
+
+- 決めたこと: 形式、audience、署名アルゴリズムをクライアントごとに持つ。
+- 理由: リソースサーバーごとに検証できる形式が違う。1 つの認可サーバーに、opaque だけのクライアントと JWT のクライアントが共存できる。
+- 却下した案: サーバー全体の設定（共存できない）。リソースごとの設定（RFC 8707 が前提になる）。
+- 出どころ: #29
+
+### 署名アルゴリズムの既定を RS256 にする
+
+- 決めたこと: クライアントの既定は `RS256`、`ES256` も選べる。
+- 理由: RFC 9068 §2.1 が `RS256` を MUST としている。
+- 却下した案: 常に `RS256` にする。`[signing].algorithms` の先頭を使う（設定を変えると発行物が変わる）。
+- 出どころ: #29
+
+### JWT のハッシュを保存する
+
+- 決めたこと: JWT のハッシュを `access_tokens` に保存する。
+- 理由: `/revoke`、`/introspect`、認可コードの再使用によるグラントの失効が、JWT にも効く。
+- 却下した案: 保存しない。認可サーバー側の失効が効かなくなる。
+- 出どころ: #29
+
+### 使えないアルゴリズムは警告と発行時の 500 で扱う
+
+- 決めたこと: 有効でないアルゴリズムの JWT クライアントは、起動時に警告し、発行時に 500 にする。
+- 理由: JWT と関係のないクライアントまで止めない。
+- 却下した案: 何もしない。起動を止める。
+- 出どころ: #29
+
+### `client_credentials` の `sub` を `client_id` のままにする
+
+- 決めたこと: `sub` に `client_id` をそのまま入れる。
+- 理由: RFC 9068 §2.2 の形である。接頭辞を付けると、リソースサーバーが `client_id` と照合できなくなる。管理 API と CLI では `client_id` を選べず、どちらもランダムな UUID v7 なので、利用者の `sub` と衝突しうるのはストアを直接書き換えたときだけである。DCR で `client_id` を選べる場合の衝突は、DCR 側で防ぐ。
+- 却下した案: 接頭辞を付ける。
+- 出どころ: #29、#30
+
+### 長いトークンを `OpaqueToken` の上限の拡張で受ける
+
+- 決めたこと: `OpaqueToken` の上限を 512 から 8192 バイトにする。
+- 理由: 提示されたトークンを解析する入口が 1 つなので、最小の変更で済む。
+- 却下した案: JWT 用の別の型を作る（`/revoke` で形式の判別が要る）。
+- 出どころ: #29
+
+### 署名鍵の取り出しを作業単位の前に行う
+
+- 決めたこと: `AccessTokenSigners::prepare` を、作業単位を開く前に呼ぶ。引数は `IssueAt { now, signers }` に束ねる。
+- 理由: 鍵のキャッシュが切れたときの `store.begin()` で接続をもう 1 本使うので、作業単位の中で呼ぶと同時要求で接続プールが詰まる。代わりに、`[signing]` が有効なら opaque の要求にもキャッシュの確認がかかる。60 秒に 1 回の DB の読み取りで済むので許容する。
+- 却下した案: 作業単位の中で取り出す。
+- 出どころ: #29
+
+### 許可リストに既存の `access_token_audiences` を使う
+
+- 決めたこと: `resource` の許可リストを、既存の `access_token_audiences` にする。
+- 理由: 新しい項目を足すと、2 つの一覧の関係を説明する必要が出る。
+- 却下した案: `allowed_resources` を新設する。サーバー全体の登録簿（変更が大きい）。
+- 出どころ: #28
+
+### `resource` の省略は候補が 1 件のときだけ許す
+
+- 決めたこと: 候補が 1 件ならその 1 件、2 件以上なら `invalid_target` にする。
+- 理由: 複数の audience を持つトークンの使い回しを防ぐ（RFC 9700 §4.10.2）。
+- 却下した案: 全件を audience にする（使い回しを防げない）。常に `resource` を必須にする（全クライアントの改修が要る）。
+- 出どころ: #28
+
+### 複数の `resource` を、明示すれば許す
+
+- 決めたこと: クライアントが複数の `resource` を明示すれば、複数の audience を持つトークンを発行する。
+- 理由: RFC 8707 §2.2 と RFC 9700 §4.10.2 が、複数のリソースサーバーへの制限を認めている。
+- 却下した案: 1 件に限る。
+- 出どころ: #28
+
+### Introspection の呼び出し元に `introspection_resources` を必須にする
+
+- 決めたこと: Introspection を許すクライアントに、自分のリソースサーバーを表す `introspection_resources` を必須にする。
+- 理由: RFC 9701 §5 の MUST を満たすために、呼び出し元がどのリソースサーバーかを知る必要がある。`access_token_audiences`（自分が使うリソースサーバー）とは意味が違うので分ける。
+- 却下した案: 未登録は全件を見せる（MUST に反する）。`access_token_audiences` を流用する（意味が混ざる）。
+- 出どころ: #28
+
+### audience をトークンごとに保存する
+
+- 決めたこと: `access_tokens.audiences` に保存し、opaque にも持たせる。
+- 理由: JWT の解析に頼ると、opaque のトークンを絞り込めない。
+- 却下した案: JWT のペイロードから読む。
+- 出どころ: #28
+
+### Resource URI を正規化せず、完全一致で比べる
+
+- 決めたこと: 入力のまま保存し、バイト単位で完全一致を見る。リソースサーバーも `aud` を文字列で比較する。
+- 理由: 認可サーバーとリソースサーバーで正規化の規則がずれると、別のリソースを同じと見なす恐れがある。
+- 却下した案: 正規化する。
+- 出どころ: #28。scheme と host の大文字を受け入れるかは #104 が決める
+
+### 既存のグラントに許可リストを写す
+
+- 決めたこと: マイグレーションで、既存のグラントなどの resource を `access_token_audiences` で埋める。
+- 理由: 以前のグラントは登録した全 audience 向けだったので、同じ意味になる。空のままだと既存のリフレッシュが壊れる。
+- 却下した案: 空のままにする。
+- 出どころ: #28
+
+### Introspection の呼び出し元を、クライアントと権限のフラグで表す
+
+- 決めたこと: リソースサーバーをクライアントとして登録し、`introspection_allowed` を付ける。
+- 理由: 既存のクライアント認証（3 方式、監査、無効化）をそのまま使える。足すのは列だけである。
+- 却下した案: リソースサーバー専用の種別（テーブル、CLI、認証を別に作る）。機密クライアントなら誰でも許す（他人のトークンを調べられる）。
+- 出どころ: #29
+
+### 権限のない呼び出し元に 401 を返す
+
+- 決めたこと: 認証後に `introspection_allowed = false` なら 401 `invalid_client` にし、監査を残す。
+- 理由: RFC 7662 §2.3 が、権限のない呼び出し元に 401 を返すとしている。
+- 却下した案: `active: false`（設定の誤りに気づけない）。403。
+- 出どころ: #29
+
+### Introspection の対象をアクセストークンだけにする
+
+- 決めたこと: リフレッシュトークンは `active: false` にする。
+- 理由: リソースサーバーはリフレッシュトークンを持たない。他人のリフレッシュトークンの状態を見せない。
+- 却下した案: 両方を対象にする。発行先本人にだけリフレッシュトークンを見せる。
+- 出どころ: #29
+
+### 成功した Introspection をメトリクスだけで数える
+
+- 決めたこと: 成功は監査に残さず、メトリクスで数える。
+- 理由: リソースサーバーが要求ごとに呼ぶので、監査の表が膨らむ。
+- 却下した案: 監査に残す。
+- 出どころ: #29
+
+### JWT 応答の署名アルゴリズムをクライアントごとに持つ
+
+- 決めたこと: クライアントごとの `introspection_signed_response_alg`（既定 `RS256`）にする。
+- 理由: RFC 9701 §6 のクライアントメタデータそのもので、`access_token_signing_alg` と同じ形で運用者に分かりやすい。
+- 却下した案: サーバー全体で 1 つにする（`RS256` を選べない場合がある）。`access_token_signing_alg` を流用する（意味が混ざる）。
+- 出どころ: #29（RFC 9701 の PR #65）
+
+### JWT 応答の `aud` を呼び出し元の `client_id` にする
+
+- 決めたこと: `aud` は呼び出し元の `client_id` の文字列にする。
+- 理由: リソースサーバーはクライアントとして登録済みなので、追加の登録項目なしに一意に決まる。
+- 却下した案: 登録した Resource URI を使う（列と CLI が増える）。
+- 出どころ: #29（PR #65）
+
+### JWT 応答を作れないときは 500 にする
+
+- 決めたこと: 500 `server_error`（JSON）にする。
+- 理由: 設定の誤りなので、黙って格下げしない。
+- 却下した案: 406（利用者の要求の問題に見せてしまう）。JSON に戻す（署名を求めたリソースサーバーに黙って格下げする）。
+- 出どころ: #29（PR #65）
+
+### 認証情報のない `/introspect` を 400 にする
+
+- 決めたこと: 認証情報がまったくない要求は 400 `invalid_request` にし、監査しない。
+- 理由: RFC 9701 §5 の Note に合わせる。認証を試みて失敗した要求は RFC 6749 §5.2 のとおり 401 のままである。
+- 却下した案: 401 のまま（RFC 9701 の Note と食い違う）。
+- 出どころ: #29（PR #65）
+
+### `Accept` を `q` の優先度を比べずに解釈する
+
+- 決めたこと: JWT のメディア範囲が `q=0` 以外で含まれていれば JWT で答える。
+- 理由: JWT を明示したリソースサーバーは JWT を求めていると見なせる。規則が単純で予測しやすい。
+- 却下した案: RFC 9110 の `q` で優先度を比べる（`application/json` と並んだときの扱いが複雑になる）。
+- 出どころ: #29（PR #65）
+
+### JWT 応答の署名を作業単位の後に行う
+
+- 決めたこと: Introspection の作業単位を捨てた後に署名する。
+- 理由: `sign_jwt` は鍵のキャッシュが切れるとストアに接続するので、接続の入れ子を避ける。
+- 却下した案: 作業単位の中で署名する。
+- 出どころ: #29（PR #65）
+
+### JWT 応答を暗号化しない
+
+- 決めたこと: 暗号化（JWE）をしない。
+- 理由: `komainu-jose` に JWE がなく、新しい依存を足さない方針である。
+- 却下した案: JWE を自作する。
+- 出どころ: #29（PR #65）
+
+### トークンの失効をグラント単位にする
+
+- 決めたこと: アクセストークンもリフレッシュトークンも、提示された時点でグラントを失効させる。
+- 理由: トークン単体の失効状態を持たなくて済む。同じグラントの 2 種類のトークンが同時に無効になり、盗まれたトークンの被害が広がらない。
+- 却下した案: トークン単位で失効する（状態が増える）。
+- 出どころ: PR #13（RFC 7009）
+
+### 失効でグラントを行ロックしてから更新する
+
+- 決めたこと: 失効は、リフレッシュトークン、グラントの順にロックする。グラントは `find_for_update` で引き、失効と監査を同じ作業単位で commit する。
+- 理由: 同時のリフレッシュトークンのローテーションと直列になり、ロックの順が揃うので、デッドロックしない。失効と監査が一緒に残る。
+- 却下した案: ロックなしで更新する（同時のローテーションと競合する）。
+- 出どころ: PR #13（RFC 7009）
+
+### DCR と CIMD の形式を、サーバー設定で選ぶ
+
+- 決めたこと: DCR と CIMD それぞれに、サーバー設定で形式と署名アルゴリズムを持たせる。
+- 理由: リソースサーバーが検証できる形式は運用者が知っている。クライアントに選ばせる標準のメンバーがない。アルゴリズムの既定 `ES256` は `signing.algorithms` の既定 `["ES256"]` と合うので、形式を `jwt` にするだけで動く。
+- 却下した案: クライアントが登録メタデータで選ぶ。
+- 出どころ: #101、PR #110
+
+## 6. 未対応と今後
+
+| 内容 | Issue |
+|---|---|
+| Introspection 応答の `scope` を、呼び出し元の resource に関係するものだけに絞る（RFC 9701 §5 の SHOULD）。scope と resource の対応表の仕組みを決める | #67 |
+| 既定の設定（`[signing].algorithms` が `["ES256"]`、クライアントの `introspection_signed_response_alg` が `RS256`）で、JWT 形式の Introspection 応答が 500 になる。既定値をそろえるか、登録・更新・起動で弾くかを決める | #118 |
+| `ResourceUri` が scheme と host の大文字を別の値として扱う。canonical URI の大文字を受け入れるかを決める | #104 |
+| `AdminError::AccessTokenAlgorithmNotEnabled` の doc コメントを、実際の判定（`Dependencies::signing_keys`）に合わせる | #119 |
+| `AuditKind` と `RevocationReason` を `#[non_exhaustive]` にするかを、0.1.0 の前に決める | #92 |
+| resource に応じて scope を縮小するかを決める | #146 |
+| アクセストークンの有効期間をクライアントごとに持たせるかを決める | #144 |
+| JWT アクセストークンと JWT 形式の Introspection 応答の暗号化（RFC 9701 §6 の `introspection_encrypted_response_alg` / `enc`）と JWE に対応するかを決める | #145 |
