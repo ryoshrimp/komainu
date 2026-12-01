@@ -512,7 +512,7 @@ impl AdminService {
 - `login_form`、`login`、`resume` は、`load_pending` で認可要求が見つからなければ保留エラーを探す。`decide` は保留エラーを扱わない（今までどおり `NotFound` 系のエラー）。
 - 確認画面（T7）: `AuthorizeOutcome` に `ErrorRedirectConfirmation { request_id: AuthorizationRequestId, prompt: ErrorRedirectPrompt }` を足す（`ErrorRedirectPrompt { client_name: String, redirect_host: String, error: String }`）。動的クライアントでは、`start` はセッションがあっても保留エラーを作り、セッションがあれば `ErrorRedirectConfirmation` を返す。`resume` も保留エラーが動的クライアントのものなら同じものを返す。`AuthorizationService::confirm_error_redirect(ctx, request_id, csrf, session) -> Result<AuthorizeOutcome, AuthorizeError>` を足し、CSRF とセッションを確かめて行を消し `Redirect { location }` を返す。
 - `login` は保留エラーでも監査 `LoginSucceeded` / `LoginFailed` を残す。
-- 認可コードを発行するとき（`proceed` と `decide` の承認）と、`client_credentials` でトークンを発行するとき、同じ作業単位で `clients().mark_used(client_id, now)` を呼ぶ。
+- 認可コードを発行するとき（`proceed` と `decide` の承認）と、`client_credentials` か jwt-bearer でトークンを発行するとき、同じ作業単位で `clients().mark_used(client_id, now)` を呼ぶ（jwt-bearer は [Issue #115](https://github.com/ryoshrimp/komainu/issues/115) で追加）。
 - `ConsentPrompt` と `LoginFormView` に `unverified: bool`（`origin = Dynamic` で真）と `redirect_host: String` を足す。保留エラーのログイン画面でも入れる。`redirect_host` は使うリダイレクト URI のホストで、既定でないポートなら `:port` を付ける。IDN は punycode のまま、IPv6 は `[...]` で囲む。private-use scheme ならスキーム名（例: `com.example.app`）。
 - `MaintenanceService::purge_expired` は、`unused_client_ttl` が `Some` なら先に `delete_unused_dynamic(now - ttl, now)` を呼び、返った各クライアントに監査 `client.deleted`（主体 `System`、details は `{"reason": "unused"}`）を同じ作業単位で残す。集約は通さない（使われていないのでグラントがなく、失効させるものがないため）。`PurgeReport` に `unused_clients_deleted: u64` を足す。rustdoc の「Writes no audit event」を直す。
 
