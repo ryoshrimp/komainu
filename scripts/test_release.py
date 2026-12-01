@@ -10,7 +10,9 @@ import release
 class ReleaseTests(unittest.TestCase):
     def metadata(self, names=release.ORDER):
         return json.dumps({
-            "packages": [{"name": name, "version": "1.0.0", "id": name}
+            "packages": [{"name": name, "version": "1.0.0", "id": name,
+                          "publish": [] if name == "komainu-extra" else None,
+                          "dependencies": []}
                          for name in (*names, "komainu-extra")],
             "workspace_members": [*names, "komainu-extra"],
         })
@@ -32,7 +34,7 @@ class ReleaseTests(unittest.TestCase):
     def test_missing_member_fails_before_any_operation(self, published, metadata, run):
         metadata.return_value = self.metadata(release.ORDER[:-1])
         for publish in (False, True):
-            with self.assertRaises(KeyError):
+            with self.assertRaises(RuntimeError):
                 release.release(publish=publish)
         run.assert_not_called()
         published.assert_not_called()
@@ -80,6 +82,76 @@ class ReleaseTests(unittest.TestCase):
                     release.published("name", "1.0.0")
             else:
                 self.assertTrue(release.published("name", "1.0.0"))
+
+
+def pkg(name, publish=None, deps=()):
+    return {"name": name, "publish": publish,
+            "dependencies": [{"name": d, "req": r} for d, r in deps]}
+
+
+def workspace(*packages):
+    return {p["name"]: p for p in packages}
+
+
+class CheckOrderTests(unittest.TestCase):
+    def test_each_problem_has_its_message(self):
+        packages = workspace(pkg("a"), pkg("b"), pkg("c", publish=[]))
+        cases = [
+            (("a",), ["crate missing from ORDER: b"]),
+            (("a", "b", "x"), ["unknown crate in ORDER: x"]),
+            (("a", "b", "a"), ["duplicate crate in ORDER: a"]),
+            (("a", "b", "c"), ["crate not published but in ORDER: c"]),
+        ]
+        for order, expected in cases:
+            self.assertEqual(release.check_order(packages, order), expected)
+        packages = workspace(pkg("a", deps=[("b", "^1")]), pkg("b"))
+        self.assertEqual(release.check_order(packages, ("a", "b")),
+                         ["a must come after b in ORDER"])
+        self.assertEqual(release.check_order(packages, ("b", "a")), [])
+
+    def test_multiple_problems_are_all_returned(self):
+        packages = workspace(pkg("a", deps=[("b", "^1")]), pkg("b"), pkg("d"), pkg("c"))
+        self.assertEqual(release.check_order(packages, ("a", "x", "b")), [
+            "unknown crate in ORDER: x",
+            "crate missing from ORDER: c",
+            "crate missing from ORDER: d",
+            "a must come after b in ORDER",
+        ])
+
+    def test_path_only_and_external_dependencies_are_ignored(self):
+        packages = workspace(pkg("a", deps=[("b", "*"), ("serde", "^1")]), pkg("b"))
+        self.assertEqual(release.check_order(packages, ("a", "b")), [])
+
+    def test_duplicates_and_unknowns_use_first_position(self):
+        packages = workspace(
+            pkg("a", deps=[("b", "^1"), ("c", "^1"), ("c", "^1")]), pkg("b"), pkg("c"))
+        self.assertEqual(release.check_order(packages, ("x", "b", "a", "c", "b", "x")), [
+            "unknown crate in ORDER: x",
+            "unknown crate in ORDER: x",
+            "duplicate crate in ORDER: b",
+            "duplicate crate in ORDER: x",
+            "a must come after c in ORDER",
+        ])
+
+    @patch("release.published")
+    @patch("release.subprocess.run")
+    @patch("release.subprocess.check_output")
+    def test_release_with_problems_does_nothing(self, metadata, run, published):
+        metadata.return_value = ReleaseTests().metadata(release.ORDER[:-1])
+        for publish in (False, True):
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                with self.assertRaisesRegex(RuntimeError, "unknown crate in ORDER: komainu-server"):
+                    release.release(publish=publish)
+            self.assertEqual(out.getvalue(), "")
+        run.assert_not_called()
+        published.assert_not_called()
+
+    def test_real_workspace(self):
+        packages = release.load_packages()
+        self.assertEqual(release.check_order(packages), [])
+        order = tuple(n for n in release.ORDER if n != "komainu-adapter-reqwest")
+        self.assertEqual(release.check_order(packages, order),
+                         ["crate missing from ORDER: komainu-adapter-reqwest"])
 
 
 if __name__ == "__main__":
