@@ -7,6 +7,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   changes:
@@ -28,7 +29,7 @@ jobs:
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
           fi
 
-  check:
+  lint:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
@@ -41,14 +42,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --features pg-tests -- -D warnings
-      - run: cargo test --workspace --features pg-tests
-      - run: cargo test -p komainu --no-default-features --features http,std --test builder
       - run: cargo clippy -p komainu-resource-server --all-targets -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features jwt -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features introspection -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --all-features -- -D warnings
-      - run: cargo test -p komainu-resource-server
-      - run: cargo test -p komainu-resource-server --all-features
       - name: komainu-resource-server without features depends on neither reqwest nor komainu-jose
         run: |
           deps=$(cargo tree -p komainu-resource-server -e normal --prefix none)
@@ -58,6 +55,49 @@ jobs:
           deps=$(cargo tree -p komainu-resource-server -e normal --prefix none --features introspection)
           if grep -E '^komainu-jose ' <<<"$deps"; then exit 1; fi
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+  test:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9
+      # nextest does not run doctests, so run them separately.
+      - run: cargo nextest run --workspace --features pg-tests
+      - run: cargo test --doc --workspace --features pg-tests
+
+  features:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p komainu --no-default-features --features http,std --test builder
+      - run: cargo test -p komainu-resource-server
+      - run: cargo test -p komainu-resource-server --all-features
+
+  check:
+    needs: [lint, test, features]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: All required jobs succeeded or were skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          if grep -qE 'failure|cancelled' <<<"$RESULTS"; then exit 1; fi
 
   # サイトは docs/ と Cargo.toml を読んで作るので、文書だけの変更でも動かす。
   site:
