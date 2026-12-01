@@ -21,7 +21,7 @@ Rust で書いた OAuth 2.0 認可サーバー。`crates/` 配下の 11 クレ�
 
 ## コミット
 
-- 件名は Conventional Commits の形で、日本語で書く（例：`feat(site): ...`、`fix: ...`）。
+- 件名は Conventional Commits の形で書く（例：`feat(site): ...`、`fix: ...`）。
 - 本文に `Refs #<Issue 番号>` を入れる。
 - 利用者に見える変更は `CHANGELOG.md` の `[Unreleased]` に書く。
 
@@ -44,4 +44,5 @@ cd site && npm ci && npm run build && npm run check:links
 
 ## 文書の言語
 
-README、`docs/`、CHANGELOG、CONTRIBUTING は英語。コミット、Issue、PR は日本語。
+README、`docs/`、CHANGELOG、CONTRIBUTING は英語。コミット、Issue、PR の言語は決めていない。
+メンテナーとの作業では日本語で書くが、コントリビューターには求めない。
