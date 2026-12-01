@@ -9,7 +9,7 @@
 
 komainu は Rust で書く OAuth 2.0 認可サーバーである。RFC 6749 の認可コードグラント、クライアントクレデンシャルグラント、リフレッシュトークンを核とし、組み込み用のライブラリ crate 群と、それを組み立てた単体サーバーバイナリ `komainu` の両方を提供する。
 
-この文書は、ドメインモデル、port と adapter の分担、認可・トークン発行の流れ、ログイン・同意・セッション、監査、サーバーと管理 CLI を扱う。JWT アクセストークン、Introspection、動的クライアント登録、JWT アサーション、署名鍵、メタデータ、PKCE、ネイティブアプリ、ブラウザベースのアプリは別の領域の文書が扱う（本文中に「→」で示す）。
+この文書は、ドメインモデル、port と adapter の分担、認可・トークン発行の流れ、ログイン・同意・セッション、監査、サーバーと管理 CLI を扱う。JWT アクセストークン、Introspection、動的クライアント登録、JWT アサーション、署名鍵、メタデータは別の領域の文書が扱う（本文中に「→」で示す）。PKCE は [pkce.md](pkce.md)、ネイティブアプリ・ブラウザベースのアプリ・画面の埋め込み・認可応答の `iss`・時間の設定の上限は [client-environments.md](client-environments.md) が扱う。
 
 対象の DB は PostgreSQL 16 以上である。利用者は 4 種類を想定している。`komainu` バイナリを設定ファイルと CLI で動かす運用者、`komainu-application` と `komainu-http` を自分の axum アプリへ組み込み port を差し替える Rust 開発者、トークンを取得するクライアント開発者、`TokenService::verify_access_token` などでトークンを検証するリソースサーバー開発者である。目的は OAuth の学習と、OSS としての公開である。
 
@@ -182,7 +182,7 @@ Pragma: no-cache
 
 - 使うたびに新しいリフレッシュトークンを発行し、古いものを使用済みにする（ローテーション）。有効期間は `oauth.refresh_token_ttl_secs`（既定 30 日）である。
 - 使用済みのリフレッシュトークンをもう一度使うと、同じ Grant の全トークンを失効し（理由 `refresh_token_replay`）、`invalid_grant` を返す。盗まれた系列が使われた時点で、正規の持ち主の系列ごと止める。
-- `oauth.refresh_token_max_lifetime_secs` を設定すると、Grant の作成時からの絶対的な上限になる。リフレッシュトークンの期限は「発行時刻 + ttl」と「Grant の作成 + 上限」の早いほうである。上限を過ぎた Grant からは、リフレッシュトークンを新しく発行せず `invalid_grant` にする。既定は上限なし（→ `core/` のブラウザベースのアプリ）である。
+- `oauth.refresh_token_max_lifetime_secs` を設定すると、Grant の作成時からの絶対的な上限になる。リフレッシュトークンの期限は「発行時刻 + ttl」と「Grant の作成 + 上限」の早いほうである。上限を過ぎた Grant からは、リフレッシュトークンを新しく発行せず `invalid_grant` にする。既定は上限なしである（→ [client-environments.md](client-environments.md#リフレッシュトークンの最大寿命)）。
 - `scope` を省くと Grant のスコープになり、指定するときは Grant のスコープの部分集合でなければならない（RFC 6749 §6）。広げようとすると `invalid_scope` である。新しいリフレッシュトークンのスコープは常に Grant のスコープである。
 - クライアントの不一致、期限切れ、Grant の失効は `invalid_grant` である。
 
@@ -213,9 +213,9 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 
 - 機密クライアントはシークレット（ハッシュだけを保存）を持ち、認証方式は `client_secret_basic`、`client_secret_post`、`private_key_jwt` のどれかである。公開クライアントはシークレットを持たず、認証方式は `none`、`client_credentials` を使えない。`client_type` は作成後に変えられない。
 - `authorization_code` を許すクライアントは、リダイレクト URI を 1〜10 件持つ。許さなければ持たない。`refresh_token` は `authorization_code` と一緒でなければ許されない。
-- リダイレクト URI のスキームは `https` である。公開クライアントだけが、ループバックの `http`（RFC 8252 §7.3）と、ドットを含む逆ドメイン形式のカスタムスキーム（RFC 8252 §7.1）を使える。機密クライアントに `http` は許さない（RFC 9700 §2.6）。
+- リダイレクト URI のスキームは `https` である。公開クライアントだけが、ループバックの `http`（RFC 8252 §7.3）と、ドットを含む逆ドメイン形式のカスタムスキーム（RFC 8252 §7.1）を使える。機密クライアントに `http` は許さない（RFC 9700 §2.6）。ループバック URI はポートを無視して照合し、プライベート URI スキームは `clients.allow_private_use_redirect_schemes` が `true` のときだけ受け付ける（→ [client-environments.md](client-environments.md#リダイレクト-uri-の照合と登録)）。
 - `default_scopes` は `allowed_scopes` の部分集合である。`allowed_scopes` は、設定の `[[scopes]]` で定義したスコープだけを使える。
-- CORS を許す `allowed_origins` は、公開クライアントだけが最大 10 件持つ（→ `core/` のブラウザベースのアプリ）。
+- CORS を許す `allowed_origins` は、公開クライアントだけが最大 10 件持つ（→ [client-environments.md](client-environments.md#ブラウザベースのアプリcors)）。
 - JWT アクセストークン、Introspection の許可、署名アルゴリズムに関する登録内容は → `tokens/`。
 
 ### 4.10 発行する値の形式と長さ
@@ -237,7 +237,7 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 
 - 同梱の画面 `DefaultScreens` は askama のテンプレートで、ログイン、同意、エラー、ログアウト完了と、未確認クライアントへのエラーリダイレクトの確認（RFC 9700 §4.11.2）がある。外部の CSS・JS・画像を読まず、最小限のインライン CSS だけを持つ。自動エスケープにより、クライアント名の `<script>` は無害化される。画面は `ScreenRenderer` で差し替えられ、`Accept-Language` は `ScreenRequest` で renderer に渡る（→ `library/`）。
 - HTML を返すレスポンスには、`X-Frame-Options: DENY`、`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'`、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff` を付ける。クリックジャッキングを防ぐためである。CSP は既定が厳格な値で、`ContentSecurityPolicy` で差し替えられる（→ `library/`）。
-- クライアントに `frame_ancestors` を登録すると、そのクライアントの画面に限り `X-Frame-Options` を外し、CSP の `frame-ancestors` をその一覧にする（→ `clients/` の埋め込み画面）。
+- クライアントに `frame_ancestors` を登録すると、そのクライアントの画面に限り `X-Frame-Options` を外し、CSP の `frame-ancestors` をその一覧にする（→ [client-environments.md](client-environments.md#画面の埋め込みframe_ancestors)）。
 - CSP に `form-action` を入れない。同意後のクライアントへのリダイレクトを妨げるブラウザがあるためである。
 - テンプレートの構造体は CSRF トークンの平文を持つので `Debug` を derive しない。
 
@@ -302,9 +302,11 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 | `oauth.refresh_token_max_lifetime_secs` | なし | Grant の作成からの絶対的な上限。省略すると上限なし |
 | `oauth.authorization_request_ttl_secs` | 600 | ログインと同意に使える時間。CSRF の Cookie の有効期間にもなる |
 | `oauth.require_state` | `false` | `true` で `state` を必須にする |
+| `clients.allow_private_use_redirect_schemes` | `false` | プライベート URI スキームのリダイレクト URI を許すか。MCP の Communication Security に合わせて既定では拒否する（→ [client-environments.md](client-environments.md#リダイレクト-uri-の照合と登録)） |
 | `clients.allow_public` | `false` | 公開クライアントを許すかどうか。PKCE を求める設計のため、既定では許さない |
 | `[[scopes]]` | 空 | 定義したスコープ。クライアントの `allowed_scopes` はこの部分集合に限る。同意画面の説明も兼ねる |
 | `cleanup.*` | §4.16 | 定期削除 |
+| 時間を表す設定すべて | 上限 3153600000 秒（`*_days` は 36500 日） | 日時の計算の溢れを防ぐ共通の上限（→ [client-environments.md](client-environments.md#時間の設定の上限)） |
 
 検証は最初の誤りで終了コード 2 になる。`*_secs` と `audit_retention_days` と `max_connections` は 1 以上、`server.listen` と `ops.listen` は読めて、同じでないこと、`[[scopes]]` は重複がなく説明が 1〜200 文字であることを確かめる。`database.url` は `Secret` で持ち、`Debug` に出ない。
 
@@ -328,7 +330,17 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 - 認可コードの引換えの検査の順は、再利用の検知（Grant の失効をともなう）、クライアントの不一致、期限切れ、`redirect_uri` の不一致である。リフレッシュトークンは、再利用、クライアントの不一致、期限切れの順である。
 - 認可リクエストの承認と拒否は、保留中で期限内のときだけ行える。
 
+### 4.20 PKCE
+
+認可コードグラントでは、すべてのクライアントに PKCE の `S256` を求める。`plain` は受け付けない。認可リクエストで `code_challenge` を検証して保存し、引換えで `code_verifier` を照合する。照合の失敗は `invalid_grant` で、コードの状態は変えない（`code_verifier` がないときは `400 invalid_request`）。同じ `code_challenge` を別の認可コードで再び使うと、認可の時点で拒否して監査に残す。詳細は [pkce.md](pkce.md) にある。
+
+### 4.21 クライアントが動く環境
+
+ネイティブアプリのリダイレクト URI（ループバックのポート無視、プライベート URI スキームの既定拒否）、ブラウザベースのアプリのための CORS とリフレッシュトークンの最大寿命、画面の埋め込みの許可、リダイレクトの状態コード（POST の後は `303`）、認可応答の `iss`（RFC 9207）、時間の設定の共通の上限は、[client-environments.md](client-environments.md) にまとめる。
+
 ## 5. 設計判断の記録
+
+PKCE と、クライアントが動く環境ごとの判断の記録は、それぞれ [pkce.md](pkce.md) と [client-environments.md](client-environments.md) の「設計判断の記録」にある。
 
 ### 層と依存
 
@@ -407,9 +419,12 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 | クライアントシークレットのローテーションに猶予期間を置く。今は旧シークレットが即座に無効になる | #93 |
 | 監査ログを外部（SIEM、outbox）へ出力する。今は DB の `audit_events` だけで、`ddd-toolkit` の outbox が試験的なため見送っている | #94 |
 | CSRF の Cookie が 1 つなので、同じブラウザで認可を並行して始めると先のタブが失敗する | #95 |
-| パスワードの変更で、既存のログインセッションと Grant を失効しない | #2 |
+| パスワードの変更で、既存のログインセッションと Grant を失効しない。ログアウト時の失効と、リフレッシュトークンとログインセッションの連動（RFC 10017 §6.3.2.3 の SHOULD）も今はなく、一緒に扱う | #2 |
 | 認可エンドポイントの `StoreError` を、リダイレクトの `server_error` ではなく `500` のエラー画面にしている | #96 |
 | `X-Forwarded-For` を読まず、クライアント IP に接続元を記録する。信頼するプロキシの設定が要る | #3 |
 | `ddd-toolkit` の次の破壊的変更の版が出たときの追従方針を決める（今は crates.io の 0.5） | （起票予定: C-core-1） |
 | 外部 IdP へのリダイレクト型の認証を、認証 port でどう扱うかを決める | （起票予定: C-core-3） |
 | 管理用の REST API と画面を用意するかを決める | （起票予定: C-core-4） |
+| PKCE の検証に失敗したことを監査に残すかを決める | #97 |
+| OIDC 対応のとき、`nonce` を使う機密クライアントの PKCE を免除するかを決める（今はすべてのクライアントに PKCE を求める） | （起票予定: C-core-5） |
+| 公開クライアントと機密クライアントで別のリフレッシュトークンの方針を持たせるかを決める（RFC 10017 §6.3.2.3 の MAY。今は全クライアント共通） | （起票予定: C-core-6） |
