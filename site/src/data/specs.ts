@@ -76,7 +76,7 @@ export const specGroups: SpecGroup[] = [
         },
         mcp: true,
         related: ['rfc9700', 'rfc6749'],
-        guides: ['authorization-code'],
+        guides: ['authorization-code', 'native-apps', 'browser-based-apps'],
       },
       {
         id: 'rfc9207',
@@ -192,7 +192,7 @@ export const specGroups: SpecGroup[] = [
           ],
         },
         related: ['rfc9068', 'rfc9701', 'rfc8707', 'rfc6750'],
-        guides: ['token-introspection'],
+        guides: ['token-introspection', 'protect-an-mcp-server'],
       },
       {
         id: 'rfc9068',
@@ -214,7 +214,7 @@ export const specGroups: SpecGroup[] = [
           ],
         },
         related: ['rfc7662', 'rfc8707', 'rfc6750', 'rfc10017'],
-        guides: ['jwt-access-tokens'],
+        guides: ['jwt-access-tokens', 'protect-an-mcp-server'],
       },
       {
         id: 'rfc9701',
@@ -308,7 +308,7 @@ export const specGroups: SpecGroup[] = [
           ],
         },
         related: ['rfc7591', 'rfc6750'],
-        guides: [],
+        guides: ['dynamic-client-registration'],
       },
       {
         id: 'rfc8252',
@@ -403,7 +403,7 @@ export const specGroups: SpecGroup[] = [
         },
         mcp: true,
         related: ['rfc9728', 'rfc7662', 'rfc9207', 'mcp-authorization'],
-        guides: [],
+        guides: ['protect-an-mcp-server', 'operations'],
       },
       {
         id: 'rfc8707',
@@ -426,7 +426,7 @@ export const specGroups: SpecGroup[] = [
         },
         mcp: true,
         related: ['rfc9068', 'rfc9700', 'rfc7662', 'rfc6750'],
-        guides: [],
+        guides: ['protect-an-mcp-server', 'token-introspection'],
       },
       {
         id: 'rfc9728',

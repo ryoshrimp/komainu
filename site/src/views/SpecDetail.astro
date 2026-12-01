@@ -1,10 +1,11 @@
 ---
 // 仕様ごとのページ。中身は docs/security/<id>.md から作る。
 import Base from '../layouts/Base.astro';
-import { type Spec } from '../data/specs';
+import { specById, specHref, type Spec } from '../data/specs';
 import { loadChecklist } from '../lib/checklist';
 import { localePath, ui, type Lang } from '../i18n';
-import { slugify } from '../lib/guide-sections';
+import { guidePages, slugify } from '../lib/guide-sections';
+import { mangaPanels } from '../lib/manga';
 import { repoUrl } from '../lib/repo';
 
 interface Props {
@@ -18,6 +19,13 @@ const checklist = loadChecklist(spec.id, lang);
 // docs 由来の英語の箱。日本語ページでは lang="en" を付ける。
 const docLang = lang === 'ja' ? 'en' : undefined;
 const number = spec.numbers[0]!;
+const panels = mangaPanels(spec.id, lang);
+const kanji = ['壱', '弐', '参', '肆'];
+const guideLinks = spec.guides.map((slug) => {
+  const page = guidePages.find((p) => p.slug === slug);
+  return { href: localePath(lang, slug ? `/get-started/${slug}/` : '/get-started/'), title: page ? page.title[lang] : ui(lang).guide.runServer };
+});
+const related = spec.related.map((id) => specById(id));
 const marks: Record<string, string> = { met: '●', configured: '●', partial: '◐', gap: '○', 'not-implemented': '–', 'not-applicable': '–' };
 ---
 <Base
@@ -43,6 +51,27 @@ const marks: Record<string, string> = { met: '●', configured: '●', partial: 
       <h2 class="sub-title">{t.spec.plainWords}</h2>
       {spec.plain[lang].map((paragraph) => <p>{paragraph}</p>)}
     </section>
+
+    <section class="stack" style="gap: 16px">
+      <h2 class="sub-title">{t.spec.mangaTitle}</h2>
+      <ol class="panels">
+        {panels.map((src, i) => (
+          <li class:list={['panel', { empty: !src }]}>
+            {src ? <img src={src} alt={t.spec.mangaAlt(i + 1, number)} loading="lazy" /> : <span class="kanji-num" lang="ja">{kanji[i]}</span>}
+          </li>
+        ))}
+      </ol>
+      {panels.every((src) => !src) && <p class="small muted">{t.spec.mangaPending}</p>}
+    </section>
+
+    {guideLinks.length > 0 && (
+      <section class="stack" style="gap: 12px">
+        <h2 class="sub-title">{t.spec.inKomainu}</h2>
+        <ul class="links">
+          {guideLinks.map((guide) => <li><a href={guide.href}><strong>{guide.title}</strong></a></li>)}
+        </ul>
+      </section>
+    )}
 
     <section class="stack" style="gap: 20px">
       <h2 class="sub-title">{t.spec.reqByReq}</h2>
@@ -82,11 +111,37 @@ const marks: Record<string, string> = { met: '●', configured: '●', partial: 
 
     <div class="prose" lang={docLang} set:html={checklist.bodyHtml} />
 
+    {related.length > 0 && (
+      <section class="stack" style="gap: 16px">
+        <h2 class="sub-title">{t.spec.worksWith}</h2>
+        <ul class="related">
+          {related.map((other) => (
+            <li class="card">
+              <a href={localePath(lang, specHref(other.id))}>
+                <span class="mono small">{other.numbers[0]}{other.mcp && <> <span class="badge-mcp">MCP</span></>}</span>
+                <strong lang={docLang}>{other.title[lang]}</strong>
+                <span class="small muted">{other.summary[lang]}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+
     <p class="small muted"><a href={`${repoUrl}/blob/main/${checklist.source}`}>{t.spec.editOnGithub}</a></p>
   </div>
 </Base>
 
 <style>
+  .panels { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  @media (min-width: 720px) { .panels { grid-template-columns: repeat(4, 1fr); } }
+  .panel.empty { min-height: 240px; border: 2px dashed var(--line-strong); border-radius: 6px; padding: 10px 14px; }
+  .panel .kanji-num { font-size: 24px; }
+  .panel img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; border-radius: 6px; }
+  .links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .related { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .related a { display: flex; flex-direction: column; gap: 6px; padding: 16px 20px; height: 100%; text-decoration: none; color: inherit; }
+  .related a:hover strong { text-decoration: underline; }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
   .counts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
   .counts li { padding: 16px 20px; display: flex; flex-direction: column; }

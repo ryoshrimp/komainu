@@ -1,6 +1,6 @@
 # サイトの日本語ページと残りのガイド 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-01
 - 関連: PR #74（サイトを Astro で作り直す）、デザイン「M1 版」（Top / Get started / Specs / Spec detail の 4 枚）
 
@@ -325,7 +325,7 @@ export function mangaPanels(id: string, lang: Lang): [string?, string?, string?,
 ```
 
 - 絵の置き場: `site/public/manga/<lang>/<id>/<n>.<ext>`。`<n>` は 1〜4、`<ext>` は `svg`、`webp`、`png` の順に探して最初にあったもの。言語のあいだの代用はしない（日本語の絵がなければ日本語ページは枠のまま）。
-- `site/MANGA.md`（`public/` の外。サイトには出さない）に、置き場とファイル名、大きさの目安（横 4 : 縦 3、枠の最小の高さ 240px）を日本語で書く。
+- `site/MANGA.md`（`public/` の外。サイトには出さない）に、置き場とファイル名、大きさの目安（絵は横 4 : 縦 3、240px は絵がない枠の最小の高さ）を日本語で書く。
 - `SpecDetail.astro` の節「The story in four panels」は「In plain words」の次に置く。`<ol>` に 4 つの `<li>`。絵がないコマは破線の枠（`border: 2px dashed var(--line-strong)`、`min-height: 240px`）の左上に壱・弐・参・肆（`lang="ja"`、`font-family: var(--serif)`）。絵があるコマは `<img src alt loading="lazy">` で、`alt` は `ui(lang).spec.mangaAlt(n, spec.numbers[0])`（例: `Panel 1 of the RFC 9728 story`、`RFC 9728 の 4 コマ、1 コマめ`）。4 コマとも絵がないときだけ注記「The manga is not drawn yet.」を出す。
 - 並びは幅 720px 以上で 4 列、未満で 2 列。
 
