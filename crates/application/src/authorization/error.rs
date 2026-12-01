@@ -45,6 +45,10 @@ pub enum NonRedirectableError {
     RedirectUriMismatch,
     #[error("redirect_uri is missing")]
     MissingRedirectUri,
+    /// The redirect URI has a private-use scheme and
+    /// `ApplicationConfig::allow_private_use_redirect_schemes` is false.
+    #[error("redirect_uri scheme is not allowed")]
+    RedirectUriSchemeNotAllowed,
     /// Request id unknown, expired, or already approved/denied.
     #[error("authorization request not found")]
     RequestNotFound,

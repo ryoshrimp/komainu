@@ -45,6 +45,10 @@ name = "mcp"
 description = "Use the MCP tools"
 ```
 
+Redirect URIs with a private-use scheme (`com.example.app:/cb`) are rejected by default, and MCP
+allows only `localhost` and HTTPS, so do not set `allow_private_use_redirect_schemes = true` in
+`[clients]` for MCP.
+
 The database is given by `KOMAINU_DATABASE__URL` or `[database] url` (see [Getting
 started](getting-started.md#2-configure)).
 
@@ -218,6 +222,5 @@ the same script in the `mcp-e2e` job.
 
 Where komainu does not yet meet the MCP specification, or MCP clients may be affected:
 
-- [#103](https://github.com/ryoshrimp/komainu/issues/103): redirect URIs with a private-use scheme are accepted, but MCP allows only `localhost` and HTTPS.
 - [#104](https://github.com/ryoshrimp/komainu/issues/104): an uppercase scheme or host in `resource` is a different resource, because the audience is compared byte for byte.
 - [#105](https://github.com/ryoshrimp/komainu/issues/105): the consent screen shows the host of the redirect URI only for unverified clients, not for pre-registered ones.

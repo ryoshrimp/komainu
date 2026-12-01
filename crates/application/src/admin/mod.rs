@@ -310,6 +310,14 @@ impl AdminService {
         let deps = &self.deps;
         checks::check_enabled(deps, Some(input.auth_method), Some(&input.grant_types))?;
         checks::check_public_allowed(deps, input.client_type)?;
+        let grants: Vec<GrantType> = input.grant_types.iter().copied().collect();
+        Client::check_redirect_uris(
+            input.client_type,
+            &grants,
+            &input.redirect_uris,
+            deps.config.allow_private_use_redirect_schemes,
+        )
+        .map_err(AdminError::Invalid)?;
         checks::check_scopes(deps, &input.allowed_scopes)?;
         checks::check_keys(deps, input.keys.as_ref())?;
         let secret = matches!(
@@ -372,7 +380,18 @@ impl AdminService {
         checks::check_keys(deps, update.keys.as_ref())?;
         let mut uow = deps.store.begin().await?;
         let mut client = Self::load_client_for_edit(uow.as_mut(), id).await?;
+        let checks_redirects = update.redirect_uris.is_some();
         client.update(update, deps.clock.now())?;
+        if checks_redirects {
+            let grants: Vec<GrantType> = client.grant_types().iter().copied().collect();
+            Client::check_redirect_uris(
+                client.client_type(),
+                &grants,
+                client.redirect_uris(),
+                deps.config.allow_private_use_redirect_schemes,
+            )
+            .map_err(AdminError::Invalid)?;
+        }
         self.check_access_token_alg(&client)?;
         uow.clients().update(&client).await?;
         append_all(

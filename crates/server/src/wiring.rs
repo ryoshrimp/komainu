@@ -167,6 +167,7 @@ impl Settings {
             .with_login_session_ttl(secs(session.ttl_secs))
             .with_require_state(oauth.require_state)
             .with_allow_public_clients(clients.allow_public)
+            .with_allow_private_use_redirect_schemes(clients.allow_private_use_redirect_schemes)
             .with_scopes(scopes)
             .with_purge_grace(secs(cleanup.grace_secs))
             .with_audit_retention(time::Duration::days(

@@ -292,6 +292,12 @@ pub struct ApplicationConfig {
     pub login_session_ttl: Duration,
     pub require_state: bool,
     pub allow_public_clients: bool,
+    /// Accept redirect URIs with a private-use scheme (RFC 8252 §7.1, such as
+    /// `com.example.app:/cb`) for public clients. MCP allows only `https` and `localhost`
+    /// redirect URIs, so this defaults to `false`: registration (admin, DCR, CIMD) rejects
+    /// them, and `/authorize` refuses such a redirect URI of an already registered client
+    /// (`NonRedirectableError::RedirectUriSchemeNotAllowed`).
+    pub allow_private_use_redirect_schemes: bool,
     /// Scopes the server knows. Client allowed_scopes must be a subset.
     pub scopes: Vec<ScopeDefinition>,
     /// Expired rows are deleted this long after expiry (F-13).
@@ -372,6 +378,13 @@ impl ApplicationConfig {
     #[must_use]
     pub fn with_allow_public_clients(mut self, value: bool) -> Self {
         self.allow_public_clients = value;
+        self
+    }
+
+    /// Sets `allow_private_use_redirect_schemes`.
+    #[must_use]
+    pub fn with_allow_private_use_redirect_schemes(mut self, value: bool) -> Self {
+        self.allow_private_use_redirect_schemes = value;
         self
     }
 
@@ -595,6 +608,7 @@ impl ApplicationConfig {
             login_session_ttl: Duration::hours(8),
             require_state: false,
             allow_public_clients: false,
+            allow_private_use_redirect_schemes: false,
             scopes: Vec::new(),
             purge_grace: Duration::hours(24),
             audit_retention: Duration::days(90),

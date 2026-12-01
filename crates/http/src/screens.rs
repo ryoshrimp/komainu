@@ -226,6 +226,8 @@ pub enum ErrorKind {
     RedirectUriMismatch,
     /// `redirect_uri` is required but missing.
     MissingRedirectUri,
+    /// `redirect_uri` has a private-use scheme, which this server does not allow.
+    RedirectUriSchemeNotAllowed,
     /// The authorization request is unknown, expired or already used.
     RequestNotFound,
     /// The CSRF token does not match.
@@ -251,6 +253,9 @@ impl ErrorKind {
             Self::InvalidRedirectUri => "redirect_uri is invalid.",
             Self::RedirectUriMismatch => "redirect_uri does not match a registered URI.",
             Self::MissingRedirectUri => "redirect_uri is required for this client.",
+            Self::RedirectUriSchemeNotAllowed => {
+                "The redirect_uri scheme is not allowed by this server."
+            }
             Self::RequestNotFound => {
                 "This authorization request has expired or was already used. Please start again from the application."
             }
@@ -276,6 +281,7 @@ impl From<NonRedirectableError> for ErrorKind {
             NonRedirectableError::InvalidRedirectUri => Self::InvalidRedirectUri,
             NonRedirectableError::RedirectUriMismatch => Self::RedirectUriMismatch,
             NonRedirectableError::MissingRedirectUri => Self::MissingRedirectUri,
+            NonRedirectableError::RedirectUriSchemeNotAllowed => Self::RedirectUriSchemeNotAllowed,
             NonRedirectableError::RequestNotFound => Self::RequestNotFound,
             NonRedirectableError::CsrfMismatch => Self::CsrfMismatch,
             NonRedirectableError::LoginRequired => Self::LoginRequired,
@@ -776,5 +782,15 @@ mod tests {
             })
             .unwrap();
         assert_eq!(body, include_str!("snapshots/consent_loopback.html"));
+    }
+
+    #[test]
+    fn redirect_uri_scheme_not_allowed_has_its_own_message() {
+        let kind = ErrorKind::from(NonRedirectableError::RedirectUriSchemeNotAllowed);
+        assert_eq!(kind, ErrorKind::RedirectUriSchemeNotAllowed);
+        assert_eq!(
+            kind.default_message(),
+            "The redirect_uri scheme is not allowed by this server."
+        );
     }
 }

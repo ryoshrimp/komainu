@@ -1147,10 +1147,15 @@ impl Client {
 
     /// The redirect URI rules of the client invariants, callable before a client is built.
     /// Errors from here are the ones to map to `invalid_redirect_uri`.
+    /// `allow_private_use` false rejects every private-use URI (`RedirectUri::is_private_use`)
+    /// of a public client with
+    /// `ClientInvariant("private-use redirect_uri schemes are not allowed")`.
+    /// The client invariants call this with `true`, so stored clients stay valid.
     pub fn check_redirect_uris(
         client_type: ClientType,
         grant_types: &[GrantType],
         redirect_uris: &[RedirectUri],
+        allow_private_use: bool,
     ) -> Result<(), DomainError> {
         let violation = DomainError::ClientInvariant;
         if grant_types.contains(&GrantType::AuthorizationCode) {
@@ -1175,6 +1180,11 @@ impl Client {
                 "http" if uri.is_loopback() && client_type == ClientType::Public => {}
                 "http" => return Err(violation("redirect_uri scheme or host is not allowed")),
                 scheme if client_type == ClientType::Public => {
+                    if uri.is_private_use() && !allow_private_use {
+                        return Err(violation(
+                            "private-use redirect_uri schemes are not allowed",
+                        ));
+                    }
                     // RFC 8252 §7.1: private-use schemes are reverse domain names.
                     if !scheme.contains('.') {
                         return Err(violation(
@@ -1284,7 +1294,7 @@ impl Client {
             ));
         }
         let grant_types: Vec<GrantType> = self.grant_types.iter().copied().collect();
-        Self::check_redirect_uris(self.client_type, &grant_types, &self.redirect_uris)?;
+        Self::check_redirect_uris(self.client_type, &grant_types, &self.redirect_uris, true)?;
         if self.client_type == ClientType::Confidential && !self.allowed_origins.is_empty() {
             return Err(violation(
                 "allowed_origins are only allowed for public clients",
@@ -2913,5 +2923,28 @@ mod tests {
         client.disable(now()).unwrap();
         client.enable(now()).unwrap();
         client.delete(now()).unwrap();
+    }
+
+    #[test]
+    fn private_use_redirect_uris_follow_the_flag() {
+        let ac = [GrantType::AuthorizationCode];
+        let check = |t, u: &str, allow| Client::check_redirect_uris(t, &ac, &[uri(u)], allow);
+        let pu = DomainError::ClientInvariant("private-use redirect_uri schemes are not allowed");
+        let period =
+            DomainError::ClientInvariant("private-use redirect_uri scheme must contain a period");
+        let denied = DomainError::ClientInvariant("redirect_uri scheme or host is not allowed");
+        let public = ClientType::Public;
+        assert_eq!(check(public, "com.example.app:/cb", true), Ok(()));
+        assert_eq!(check(public, "com.example.app:/cb", false), Err(pu.clone()));
+        assert_eq!(check(public, "myapp:/cb", false), Err(pu));
+        assert_eq!(check(public, "myapp:/cb", true), Err(period));
+        for allow in [true, false] {
+            assert_eq!(check(public, "https://app.example/cb", allow), Ok(()));
+            assert_eq!(check(public, "http://127.0.0.1/cb", allow), Ok(()));
+            assert_eq!(
+                check(ClientType::Confidential, "com.example.app:/cb", allow),
+                Err(denied.clone())
+            );
+        }
     }
 }

@@ -100,8 +100,9 @@ Grants and endpoints:
   on any free port. `localhost` works but IP literals are recommended. The app must always send
   `redirect_uri` in the authorization request, because omitting it redirects to the registered
   URI, which does not carry the app's current port
-- Private-use URI schemes for public clients must contain a period (reverse domain name,
-  RFC 8252 §7.1), for example `com.example.app:/cb`
+- Private-use URI schemes for public clients (RFC 8252 §7.1) are rejected by default; with
+  `allow_private_use_redirect_schemes = true` they are accepted and must contain a period (reverse
+  domain name), for example `com.example.app:/cb`
 - Remembered consent, which is not used for public clients (RFC 8252 §8.6), and a per-client
   `skip_consent` option
 - JWT access tokens ([RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)), chosen per client: a
@@ -211,7 +212,7 @@ Environment variables override the file: `KOMAINU_<SECTION>__<KEY>`, for example
 | `[database]` | `url` (required), `max_connections`, `acquire_timeout_secs` |
 | `[session]` | `cookie_secure`, `ttl_secs` |
 | `[oauth]` | lifetimes of codes, access tokens, refresh tokens and authorization requests, `require_state` |
-| `[clients]` | `allow_public` |
+| `[clients]` | `allow_public`, `allow_private_use_redirect_schemes` |
 | `[registration]` | `mode` (`disabled`, `initial_access_token` or `open`), `allowed_scopes`, `access_token_audiences`, `access_token_format`, `access_token_signing_alg`, `unused_client_ttl_secs`, `require_software_statement` |
 | `[client_metadata_document]` | `enabled`, `allowed_hosts`, `allowed_scopes`, `access_token_audiences`, `access_token_format`, `access_token_signing_alg`, `max_document_bytes`, `unused_client_ttl_secs` |
 | `[metadata]` | `service_documentation`, `op_policy_uri`, `op_tos_uri`, `ui_locales_supported`, `publish_scopes`, `signed_metadata` |

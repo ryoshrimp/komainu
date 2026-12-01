@@ -47,6 +47,7 @@ require_state = false
 
 [clients]
 allow_public = false
+allow_private_use_redirect_schemes = false   # true accepts native-app schemes such as com.example.app:/cb (RFC 8252); MCP allows only https and localhost
 
 # Dynamic client registration (RFC 7591 / 7592). Off by default.
 # [registration]

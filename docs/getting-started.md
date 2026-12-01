@@ -398,6 +398,10 @@ the authorization request, for example `http://127.0.0.1:51234/callback`. Withou
 the browser is sent to the registered URI, which has no port. Use the same `redirect_uri` in the
 token request. PKCE is required as usual.
 
+A private-use scheme redirect URI such as `com.example.app:/callback` (RFC 8252 §7.1) is rejected
+by default. To use one, set `allow_private_use_redirect_schemes = true` in `[clients]`. MCP allows
+only `localhost` and HTTPS redirect URIs, so a server for MCP clients should leave it `false`.
+
 The token request sends `client_id` and `code_verifier`, and no client authentication:
 
 ```sh

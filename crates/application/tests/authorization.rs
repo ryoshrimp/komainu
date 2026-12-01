@@ -1024,7 +1024,11 @@ fn expired_deferred_error_is_not_found() {
 
 /// A dynamic client whose redirect URI is `redirect_uri`, with the admin client's user signed in.
 fn dynamic_setup(redirect_uri: &str) -> (Fixture, ClientId, OpaqueToken) {
-    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let fx = Fixture::with_config(
+        config()
+            .with_allow_public_clients(true)
+            .with_allow_private_use_redirect_schemes(true),
+    );
     let admin_client = register(&fx, confidential(&ALL_GRANTS));
     create_user(&fx, "alice");
     let session = live_session(&fx, &admin_client.id);
@@ -1549,4 +1553,46 @@ fn deferred_error_login_has_no_loopback_warning() {
     let view = block_on(fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
     assert!(view.unverified);
     assert!(!view.loopback_redirect);
+}
+
+#[test]
+fn private_use_redirect_uri_is_refused_at_authorize_by_default() {
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let client = insert_dynamic_client(&fx, "dyn", "com.example.app:/cb");
+    let result = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&client, "com.example.app:/cb", &[("scope", "read")]),
+        None,
+    ));
+    assert!(matches!(
+        non_redirectable(result),
+        NonRedirectableError::RedirectUriSchemeNotAllowed
+    ));
+    let control = insert_dynamic_public_client(&fx, "pub", &["https://app.example/cb"]);
+    let started = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&control, "https://app.example/cb", &[("scope", "read")]),
+        None,
+    ))
+    .unwrap();
+    assert!(matches!(
+        started.outcome,
+        AuthorizeOutcome::LoginRequired { .. }
+    ));
+}
+
+#[test]
+fn private_use_redirect_uri_is_accepted_at_authorize_when_allowed() {
+    let uri = "com.example.app:/cb";
+    let (fx, client, session) = dynamic_setup(uri);
+    let started = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&client, uri, &[("scope", "read")]),
+        Some(&session),
+    ))
+    .unwrap();
+    assert!(matches!(
+        started.outcome,
+        AuthorizeOutcome::ConsentRequired { .. }
+    ));
 }

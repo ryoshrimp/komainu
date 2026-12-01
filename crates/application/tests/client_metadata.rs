@@ -1097,3 +1097,26 @@ fn expired_failures_of_other_urls_are_swept() {
     s.prepare(c, ResolveEndpoint::Authorize).unwrap();
     assert_eq!(s.env.deps.client_metadata_documents.tracked_urls(), 0);
 }
+
+#[test]
+fn private_use_redirect_uri_document_is_rejected_by_default() {
+    let s = setup();
+    s.set(ok(doc(json!({"redirect_uris": ["com.example.app:/cb"]}))));
+    assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+}
+
+#[test]
+fn private_use_redirect_uri_document_is_accepted_when_allowed() {
+    let s = setup_with(base_config().with_allow_private_use_redirect_schemes(true));
+    s.set(ok(doc(json!({"redirect_uris": ["com.example.app:/cb"]}))));
+    s.authorize().unwrap();
+    let client = s.client(URL).unwrap();
+    assert_eq!(
+        client
+            .redirect_uris()
+            .iter()
+            .map(|u| u.as_str())
+            .collect::<Vec<_>>(),
+        ["com.example.app:/cb"]
+    );
+}

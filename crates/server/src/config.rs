@@ -59,6 +59,7 @@ rotation_interval_secs = 3600
 
 [clients]
 allow_public = false
+allow_private_use_redirect_schemes = false
 
 [registration]
 mode = "disabled"
@@ -196,6 +197,7 @@ impl SigningSection {
 #[derive(Debug, Deserialize)]
 pub struct ClientsConfig {
     pub allow_public: bool,
+    pub allow_private_use_redirect_schemes: bool,
 }
 
 /// Dynamic client registration (`[registration]`).
@@ -1373,6 +1375,41 @@ mod tests {
             jail.create_file("komainu.toml", &file).expect("write");
             let config = load_validated(jail).expect("valid");
             assert!(config.metadata.signed_metadata);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn clients_allow_private_use_redirect_schemes_defaults_to_false() {
+        Jail::expect_with(|jail| {
+            let minimal = EXAMPLE.replace("allow_private_use_redirect_schemes = false", "");
+            assert_ne!(minimal, EXAMPLE);
+            jail.create_file("komainu.toml", &minimal)?;
+            let config = load_validated(jail).expect("valid");
+            assert!(!config.clients.allow_private_use_redirect_schemes);
+
+            let enabled = EXAMPLE.replace(
+                "allow_private_use_redirect_schemes = false",
+                "allow_private_use_redirect_schemes = true",
+            );
+            assert_ne!(enabled, EXAMPLE);
+            jail.create_file("komainu.toml", &enabled)?;
+            let config = load_validated(jail).expect("valid");
+            assert!(config.clients.allow_private_use_redirect_schemes);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn clients_allow_private_use_redirect_schemes_reads_the_env() {
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", EXAMPLE)?;
+            jail.set_env(
+                "KOMAINU_CLIENTS__ALLOW_PRIVATE_USE_REDIRECT_SCHEMES",
+                "true",
+            );
+            let config = load_validated(jail).expect("valid");
+            assert!(config.clients.allow_private_use_redirect_schemes);
             Ok(())
         });
     }
