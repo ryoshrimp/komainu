@@ -1,0 +1,192 @@
+---
+import Base from '../layouts/Base.astro';
+import { localePath, ui, type Lang } from '../i18n';
+import Code from '../components/Code.astro';
+import { specHref } from '../data/specs';
+import { workspaceVersion } from '../lib/repo';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = ui(lang).home;
+const version = workspaceVersion();
+
+// 文言は辞書（i18n）、番号とリンク先はここ。rows の並びは辞書と同じ。
+const pairMeta = [
+  {
+    kanji: '阿',
+    rows: [
+      { rfc: 'RFC 7636', id: 'rfc7636' },
+      { rfc: 'RFC 8414', id: 'rfc8414' },
+      { rfc: 'RFC 8707', id: 'rfc8707' },
+      { rfc: 'RFC 7591 · 7592', id: 'rfc7591' },
+    ],
+  },
+  {
+    kanji: '吽',
+    rows: [
+      { rfc: 'RFC 6750', id: 'rfc6750' },
+      { rfc: 'RFC 9728', id: 'rfc9728' },
+      { rfc: 'RFC 8707', id: 'rfc8707' },
+      { rfc: 'RFC 6750 · 9728', id: 'rfc9728' },
+    ],
+  },
+];
+const pair = pairMeta.map((side, i) => ({
+  kanji: side.kanji,
+  title: t.pair[i]!.title,
+  sub: t.pair[i]!.sub,
+  rows: side.rows.map((row, j) => ({ ...row, text: t.pair[i]!.rows[j]! })),
+}));
+
+const kanjiNums = ['壱', '弐', '参', '肆', '伍', '陸'];
+const features = t.features.map((feature, i) => ({ num: kanjiNums[i]!, ...feature }));
+
+const serverCode = `cargo install komainu-server \\
+  --version ${version}
+
+komainu migrate
+komainu client create --name demo \\
+  --grant-type client_credentials --scope read
+komainu serve`;
+
+const libraryCode = `// cargo add komainu@${version}
+let komainu = Komainu::builder()
+    .store(store)
+    .application_config(application)
+    .http_config(http)
+    .build()?;`;
+---
+<Base
+  lang={lang}
+  title={t.title}
+  description={t.description}
+  plainHeader
+>
+  <section class="wrap hero">
+    <div class="hero-copy">
+      <p class="version">{t.version(version)}</p>
+      <h1 class="serif">{t.heroTitle[0]}<br>{t.heroTitle[1]}</h1>
+      <p class="lead">{t.lead}</p>
+      <div class="actions">
+        <a class="btn btn-primary" href={localePath(lang, '/get-started/')}>{t.getStarted}</a>
+        <a class="btn btn-outline" href="https://github.com/ryoshrimp/komainu">{t.viewOnGithub}</a>
+      </div>
+    </div>
+    <div class="seigaiha emblem">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/assets/komainu-logo-cream.svg">
+        <img src="/assets/komainu-logo.svg" alt={t.logoAlt} width="320" height="320">
+      </picture>
+    </div>
+  </section>
+
+  <div class="wrap"><div class="rule" aria-hidden="true"></div></div>
+
+  <section id="mcp" class="wrap block">
+    <div class="stack intro">
+      <p class="eyebrow">{t.mcpEyebrow}</p>
+      <h2 class="section-title">{t.bothSides}</h2>
+      <p class="muted">{t.bothSidesText}</p>
+    </div>
+    <div class="pair">
+      {pair.map((side) => (
+        <div class="card side">
+          <div class="side-head">
+            <p class="kanji-num" aria-hidden="true" lang="ja">{side.kanji}</p>
+            <div>
+              <h3>{side.title}</h3>
+              <p class="small muted">{side.sub}</p>
+            </div>
+          </div>
+          <div class="stack">
+            {side.rows.map((row) => (
+              <a class="side-row" href={localePath(lang, specHref(row.id))}>
+                <span>{row.text}</span>
+                <span class="mono muted">{row.rfc}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section id="features" class="seigaiha">
+    <div class="wrap block">
+      <div class="heading-row">
+        <h2 class="section-title on-wave">{t.secure}</h2>
+        <p class="muted on-wave">{t.secureSub}</p>
+      </div>
+      <div class="features">
+        {features.map((feature) => (
+          <div class="card feature">
+            <p class="kanji-num small" aria-hidden="true" lang="ja">{feature.num}</p>
+            <h3>{feature.title}</h3>
+            <p class="small muted">{feature.text}</p>
+          </div>
+        ))}
+      </div>
+      <p class="on-wave more"><a href={localePath(lang, '/specs/')}><strong>{t.seeEvery}</strong></a></p>
+    </div>
+  </section>
+
+  <section id="install" class="wrap block">
+    <div class="heading-row">
+      <h2 class="section-title">{t.install}</h2>
+      <p class="muted">{t.installSub}</p>
+    </div>
+    <div class="ways">
+      <div class="stack way">
+        <h3>{t.asServer}</h3>
+        <p class="small muted">{t.asServerText}</p>
+        <Code code={serverCode} />
+      </div>
+      <div class="stack way">
+        <h3>{t.asLibrary}</h3>
+        <p class="small muted">{t.asLibraryText}</p>
+        <Code code={libraryCode} lang="rust" />
+      </div>
+    </div>
+    <div class="actions">
+      <a class="btn btn-primary" href={localePath(lang, '/get-started/')}>{t.readGuide}</a>
+      <a class="btn btn-outline" href="https://docs.rs/komainu">{t.apiDocs}</a>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .hero { padding-top: 48px; padding-bottom: 72px; display: flex; flex-wrap: wrap; align-items: center; gap: 56px; }
+  .hero-copy { flex: 1 1 460px; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+  .hero-copy h1 { font-size: clamp(44px, 6.4vw, 84px); line-height: 1.08; letter-spacing: -0.01em; }
+  .hero-copy .lead { max-width: 30em; }
+  .hero-copy .actions { padding-top: 8px; }
+  .version { align-self: flex-start; font-size: 14px; font-weight: 500; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 4px 14px; }
+  .emblem { flex: 1 1 380px; min-width: 0; max-width: 480px; aspect-ratio: 1 / 1; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 10px solid var(--ground); outline: 2px solid var(--accent); }
+  .emblem picture { width: 68%; }
+  .emblem img { display: block; width: 100%; height: auto; }
+
+  .block { padding-top: 72px; padding-bottom: 72px; display: flex; flex-direction: column; gap: 40px; }
+  .intro { gap: 12px; max-width: 46em; }
+  .heading-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; }
+
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 20px; }
+  .side { padding: 32px; display: flex; flex-direction: column; gap: 20px; }
+  .side-head { display: flex; align-items: center; gap: 20px; }
+  .side-head .kanji-num { font-size: 64px; line-height: 1; }
+  .side-head h3 { font-size: 22px; line-height: 1.3; }
+  .side-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; padding: 12px 0; border-top: 1px solid var(--line); text-decoration: none; color: var(--ink); }
+  .side-row .mono { font-size: 13px; }
+
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 20px; }
+  .feature { padding: 28px; display: flex; flex-direction: column; gap: 8px; }
+  .feature h3 { font-size: 20px; line-height: 1.35; }
+  .more { align-self: flex-start; padding: 4px 12px; }
+
+  .ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 20px; }
+  .way { min-width: 0; gap: 12px; }
+  .way h3 { font-size: 20px; }
+  .way :global(pre) { flex: 1 1 auto; }
+</style>

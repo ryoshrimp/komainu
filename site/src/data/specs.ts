@@ -1,5 +1,6 @@
 // サイトに載せる仕様の一覧。対応状況の正本は README.md と docs/security/*.md。
 // checklist が true の仕様は docs/security/<id>.md から仕様ごとのページを作る。
+import type { Localized } from '../i18n';
 
 export interface Spec {
   /** ページの URL と行の id に使う。例: rfc9728 */
@@ -16,13 +17,13 @@ export interface Spec {
 }
 
 export interface SpecGroup {
-  title: string;
+  title: Localized;
   specs: Spec[];
 }
 
 export const specGroups: SpecGroup[] = [
   {
-    title: 'Core',
+    title: { en: 'Core', ja: '基本' },
     specs: [
       {
         id: 'rfc6749',
@@ -53,7 +54,7 @@ export const specGroups: SpecGroup[] = [
     ],
   },
   {
-    title: 'Tokens',
+    title: { en: 'Tokens', ja: 'トークン' },
     specs: [
       {
         id: 'rfc6750',
@@ -93,7 +94,7 @@ export const specGroups: SpecGroup[] = [
     ],
   },
   {
-    title: 'Clients',
+    title: { en: 'Clients', ja: 'クライアント' },
     specs: [
       {
         id: 'rfc7523',
@@ -132,7 +133,7 @@ export const specGroups: SpecGroup[] = [
     ],
   },
   {
-    title: 'Discovery and resources',
+    title: { en: 'Discovery and resources', ja: 'ディスカバリーとリソース' },
     specs: [
       {
         id: 'rfc8414',

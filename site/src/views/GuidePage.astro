@@ -1,0 +1,40 @@
+---
+// docs/getting-started.md の 1 節を 1 ページにする。
+import Base from '../layouts/Base.astro';
+import GuideNav from '../components/GuideNav.astro';
+import { GUIDE_SOURCE, guideSections, slugify, type GuidePage } from '../lib/guide-sections';
+import { renderMarkdown } from '../lib/markdown';
+import { localePath, ui, type Lang } from '../i18n';
+import { repoUrl } from '../lib/repo';
+
+interface Props {
+  lang: Lang;
+  page: GuidePage;
+}
+
+const { lang, page } = Astro.props;
+const u = ui(lang);
+const t = u.guide;
+const section = guideSections().find((s) => s.heading === page.heading)!;
+const html = renderMarkdown(section.body, GUIDE_SOURCE, lang);
+---
+<Base
+  lang={lang}
+  title={`${page.title[lang]} | komainu`}
+  description={t.pageDescription(page.title[lang])}
+  current="get-started"
+>
+  <div class="wrap with-sidebar">
+    <GuideNav lang={lang} current={page.slug} />
+    <article class="article">
+      <div class="stack" style="gap: 16px">
+        <p class="eyebrow">{t.eyebrow}</p>
+        <h1 class="page-title">{page.title[lang]}</h1>
+        <p class="small muted">{t.continuesBefore}<a href={localePath(lang, '/get-started/')}>{t.runServer}</a>{t.continuesAfter}</p>
+        {u.englishNote && <p class="small muted">{u.englishNote}</p>}
+      </div>
+      <div class="prose" lang={lang === 'ja' ? 'en' : undefined} set:html={html} />
+      <p class="small muted"><a href={`${repoUrl}/blob/main/${GUIDE_SOURCE}#${slugify(page.heading)}`}>{t.editOnGithub}</a></p>
+    </article>
+  </div>
+</Base>

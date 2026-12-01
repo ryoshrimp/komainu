@@ -1,9 +1,6 @@
 ---
-// 仕様ごとのページ。中身は docs/security/<id>.md から作る。
-import Base from '../../layouts/Base.astro';
+import SpecDetail from '../../views/SpecDetail.astro';
 import { allSpecs } from '../../data/specs';
-import { loadChecklist, statusLabels } from '../../lib/checklist';
-import { repoUrl } from '../../lib/repo';
 
 export function getStaticPaths() {
   return allSpecs
@@ -12,80 +9,5 @@ export function getStaticPaths() {
 }
 
 const { spec } = Astro.props;
-const checklist = loadChecklist(spec.id);
-const number = spec.numbers[0]!;
-const marks: Record<string, string> = { met: '●', configured: '●', partial: '◐', gap: '○', 'not-implemented': '–', 'not-applicable': '–' };
 ---
-<Base
-  title={`${number}: ${spec.title} | komainu`}
-  description={`${spec.summary} How komainu meets ${number}, requirement by requirement.`}
-  current="specs"
->
-  <div class="narrow">
-    <div class="stack" style="gap: 16px">
-      <nav class="small muted" aria-label="Breadcrumb"><a href="/specs/">Specs</a> › {number}</nav>
-      <p class="eyebrow mono">{number.toUpperCase()}</p>
-      <h1 class="page-title">{spec.title}</h1>
-      <p class="lead">{spec.summary}</p>
-      <p class="meta small">
-        {spec.mcp && <span class="badge-mcp">MCP</span>}
-        <a href={`https://www.rfc-editor.org/rfc/${spec.id}`}>Read the RFC</a>
-        {checklist.checkedOn && <span class="muted">Checked on {checklist.checkedOn}</span>}
-      </p>
-    </div>
-
-    <section class="stack" style="gap: 16px; max-width: 46em">
-      <h2 class="sub-title">In plain words</h2>
-      {spec.plain
-        ? spec.plain.map((paragraph) => <p>{paragraph}</p>)
-        : <div class="prose" set:html={checklist.introHtml} />}
-    </section>
-
-    <section class="stack" style="gap: 20px">
-      <h2 class="sub-title">Requirement by requirement</h2>
-      <ul class="counts">
-        {checklist.counts.map((entry) => (
-          <li class="card">
-            <strong class="serif">{entry.count}</strong>
-            <span class="small muted">{statusLabels[entry.kind]}</span>
-          </li>
-        ))}
-      </ul>
-      <div class="table-scroll">
-        <table>
-          <thead>
-            <tr><th scope="col">SECTION</th><th scope="col">REQUIREMENT</th><th scope="col">STATUS</th><th scope="col">NOTES</th></tr>
-          </thead>
-          <tbody>
-            {checklist.rows.map((row) => (
-              <tr>
-                <td class="mono section">{row.section}</td>
-                <td class="requirement" set:html={row.requirementHtml} />
-                <td class="status" data-kind={row.kind}><span aria-hidden="true">{marks[row.kind]}</span> <Fragment set:html={row.statusHtml} /></td>
-                <td class="notes muted" set:html={row.notesHtml} />
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <div class="prose" set:html={checklist.bodyHtml} />
-
-    <p class="small muted"><a href={`${repoUrl}/blob/main/${checklist.source}`}>Edit this page on GitHub</a></p>
-  </div>
-</Base>
-
-<style>
-  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
-  .counts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-  .counts li { padding: 16px 20px; display: flex; flex-direction: column; }
-  .counts strong { font-size: 32px; line-height: 1.2; }
-  table { min-width: 760px; }
-  .section { white-space: nowrap; }
-  .requirement { min-width: 220px; }
-  .status { white-space: nowrap; font-weight: 700; }
-  .status[data-kind="not-implemented"], .status[data-kind="not-applicable"] { font-weight: 400; color: var(--muted); }
-  .status[data-kind="gap"] span, .status[data-kind="partial"] span { color: var(--accent); }
-  .notes { min-width: 280px; font-size: 14px; }
-</style>
+<SpecDetail lang="en" spec={spec} />

@@ -1,17 +1,9 @@
 // docs/security/<id>.md（要件ごとのチェックリスト）を読んで、ページの材料にする。
+import { ui, type Lang, type StatusKind } from '../i18n';
 import { renderInline, renderMarkdown } from './markdown';
 import { readRepoFile, repoUrl } from './repo';
 
-export type StatusKind = 'met' | 'configured' | 'partial' | 'gap' | 'not-implemented' | 'not-applicable';
-
-export const statusLabels: Record<StatusKind, string> = {
-  met: 'Met',
-  configured: 'Met when configured',
-  partial: 'Partially met',
-  gap: 'Gap, tracked in an issue',
-  'not-implemented': 'Not implemented (optional)',
-  'not-applicable': 'Not applicable',
-};
+export type { StatusKind };
 
 export interface Requirement {
   section: string;
@@ -67,7 +59,7 @@ function splitRow(line: string): string[] {
   return cells;
 }
 
-export function loadChecklist(id: string): Checklist {
+export function loadChecklist(id: string, lang: Lang): Checklist {
   const source = `docs/security/${id}.md`;
   const lines = readRepoFile(source).split('\n');
 
@@ -81,12 +73,20 @@ export function loadChecklist(id: string): Checklist {
     const cells = splitRow(line);
     if (cells.length !== 4) throw new Error(`${where}: 列が 4 つではありません（${cells.length} 列）`);
     const [section, requirement, status, notes] = cells as [string, string, string, string];
+    const kind = statusKind(status, where);
+    const issue = status.match(/#(\d+)/)?.[1];
     return {
       section,
-      requirementHtml: renderInline(requirement, source),
-      notesHtml: renderInline(notes, source),
-      kind: statusKind(status, where),
-      statusHtml: renderInline(status.replace(/#(\d+)/, `[#$1](${repoUrl}/issues/$1)`), source),
+      requirementHtml: renderInline(requirement, source, lang),
+      notesHtml: renderInline(notes, source, lang),
+      kind,
+      // 英語ページは元の Status の文字のまま。日本語ページは辞書の文言にする。
+      statusHtml:
+        lang === 'en'
+          ? renderInline(status.replace(/#(\d+)/, `[#$1](${repoUrl}/issues/$1)`), source, lang)
+          : issue
+            ? `${ui(lang).status[kind].replace(/（.*）$/, '')}（<a href="${repoUrl}/issues/${issue}">#${issue}</a>）`
+            : ui(lang).status[kind],
     };
   });
 
@@ -103,10 +103,10 @@ export function loadChecklist(id: string): Checklist {
 
   return {
     source,
-    introHtml: renderMarkdown(intro, source),
+    introHtml: renderMarkdown(intro, source, lang),
     checkedOn,
     rows,
     counts,
-    bodyHtml: renderMarkdown(lines.slice(tableEnd).join('\n'), source),
+    bodyHtml: renderMarkdown(lines.slice(tableEnd).join('\n'), source, lang),
   };
 }

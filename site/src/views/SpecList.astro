@@ -1,0 +1,114 @@
+---
+import Base from '../layouts/Base.astro';
+import { specGroups } from '../data/specs';
+import { localePath, ui, type Lang } from '../i18n';
+import { repoUrl } from '../lib/repo';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = ui(lang).specs;
+// 仕様の題と一覧の 1 行は英語のまま。日本語ページでは lang="en" を付ける。
+const docLang = lang === 'ja' ? 'en' : undefined;
+const rfcUrl = (number: string) => `https://www.rfc-editor.org/rfc/${number.toLowerCase().replace(' ', '')}`;
+const jose = ['RFC 7515', 'RFC 7517', 'RFC 7518', 'RFC 7519', 'RFC 7638', 'RFC 8725'];
+---
+<Base
+  lang={lang}
+  title={t.title}
+  description={t.description}
+  current="specs"
+>
+  <div class="narrow">
+    <div class="stack" style="gap: 16px; max-width: 44em">
+      <p class="eyebrow">{t.eyebrow}</p>
+      <h1 class="page-title">{t.heading}</h1>
+      <p class="lead">{t.lead}</p>
+    </div>
+
+    <div class="filters" role="group" aria-label={t.filterLabel} hidden>
+      <button type="button" data-filter="all" aria-pressed="true">{t.all}</button>
+      <button type="button" data-filter="mcp" aria-pressed="false">{t.mcp}</button>
+      <button type="button" data-filter="checklist" aria-pressed="false">{t.hasChecklist}</button>
+    </div>
+
+    {specGroups.map((group) => (
+      <section class="stack group" style="gap: 16px">
+        <h2 class="sub-title">{group.title[lang]}</h2>
+        <ul class="card rows">
+          {group.specs.map((spec) => (
+            <li id={spec.id} data-mcp={spec.mcp ? '' : undefined} data-checklist={spec.checklist ? '' : undefined}>
+              <p class="mono numbers">
+                {spec.numbers.map((number) => <a href={rfcUrl(number)}>{number}</a>)}
+              </p>
+              <div class="what">
+                <p lang={docLang}><strong>{spec.title}</strong></p>
+                <p class="small muted" lang={docLang}>{spec.summary}</p>
+              </div>
+              <p class="marks">
+                {spec.mcp && <span class="badge-mcp">MCP</span>}
+                {spec.checklist && <a class="small" href={localePath(lang, `/specs/${spec.id}/`)}><strong>{t.checklist}</strong></a>}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))}
+
+    <div class="card-grid">
+      <div class="card aside">
+        <h2>{t.jose}</h2>
+        <p class="small muted">{t.joseText}</p>
+        <p class="mono">{jose.map((number) => <a href={rfcUrl(number)}>{number}</a>)}</p>
+      </div>
+      <div class="card aside">
+        <h2>{t.notYet}</h2>
+        <p class="small muted">{t.notYetText}</p>
+        <p class="small"><a href={`${repoUrl}/issues/35`}><strong>{t.follow}</strong></a></p>
+      </div>
+    </div>
+  </div>
+</Base>
+
+<script>
+  // 絞り込み。スクリプトが動くときだけボタンを出す。
+  const filters = document.querySelector<HTMLElement>('.filters');
+  if (filters) {
+    filters.hidden = false;
+    const buttons = [...filters.querySelectorAll<HTMLButtonElement>('button')];
+    for (const button of buttons) {
+      button.addEventListener('click', () => {
+        const filter = button.dataset.filter ?? 'all';
+        for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
+        for (const row of document.querySelectorAll<HTMLElement>('.rows > li')) {
+          row.hidden = filter !== 'all' && !(filter in row.dataset);
+        }
+        for (const group of document.querySelectorAll<HTMLElement>('.group')) {
+          group.hidden = !group.querySelector('.rows > li:not([hidden])');
+        }
+      });
+    }
+  }
+</script>
+
+<style>
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+  .filters[hidden], .group[hidden], .rows > li[hidden] { display: none; }
+  .filters button { min-height: 44px; padding: 0 20px; border: 1.5px solid var(--ink); border-radius: 999px; background: transparent; color: var(--ink); font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; }
+  .filters button[aria-pressed="true"] { background: var(--ink); color: var(--ground); font-weight: 700; }
+
+  .rows { list-style: none; margin: 0; padding: 0; }
+  .rows > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; padding: 18px 24px; scroll-margin-top: 16px; }
+  .rows > li + li { border-top: 1px solid var(--line); }
+  .rows > li:target { background: var(--wave-ground); }
+  .numbers { flex: 0 0 96px; display: flex; flex-direction: column; font-size: 14px; }
+  .what { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .marks { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; }
+  .marks a { padding: 10px 0; }
+
+  .aside { padding: 24px 28px; display: flex; flex-direction: column; gap: 8px; }
+  .aside h2 { font-size: 19px; }
+  .aside .mono { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; }
+</style>

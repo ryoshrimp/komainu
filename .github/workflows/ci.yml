@@ -74,6 +74,7 @@ jobs:
           cache-dependency-path: site/package-lock.json
       - run: npm ci
       - run: npm run build
+      - run: npm run check:links
 
   deny:
     needs: changes

@@ -1,0 +1,96 @@
+---
+// 仕様ごとのページ。中身は docs/security/<id>.md から作る。
+import Base from '../layouts/Base.astro';
+import { type Spec } from '../data/specs';
+import { loadChecklist } from '../lib/checklist';
+import { localePath, ui, type Lang } from '../i18n';
+import { repoUrl } from '../lib/repo';
+
+interface Props {
+  lang: Lang;
+  spec: Spec;
+}
+
+const { lang, spec } = Astro.props;
+const t = ui(lang);
+const checklist = loadChecklist(spec.id, lang);
+// docs 由来の英語の箱。日本語ページでは lang="en" を付ける。
+const docLang = lang === 'ja' ? 'en' : undefined;
+const number = spec.numbers[0]!;
+const marks: Record<string, string> = { met: '●', configured: '●', partial: '◐', gap: '○', 'not-implemented': '–', 'not-applicable': '–' };
+---
+<Base
+  lang={lang}
+  title={`${number}: ${spec.title} | komainu`}
+  description={t.spec.description(spec.summary, number)}
+  current="specs"
+>
+  <div class="narrow">
+    <div class="stack" style="gap: 16px">
+      <nav class="small muted" aria-label={t.spec.breadcrumb}><a href={localePath(lang, '/specs/')}>{t.nav.specs}</a> › {number}</nav>
+      <p class="eyebrow mono">{number.toUpperCase()}</p>
+      <h1 class="page-title" lang={docLang}>{spec.title}</h1>
+      <p class="lead" lang={docLang}>{spec.summary}</p>
+      <p class="meta small">
+        {spec.mcp && <span class="badge-mcp">MCP</span>}
+        <a href={`https://www.rfc-editor.org/rfc/${spec.id}`}>{t.spec.readRfc}</a>
+        {checklist.checkedOn && <span class="muted">{t.spec.checkedOn(checklist.checkedOn)}</span>}
+      </p>
+    </div>
+
+    <section class="stack" style="gap: 16px; max-width: 46em">
+      <h2 class="sub-title">{t.spec.plainWords}</h2>
+      {spec.plain
+        ? spec.plain.map((paragraph) => <p lang={docLang}>{paragraph}</p>)
+        : <div class="prose" lang={docLang} set:html={checklist.introHtml} />}
+    </section>
+
+    <section class="stack" style="gap: 20px">
+      <h2 class="sub-title">{t.spec.reqByReq}</h2>
+      {t.englishNote && <p class="small muted">{t.englishNote}</p>}
+      <ul class="counts">
+        {checklist.counts.map((entry) => (
+          <li class="card">
+            <strong class="serif">{entry.count}</strong>
+            <span class="small muted">{t.status[entry.kind]}</span>
+          </li>
+        ))}
+      </ul>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr><th scope="col">{t.spec.section}</th><th scope="col">{t.spec.requirement}</th><th scope="col">{t.spec.status}</th><th scope="col">{t.spec.notes}</th></tr>
+          </thead>
+          <tbody>
+            {checklist.rows.map((row) => (
+              <tr>
+                <td class="mono section" lang={docLang}>{row.section}</td>
+                <td class="requirement" lang={docLang} set:html={row.requirementHtml} />
+                <td class="status" data-kind={row.kind}><span aria-hidden="true">{marks[row.kind]}</span> <Fragment set:html={row.statusHtml} /></td>
+                <td class="notes muted" lang={docLang} set:html={row.notesHtml} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="prose" lang={docLang} set:html={checklist.bodyHtml} />
+
+    <p class="small muted"><a href={`${repoUrl}/blob/main/${checklist.source}`}>{t.spec.editOnGithub}</a></p>
+  </div>
+</Base>
+
+<style>
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+  .counts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .counts li { padding: 16px 20px; display: flex; flex-direction: column; }
+  .counts strong { font-size: 32px; line-height: 1.2; }
+  table { min-width: 760px; }
+  .section { white-space: nowrap; }
+  .requirement { min-width: 220px; }
+  .status { white-space: nowrap; font-weight: 700; }
+  .status[data-kind="not-implemented"], .status[data-kind="not-applicable"] { font-weight: 400; color: var(--muted); }
+  .status[data-kind="gap"] span, .status[data-kind="partial"] span { color: var(--accent); }
+  .notes { min-width: 280px; font-size: 14px; }
+</style>

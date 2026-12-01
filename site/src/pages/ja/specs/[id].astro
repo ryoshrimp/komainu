@@ -1,0 +1,13 @@
+---
+import SpecDetail from '../../../views/SpecDetail.astro';
+import { allSpecs } from '../../../data/specs';
+
+export function getStaticPaths() {
+  return allSpecs
+    .filter((spec) => spec.checklist)
+    .map((spec) => ({ params: { id: spec.id }, props: { spec } }));
+}
+
+const { spec } = Astro.props;
+---
+<SpecDetail lang="ja" spec={spec} />

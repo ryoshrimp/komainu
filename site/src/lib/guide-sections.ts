@@ -1,24 +1,25 @@
 // docs/getting-started.md を「## 見出し」ごとに分け、どの節をどのページに出すかを決める。
+import type { Localized } from '../i18n';
 import { readRepoFile } from './repo';
 
 export const GUIDE_SOURCE = 'docs/getting-started.md';
 
 export interface GuidePage {
   slug: string;
-  title: string;
+  title: Localized;
   /** docs/getting-started.md の「## 」見出し。変わったらビルドを止める。 */
   heading: string;
   group: 'first' | 'guides';
 }
 
 export const guidePages: GuidePage[] = [
-  { slug: 'authorization-code', title: 'Authorization code flow', heading: '6. Authorization code', group: 'first' },
-  { slug: 'signing-keys', title: 'Signing keys', heading: '7. Enable signing keys (optional)', group: 'guides' },
-  { slug: 'jwt-access-tokens', title: 'JWT access tokens', heading: 'JWT access tokens', group: 'guides' },
-  { slug: 'token-introspection', title: 'Token introspection', heading: 'Token introspection', group: 'guides' },
-  { slug: 'native-apps', title: 'Native apps', heading: 'Native apps', group: 'guides' },
-  { slug: 'browser-based-apps', title: 'Browser-based apps', heading: 'Browser-based apps (SPA)', group: 'guides' },
-  { slug: 'operations', title: 'Operations', heading: 'Operations notes', group: 'guides' },
+  { slug: 'authorization-code', title: { en: 'Authorization code flow', ja: '認可コードフロー' }, heading: '6. Authorization code', group: 'first' },
+  { slug: 'signing-keys', title: { en: 'Signing keys', ja: '署名鍵' }, heading: '7. Enable signing keys (optional)', group: 'guides' },
+  { slug: 'jwt-access-tokens', title: { en: 'JWT access tokens', ja: 'JWT アクセストークン' }, heading: 'JWT access tokens', group: 'guides' },
+  { slug: 'token-introspection', title: { en: 'Token introspection', ja: 'トークンのイントロスペクション' }, heading: 'Token introspection', group: 'guides' },
+  { slug: 'native-apps', title: { en: 'Native apps', ja: 'ネイティブアプリ' }, heading: 'Native apps', group: 'guides' },
+  { slug: 'browser-based-apps', title: { en: 'Browser-based apps', ja: 'ブラウザベースのアプリ' }, heading: 'Browser-based apps (SPA)', group: 'guides' },
+  { slug: 'operations', title: { en: 'Operations', ja: '運用' }, heading: 'Operations notes', group: 'guides' },
 ];
 
 /** GitHub が見出しに付ける id と同じ作り方。 */

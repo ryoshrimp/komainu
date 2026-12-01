@@ -1,32 +1,35 @@
 ---
 // Get started の左の目次。current はいまのページの slug（最初のページは ''）。
 import { guidePages } from '../lib/guide-sections';
+import { localePath, ui, type Lang } from '../i18n';
 
 interface Props {
+  lang: Lang;
   current: string;
 }
 
-const { current } = Astro.props;
+const { lang, current } = Astro.props;
+const t = ui(lang).guide;
 const groups = [
-  { label: 'FIRST STEPS', pages: [{ slug: '', title: 'Run the server' }, ...guidePages.filter((p) => p.group === 'first')] },
-  { label: 'GUIDES', pages: guidePages.filter((p) => p.group === 'guides') },
+  { label: t.firstSteps, pages: [{ slug: '', title: t.runServer }, ...guidePages.filter((p) => p.group === 'first').map((p) => ({ slug: p.slug, title: p.title[lang] }))] },
+  { label: t.guides, pages: guidePages.filter((p) => p.group === 'guides').map((p) => ({ slug: p.slug, title: p.title[lang] })) },
 ];
 ---
-<nav class="side-nav" aria-label="Get started">
+<nav class="side-nav" aria-label={t.navLabel}>
   {groups.map((group) => (
     <div>
       <p>{group.label}</p>
       {group.pages.map((page) => (
         <a
-          href={page.slug ? `/get-started/${page.slug}/` : '/get-started/'}
+          href={localePath(lang, page.slug ? `/get-started/${page.slug}/` : '/get-started/')}
           aria-current={page.slug === current ? 'page' : undefined}
         >{page.title}</a>
       ))}
     </div>
   ))}
   <div>
-    <p>REFERENCE</p>
-    <a href="/specs/">Supported specs</a>
-    <a href="https://docs.rs/komainu">Rust API (docs.rs)</a>
+    <p>{t.reference}</p>
+    <a href={localePath(lang, '/specs/')}>{t.supportedSpecs}</a>
+    <a href="https://docs.rs/komainu">{t.rustApi}</a>
   </div>
 </nav>
