@@ -21,22 +21,22 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 
 | 順番 | 内容 | 状態 |
 |---|---|---|
-| 済 | トークン失効エンドポイント（RFC 7009）。`token-revocation/` の設計書 | 0.1.0-alpha.2 で実装済み |
-| 済 | JOSE クレート `komainu-jose`（JWS / JWK / JWT）。`jose/` の設計書 | 0.1.0-alpha.3 で実装済み |
-| 済 | PKCE（RFC 7636）。`pkce/` の設計書 | 次のリリースで実装済み（Unreleased） |
-| 済 | 認可サーバーメタデータ（RFC 8414）。`authorization-server-metadata/` の設計書 | 次のリリースで実装済み（Unreleased） |
-| 済 | JWT アサーションによるクライアント認証（`private_key_jwt`）と認可グラント（RFC 7521 / 7523）。`assertion/` の設計書、[#19](https://github.com/ryoshrimp/komainu/issues/19) | 次のリリースで実装済み（Unreleased） |
-| 済 | AS 署名鍵・JWKS・グラントと認証方式の拡張ポイント（[#27](https://github.com/ryoshrimp/komainu/issues/27)）。`signing-keys/` の設計書 | 次のリリースで実装済み（Unreleased） |
-| 済 | 認可応答の `iss` パラメータ（RFC 9207）と `authorization_response_iss_parameter_supported`。`authorization-response-iss/` の設計書 | 次のリリースで実装済み（Unreleased） |
-| 済 | ネイティブアプリ対応（RFC 8252）。`native-apps/` の設計書 | 次のリリースで実装済み（Unreleased） |
-| 済 | OAuth 2.0 セキュリティ BCP（RFC 9700）の点検と対応。`security-bcp/` の設計書、[チェックリスト](../security/rfc9700.md) | 次のリリースで実装済み（Unreleased） |
-| 済 | ブラウザベースのアプリ対応（RFC 10017）: `/token`・`/revoke` の CORS とリフレッシュトークンの最大寿命。`browser-based-apps/` の設計書、[チェックリスト](../security/rfc10017.md) | 次のリリースで実装済み（Unreleased） |
-| 済 | JWT アクセストークン（RFC 9068）。クライアントごとの形式・audience・署名アルゴリズム。`jwt-access-tokens/` の設計書、[チェックリスト](../security/rfc9068.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
-| 済 | トークン Introspection（RFC 7662）。`POST /introspect`、クライアントの `introspection_allowed`。`token-introspection/` の設計書、[チェックリスト](../security/rfc7662.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
-| 済 | JWT 形式の Introspection 応答（RFC 9701）。クライアントの `introspection_signed_response_alg`、`Accept: application/token-introspection+jwt`。`jwt-introspection-response/` の設計書、[チェックリスト](../security/rfc9701.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
-| 済 | Resource Indicators（RFC 8707）。`resource` による audience の決定、クライアントの `introspection_resources`、Introspection の audience による絞り込み。`resource-indicators/` の設計書、[チェックリスト](../security/rfc8707.md)、[#28](https://github.com/ryoshrimp/komainu/issues/28) | 次のリリースで実装済み（Unreleased） |
-| 済 | 動的クライアント登録（RFC 7591 / 7592）。`POST /register`、`GET/PUT/DELETE /register/{client_id}`、初期アクセストークン、software statement、未確認クライアントの表示と、RFC 9700 §4.11.2 のエラー保留。`dynamic-client-registration/` の設計書、[RFC 7591 チェックリスト](../security/rfc7591.md)、[RFC 7592 チェックリスト](../security/rfc7592.md)、[#30](https://github.com/ryoshrimp/komainu/issues/30) | 次のリリースで実装済み（Unreleased） |
-| 済 | Client ID Metadata Document（draft-ietf-oauth-client-id-metadata-document-03）。URL の `client_id`、SSRF 対策付きの文書の取得、`[client_metadata_document]` の設定、AS メタデータの `client_id_metadata_document_supported`。`client-id-metadata-document/` の設計書、[チェックリスト](../security/client-id-metadata-document.md)、[#30](https://github.com/ryoshrimp/komainu/issues/30) | 次のリリースで実装済み（Unreleased） |
+| 済 | トークン失効エンドポイント（RFC 7009）。設計は [tokens §4.6](tokens/README.md#46-失効) | 0.1.0-alpha.2 で実装済み |
+| 済 | JOSE クレート `komainu-jose`（JWS / JWK / JWT）。設計は [keys §4.12〜§4.18](keys/README.md#412-komainu-jose-の対象) | 0.1.0-alpha.3 で実装済み |
+| 済 | PKCE（RFC 7636）。設計は [core §4.20](core/README.md#420-pkce) | 次のリリースで実装済み（Unreleased） |
+| 済 | 認可サーバーメタデータ（RFC 8414）。設計は [metadata](metadata/README.md) | 次のリリースで実装済み（Unreleased） |
+| 済 | JWT アサーションによるクライアント認証（`private_key_jwt`）と認可グラント（RFC 7521 / 7523）。設計は [clients §4.11](clients/README.md#411-jwt-アサーション)、[#19](https://github.com/ryoshrimp/komainu/issues/19) | 次のリリースで実装済み（Unreleased） |
+| 済 | AS 署名鍵・JWKS・グラントと認証方式の拡張ポイント（[#27](https://github.com/ryoshrimp/komainu/issues/27)）。設計は [keys](keys/README.md) | 次のリリースで実装済み（Unreleased） |
+| 済 | 認可応答の `iss` パラメータ（RFC 9207）と `authorization_response_iss_parameter_supported`。設計は [core §4.21](core/README.md#認可応答の-iss) | 次のリリースで実装済み（Unreleased） |
+| 済 | ネイティブアプリ対応（RFC 8252）。設計は [core §4.21](core/README.md#リダイレクト-uri-の照合と登録) | 次のリリースで実装済み（Unreleased） |
+| 済 | OAuth 2.0 セキュリティ BCP（RFC 9700）の点検と対応。設計は [core §4.21](core/README.md#421-クライアントが動く環境)、[チェックリスト](../security/rfc9700.md) | 次のリリースで実装済み（Unreleased） |
+| 済 | ブラウザベースのアプリ対応（RFC 10017）: `/token`・`/revoke` の CORS とリフレッシュトークンの最大寿命。設計は [core §4.21](core/README.md#ブラウザベースのアプリcors)、[チェックリスト](../security/rfc10017.md) | 次のリリースで実装済み（Unreleased） |
+| 済 | JWT アクセストークン（RFC 9068）。クライアントごとの形式・audience・署名アルゴリズム。設計は [tokens §4.1](tokens/README.md#41-アクセストークンの形式)、[チェックリスト](../security/rfc9068.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
+| 済 | トークン Introspection（RFC 7662）。`POST /introspect`、クライアントの `introspection_allowed`。設計は [tokens §4.4](tokens/README.md#44-introspection)、[チェックリスト](../security/rfc7662.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
+| 済 | JWT 形式の Introspection 応答（RFC 9701）。クライアントの `introspection_signed_response_alg`、`Accept: application/token-introspection+jwt`。設計は [tokens §4.5](tokens/README.md#45-jwt-形式の-introspection-応答)、[チェックリスト](../security/rfc9701.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
+| 済 | Resource Indicators（RFC 8707）。`resource` による audience の決定、クライアントの `introspection_resources`、Introspection の audience による絞り込み。設計は [tokens §4.2](tokens/README.md#42-audience-と-resource-indicators)、[チェックリスト](../security/rfc8707.md)、[#28](https://github.com/ryoshrimp/komainu/issues/28) | 次のリリースで実装済み（Unreleased） |
+| 済 | 動的クライアント登録（RFC 7591 / 7592）。`POST /register`、`GET/PUT/DELETE /register/{client_id}`、初期アクセストークン、software statement、未確認クライアントの表示と、RFC 9700 §4.11.2 のエラー保留。設計は [clients §4.1〜§4.5、§4.8](clients/README.md#41-登録のモードとエンドポイント)、[RFC 7591 チェックリスト](../security/rfc7591.md)、[RFC 7592 チェックリスト](../security/rfc7592.md)、[#30](https://github.com/ryoshrimp/komainu/issues/30) | 次のリリースで実装済み（Unreleased） |
+| 済 | Client ID Metadata Document（draft-ietf-oauth-client-id-metadata-document-03）。URL の `client_id`、SSRF 対策付きの文書の取得、`[client_metadata_document]` の設定、AS メタデータの `client_id_metadata_document_supported`。設計は [clients §4.6、§4.7](clients/README.md#46-client-id-metadata-document)、[チェックリスト](../security/client-id-metadata-document.md)、[#30](https://github.com/ryoshrimp/komainu/issues/30) | 次のリリースで実装済み（Unreleased） |
 | 未定 | OIDC | 順番は未定 |
 | 保留 | SAML 2.0 アサーション（RFC 7522） | 保留。XML 署名の検証が要るため。需要が出たら RFC 7521 の共通部分に足す |
 

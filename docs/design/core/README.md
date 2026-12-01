@@ -232,7 +232,7 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 
 ### 4.11 アクセストークンの検証
 
-`TokenService::verify_access_token` は、トークンのハッシュで引き、期限、Grant の状態、クライアントの有効性を確かめて、`Ok(Some(AccessTokenInfo))` か `Ok(None)` を返す。未知、壊れている、期限切れ、失効、クライアント無効化のどれも `Ok(None)` で、理由を区別しない。DB の障害だけがエラーである。クライアントを無効化すると、発行済みのトークンはすぐ無効になる。HTTP での検証は `POST /introspect` である（→ `tokens/` の Introspection）。
+`TokenService::verify_access_token` は、トークンのハッシュで引き、期限、Grant の状態、クライアントの有効性を確かめて、`Ok(Some(AccessTokenInfo))` か `Ok(None)` を返す。未知、壊れている、期限切れ、失効、クライアント無効化のどれも `Ok(None)` で、理由を区別しない。DB の障害だけがエラーである。クライアントを無効化すると、発行済みのトークンはすぐ無効になる。HTTP での検証は `POST /introspect` である（→ [tokens §4.4](../tokens/README.md#44-introspection)）。
 
 ### 4.12 画面とセキュリティヘッダー
 
@@ -313,9 +313,10 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 
 ### 4.18 管理 CLI
 
-`komainu` は `serve`、`migrate`、`client`、`user` のサブコマンドを持つ（`issuer` と `client` の JWT アサーション関連のオプションは → `clients/`）。
+`komainu` は `serve`、`migrate`、`client`、`user` のサブコマンドを持つ（`issuer` と `client` の JWT アサーション関連のオプションは → [clients §4.11](../clients/README.md#411-jwt-アサーション)）。
 
 - `client create` は、機密クライアントのとき ID とシークレットを標準出力に出し、`Store the client secret now. It cannot be shown again.` を標準エラー出力に出す。シークレットは作成と `rotate-secret` のときしか見られず、`show` と `list` には出ない。
+- `client create` と `client update` の `--scope` と `--default-scope` は、スペース区切りの文字列で `allowed_scopes` と `default_scopes` を設定する。`client create` で省くと `allowed_scopes` と `default_scopes` は空になり、`client update` で省くと変えない。
 - `client update` で `--redirect-uri` や `--grant-type` を指定した項目は、一覧をまるごと置き換える。指定しない項目は変えない。リダイレクト URI を空にするには `--clear-redirect-uris` を使う。
 - `client rotate-secret` は旧シークレットを即座に無効にする（→ §6 の #93）。`client disable` はそのクライアントの有効な Grant をすべて失効する。
 - `user create` と `user set-password` は、パスワードを標準入力の最初の 1 行から読む（引数やシェルの履歴に残さないため）。`user set-password` は既存のセッションと Grant を失効しない（→ §6 の #2）。`user disable` はユーザーの Grant を失効し、ログインセッションを削除する。
@@ -387,6 +388,7 @@ PKCE の検証に失敗しても、監査には残さない。ほかの `invalid
 - 照合は登録済みの文字列との完全一致である。ループバック URI だけは、元の文字列からポート部分を取り除いた文字列で照合する。登録側と要求側のどちらのポートも無視する。ポート以外（パス、クエリ、スキーム、ホスト）は完全一致のままで、`127.0.0.1`、`localhost`、`[::1]` の間の読み替えもしない。`https` のループバックは、ループバック URI に含めないので完全一致である。
 - ポートを無視して受け付けても、リダイレクト先のホストが登録値のホストと変わることはない。`http://localhost:1@evil.com/cb` や `http://evil.com\@localhost/cb` を要求しても、`http://localhost/cb` の登録とは一致しない。
 - 認可リクエストに `redirect_uri` を付けたときは、付けた URI（ポート付き）へリダイレクトする。トークンリクエストの `redirect_uri` は、認可リクエストで使った URI と完全一致でなければならない（`invalid_grant`）。ループバック URI を 1 つだけ登録したクライアントが `redirect_uri` を省いたときは、登録値そのもの（ポートなし）へリダイレクトする。
+- `localhost` は RFC 8252 §8.3 が NOT RECOMMENDED とするが、MCP クライアントが広く使うので受け付ける。README は IP リテラル（`127.0.0.1`、`[::1]`）を勧める。
 - ポートだけが違う URI を同じクライアントに複数登録すると、重複として拒否する。`http://127.0.0.1/cb` と `http://localhost/cb` は重複ではない。
 - `http` で登録できるのは、ループバック URI で、かつ公開クライアントの場合だけである（RFC 9700 §2.6）。機密クライアントは、ループバックでも `http` を登録できず（`redirect_uri scheme or host is not allowed`）、`https` のループバック（`https://127.0.0.1:9000/cb`、`https://localhost:3000/callback`）を使う。
 - 次の項目の設定が `true` のとき、公開クライアントのプライベート URI スキーム（RFC 8252 §7.1）は、`.` を含む逆ドメイン形式に限る（ネイティブアプリの規則。設定が `false` の間は、次の項目のとおりどのスキームも拒否する）。`myapp:/cb`、`javascript:`、`data:`、`file:` は拒否する。機密クライアントはスキームによらず `https` だけである。
