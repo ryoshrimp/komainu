@@ -3,22 +3,29 @@ import path from 'node:path';
 import { localePath, type Lang } from '../i18n';
 import { Marked, type Token } from 'marked';
 import { allSpecs } from '../data/specs';
-import { GUIDE_SOURCE, guideHref, slugify } from './guide-sections';
+import { guideHref, guidePages, slugify } from './guide-sections';
 import { repoUrl } from './repo';
 
 /** `source`（リポジトリの根からのパス）の中に書かれたリンクを向け直す。 */
 export function rewriteLink(href: string, source: string, lang: Lang): string {
   if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return href;
   const [file = '', anchor] = href.split('#');
-  if (file === '') {
-    if (source === GUIDE_SOURCE && anchor) return localePath(lang, guideHref(anchor));
-    return href;
-  }
-  const target = path.posix.normalize(path.posix.join(path.posix.dirname(source), file));
+  const target = file === '' ? source : path.posix.normalize(path.posix.join(path.posix.dirname(source), file));
+  const hash = anchor ? `#${anchor}` : '';
   const spec = target.match(/^docs\/security\/([^/]+)\.md$/)?.[1];
-  if (spec && allSpecs.some((s) => s.id === spec)) return localePath(lang, `/specs/${spec}/${anchor ? `#${anchor}` : ''}`);
-  if (target === GUIDE_SOURCE) return localePath(lang, anchor ? guideHref(anchor) : '/get-started/');
-  return `${repoUrl}/blob/main/${target}${anchor ? `#${anchor}` : ''}`;
+  if (spec && allSpecs.some((s) => s.id === spec)) return localePath(lang, `/specs/${spec}/${hash}`);
+  if (guidePages.some((p) => p.source === target)) {
+    if (anchor) {
+      const found = guideHref(target, anchor);
+      if (found) return localePath(lang, found);
+      if (target === source) return hash;
+    } else if (target === 'docs/getting-started.md') {
+      return localePath(lang, '/get-started/');
+    } else if (target === 'docs/mcp.md') {
+      return localePath(lang, '/get-started/protect-an-mcp-server/');
+    }
+  }
+  return `${repoUrl}/blob/main/${target}${hash}`;
 }
 
 function parser(source: string, lang: Lang): Marked {

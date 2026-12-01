@@ -1,8 +1,8 @@
 ---
-// docs/getting-started.md の 1 節を 1 ページにする。
+// 元文書（docs/getting-started.md、docs/mcp.md、README.md）の節から、ガイドの 1 ページを描画する。
 import Base from '../layouts/Base.astro';
 import GuideNav from '../components/GuideNav.astro';
-import { GUIDE_SOURCE, guideSections, slugify, type GuidePage } from '../lib/guide-sections';
+import { guideMarkdown, slugify, type GuidePage } from '../lib/guide-sections';
 import { renderMarkdown } from '../lib/markdown';
 import { localePath, ui, type Lang } from '../i18n';
 import { repoUrl } from '../lib/repo';
@@ -15,8 +15,8 @@ interface Props {
 const { lang, page } = Astro.props;
 const u = ui(lang);
 const t = u.guide;
-const section = guideSections().find((s) => s.heading === page.heading)!;
-const html = renderMarkdown(section.body, GUIDE_SOURCE, lang);
+const html = renderMarkdown(guideMarkdown(page), page.source, lang);
+const editAnchor = Array.isArray(page.headings) ? `#${slugify(page.headings[0]!)}` : '';
 ---
 <Base
   lang={lang}
@@ -30,11 +30,11 @@ const html = renderMarkdown(section.body, GUIDE_SOURCE, lang);
       <div class="stack" style="gap: 16px">
         <p class="eyebrow">{t.eyebrow}</p>
         <h1 class="page-title">{page.title[lang]}</h1>
-        <p class="small muted">{t.continuesBefore}<a href={localePath(lang, '/get-started/')}>{t.runServer}</a>{t.continuesAfter}</p>
+        {page.source === 'docs/getting-started.md' && <p class="small muted">{t.continuesBefore}<a href={localePath(lang, '/get-started/')}>{t.runServer}</a>{t.continuesAfter}</p>}
         {u.englishNote && <p class="small muted">{u.englishNote}</p>}
       </div>
       <div class="prose" lang={lang === 'ja' ? 'en' : undefined} set:html={html} />
-      <p class="small muted"><a href={`${repoUrl}/blob/main/${GUIDE_SOURCE}#${slugify(page.heading)}`}>{t.editOnGithub}</a></p>
+      <p class="small muted"><a href={`${repoUrl}/blob/main/${page.source}${editAnchor}`}>{t.editOnGithub}</a></p>
     </article>
   </div>
 </Base>

@@ -148,7 +148,7 @@ export const specGroups: SpecGroup[] = [
         },
         mcp: true,
         related: ['rfc9068', 'rfc7662', 'rfc8707', 'rfc9728'],
-        guides: [], // T4 で protect-an-mcp-server を足す
+        guides: ['protect-an-mcp-server'],
       },
       {
         id: 'rfc7009',
@@ -286,7 +286,7 @@ export const specGroups: SpecGroup[] = [
         },
         mcp: true,
         related: ['rfc7592', 'client-id-metadata-document', 'rfc9700', 'rfc6750'],
-        guides: [], // T4 で dynamic-client-registration を足す
+        guides: ['dynamic-client-registration'],
       },
       {
         id: 'rfc7592',
@@ -375,7 +375,7 @@ export const specGroups: SpecGroup[] = [
         },
         mcp: true,
         related: ['rfc7591', 'rfc9700', 'rfc7523', 'mcp-authorization'],
-        guides: [], // T4 で dynamic-client-registration を足す
+        guides: ['dynamic-client-registration'],
       },
     ],
   },
@@ -449,7 +449,7 @@ export const specGroups: SpecGroup[] = [
         },
         mcp: true,
         related: ['rfc6750', 'rfc8707', 'rfc8414', 'mcp-authorization'],
-        guides: [], // T4 で protect-an-mcp-server を足す
+        guides: ['protect-an-mcp-server'],
       },
       {
         id: 'mcp-authorization',
@@ -472,7 +472,7 @@ export const specGroups: SpecGroup[] = [
         },
         mcp: true,
         related: ['rfc8414', 'rfc9728', 'rfc8707', 'rfc6750'],
-        guides: [], // T4 で protect-an-mcp-server を足す
+        guides: ['protect-an-mcp-server'],
       },
     ],
   },

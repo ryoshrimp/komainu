@@ -14,6 +14,7 @@ const groups = [
   { label: t.firstSteps, pages: [{ slug: '', title: t.runServer }, ...guidePages.filter((p) => p.group === 'first').map((p) => ({ slug: p.slug, title: p.title[lang] }))] },
   { label: t.guides, pages: guidePages.filter((p) => p.group === 'guides').map((p) => ({ slug: p.slug, title: p.title[lang] })) },
 ];
+const referencePages = guidePages.filter((p) => p.group === 'reference');
 ---
 <nav class="side-nav" aria-label={t.navLabel}>
   {groups.map((group) => (
@@ -29,6 +30,12 @@ const groups = [
   ))}
   <div>
     <p>{t.reference}</p>
+    {referencePages.map((page) => (
+      <a
+        href={localePath(lang, `/get-started/${page.slug}/`)}
+        aria-current={page.slug === current ? 'page' : undefined}
+      >{page.title[lang]}</a>
+    ))}
     <a href={localePath(lang, '/specs/')}>{t.supportedSpecs}</a>
     <a href="https://docs.rs/komainu">{t.rustApi}</a>
   </div>
