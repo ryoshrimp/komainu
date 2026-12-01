@@ -167,7 +167,7 @@ pub(crate) fn interpret(
         .map(|uri| RedirectUri::try_new(uri).map_err(invalid))
         .collect::<Result<Vec<_>, _>>()?;
     let grant_list: Vec<GrantType> = grant_types.iter().copied().collect();
-    Client::check_redirect_uris(client_type, &grant_list, &redirect_uris).map_err(invalid)?;
+    Client::check_redirect_uris(client_type, &grant_list, &redirect_uris, true).map_err(invalid)?;
 
     // 12. Everything the document cannot say is fixed.
     let new = NewClient {

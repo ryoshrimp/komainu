@@ -119,6 +119,14 @@ impl RedirectUri {
         self.loopback_key.is_some()
     }
 
+    /// True when the scheme is neither `https` nor `http`: a private-use URI scheme
+    /// (RFC 8252 §7.1), such as `com.example.app:/cb`. MCP allows only `https` and
+    /// `localhost` redirect URIs, so `ApplicationConfig::allow_private_use_redirect_schemes`
+    /// decides whether these are accepted.
+    pub fn is_private_use(&self) -> bool {
+        !matches!(self.scheme(), "http" | "https")
+    }
+
     /// Whether `self`, a registered redirect URI, accepts `presented` from a request.
     /// Loopback URIs (both sides): same `host()` and equal strings once the port is removed
     /// (RFC 8252 §8.4). Otherwise: exact string match, the same as `==`.
@@ -326,6 +334,24 @@ mod tests {
             ("http://LocalHost/cb", "http://localhost:5/cb"),
         ] {
             assert!(!uri(reg).accepts(&uri(req)), "{reg} {req}");
+        }
+    }
+
+    #[test]
+    fn is_private_use_cases() {
+        for ok in [
+            "com.example.app:/cb",
+            "com.example.app://host/cb",
+            "myapp:/cb",
+        ] {
+            assert!(uri(ok).is_private_use(), "{ok}");
+        }
+        for ng in [
+            "https://app.example/cb",
+            "http://127.0.0.1/cb",
+            "HTTP://LocalHost/cb",
+        ] {
+            assert!(!uri(ng).is_private_use(), "{ng}");
         }
     }
 }

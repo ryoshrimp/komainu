@@ -78,7 +78,7 @@ pub(super) fn validate(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let grant_list: Vec<GrantType> = grant_types.iter().copied().collect();
-    Client::check_redirect_uris(client_type, &grant_list, &redirect_uris)
+    Client::check_redirect_uris(client_type, &grant_list, &redirect_uris, true)
         .map_err(|e| RegistrationError::redirect_uri(e.to_string()))?;
 
     let allowed: Vec<ScopeToken> = match &policy.allowed_scopes {
