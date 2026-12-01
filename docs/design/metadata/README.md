@@ -1,0 +1,186 @@
+# 認可サーバーメタデータの設計
+
+- 最終更新: 2026-12-01
+- 関連仕様: [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（認可サーバーメタデータ）、[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)（認可応答の `iss`）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 5646](https://www.rfc-editor.org/rfc/rfc5646)（言語タグ）
+- 関連 crate: `komainu-application`、`komainu-http`、`komainu-server`、`komainu`
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[keys](../keys/README.md)
+
+## 1. 概要
+
+認可サーバー（AS）が自分の設定を公開する `GET /.well-known/oauth-authorization-server`（RFC 8414）を扱う。クライアントや運用ツールは、このメタデータからエンドポイントの URL と、サーバーが対応するグラント種別・クライアント認証方式・PKCE の方式などを知る。
+
+- 値は実際の設定とレジストリから組み立て、実装していない機能を載せない。
+- 運用者は、サービスの説明ページなどの任意のメンバーを足し、`scopes_supported` を隠し、メタデータ自体に署名（`signed_metadata`）できる。
+- 公開する範囲は、サーバーが提供する機能の増減に合わせて変わる。このため、メンバーごとの出どころと有無の条件を §4 に表で示す。
+
+## 2. 責務と範囲
+
+### やっていること
+
+- `GET /.well-known/oauth-authorization-server` を常に提供する（HEAD も受ける）
+- RFC 8414 の必須メンバーと、実装済みの任意メンバーの公開（エンドポイント、`response_types_supported`、グラント種別、認証方式、署名アルゴリズム、`code_challenge_methods_supported`、`scopes_supported`、`jwks_uri`、`registration_endpoint`、`client_id_metadata_document_supported`、`authorization_response_iss_parameter_supported` など）
+- 運用者が書くメンバー（`service_documentation`、`op_policy_uri`、`op_tos_uri`、`ui_locales_supported`）と、`scopes_supported` を隠す設定
+- `signed_metadata`（RFC 8414 §2.1）の生成とキャッシュ
+- パスを持つ issuer のためにメタデータの応答だけを取り出せる口（`metadata_response()`）
+
+### やらないこと
+
+- OpenID Connect の `/.well-known/openid-configuration`（OIDC の Discovery は #42 で扱う）
+- 組み込み利用者が任意のフィールドを足す API（#84）
+- パスを持つ issuer のときの、ホスト直下のパス（`/.well-known/oauth-authorization-server/<path>`）の提供。リバースプロキシか組み込み側のルーティングで対応する（§4.5）
+- `Cache-Control` の `max-age` の設定とエンドポイントの無効化（起票予定: C-metadata-1）
+- 言語タグ付きのメンバー（`service_documentation#ja` など）（起票予定: C-metadata-2）
+- `ui_locales_supported` と画面の言語の照合。画面を描くのは組み込み側（`ScreenRenderer`）で、komainu には画面の対応言語が分からないためである
+
+## 3. 構成
+
+| 層 | 型 | 役割 |
+|----|----|------|
+| application | `ServerCapabilities` | サーバーが対応する機能の一覧。URL は知らない。グラント種別・認証方式・署名アルゴリズムはレジストリから、`response_types` や `response_modes` はメタデータのためだけに持つ |
+| application | `CachedJwtSigner` | `signed_metadata` の JWT を、署名鍵の `kid` ごとにキャッシュして返す |
+| http | `AuthorizationServerMetadata` | `HttpConfig` と `ServerCapabilities` から JSON の本体を組み立てる。`AppState::new` で一度だけ作り `Arc` で持つ |
+| http | `MetadataConfig` | 運用者が書くメンバーと、`publish_scopes`、`signed_metadata` の設定 |
+| server | `[metadata]` セクション | TOML と環境変数から `MetadataConfig` を作る |
+| komainu | `Komainu::metadata()`、`Komainu::metadata_response()`、`KomainuBuilder::with_metadata_config` | ライブラリ利用者向けの口 |
+
+`MetadataConfig` は JSON の組み立てが HTTP 層の関心事なので `komainu-http` に置き、`ApplicationConfig` には入れない。`AppState` の `with_*`（署名鍵、DCR、CIMD、メタデータ設定）は呼ぶ順に依存せず、そのたびにメタデータを組み直す。
+
+## 4. 振る舞いの決定
+
+### 4.1 エンドポイントと応答
+
+- `issuer`（`public_base_url`）は `HttpConfig::new` の検証で https の絶対 URL、クエリとフラグメントなしを満たす。開発用の `new_insecure` では http も許す。
+- `GET /.well-known/oauth-authorization-server` は `komainu_http::router` が常に提供する。クエリは無視する。HEAD は本文なしの 200、それ以外のメソッドは 405 である（405 に CORS ヘッダーはつけない）。
+- 本文は JSON で、`Content-Type: application/json;charset=UTF-8`、`Cache-Control: public, max-age=3600`、`Access-Control-Allow-Origin: *` をつける。`Pragma` はつけない。
+- CORS ヘッダーは応答に直接つける。単純な GET にはプリフライトがなく、`tower-http` の `CorsLayer` を足す必要がないためである。
+
+### 4.2 メンバーと出どころ
+
+メンバーは次の順で並ぶ。`issuer` は `public_base_url` をそのまま使い、エンドポイントは `{issuer}/...` である。
+
+| メンバー | 値 | 有無 |
+|----------|----|------|
+| `issuer` | `public_base_url` | 常にある |
+| `jwks_uri` | `{issuer}/jwks` | 署名鍵が有効なときだけ（[keys](../keys/README.md)） |
+| `registration_endpoint` | `{issuer}/register` | DCR が有効なときだけ（[clients](../clients/README.md)） |
+| `authorization_endpoint` | `{issuer}/authorize` | 常にある |
+| `token_endpoint` | `{issuer}/token` | 常にある |
+| `revocation_endpoint` | `{issuer}/revoke` | 常にある |
+| `introspection_endpoint` | `{issuer}/introspect` | 常にある |
+| `response_types_supported` | `["code"]` | 常にある |
+| `response_modes_supported` | `["query"]` | 常にある |
+| `grant_types_supported` | レジストリの有効なグラント種別 | 常にある |
+| `token_endpoint_auth_methods_supported` | レジストリの有効な認証方式 | 常にある |
+| `revocation_endpoint_auth_methods_supported` | 上と同じ | 常にある |
+| `token_endpoint_auth_signing_alg_values_supported` | `private_key_jwt` が使う署名アルゴリズム | 空なら省く |
+| `revocation_endpoint_auth_signing_alg_values_supported` | 上と同じ | 空なら省く |
+| `introspection_endpoint_auth_methods_supported` | 失効エンドポイントの方式から `none` を除く | 常にある |
+| `introspection_endpoint_auth_signing_alg_values_supported` | 失効エンドポイントと同じ | 空なら省く |
+| `introspection_signing_alg_values_supported` | `[signing].algorithms` の順（RFC 9701 §7） | 署名が無効なら省く |
+| `code_challenge_methods_supported` | `["S256"]` | 常にある |
+| `authorization_response_iss_parameter_supported` | `true`（RFC 9207） | 常にある |
+| `scopes_supported` | `[[scopes]]` の順 | スコープがない、または `publish_scopes = false` なら省く |
+| `client_id_metadata_document_supported` | `true` | CIMD が有効なときだけ |
+| `service_documentation`、`ui_locales_supported`、`op_policy_uri`、`op_tos_uri` | 運用者の設定 | 設定したものだけ |
+| `signed_metadata` | 署名した JWT | 有効で署名できたときだけ。最後に置く |
+
+`grant_types_supported` は、グラント種別のレジストリのうち有効なものを並べる。`authorization_code`、`client_credentials`、`refresh_token` が基本で、信頼する発行者を設定すると `urn:ietf:params:oauth:grant-type:jwt-bearer` が加わる。`client_credentials` は機密クライアントしか使えないが、サーバー全体の対応として載せる。認証方式は `client_secret_basic`、`client_secret_post`（発行者の設定があれば `private_key_jwt`）の順で並べ、公開クライアントを許すと最後に `none` が付く。失効エンドポイントはトークンエンドポイントと同じクライアント認証を使うので、両者の一覧は等しい。
+
+`ServerCapabilities` は固定の一覧を明示して列挙し、enum の全 variant を並べない。実装していない variant が載るのを防ぐためである。
+
+### 4.3 運用者が書くメンバー
+
+`[metadata]` セクション（組み込みでは `komainu_http::MetadataConfig`）で設定する。
+
+| キー | 型 | 既定 |
+|------|----|------|
+| `service_documentation`、`op_policy_uri`、`op_tos_uri` | 文字列（URL） | なし（省く） |
+| `ui_locales_supported` | 文字列の配列 | `[]`（省く） |
+| `publish_scopes` | 真偽値 | `true` |
+| `signed_metadata` | 真偽値 | `false`（`[signing]` が有効なときだけ設定できる） |
+
+環境変数でも指定できる（例: `KOMAINU_METADATA__PUBLISH_SCOPES`）。`config/komainu.example.toml` にコメントアウトした例がある。
+
+#### 検証
+
+- URL は絶対 URL で、スキームは `http` か `https` に限る（`MetadataConfigError::InvalidDocumentUrl`）。エラー文言は `metadata.<key>: not an absolute URL: ...`、`metadata.<key>: must be http or https` である。
+- `ui_locales_supported` の各要素は、BCP 47 の簡易な構文に合うことを確かめる。サブタグは 1〜8 文字の ASCII 英数字を `-` でつなぎ、先頭は 2〜8 文字の英字とする。`ja`、`en-US`、`zh-Hant-TW`、`sr-Latn`、`de-CH-1996` は通り、`""`、`j`、`ja_JP`、`123`、`ja-`、`en-abcdefghi` は通らない（`InvalidUiLocale`）。private-use や grandfathered のタグも構文で落ちる。UI の言語として使う場面がないためである。
+- 大文字小文字を区別せずに重複を調べ、重複は `DuplicateUiLocale` で拒む。順序と大文字小文字は設定のまま公開する。要素ごとに、構文、重複の順で確かめる。
+- IANA の言語レジストリとの照合はしない。照合にはデータか依存が要り、構文の検査で打ち間違いは防げるからである。
+- サーバー設定は `metadata_config(section)` の一つの関数を検証と組み立てで共有する。
+
+### 4.4 signed_metadata
+
+- `signed_metadata = true` にすると、署名していない本文のメンバーすべて（`issuer` を含む）を主張（claim）として持つ JWT を作り、本文の最後に `signed_metadata` として加える。
+- JWT の主張は `iss`（issuer）、`iat`（署名した時刻）、本文のメンバーである。`exp` と `aud` はつけない。ヘッダーの `alg` は `[signing].algorithms` の先頭、`kid` は現役鍵で、`typ` はつけない。
+- `CachedJwtSigner::get_or_sign` は、現役鍵の `kid` が変わるまで同じ JWT を返す。署名は起動時でなくリクエスト時に行う。起動時に署名した JWT の鍵が JWKS から消えうるためである。リクエストごとの署名は無駄なので採らない。
+- 署名鍵のストアが失敗したときは、キャッシュがあればその JWT を返す（通常の `max-age=3600` のまま）。それ以外のエラー（現役鍵がないなど）は呼び出し元に返す。`kid` がない鍵はキャッシュしない。同時に二重に署名することは許す。
+- 署名できなかったときは `signed_metadata` を除いた 200 を返し、`Cache-Control: no-store` と `Pragma: no-cache` をつけ、`tracing::warn!` で `signed metadata could not be produced` と記録する。`Content-Type` と CORS ヘッダーはそのままにする。503 にするとメタデータ自体が失われるので採らない。
+- 退役した鍵は `retire_overlap_days` の間 JWKS に残るので、キャッシュした JWT は検証できる。
+- `signed_metadata` を有効にして署名が無効なときは、設定の検証が `metadata.signed_metadata requires signing to be enabled (set signing.encryption_key)` で、ライブラリのビルドが `BuildError::SignedMetadataRequiresSigning`（`signed metadata requires signing; set ApplicationConfig::signing`）で失敗する。
+- `AppState::metadata()` と `Komainu::metadata()` は署名していない本体を返す。署名を含む応答は `metadata_response()`（非同期）で得る。ルーターの応答と同じである。
+
+### 4.5 パスを持つ issuer
+
+issuer が `https://example.com/auth` のようにパスを持つとき、RFC 8414 §3.1 はメタデータを `/.well-known/oauth-authorization-server/auth` に置くと定める。komainu はルーター内の `/.well-known/oauth-authorization-server` だけを提供するので、ホスト直下のパスは運用者か組み込み側が用意する。
+
+- 単独のサーバーでは、リバースプロキシで振り分ける。nginx の例を次に示す。
+
+```
+location = /.well-known/oauth-authorization-server/auth {
+    proxy_pass http://127.0.0.1:8080/.well-known/oauth-authorization-server;
+}
+location /auth/ {
+    proxy_pass http://127.0.0.1:8080/;
+}
+```
+
+- 組み込みでは、`Router::nest("/auth", ...)` の内側の `/.well-known/...` へ RFC のパスを振り分けるか、自分のルートから `Komainu::metadata_response()` を返す。
+- 手順は `docs/getting-started.md` の運用の注意に書く。
+
+## 5. 設計判断の記録
+
+### 機能の一覧をアプリケーション層に置き、URL は HTTP 層で足す
+
+- 決めたこと: `ServerCapabilities` が対応する機能を持ち、HTTP 層の `AuthorizationServerMetadata` が URL と合わせて JSON にする。本体は `AppState::new` で一度作り、`Arc` で共有する。
+- 理由: 機能の有無は application の知識で、URL と JSON は HTTP の関心事である。リクエストごとの再構築は無駄である。
+- 却下した案: リクエストごとに本体を組み直す
+- 出どころ: #23、PR #24
+
+### メタデータの値はレジストリと設定から作り、列挙は明示する
+
+- 決めたこと: `grant_types_supported` などはレジストリから作る。固定の一覧は variant の全列挙でなく明示した値にする。値は `as_str()` から取り、文字列リテラルを重ねない。
+- 理由: 実装していない variant が自動で載るのを防ぐ。レジストリと同じ根拠から作れば、無効にした方式が一覧からも消える。
+- 却下した案: enum の全 variant を自動で並べる
+- 出どころ: #23、PR #24
+
+### 運用者のメンバーの検証は構文までにする
+
+- 決めたこと: `ui_locales_supported` は BCP 47 の簡易構文と重複だけを調べる。`language-tags` クレートは足さない。
+- 理由: IANA のレジストリの照合には依存かデータが要る。構文の検査で打ち間違いは防げる。
+- 却下した案: `language-tags` クレートで IANA のレジストリまで完全に検証する
+- 出どころ: #23、PR #85
+
+### signed_metadata は最初の要求で署名し、鍵ごとにキャッシュする
+
+- 決めたこと: §4.4 のとおり、現役鍵の `kid` が変わるまで同じ JWT を使う。失敗時は 200 で署名なしを返し、キャッシュさせない。
+- 理由: 起動時の署名は鍵が消えうる。毎回の署名は無駄である。503 はメタデータ全体を失わせる。
+- 却下した案: 起動時に 1 回だけ署名する、リクエストのたびに新しく署名する（キャッシュしない）、署名に失敗したら 503 を返す
+- 出どころ: #23、PR #85
+
+### MetadataConfig は HTTP 層に置く
+
+- 決めたこと: `MetadataConfig` を `komainu-http` に置き、`ApplicationConfig` には入れない。
+- 理由: メタデータの JSON の組み立ては HTTP 層の関心事である。
+- 却下した案: `ApplicationConfig` に置く
+- 出どころ: #23、PR #85
+
+## 6. 未対応と今後
+
+| 内容 | Issue |
+|------|-------|
+| 組み込み利用者が任意のフィールドを足す API | #84 |
+| OIDC の Discovery（`/.well-known/openid-configuration`） | #42 |
+| `max-age` を設定できるようにするか、エンドポイントを無効にできるようにするかを決める（今は `max-age=3600` 固定で常に提供する） | （起票予定: C-metadata-1） |
+| 言語タグ付きメンバー（`service_documentation#ja` など）に対応するかを決める | （起票予定: C-metadata-2） |
+| `signed_metadata` の署名アルゴリズムの個別選択と `exp` の付与を決める | （起票予定: C-metadata-3） |

@@ -6,6 +6,8 @@
 | [core/](core/README.md) 認可サーバーのコア | ドメインモデル、port と adapter、認可コード・クライアントクレデンシャル・リフレッシュトークン、ログイン・同意・セッション、監査、サーバーと管理 CLI |
 | [clients/](clients/README.md) クライアント登録と認証 | 動的クライアント登録（RFC 7591 / 7592）、Client ID Metadata Document、登録ポリシーの検査、自己申告のクライアントの画面の警告と認可エラーの保留、JWT アサーション（`private_key_jwt`、`jwt-bearer` グラント、信頼する発行者） |
 | [tokens/](tokens/README.md) トークン | アクセストークンの形式（opaque と JWT）、audience と Resource Indicators（RFC 8707）、Introspection（RFC 7662）と JWT 形式の応答（RFC 9701）、失効（RFC 7009） |
+| [metadata/](metadata/README.md) 認可サーバーメタデータ | `GET /.well-known/oauth-authorization-server`（RFC 8414）のメンバーと出どころ、運用者が書くメンバー、`signed_metadata`、パスを持つ issuer |
+| [keys/](keys/README.md) 署名鍵と JOSE | AS の署名鍵の生成・暗号化保存・ローテーション・`GET /jwks`、グラント種別と認証方式の内部レジストリ、`komainu-jose`（JWS・JWK・JWT） |
 
 ## 運用
 - 領域の文書は main の実装の現状を表し、状態欄を持たない
@@ -52,6 +54,8 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | `authorization-server/README.md` Q-9 | #96 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #96 |
 | `authorization-server/README.md` Q-10 | #3 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #3 |
 | `authorization-server/application.md` 発行する値の形式と長さ | #134 | [core §4.10 発行する値の形式と長さ](core/README.md#410-発行する値の形式と長さ) | #134 |
+| `authorization-server-metadata/` | #23, PR #24 | [metadata §1 概要](metadata/README.md#1-概要)、[metadata §2 責務と範囲](metadata/README.md#2-責務と範囲)、[metadata §3 構成](metadata/README.md#3-構成)、[metadata §4.1 エンドポイントと応答](metadata/README.md#41-エンドポイントと応答)、[metadata §4.2 メンバーと出どころ](metadata/README.md#42-メンバーと出どころ)、[metadata §4.5 パスを持つ issuer](metadata/README.md#45-パスを持つ-issuer)、[metadata §5 設計判断の記録](metadata/README.md#5-設計判断の記録)、[metadata §6 未対応と今後](metadata/README.md#6-未対応と今後) | |
+| `authorization-server-metadata-members/` | #23, PR #85 | [metadata §4.3 運用者が書くメンバー](metadata/README.md#43-運用者が書くメンバー)、[metadata §4.4 signed_metadata](metadata/README.md#44-signed_metadata)、[metadata §5 設計判断の記録](metadata/README.md#5-設計判断の記録)、[metadata §6 未対応と今後](metadata/README.md#6-未対応と今後) | #84 |
 | `browser-based-apps/` | #28, #2, PR #60 | [core §4.21 クライアントが動く環境（ブラウザベースのアプリ）](core/README.md#ブラウザベースのアプリcors)、[core §4.21 クライアントが動く環境（リフレッシュトークンの最大寿命）](core/README.md#リフレッシュトークンの最大寿命) | |
 | `cimd-fetcher-required/` | #79, #30, PR #75, PR #82 | [clients §4.9 ポリシーの設定と検査](clients/README.md#49-ポリシーの設定と検査) | |
 | `cimd-localhost-warning/` | #102, PR #108 | [clients §4.8 自己申告のクライアントの画面と認可エラー](clients/README.md#48-自己申告のクライアントの画面と認可エラー) | |
@@ -59,6 +63,10 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | `duration-limits/` | #76, PR #72, PR #75, PR #81 | [core §4.21 クライアントが動く環境（時間の設定の上限）](core/README.md#時間の設定の上限) | |
 | `dynamic-client-registration/` | #30, PR #72 | [clients §4.1 登録のモードとエンドポイント](clients/README.md#41-登録のモードとエンドポイント)、[clients §4.2 初期アクセストークン](clients/README.md#42-初期アクセストークン)、[clients §4.3 クライアントメタデータの検証](clients/README.md#43-クライアントメタデータの検証)、[clients §4.4 更新と削除](clients/README.md#44-更新と削除)、[clients §4.5 software statement](clients/README.md#45-software-statement)、[clients §4.8 自己申告のクライアントの画面と認可エラー](clients/README.md#48-自己申告のクライアントの画面と認可エラー)、[clients §4.10 監査と保存](clients/README.md#410-監査と保存) | |
 | `framing-and-pkce-reuse/` | #56, #57, PR #86 | [core §4.20 PKCE](core/README.md#420-pkce)、[core §4.21 クライアントが動く環境（画面の埋め込み）](core/README.md#画面の埋め込みframe_ancestors) | |
+| `jose/` | PR #16 | [keys §2 責務と範囲](keys/README.md#2-責務と範囲)、[keys §4.12 komainu-jose の対象](keys/README.md#412-komainu-jose-の対象)、[keys §4.13 識別子と型](keys/README.md#413-識別子と型)、[keys §4.14 JWS の検証](keys/README.md#414-jws-の検証)、[keys §4.15 JWT の復号と符号化](keys/README.md#415-jwt-の復号と符号化)、[keys §4.16 鍵の読み込みと JWK](keys/README.md#416-鍵の読み込みと-jwk)、[keys §4.17 エラー](keys/README.md#417-エラー)、[keys §4.18 検証と運用上の注意](keys/README.md#418-検証と運用上の注意)、[keys §5 設計判断の記録](keys/README.md#5-設計判断の記録) | |
+| `jose/README.md` U2 | #98 | [keys §6 未対応と今後](keys/README.md#6-未対応と今後) | #98 |
+| `jose/README.md` U3 | #98 | [keys §6 未対応と今後](keys/README.md#6-未対応と今後) | #98 |
+| `jose/README.md` U6 | #98 | [keys §6 未対応と今後](keys/README.md#6-未対応と今後) | #98 |
 | `jwt-access-token-for-dcr-cimd/` | #101, PR #110 | [tokens §4.9 DCR と CIMD のクライアントのポリシー](tokens/README.md#49-dcr-と-cimd-のクライアントのポリシー)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
 | `jwt-access-tokens/` | #29, PR #61 | [tokens §4.1 アクセストークンの形式](tokens/README.md#41-アクセストークンの形式)、[tokens §4.3 失効と JWT](tokens/README.md#43-失効と-jwt)、[tokens §4.8 運用](tokens/README.md#48-運用)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
 | `jwt-bearer-mark-used/` | #115, #30, PR #123 | [clients §5 jwt-bearer でも使用を記録する（mark_used）](clients/README.md#jwt-bearer-でも使用を記録するmark_used) | |
@@ -70,6 +78,9 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | `private-use-redirect-schemes/` | #103, PR #122 | [core §4.21 クライアントが動く環境（リダイレクト URI の照合と登録）](core/README.md#リダイレクト-uri-の照合と登録) | |
 | `resource-indicators/` | #28, PR #68 | [tokens §4.2 audience と Resource Indicators](tokens/README.md#42-audience-と-resource-indicators)、[tokens §4.4 Introspection](tokens/README.md#44-introspection)、[tokens §4.8 運用](tokens/README.md#48-運用)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録)、[tokens §6 未対応と今後](tokens/README.md#6-未対応と今後) | #67 |
 | `security-bcp/` | #28, PR #58 | [core §4.21 クライアントが動く環境（リダイレクト URI の照合と登録）](core/README.md#リダイレクト-uri-の照合と登録)、[core §4.21 クライアントが動く環境（リダイレクトの状態コード）](core/README.md#リダイレクトの状態コード) | |
+| `signing-keys/` | #27, PR #49 | [keys §1 概要](keys/README.md#1-概要)、[keys §2 責務と範囲](keys/README.md#2-責務と範囲)、[keys §3 構成](keys/README.md#3-構成)、[keys §4.1 署名を有効にする条件](keys/README.md#41-署名を有効にする条件)、[keys §4.2 鍵の状態と寿命](keys/README.md#42-鍵の状態と寿命)、[keys §4.3 鍵の生成と保存](keys/README.md#43-鍵の生成と保存)、[keys §4.4 複数のサーバーでの排他](keys/README.md#44-複数のサーバーでの排他)、[keys §4.5 署名器のキャッシュ](keys/README.md#45-署名器のキャッシュ)、[keys §4.6 GET /jwks](keys/README.md#46-get-jwks)、[keys §4.7 CLI](keys/README.md#47-cli)、[keys §4.8 監査](keys/README.md#48-監査)、[keys §4.9 サーバーの設定と鍵暗号化鍵](keys/README.md#49-サーバーの設定と鍵暗号化鍵)、[keys §4.10 ライブラリの組み込み](keys/README.md#410-ライブラリの組み込み)、[keys §4.11 グラント種別とクライアント認証方式のレジストリ](keys/README.md#411-グラント種別とクライアント認証方式のレジストリ)、[keys §5 設計判断の記録](keys/README.md#5-設計判断の記録) | |
+| `signing-keys/README.md` §2.2 | #91 | [keys §6 未対応と今後](keys/README.md#6-未対応と今後) | #91 |
+| `signing-keys/README.md` §3.3 | #91 | [keys §4.9 サーバーの設定と鍵暗号化鍵](keys/README.md#49-サーバーの設定と鍵暗号化鍵)、[keys §6 未対応と今後](keys/README.md#6-未対応と今後) | #91 |
 | `token-introspection/` | #29, PR #64 | [tokens §4.4 Introspection](tokens/README.md#44-introspection)、[tokens §4.7 メタデータ](tokens/README.md#47-メタデータ)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
 | `token-revocation/` | PR #13 | [tokens §4.6 失効](tokens/README.md#46-失効)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
 | `token-revocation/README.md` U-1 | #92 | [tokens §6 未対応と今後](tokens/README.md#6-未対応と今後) | #92 |

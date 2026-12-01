@@ -14,7 +14,7 @@
 - Introspection（`POST /introspect`）。リソースサーバーがトークンの有効性と内容を問い合わせる。応答は JSON か、署名した JWT（RFC 9701）である。
 - 失効（`POST /revoke`）。クライアントが自分のトークンを取り消す。
 
-クライアントの登録内容の検証と管理 CLI は [core](../core/README.md)、DCR と CIMD で作るクライアントは [clients](../clients/README.md) が扱う。署名鍵の管理と `/jwks`、メタデータの公開内容、リソースサーバー側の検証ライブラリは、それぞれ別の領域の文書（`keys/`、`metadata/`、`resource-server/`）が扱う。
+クライアントの登録内容の検証と管理 CLI は [core](../core/README.md)、DCR と CIMD で作るクライアントは [clients](../clients/README.md) が扱う。署名鍵の管理と `/jwks`、メタデータの公開内容、リソースサーバー側の検証ライブラリは、それぞれ別の領域の文書（[`keys/`](../keys/README.md)、[`metadata/`](../metadata/README.md)、`resource-server/`）が扱う。
 
 ## 2. 責務と範囲
 
@@ -282,7 +282,7 @@ JSON の表現は `Introspection` の `Serialize` に置き、JSON 応答と JWT
 
 ### 4.7 メタデータ
 
-`introspection_endpoint` は `{issuer}/introspect` である。`introspection_endpoint_auth_methods_supported` は、失効エンドポイントの方式から `none` を除いたものである。`introspection_endpoint_auth_signing_alg_values_supported` は、失効エンドポイントと同じである（空なら省く）。署名が有効なときは `introspection_signing_alg_values_supported` に、`[signing].algorithms` の順で名前を並べる。署名が無効なら省く。メタデータ全体は `metadata/` が扱う。
+`introspection_endpoint` は `{issuer}/introspect` である。`introspection_endpoint_auth_methods_supported` は、失効エンドポイントの方式から `none` を除いたものである。`introspection_endpoint_auth_signing_alg_values_supported` は、失効エンドポイントと同じである（空なら省く）。署名が有効なときは `introspection_signing_alg_values_supported` に、`[signing].algorithms` の順で名前を並べる。署名が無効なら省く。メタデータ全体は [metadata](../metadata/README.md#42-メンバーと出どころ) が扱う。
 
 ### 4.8 運用
 
