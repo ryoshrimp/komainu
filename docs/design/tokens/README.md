@@ -14,7 +14,7 @@
 - Introspection（`POST /introspect`）。リソースサーバーがトークンの有効性と内容を問い合わせる。応答は JSON か、署名した JWT（RFC 9701）である。
 - 失効（`POST /revoke`）。クライアントが自分のトークンを取り消す。
 
-クライアントの登録内容の検証と管理 CLI は [core](../core/README.md)、DCR と CIMD で作るクライアントは [clients](../clients/README.md) が扱う。署名鍵の管理と `/jwks`、メタデータの公開内容、リソースサーバー側の検証ライブラリは、それぞれ別の領域の文書（[`keys/`](../keys/README.md)、[`metadata/`](../metadata/README.md)、`resource-server/`）が扱う。
+クライアントの登録内容の検証と管理 CLI は [core](../core/README.md)、DCR と CIMD で作るクライアントは [clients](../clients/README.md) が扱う。署名鍵の管理と `/jwks`、メタデータの公開内容、リソースサーバー側の検証ライブラリは、それぞれ別の領域の文書（[`keys/`](../keys/README.md)、[`metadata/`](../metadata/README.md)、[`resource-server/`](../resource-server/README.md)）が扱う。
 
 ## 2. 責務と範囲
 
@@ -107,7 +107,7 @@ flowchart LR
 
 #### 検証の手順（リソースサーバー）
 
-RFC 9068 §4 に従い、リソースサーバーは次を確かめる。`typ` が `at+jwt`（大文字小文字を区別せず、`application/at+jwt` も可）、`alg` が期待値（`none` を拒否）、`kid` で `/jwks` の鍵を選ぶ（未知の `kid` では取り直す）、`iss` がメタデータの issuer、`aud` に自分の Resource URI、`exp`、`scope`。実装は `komainu-resource-server` が持つ（→ `resource-server/`）。
+RFC 9068 §4 に従い、リソースサーバーは次を確かめる。`typ` が `at+jwt`（大文字小文字を区別せず、`application/at+jwt` も可）、`alg` が期待値（`none` を拒否）、`kid` で `/jwks` の鍵を選ぶ（未知の `kid` では取り直す）、`iss` がメタデータの issuer、`aud` に自分の Resource URI、`exp`、`scope`。実装は `komainu-resource-server` が持つ（→ [resource-server §4.5](../resource-server/README.md#45-jwt-の手元検証jwtverifier)）。
 
 ### 4.2 audience と Resource Indicators
 
@@ -349,7 +349,7 @@ DCR（RFC 7591）と CIMD のクライアントは、既定では常に opaque �
 
 `section` は `"registration"` か `"client_metadata_document"` である。`ApplicationConfigError` は `#[non_exhaustive]` でなく、変種の追加は破壊的な変更である。`komainu-server` は `Settings::from_config` 経由で終了コード 2 にする。`access_token_audiences` の件数の上限（10）と重複の検査も、起動時に行う（→ [clients §4.9](../clients/README.md#49-ポリシーの設定と検査)）。
 
-MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e2e/run.sh` は、この形式の組み合わせの動作を確かめる（→ `resource-server/`）。
+MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e2e/run.sh` は、この形式の組み合わせの動作を確かめる（→ [resource-server §4.10](../resource-server/README.md#410-結合確認)）。
 
 ## 5. 設計判断の記録
 
