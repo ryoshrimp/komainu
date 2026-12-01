@@ -45,9 +45,8 @@ for (const file of htmlFiles) {
   }
 }
 
-// F-1: 404 以外の各ページに、相手の言語のページがあること。
+// F-1: 各ページに、相手の言語のページがあること。
 for (const file of htmlFiles) {
-  if (file === '404.html') continue;
   const other = file.startsWith('ja/') ? file.slice(3) : `ja/${file}`;
   if (!fs.existsSync(path.join(dist, other))) problems.push(`${file}: 相手の言語のページ ${other} がありません`);
 }

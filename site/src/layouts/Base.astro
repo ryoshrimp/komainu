@@ -43,7 +43,9 @@ const repo = 'https://github.com/ryoshrimp/komainu';
 <meta property="og:image" content={ogImage}>
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="komainu logo: a pair of guardian lion-dogs facing a keyhole">
+<meta property="og:image:alt" content={t.home.logoAlt}>
+<meta property="og:locale" content={lang === 'ja' ? 'ja_JP' : 'en_US'}>
+<meta property="og:locale:alternate" content={other === 'ja' ? 'ja_JP' : 'en_US'}>
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
