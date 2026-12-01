@@ -13,6 +13,12 @@ set of library crates you can embed in your own axum application.
 
 Status: early development. The goal is to learn OAuth by building it, and to publish it as open source.
 
+> [!NOTE]
+> Development happens on the default branch, `develop`, which may contain changes that are not
+> released yet. The latest release is on the
+> [`main` branch](https://github.com/ryoshrimp/komainu/tree/main),
+> [crates.io](https://crates.io/crates/komainu) and <https://komainu.id>.
+
 ## What is supported
 
 Grants and endpoints:
@@ -465,6 +471,8 @@ cargo test --workspace --features pg-tests   # needs Docker (PostgreSQL via test
 ```
 
 If you have [cargo-nextest](https://nexte.st) installed, `cargo nextest run --workspace` runs the same tests faster; nextest skips doctests, so also run `cargo test --doc --workspace`.
+
+Branches, the pull request flow and releases are described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

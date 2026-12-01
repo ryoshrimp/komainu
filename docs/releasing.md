@@ -32,7 +32,10 @@ version requirement (path only) are dropped from the package and are not checked
   crate in `[workspace.dependencies]` of the root `Cargo.toml`.
 - Move the entries under `[Unreleased]` in `CHANGELOG.md` to a section for the new version with
   the release date, and update the links at the bottom of the file.
-- Run the checks in the README's Development section, then merge the PR to `main`.
+- Run the checks in the README's Development section, then merge that PR to `develop`.
+- Open a pull request from `develop` to `main` and merge it with a merge commit. `main` is the
+  production branch of the website, which is built from `docs/` and `Cargo.toml`, so merge it
+  only when you are ready to publish. See [CONTRIBUTING.md](../CONTRIBUTING.md#branches).
 - Run `python3 scripts/release.py` (dry-run, no token needed). It runs
   `cargo publish --workspace --dry-run --locked`, which packages and verifies every crate against
   a local overlay of the others, so crates that depend on a not-yet-published version still pass.
