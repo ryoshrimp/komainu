@@ -1040,11 +1040,16 @@ fn unsigned_and_expired_assertions_are_rejected_with_reasons() {
 
 mod jwt_bearer {
     use super::*;
-    use komainu_application::{ClientAuthentication, RegisterClient, RegisterIssuer};
+    use komainu_application::{
+        ClientAuthentication, RegisterClient, RegisterIssuer, RegistrationMode, RegistrationPolicy,
+        RegistrationRequest, RegistrationService,
+    };
     use komainu_domain::{
-        ClientId, ExternalSubject, IssuerId, Subject, TrustedIssuerUpdate, UserId, Username,
+        ClientId, ClientStatus, ClientUpdate, ExternalSubject, IssuerId, OpaqueToken, Secret,
+        Subject, TrustedIssuerUpdate, UserId, Username,
     };
     use komainu_jose::SigningKey;
+    use serde_json::json;
 
     const IDP: &str = "https://idp.example.com";
     const GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
@@ -1087,6 +1092,24 @@ mod jwt_bearer {
             key,
             user_id: mapping,
         }
+    }
+
+    /// Trusts a new key from `IDP` for `client` only and maps `u-1` to a new user `alice`.
+    fn trust(fx: &Fixture, client: &ClientId) -> SigningKey {
+        let key = key_with_kid("idp-1");
+        block_on(fx.admin.register_issuer(
+            &ctx(),
+            RegisterIssuer {
+                id: IssuerId::try_new(IDP.to_owned()).unwrap(),
+                jwks: jwks_document(&key),
+                allowed_clients: [client.clone()].into(),
+                software_statements_allowed: false,
+            },
+        ))
+        .unwrap();
+        create_user(fx, "alice");
+        map(fx, "u-1", "alice");
+        key
     }
 
     fn jwks_document(key: &SigningKey) -> komainu_domain::JwksDocument {
@@ -1151,6 +1174,76 @@ mod jwt_bearer {
                 Ok(uow.users().find_by_username(&name).await?.map(|u| *u.id()))
             })
         }
+    }
+
+    #[test]
+    fn jwt_bearer_marks_a_dynamic_client_used_and_keeps_it_from_the_purge() {
+        let fx = Fixture::with_config(
+            config().with_registration(
+                RegistrationPolicy::new(RegistrationMode::Open)
+                    .with_unused_client_ttl(Some(Duration::hours(24))),
+            ),
+        );
+        let service = RegistrationService::new(fx.env.deps.clone());
+        let dynamic = || {
+            block_on(
+                service.register(
+                    &ctx(),
+                    RegistrationRequest {
+                        members: json!({ "redirect_uris": [REDIRECT] })
+                            .as_object()
+                            .cloned()
+                            .unwrap(),
+                    },
+                    None,
+                    "https://as.example.com/register",
+                ),
+            )
+            .unwrap()
+        };
+        let info = dynamic();
+        let used = Registered {
+            id: ClientId::try_new(info.body["client_id"].as_str().unwrap().to_owned()).unwrap(),
+            secret: OpaqueToken::try_new(Secret::new(
+                info.body["client_secret"].as_str().unwrap().to_owned(),
+            ))
+            .unwrap(),
+        };
+        let unused =
+            ClientId::try_new(dynamic().body["client_id"].as_str().unwrap().to_owned()).unwrap();
+        block_on(fx.admin.update_client(
+            &ctx(),
+            &used.id,
+            ClientUpdate {
+                grant_types: Some([GrantType::JwtBearer].into()),
+                redirect_uris: Some(vec![]),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+        let key = trust(&fx, &used.id);
+        let first_used = |id: &ClientId| fx.env.store.state().clients[id].first_used_at;
+
+        // F-2: a rejected assertion does not mark the client used.
+        let forged = assertion_with(&fx, &key_with_kid("idp-1"), IDP, "u-1", "j-bad", ISSUER, 60);
+        let err = exchange(&fx, used.basic(), request(forged)).unwrap_err();
+        assert!(matches!(err, TokenError::InvalidGrant));
+        assert_eq!(rejected(&fx), [(IDP.to_owned(), "signature".to_owned())]);
+        assert_eq!(first_used(&used.id), None);
+
+        // F-1: an issued token does.
+        let now = fx.env.clock.now();
+        let good = assertion_with(&fx, &key, IDP, "u-1", "j-ok", ISSUER, 60);
+        exchange(&fx, used.basic(), request(good)).unwrap();
+        assert_eq!(first_used(&used.id), Some(now));
+
+        // F-3: the purge keeps the used client and deletes the unused one.
+        fx.env.clock.advance(Duration::hours(25));
+        let report = block_on(fx.maintenance.purge_expired(&ctx())).unwrap();
+        assert_eq!(report.unused_clients_deleted, 1);
+        let state = fx.env.store.state();
+        assert_eq!(state.clients[&used.id].status, ClientStatus::Active);
+        assert_eq!(state.clients[&unused].status, ClientStatus::Deleted);
     }
 
     #[test]

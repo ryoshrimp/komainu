@@ -658,6 +658,10 @@ a breaking change bumps the minor version.
 - `ApplicationConfig::validate` rejects more than 10 or duplicate `access_token_audiences` in a
   used `RegistrationPolicy` or `ClientMetadataDocumentPolicy`, so the server exits with code 2
   instead of failing every registration or metadata document fetch (#109).
+- A dynamic client that only uses the jwt-bearer grant is now marked used when it gets a token, so
+  the cleanup of unused clients (`unused_client_ttl`) no longer deletes it (#115). A client that got
+  its tokens only by jwt-bearer before this fix is marked used the next time it gets one; until
+  then it can still be deleted once it is older than `unused_client_ttl`.
 
 ## [0.1.0-alpha.3] - 2026-11-24
 
