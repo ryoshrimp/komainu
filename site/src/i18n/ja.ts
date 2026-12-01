@@ -125,14 +125,13 @@ export const ja: Ui = {
   specs: {
     title: '対応仕様 | komainu',
     description:
-      'komainu が実装している OAuth 2.0 の仕様の一覧です。仕様ごとに 1 行の説明と、あるものは要件ごとのチェックリストがあります。',
+      'komainu が実装している OAuth 2.0 の仕様の一覧です。仕様ごとに 1 行の説明と、要件ごとのチェックリストがあります。',
     eyebrow: '対応仕様',
     heading: 'komainu が実装しているもの',
-    lead: '1 行が 1 つの仕様で、何のためのものかを一文で添えています。チェックリストがあるものは、仕様を要件ごとにたどれます。',
+    lead: '1 行が 1 つの仕様で、何のためのものかを一文で添えています。どの仕様も、チェックリストで要件ごとにたどれます。',
     filterLabel: '一覧の絞り込み',
     all: 'すべて',
     mcp: 'MCP に必要',
-    hasChecklist: 'チェックリストあり',
     checklist: 'チェックリスト →',
     jose: '土台: komainu-jose',
     joseText: 'JWT の署名と検証は komainu 自前のクレートが受け持ちます。このクレートは次に従います。',
@@ -143,6 +142,7 @@ export const ja: Ui = {
   spec: {
     breadcrumb: 'パンくずリスト',
     readRfc: 'RFC を読む',
+    readSpec: '仕様を読む',
     checkedOn: (date: string) => `${date} に確認`,
     description: (summary: string, number: string) => `${summary} komainu が ${number} の要件にどう対応しているかを、要件ごとに示します。`,
     plainWords: 'やさしく言うと',

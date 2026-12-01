@@ -4,6 +4,7 @@ import Base from '../layouts/Base.astro';
 import { type Spec } from '../data/specs';
 import { loadChecklist } from '../lib/checklist';
 import { localePath, ui, type Lang } from '../i18n';
+import { slugify } from '../lib/guide-sections';
 import { repoUrl } from '../lib/repo';
 
 interface Props {
@@ -21,28 +22,26 @@ const marks: Record<string, string> = { met: '●', configured: '●', partial: 
 ---
 <Base
   lang={lang}
-  title={`${number}: ${spec.title} | komainu`}
-  description={t.spec.description(spec.summary, number)}
+  title={`${number}: ${spec.title.en} | komainu`}
+  description={t.spec.description(spec.summary[lang], number)}
   current="specs"
 >
   <div class="narrow">
     <div class="stack" style="gap: 16px">
       <nav class="small muted" aria-label={t.spec.breadcrumb}><a href={localePath(lang, '/specs/')}>{t.nav.specs}</a> › {number}</nav>
       <p class="eyebrow mono">{number.toUpperCase()}</p>
-      <h1 class="page-title" lang={docLang}>{spec.title}</h1>
-      <p class="lead" lang={docLang}>{spec.summary}</p>
+      <h1 class="page-title" lang={docLang}>{spec.title[lang]}</h1>
+      <p class="lead">{spec.summary[lang]}</p>
       <p class="meta small">
         {spec.mcp && <span class="badge-mcp">MCP</span>}
-        <a href={`https://www.rfc-editor.org/rfc/${spec.id}`}>{t.spec.readRfc}</a>
+        <a href={spec.urls[0]}>{spec.id.startsWith('rfc') ? t.spec.readRfc : t.spec.readSpec}</a>
         {checklist.checkedOn && <span class="muted">{t.spec.checkedOn(checklist.checkedOn)}</span>}
       </p>
     </div>
 
     <section class="stack" style="gap: 16px; max-width: 46em">
       <h2 class="sub-title">{t.spec.plainWords}</h2>
-      {spec.plain
-        ? spec.plain.map((paragraph) => <p lang={docLang}>{paragraph}</p>)
-        : <div class="prose" lang={docLang} set:html={checklist.introHtml} />}
+      {spec.plain[lang].map((paragraph) => <p>{paragraph}</p>)}
     </section>
 
     <section class="stack" style="gap: 20px">
@@ -56,23 +55,29 @@ const marks: Record<string, string> = { met: '●', configured: '●', partial: 
           </li>
         ))}
       </ul>
-      <div class="table-scroll">
-        <table>
-          <thead>
-            <tr><th scope="col">{t.spec.section}</th><th scope="col">{t.spec.requirement}</th><th scope="col">{t.spec.status}</th><th scope="col">{t.spec.notes}</th></tr>
-          </thead>
-          <tbody>
-            {checklist.rows.map((row) => (
-              <tr>
-                <td class="mono section" lang={docLang}>{row.section}</td>
-                <td class="requirement" lang={docLang} set:html={row.requirementHtml} />
-                <td class="status" data-kind={row.kind}><span aria-hidden="true">{marks[row.kind]}</span> <Fragment set:html={row.statusHtml} /></td>
-                <td class="notes muted" lang={docLang} set:html={row.notesHtml} />
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {checklist.tables.map((table) => (
+        <>
+          {table.title && <h3 class="table-title" id={slugify(table.title)} lang={docLang}>{table.title}</h3>}
+          {table.leadHtml && <div class="prose" lang={docLang} set:html={table.leadHtml} />}
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr><th scope="col">{t.spec.section}</th><th scope="col">{t.spec.requirement}</th><th scope="col">{t.spec.status}</th><th scope="col">{t.spec.notes}</th></tr>
+              </thead>
+              <tbody>
+                {table.rows.map((row) => (
+                  <tr>
+                    <td class="mono section" lang={docLang}>{row.section}</td>
+                    <td class="requirement" lang={docLang} set:html={row.requirementHtml} />
+                    <td class="status" data-kind={row.kind}><span aria-hidden="true">{marks[row.kind]}</span> <Fragment set:html={row.statusHtml} /></td>
+                    <td class="notes muted" lang={docLang} set:html={row.notesHtml} />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ))}
     </section>
 
     <div class="prose" lang={docLang} set:html={checklist.bodyHtml} />
@@ -86,6 +91,7 @@ const marks: Record<string, string> = { met: '●', configured: '●', partial: 
   .counts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
   .counts li { padding: 16px 20px; display: flex; flex-direction: column; }
   .counts strong { font-size: 32px; line-height: 1.2; }
+  .table-title { font-size: 20px; margin-top: 8px; }
   table { min-width: 760px; }
   .section { white-space: nowrap; }
   .requirement { min-width: 220px; }

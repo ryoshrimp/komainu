@@ -246,7 +246,7 @@ export const specHref = (id: string): string => `/specs/${id}/`; // 言語の接
 ```
 
 - `checklist?: boolean` は消す（全部にチェックリストがある）。一覧の「Has a checklist」の絞り込みと `data-checklist` も消し、絞り込みは All / Needed for MCP の 2 つにする。各行の「Checklist →」は全行に出す。
-- 仕様は 19 個。グループは Core（`rfc6749`、`rfc7636`、`rfc9207`、`rfc9700`）、Tokens（`rfc6750`、`rfc7009`、`rfc7662`、`rfc9068`、`rfc9701`）、Clients（`rfc7523`、`rfc7591`、`rfc7592`、`rfc8252`、`rfc10017`、`client-id-metadata-document`）、Discovery and resources（`rfc8414`、`rfc8707`、`rfc9728`、`mcp-authorization`）。日本語のグループ名は 基本 / トークン / クライアント / 発見とリソース。
+- 仕様は 19 個。グループは Core（`rfc6749`、`rfc7636`、`rfc9207`、`rfc9700`）、Tokens（`rfc6750`、`rfc7009`、`rfc7662`、`rfc9068`、`rfc9701`）、Clients（`rfc7523`、`rfc7591`、`rfc7592`、`rfc8252`、`rfc10017`、`client-id-metadata-document`）、Discovery and resources（`rfc8414`、`rfc8707`、`rfc9728`、`mcp-authorization`）。日本語のグループ名は 基本 / トークン / クライアント / ディスカバリーとリソース。
 - `urls`: RFC は `https://www.rfc-editor.org/rfc/rfc<番号>`。`client-id-metadata-document` は `https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03`、`mcp-authorization` は `https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization`。仕様ページの「Read the RFC」は、RFC なら今の文言、それ以外は「Read the specification」（日本語は「RFC を読む」「仕様を読む」）にして `urls[0]` に向ける。`SpecList.astro` の一覧は `urls` を使う。`rfcUrl` は「Underneath: komainu-jose」のカードのためだけに残す。
 - `rfc7523` は `numbers: ['RFC 7523', 'RFC 7521']`（`urls` も同じ順）にして、題字と「Read the RFC」が RFC 7523 になるようにする。
 - 全部にチェックリストがあるので、`SpecList.astro` の英語のリード文は「Each line is one specification, with a sentence on what it is for. Each has a checklist that goes through the spec requirement by requirement.」、`description` は「The OAuth 2.0 specifications komainu implements, each with a one-line explanation and a requirement-by-requirement checklist.」に直す。
@@ -290,7 +290,7 @@ export function loadChecklist(id: string, lang: Lang): Checklist;
 
 - `| Section |` で始まる表を全部読む。最初の表より前は今までどおり（`Checked on` を拾う）。`introHtml` は使わなくなるので消す。
 - 2 つめ以降の表について、前の表の終わりからその表までの文を見る。`## ` 見出しがあれば `title`、その見出しより後ろの文を `leadHtml` にする（見出しより前に文があれば throw する。見出しがなければ `title` は `undefined` で、あいだの文の全部が `leadHtml`）。最初の表は、直前（最初の表より前の部分の最後）に `## ` 見出しがあればそれを `title` にし、その見出しより後ろの文を `leadHtml` にする。
-- `statusLabels` は消し、表示は `ui(lang).status[kind]` にする。Status の列は `<印> <文言>`、`issue` があれば `(#n)` を Issue へのリンクで続ける。
+- `statusLabels` は消し、表示は `ui(lang).status[kind]` から作る。`Requirement` は表示用の `statusHtml` も持ち、`checklist.ts` が組み立てる。Status の列は `<印> <文言>` で、`issue` があれば Issue へのリンクを続ける（英語は `Gap, tracked in an issue (#n)`、日本語は `未対応（#n）`）。
 - `lang` は `renderInline`・`renderMarkdown` に渡してリンクの向け先に使う（§4.6）。
 - 列が 4 つでない行、知らない Status は今までどおり throw する。
 - `SpecDetail.astro` は、件数のカードのあと、表ごとに `title`（あれば `<h3 id={slugify(title)}>`。GitHub と同じアンカーを保つ）、`leadHtml`、表を出す。

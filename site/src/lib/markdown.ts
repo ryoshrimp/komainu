@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { localePath, type Lang } from '../i18n';
 import { Marked, type Token } from 'marked';
+import { allSpecs } from '../data/specs';
 import { GUIDE_SOURCE, guideHref, slugify } from './guide-sections';
 import { repoUrl } from './repo';
 
@@ -14,8 +15,8 @@ export function rewriteLink(href: string, source: string, lang: Lang): string {
     return href;
   }
   const target = path.posix.normalize(path.posix.join(path.posix.dirname(source), file));
-  const spec = target.match(/^docs\/security\/(rfc\d+)\.md$/)?.[1];
-  if (spec) return localePath(lang, `/specs/${spec}/${anchor ? `#${anchor}` : ''}`);
+  const spec = target.match(/^docs\/security\/([^/]+)\.md$/)?.[1];
+  if (spec && allSpecs.some((s) => s.id === spec)) return localePath(lang, `/specs/${spec}/${anchor ? `#${anchor}` : ''}`);
   if (target === GUIDE_SOURCE) return localePath(lang, anchor ? guideHref(anchor) : '/get-started/');
   return `${repoUrl}/blob/main/${target}${anchor ? `#${anchor}` : ''}`;
 }

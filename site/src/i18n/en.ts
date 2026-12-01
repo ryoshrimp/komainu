@@ -127,14 +127,13 @@ export const en = {
   specs: {
     title: 'Supported specs | komainu',
     description:
-      'The OAuth 2.0 specifications komainu implements, each with a one-line explanation and, where there is one, a requirement-by-requirement checklist.',
+      'The OAuth 2.0 specifications komainu implements, each with a one-line explanation and a requirement-by-requirement checklist.',
     eyebrow: 'SPECS',
     heading: 'What komainu implements',
-    lead: 'Each line is one specification, with a sentence on what it is for. Where there is a checklist, it goes through the spec requirement by requirement.',
+    lead: 'Each line is one specification, with a sentence on what it is for. Each has a checklist that goes through the spec requirement by requirement.',
     filterLabel: 'Filter the list',
     all: 'All',
     mcp: 'Needed for MCP',
-    hasChecklist: 'Has a checklist',
     checklist: 'Checklist →',
     jose: 'Underneath: komainu-jose',
     joseText: "Signing and checking JWTs is done by komainu's own crate, which follows these:",
@@ -145,6 +144,7 @@ export const en = {
   spec: {
     breadcrumb: 'Breadcrumb',
     readRfc: 'Read the RFC',
+    readSpec: 'Read the specification',
     checkedOn: (date: string) => `Checked on ${date}`,
     description: (summary: string, number: string) => `${summary} How komainu meets ${number}, requirement by requirement.`,
     plainWords: 'In plain words',

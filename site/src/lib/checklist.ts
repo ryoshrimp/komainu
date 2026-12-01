@@ -10,17 +10,27 @@ export interface Requirement {
   requirementHtml: string;
   notesHtml: string;
   kind: StatusKind;
+  /** Gap の Issue 番号。 */
+  issue?: number;
+  /** Status 列に出す HTML（辞書の文言。issue があれば `(#n)` を Issue へのリンクで続ける）。 */
   statusHtml: string;
+}
+
+export interface ChecklistTable {
+  /** 表の直前の `## ` 見出し。表が 1 つだけで見出しがないときは undefined。 */
+  title?: string;
+  /** 見出しと表のあいだの文（HTML）。なければ ''。 */
+  leadHtml: string;
+  rows: Requirement[];
 }
 
 export interface Checklist {
   source: string;
-  /** 表の前の説明（HTML）。 */
-  introHtml: string;
   checkedOn?: string;
-  rows: Requirement[];
+  tables: ChecklistTable[];
+  /** 全部の表を合わせた件数。 */
   counts: Array<{ kind: StatusKind; count: number }>;
-  /** 表のあとの節（Using it、Notes など）。 */
+  /** 最後の表のあとの節（Using it、Notes など）。 */
   bodyHtml: string;
 }
 
@@ -59,54 +69,83 @@ function splitRow(line: string): string[] {
   return cells;
 }
 
+/** 表の前の部分を、`## ` 見出しと、その後ろの文に分ける。見出しがなければ title は undefined。 */
+function splitHeading(
+  segment: string[],
+  where: string,
+  first: boolean,
+): { title?: string; lead: string } {
+  const headings = segment.flatMap((line, index) => (/^## /.test(line) ? [index] : []));
+  // 見出しがなければ、最初の表の前は前書きなので lead なし、2 つめ以降はあいだの文の全部が lead。
+  if (headings.length === 0) return { lead: first ? '' : segment.join('\n').trim() };
+  // 最初の表は直前の見出しを、2 つめ以降の表は見出しが 1 つだけであることを求める。
+  const index = first ? headings[headings.length - 1]! : headings[0]!;
+  if (!first && headings.length > 1) throw new Error(`${where}: 表のあいだに「## 」見出しが 2 つ以上あります`);
+  if (!first && segment.slice(0, index).some((line) => line.trim() !== '')) {
+    throw new Error(`${where}: 表のあいだの「## 」見出しの前に文があります`);
+  }
+  return { title: segment[index]!.replace(/^## /, '').trim(), lead: segment.slice(index + 1).join('\n').trim() };
+}
+
+function statusHtml(kind: StatusKind, issue: number | undefined, lang: Lang): string {
+  const label = ui(lang).status[kind];
+  if (issue === undefined) return label;
+  const link = `<a href="${repoUrl}/issues/${issue}">#${issue}</a>`;
+  // 日本語の「未対応（Issue あり）」は括弧の中を Issue 番号に置き換える。
+  return lang === 'ja' ? `${label.replace(/（.*）$/, '')}（${link}）` : `${label} (${link})`;
+}
+
 export function loadChecklist(id: string, lang: Lang): Checklist {
   const source = `docs/security/${id}.md`;
   const lines = readRepoFile(source).split('\n');
 
-  const tableStart = lines.findIndex((line) => /^\|\s*Section\s*\|/.test(line));
-  if (tableStart < 0) throw new Error(`${source}: 「| Section |」で始まる表が見つかりません`);
-  let tableEnd = tableStart + 2;
-  while (tableEnd < lines.length && lines[tableEnd]!.startsWith('|')) tableEnd++;
+  const starts = lines.flatMap((line, index) => (/^\|\s*Section\s*\|/.test(line) ? [index] : []));
+  if (starts.length === 0) throw new Error(`${source}: 「| Section |」で始まる表が見つかりません`);
 
-  const rows = lines.slice(tableStart + 2, tableEnd).map((line, index) => {
-    const where = `${source}:${tableStart + 3 + index}`;
-    const cells = splitRow(line);
-    if (cells.length !== 4) throw new Error(`${where}: 列が 4 つではありません（${cells.length} 列）`);
-    const [section, requirement, status, notes] = cells as [string, string, string, string];
-    const kind = statusKind(status, where);
-    const issue = status.match(/#(\d+)/)?.[1];
-    return {
-      section,
-      requirementHtml: renderInline(requirement, source, lang),
-      notesHtml: renderInline(notes, source, lang),
-      kind,
-      // 英語ページは元の Status の文字のまま。日本語ページは辞書の文言にする。
-      statusHtml:
-        lang === 'en'
-          ? renderInline(status.replace(/#(\d+)/, `[#$1](${repoUrl}/issues/$1)`), source, lang)
-          : issue
-            ? `${ui(lang).status[kind].replace(/（.*）$/, '')}（<a href="${repoUrl}/issues/${issue}">#${issue}</a>）`
-            : ui(lang).status[kind],
-    };
+  const tables: ChecklistTable[] = [];
+  let previousEnd = 1; // 先頭の題名（# ）は飛ばす
+  let checkedOn: string | undefined;
+  starts.forEach((tableStart, tableIndex) => {
+    let tableEnd = tableStart + 2;
+    while (tableEnd < lines.length && lines[tableEnd]!.startsWith('|')) tableEnd++;
+
+    const segment = lines.slice(previousEnd, tableStart);
+    // 最初の表の前には、前書き、メタ情報、Status の凡例がある。ここでは Checked on だけを拾う。
+    if (tableIndex === 0) checkedOn = segment.join('\n').match(/Checked on: (\d{4}-\d{2}-\d{2})/)?.[1];
+    const { title, lead } = splitHeading(segment, `${source}:${previousEnd + 1}`, tableIndex === 0);
+
+    const rows = lines.slice(tableStart + 2, tableEnd).map((line, index) => {
+      const where = `${source}:${tableStart + 3 + index}`;
+      const cells = splitRow(line);
+      if (cells.length !== 4) throw new Error(`${where}: 列が 4 つではありません（${cells.length} 列）`);
+      const [section, requirement, status, notes] = cells as [string, string, string, string];
+      const kind = statusKind(status, where);
+      const issueText = status.match(/#(\d+)/)?.[1];
+      const issue = issueText ? Number(issueText) : undefined;
+      return {
+        section,
+        requirementHtml: renderInline(requirement, source, lang),
+        notesHtml: renderInline(notes, source, lang),
+        kind,
+        issue,
+        statusHtml: statusHtml(kind, issue, lang),
+      };
+    });
+    tables.push({ title, leadHtml: lead ? renderMarkdown(lead, source, lang) : '', rows });
+    previousEnd = tableEnd;
   });
 
-  // 表の前: 題名、前書き、メタ情報の箇条書き、Status の凡例。前書きだけを使う。
-  const head = lines.slice(1, tableStart);
-  const firstBullet = head.findIndex((line) => line.startsWith('- '));
-  const intro = head.slice(0, firstBullet < 0 ? head.length : firstBullet).join('\n').trim();
-  const checkedOn = head.join('\n').match(/Checked on: (\d{4}-\d{2}-\d{2})/)?.[1];
-
   const order: StatusKind[] = ['met', 'configured', 'partial', 'gap', 'not-implemented', 'not-applicable'];
+  const allRows = tables.flatMap((table) => table.rows);
   const counts = order
-    .map((kind) => ({ kind, count: rows.filter((row) => row.kind === kind).length }))
+    .map((kind) => ({ kind, count: allRows.filter((row) => row.kind === kind).length }))
     .filter((entry) => entry.count > 0);
 
   return {
     source,
-    introHtml: renderMarkdown(intro, source, lang),
     checkedOn,
-    rows,
+    tables,
     counts,
-    bodyHtml: renderMarkdown(lines.slice(tableEnd).join('\n'), source, lang),
+    bodyHtml: renderMarkdown(lines.slice(previousEnd).join('\n'), source, lang),
   };
 }
