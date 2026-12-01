@@ -130,25 +130,10 @@ client is rejected and audited (`authorization.pkce_challenge_reused`). An admin
 chosen origins embed the login and consent screens of a client in a frame (`--frame-ancestor`);
 every other screen refuses framing.
 
-See [docs/security/rfc9700.md](docs/security/rfc9700.md) for how komainu measures up against
-RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not do yet,
-[docs/security/rfc10017.md](docs/security/rfc10017.md) for RFC 10017 (OAuth 2.0 for
-Browser-Based Applications), [docs/security/rfc9068.md](docs/security/rfc9068.md) for
-RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens),
-[docs/security/rfc7662.md](docs/security/rfc7662.md) for RFC 7662 (OAuth 2.0 Token
-Introspection), [docs/security/rfc8707.md](docs/security/rfc8707.md) for RFC 8707 (Resource
-Indicators, with what to do when upgrading),
-[docs/security/rfc9701.md](docs/security/rfc9701.md) for RFC 9701 (JWT Response for OAuth Token
-Introspection), [docs/security/rfc6750.md](docs/security/rfc6750.md) for RFC 6750 (Bearer
-Token Usage, the resource server side), [docs/security/rfc7591.md](docs/security/rfc7591.md) for
-RFC 7591 (Dynamic Client Registration), [docs/security/rfc7592.md](docs/security/rfc7592.md)
-for RFC 7592 (Registration Management), [docs/security/rfc9728.md](docs/security/rfc9728.md)
-for RFC 9728 (Protected Resource Metadata),
-[docs/security/rfc8414.md](docs/security/rfc8414.md) for RFC 8414 (Authorization Server Metadata),
-[docs/security/client-id-metadata-document.md](docs/security/client-id-metadata-document.md) for the
-OAuth Client ID Metadata Document draft (version 03), and
-[docs/security/mcp-authorization.md](docs/security/mcp-authorization.md) for the MCP authorization
-specification (version 2026-07-28).
+See [docs/security/](docs/security/README.md) for one checklist per supported specification:
+which requirements komainu meets, and an issue for each one it does not. Start with
+[docs/security/rfc9700.md](docs/security/rfc9700.md) for how komainu measures up against
+RFC 9700 (OAuth 2.0 Security Best Current Practice).
 
 To protect an MCP server with komainu as its authorization server, see [docs/mcp.md](docs/mcp.md).
 
