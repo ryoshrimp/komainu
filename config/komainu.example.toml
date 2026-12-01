@@ -53,7 +53,7 @@ allow_private_use_redirect_schemes = false   # true accepts native-app schemes s
 # [registration]
 # mode = "disabled"               # "disabled" | "initial_access_token" | "open"
 # allowed_scopes = ["read"]       # omit to allow every scope defined below
-# access_token_audiences = []     # resource URIs given to every dynamic client
+# access_token_audiences = []     # resource URIs given to every dynamic client; at most 10, no duplicates
 # access_token_format = "opaque"      # "opaque" | "jwt": format of their access tokens; "jwt" needs access_token_audiences and [signing]
 # access_token_signing_alg = "ES256"  # "ES256" | "RS256": used only when access_token_format is "jwt"; must be in signing.algorithms
 # unused_client_ttl_secs = 86400  # delete never-used dynamic clients after this; 0 turns it off, else 3600 to 3153600000
@@ -65,7 +65,7 @@ allow_private_use_redirect_schemes = false   # true accepts native-app schemes s
 # enabled = false
 # allowed_hosts = []              # "app.example.com" or "*.example.com"; empty allows every host
 # allowed_scopes = []             # empty allows every scope defined below
-# access_token_audiences = []     # resource URIs given to every such client
+# access_token_audiences = []     # resource URIs given to every such client; at most 10, no duplicates
 # access_token_format = "opaque"      # "opaque" | "jwt": format of their access tokens; "jwt" needs access_token_audiences and [signing]
 # access_token_signing_alg = "ES256"  # "ES256" | "RS256": used only when access_token_format is "jwt"; must be in signing.algorithms
 # max_document_bytes = 5120       # 1 to 65536

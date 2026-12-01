@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, GrantType, ResourceUri, ScopeToken, SigningAlgorithm, SigningPolicy,
+    AccessTokenFormat, Client, GrantType, ResourceUri, ScopeToken, SigningAlgorithm, SigningPolicy,
     TokenEndpointAuthMethod,
 };
 use time::Duration;
@@ -41,6 +41,8 @@ pub struct RegistrationPolicy {
     /// Scopes a dynamic client may request. `None` means every configured scope.
     pub allowed_scopes: Option<Vec<ScopeToken>>,
     /// `access_token_audiences` given to every dynamic client.
+    /// At most [`Client::MAX_ACCESS_TOKEN_AUDIENCES`] values, without duplicates; checked by
+    /// [`ApplicationConfig::validate`] when the policy is used.
     pub access_token_audiences: Vec<ResourceUri>,
     /// Format of the access tokens of the clients this policy creates. Defaults to
     /// [`AccessTokenFormat::Opaque`].
@@ -133,6 +135,8 @@ pub struct ClientMetadataDocumentPolicy {
     /// `None`: every scope the server defines.
     pub allowed_scopes: Option<Vec<ScopeToken>>,
     /// `access_token_audiences` given to every metadata document client.
+    /// At most [`Client::MAX_ACCESS_TOKEN_AUDIENCES`] values, without duplicates; checked by
+    /// [`ApplicationConfig::validate`] when the policy is used.
     pub access_token_audiences: Vec<ResourceUri>,
     /// Format of the access tokens of the clients this policy creates. Defaults to
     /// [`AccessTokenFormat::Opaque`].
@@ -441,7 +445,9 @@ impl ApplicationConfig {
     }
 
     /// Checks combinations of settings that cannot work together, and that no duration setting
-    /// is longer than [`Self::MAX_DURATION`]. Returns the first violation.
+    /// is longer than [`Self::MAX_DURATION`]. For a used registration or client metadata document
+    /// policy it also checks the count and the duplicates of `access_token_audiences`. Returns the
+    /// first violation.
     pub fn validate(&self) -> Result<(), ApplicationConfigError> {
         if self.issuer.is_empty() {
             return Err(ApplicationConfigError::EmptyIssuer);
@@ -497,6 +503,7 @@ impl ApplicationConfig {
             return Err(ApplicationConfigError::ClientMetadataUnusedTtlTooShort);
         }
         if registration.mode != RegistrationMode::Disabled {
+            check_access_token_audiences("registration", &registration.access_token_audiences)?;
             self.check_jwt_access_token(
                 "registration",
                 registration.access_token_format,
@@ -505,6 +512,10 @@ impl ApplicationConfig {
             )?;
         }
         if metadata.enabled {
+            check_access_token_audiences(
+                "client_metadata_document",
+                &metadata.access_token_audiences,
+            )?;
             self.check_jwt_access_token(
                 "client_metadata_document",
                 metadata.access_token_format,
@@ -660,10 +671,41 @@ pub enum ApplicationConfigError {
         section: &'static str,
         alg: SigningAlgorithm,
     },
+    /// A used policy has more than [`Client::MAX_ACCESS_TOKEN_AUDIENCES`]
+    /// `access_token_audiences`. Holds the section name.
+    #[error("{0}.access_token_audiences must contain at most {max} entries", max = Client::MAX_ACCESS_TOKEN_AUDIENCES)]
+    AccessTokenAudiencesTooMany(&'static str),
+    /// A used policy lists the same `access_token_audiences` value twice. Holds the section name
+    /// and the repeated value.
+    #[error("{section}.access_token_audiences must not contain duplicates: {audience}")]
+    AccessTokenAudienceDuplicated {
+        section: &'static str,
+        audience: String,
+    },
     /// A duration setting is longer than [`ApplicationConfig::MAX_DURATION`]. Holds the
     /// setting's name.
     #[error("{0} must be at most 100 years")]
     DurationTooLong(&'static str),
+}
+
+/// Checks the count and the duplicates of a used policy's `access_token_audiences`.
+fn check_access_token_audiences(
+    section: &'static str,
+    audiences: &[ResourceUri],
+) -> Result<(), ApplicationConfigError> {
+    if audiences.len() > Client::MAX_ACCESS_TOKEN_AUDIENCES {
+        return Err(ApplicationConfigError::AccessTokenAudiencesTooMany(section));
+    }
+    let mut seen = BTreeSet::new();
+    for audience in audiences {
+        if !seen.insert(audience.as_str()) {
+            return Err(ApplicationConfigError::AccessTokenAudienceDuplicated {
+                section,
+                audience: audience.as_str().to_owned(),
+            });
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -975,6 +1017,111 @@ mod tests {
             }
             .to_string(),
             "registration.access_token_signing_alg ES256 is not in signing.algorithms"
+        );
+    }
+
+    fn audiences(n: usize) -> Vec<ResourceUri> {
+        (0..n)
+            .map(|i| ResourceUri::try_new(format!("https://api{i}.example.com/")).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn validate_checks_access_token_audiences() {
+        let a = ResourceUri::try_new("https://api0.example.com/").unwrap();
+        let b = ResourceUri::try_new("https://api1.example.com/").unwrap();
+        let dup = vec![a.clone(), b, a.clone()];
+        let with_registration = |p: RegistrationPolicy| {
+            ApplicationConfig::new("https://as.example.com").with_registration(p)
+        };
+        let with_metadata = |p: ClientMetadataDocumentPolicy| {
+            ApplicationConfig::new("https://as.example.com").with_client_metadata_document(p)
+        };
+        let open = || RegistrationPolicy::new(RegistrationMode::Open);
+        let too_many = |section| Err(ApplicationConfigError::AccessTokenAudiencesTooMany(section));
+        let duplicated = |section| {
+            Err(ApplicationConfigError::AccessTokenAudienceDuplicated {
+                section,
+                audience: a.as_str().to_owned(),
+            })
+        };
+
+        // registration
+        assert_eq!(
+            with_registration(open().with_access_token_audiences(audiences(11))).validate(),
+            too_many("registration")
+        );
+        assert_eq!(
+            with_registration(open().with_access_token_audiences(audiences(10))).validate(),
+            Ok(())
+        );
+        assert_eq!(
+            with_registration(open().with_access_token_audiences(dup.clone())).validate(),
+            duplicated("registration")
+        );
+        // client_metadata_document
+        let meta = || ClientMetadataDocumentPolicy::new(true);
+        assert_eq!(
+            with_metadata(meta().with_access_token_audiences(audiences(11))).validate(),
+            too_many("client_metadata_document")
+        );
+        assert_eq!(
+            with_metadata(meta().with_access_token_audiences(audiences(10))).validate(),
+            Ok(())
+        );
+        assert_eq!(
+            with_metadata(meta().with_access_token_audiences(dup.clone())).validate(),
+            duplicated("client_metadata_document")
+        );
+        // The count comes before the JWT checks (no signing here).
+        assert_eq!(
+            with_registration(
+                open()
+                    .with_access_token_format(AccessTokenFormat::Jwt)
+                    .with_access_token_audiences(audiences(11))
+            )
+            .validate(),
+            too_many("registration")
+        );
+        // The count comes before the duplicates.
+        let mut many_dup = audiences(10);
+        many_dup.push(a.clone());
+        assert_eq!(
+            with_registration(open().with_access_token_audiences(many_dup)).validate(),
+            too_many("registration")
+        );
+        // The registration policy is checked first.
+        let both = ApplicationConfig::new("https://as.example.com")
+            .with_registration(open().with_access_token_audiences(dup.clone()))
+            .with_client_metadata_document(meta().with_access_token_audiences(dup.clone()));
+        assert_eq!(both.validate(), duplicated("registration"));
+        // Unused policies are not checked.
+        for audiences in [audiences(11), dup] {
+            let unused = ApplicationConfig::new("https://as.example.com")
+                .with_registration(
+                    RegistrationPolicy::new(RegistrationMode::Disabled)
+                        .with_access_token_audiences(audiences.clone()),
+                )
+                .with_client_metadata_document(
+                    ClientMetadataDocumentPolicy::new(false).with_access_token_audiences(audiences),
+                );
+            assert_eq!(unused.validate(), Ok(()));
+        }
+    }
+
+    #[test]
+    fn access_token_audiences_error_messages() {
+        assert_eq!(
+            ApplicationConfigError::AccessTokenAudiencesTooMany("registration").to_string(),
+            "registration.access_token_audiences must contain at most 10 entries"
+        );
+        assert_eq!(
+            ApplicationConfigError::AccessTokenAudienceDuplicated {
+                section: "client_metadata_document",
+                audience: "https://api.example.com/".to_owned()
+            }
+            .to_string(),
+            "client_metadata_document.access_token_audiences must not contain duplicates: https://api.example.com/"
         );
     }
 

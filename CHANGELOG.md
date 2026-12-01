@@ -369,6 +369,8 @@ a breaking change bumps the minor version.
   `with_allow_private_use_redirect_schemes` ([#103](https://github.com/ryoshrimp/komainu/issues/103)).
   `komainu_http::ErrorKind::RedirectUriSchemeNotAllowed` is the new error screen for a private-use
   scheme at `/authorize` (the enum is `#[non_exhaustive]`).
+- `Client::MAX_ACCESS_TOKEN_AUDIENCES` in `komainu-domain`, the largest number of
+  `access_token_audiences` a client can have (10).
 
 ### Changed
 
@@ -389,6 +391,9 @@ a breaking change bumps the minor version.
 - Breaking (new values): `ApplicationConfigError::JwtAccessTokenWithoutAudience`,
   `JwtAccessTokenWithoutSigning` and `JwtAccessTokenAlgorithmDisabled`. An exhaustive `match` on
   `ApplicationConfigError` no longer compiles.
+- Breaking (new values): `ApplicationConfigError::AccessTokenAudiencesTooMany` and
+  `AccessTokenAudienceDuplicated`. An exhaustive `match` on `ApplicationConfigError` no longer
+  compiles.
 - `AccessTokenInfo` (from `TokenService::verify_access_token`) has a new public field `audiences`;
   code that builds `AccessTokenInfo` with a struct literal must set it.
 - A client with two or more `access_token_audiences` must send `resource` on `POST /token`; when
@@ -650,6 +655,9 @@ a breaking change bumps the minor version.
 
 - An extremely large duration setting no longer makes cleanup, token issuing or start-up panic
   (#76).
+- `ApplicationConfig::validate` rejects more than 10 or duplicate `access_token_audiences` in a
+  used `RegistrationPolicy` or `ClientMetadataDocumentPolicy`, so the server exits with code 2
+  instead of failing every registration or metadata document fetch (#109).
 
 ## [0.1.0-alpha.3] - 2026-11-24
 
