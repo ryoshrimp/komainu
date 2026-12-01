@@ -1,0 +1,72 @@
+// docs の英語の見出しを、日本語ページで表示するときの対訳表。
+// 本文は英語のままで、見出し（h2〜h4 と表の題名）だけを置き換える。
+// キーは Markdown の見出しをプレーンテキストにしたもの。id は英語の見出しから作るので、アンカーは変わらない。
+// docs に見出しを足したり、見出しを書き換えたりしたら、ここにも足す。足りないとビルドが失敗する。
+import type { Lang } from './index';
+
+const ja: Record<string, string> = {
+  // README.md、docs/getting-started.md
+  'Dynamic client registration': '動的クライアント登録',
+  'Client ID metadata documents': 'Client ID Metadata Document',
+  'A signed JWT answer': '署名付き JWT のレスポンス',
+
+  // docs/mcp.md
+  '1. Overview': '1. 概要',
+  '2. Configure komainu for MCP clients': '2. MCP クライアント向けに komainu を設定する',
+  '3. Protect your MCP server': '3. MCP サーバーを保護する',
+  '4. Choosing a verifier': '4. 検証方法を選ぶ',
+  '5. Try it locally': '5. ローカルで試す',
+  '6. Known gaps': '6. 未対応の項目',
+
+  // docs/security/*.md に共通
+  Notes: '補足',
+  'Using it': '使い方',
+  'Known gaps': '未対応の項目',
+  Configuration: '設定',
+  'Known limits': '既知の制限',
+  Limits: '制限',
+
+  // docs/security/mcp-authorization.md
+  'Authorization server': '認可サーバー',
+  'Resource server': 'リソースサーバー',
+  'MCP client': 'MCP クライアント',
+
+  // docs/security/client-id-metadata-document.md
+  'Admin: delete and disable': '管理: 削除と無効化',
+
+  // docs/security/rfc10017.md
+  'Refresh token lifetime': 'リフレッシュトークンの有効期間',
+  CORS: 'CORS',
+
+  // docs/security/rfc7591.md、rfc7592.md
+  'What a dynamic client can and cannot be': '動的クライアントの権限と制限',
+  'Rate limiting': 'レート制限',
+  'Who can use the management endpoint': '管理エンドポイントを使えるクライアント',
+  'Lost registration access token': '登録アクセストークンを失った場合',
+
+  // docs/security/rfc7662.md、rfc8707.md、rfc9068.md
+  'Registering a resource server': 'リソースサーバーの登録',
+  Upgrading: 'アップグレード',
+  Revocation: '失効',
+  'What a resource server checks': 'リソースサーバーが検証する項目',
+  'What the token holds': 'トークンに含まれる内容',
+
+  // docs/security/rfc9700.md
+  '§4.16: framing': '§4.16: フレーム内での表示',
+  '§2.1.1: constant PKCE challenges': '§2.1.1: 固定値の PKCE チャレンジ',
+  '§4.11.2: error redirect before the user is authenticated': '§4.11.2: ユーザー認証前のエラーリダイレクト',
+  '§4.14.2: logout': '§4.14.2: ログアウト',
+  'Logout and CSRF': 'ログアウトと CSRF',
+  '§4.13: forwarded headers': '§4.13: Forwarded ヘッダー',
+  'Audience restriction': 'audience の制限',
+};
+
+/** docs の見出しを `lang` で表示する文言にする。英語はそのまま返す。 */
+export function docHeading(text: string, lang: Lang, source: string): string {
+  if (lang === 'en') return text;
+  const found = ja[text];
+  if (found === undefined) {
+    throw new Error(`${source}: 見出し「${text}」の日本語訳が src/i18n/doc-headings.ts にありません。`);
+  }
+  return found;
+}

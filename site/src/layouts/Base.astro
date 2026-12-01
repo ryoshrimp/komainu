@@ -1,0 +1,96 @@
+---
+import '../styles/global.css';
+import { langName, langs, localePath, otherLang, stripLang, ui, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+  title: string;
+  description: string;
+  current?: 'get-started' | 'specs';
+  /** トップだけ、ヘッダーの下線をなくす。 */
+  plainHeader?: boolean;
+  /** 404 だけ true。相手の言語のトップに向け、hreflang は出さない。 */
+  notFound?: boolean;
+}
+
+const { lang, title, description, current, plainHeader = false, notFound = false } = Astro.props;
+const t = ui(lang);
+const other = otherLang(lang);
+const basePath = stripLang(Astro.url.pathname);
+const otherHref = localePath(other, notFound ? '/' : basePath);
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const ogImage = new URL('/assets/og.png', Astro.site);
+const repo = 'https://github.com/ryoshrimp/komainu';
+---
+<!doctype html>
+<html lang={lang}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<meta name="description" content={description}>
+<link rel="canonical" href={canonical}>
+{!notFound && langs.map((l) => <link rel="alternate" hreflang={l} href={new URL(localePath(l, basePath), Astro.site)}>)}
+{!notFound && <link rel="alternate" hreflang="x-default" href={new URL(basePath, Astro.site)}>}
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FBF3E4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16120F" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="komainu">
+<meta property="og:title" content={title}>
+<meta property="og:description" content={description}>
+<meta property="og:url" content={canonical}>
+<meta property="og:image" content={ogImage}>
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content={t.home.logoAlt}>
+<meta property="og:locale" content={lang === 'ja' ? 'ja_JP' : 'en_US'}>
+<meta property="og:locale:alternate" content={other === 'ja' ? 'ja_JP' : 'en_US'}>
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@700;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400&display=swap">
+</head>
+<body>
+<header class:list={['site-header', { plain: plainHeader }]}>
+  <div class="wrap">
+    <a class="brand" href={localePath(lang, '/')}>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/assets/komainu-logo-cream.svg">
+        <img src="/assets/komainu-logo.svg" alt="" width="36" height="36">
+      </picture>
+      <span>komainu</span>
+    </a>
+    <nav class="main-nav" aria-label={t.nav.main}>
+      <a href={localePath(lang, '/get-started/')} aria-current={current === 'get-started' ? 'page' : undefined}>{t.nav.getStarted}</a>
+      <a href={localePath(lang, '/specs/')} aria-current={current === 'specs' ? 'page' : undefined}>{t.nav.specs}</a>
+      <a href={`${repo}/blob/main/CHANGELOG.md`}>{t.nav.changelog}</a>
+      <a href={repo}>{t.nav.github}</a>
+      <a href={otherHref} lang={other} hreflang={other}>{langName[other]}</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <slot />
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="stack" style="gap: 4px; max-width: 32em">
+      <p>{t.footer.note}</p>
+      <p>{t.footer.license}</p>
+    </div>
+    <nav aria-label={t.footer.label}>
+      <a href={localePath(lang, '/get-started/')}>{t.nav.getStarted}</a>
+      <a href={localePath(lang, '/specs/')}>{t.nav.specs}</a>
+      <a href={`${repo}/blob/main/CHANGELOG.md`}>{t.nav.changelog}</a>
+      <a href={repo}>{t.nav.github}</a>
+      <a href="https://crates.io/crates/komainu">crates.io</a>
+      <a href="https://docs.rs/komainu">docs.rs</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,143 @@
+---
+import Base from '../layouts/Base.astro';
+import Code from '../components/Code.astro';
+import Phrase from '../components/Phrase.astro';
+import GuideNav from '../components/GuideNav.astro';
+import { localePath, ui, type Lang } from '../i18n';
+import { repoUrl, workspaceVersion } from '../lib/repo';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = ui(lang).guide.start;
+const version = workspaceVersion();
+
+const config = `[server]
+listen = "127.0.0.1:8080"
+public_base_url = "http://localhost:8080"
+allow_insecure_http = true   # local development only
+
+[database]
+url = "postgres://komainu:komainu@localhost:5432/komainu"
+
+[session]
+cookie_secure = false        # local development only
+
+[[scopes]]
+name = "read"
+description = "Read your data"`;
+
+const register = `komainu migrate
+komainu client create --name demo \\
+  --grant-type client_credentials --scope read`;
+
+const token = `curl -u "$CLIENT_ID:$CLIENT_SECRET" \\
+  -d grant_type=client_credentials -d scope=read \\
+  http://localhost:8080/token`;
+
+const nextHrefs = [
+  localePath(lang, '/get-started/authorization-code/'),
+  localePath(lang, '/get-started/protect-an-mcp-server/'),
+  localePath(lang, '/get-started/embed-in-axum/'),
+  localePath(lang, '/specs/'),
+];
+const next = t.next.map((item, i) => ({ ...item, href: nextHrefs[i]! }));
+---
+<Base
+  lang={lang}
+  title={t.title}
+  description={t.description}
+  current="get-started"
+>
+  <div class="wrap with-sidebar">
+    <GuideNav lang={lang} current="" />
+    <article class="article">
+      <div class="stack" style="gap: 16px">
+        <p class="eyebrow">{ui(lang).guide.eyebrow}</p>
+        <h1 class="page-title"><Phrase lang={lang} text={ui(lang).guide.runServer} /></h1>
+        <p class="lead">{t.lead}</p>
+      </div>
+
+      <div class="card need">
+        <h2><Phrase lang={lang} text={t.need} /></h2>
+        <ul class="muted">
+          <li>{t.needRust}</li>
+          <li>{t.needPostgres}</li>
+        </ul>
+      </div>
+
+      <section class="step">
+        <p class="kanji-num" aria-hidden="true" lang="ja">壱</p>
+        <div>
+          <h2 class="sub-title"><Phrase lang={lang} text={t.install} /></h2>
+          <p class="muted">{t.installText}</p>
+          <Code code={`cargo install komainu-server --version ${version}`} />
+        </div>
+      </section>
+
+      <section class="step">
+        <p class="kanji-num" aria-hidden="true" lang="ja">弐</p>
+        <div>
+          <h2 class="sub-title"><Phrase lang={lang} text={t.configure} /></h2>
+          <p class="muted">{t.configureText}</p>
+          <Code code={config} lang="toml" />
+          <div class="note">
+            <p><strong>{t.localOnly}</strong></p>
+            <p class="small muted">{t.localOnlyText}</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="step">
+        <p class="kanji-num" aria-hidden="true" lang="ja">参</p>
+        <div>
+          <h2 class="sub-title"><Phrase lang={lang} text={t.migrate} /></h2>
+          <p class="muted">{t.migrateText}</p>
+          <Code code={register} />
+        </div>
+      </section>
+
+      <section class="step">
+        <p class="kanji-num" aria-hidden="true" lang="ja">肆</p>
+        <div>
+          <h2 class="sub-title"><Phrase lang={lang} text={t.run} /></h2>
+          <Code code="komainu serve" />
+        </div>
+      </section>
+
+      <section class="step">
+        <p class="kanji-num" aria-hidden="true" lang="ja">伍</p>
+        <div>
+          <h2 class="sub-title"><Phrase lang={lang} text={t.getToken} /></h2>
+          <p class="muted">{t.getTokenText}</p>
+          <Code code={token} />
+          <p class="muted">{t.getTokenDone}</p>
+        </div>
+      </section>
+
+      <div class="rule" aria-hidden="true"></div>
+
+      <section class="stack" style="gap: 20px">
+        <h2 class="sub-title"><Phrase lang={lang} text={t.whereNext} /></h2>
+        <div class="card-grid">
+          {next.map((item) => (
+            <a class="card link-card" href={item.href}>
+              <strong><Phrase lang={lang} text={`${item.title} →`} /></strong>
+              <span>{item.text}</span>
+            </a>
+          ))}
+        </div>
+      </section>
+
+      <p class="small muted"><a href={`${repoUrl}/blob/main/docs/getting-started.md`}>{t.fullGuide}</a></p>
+    </article>
+  </div>
+</Base>
+
+<style>
+  .need { padding: 24px 28px; display: flex; flex-direction: column; gap: 8px; }
+  .need h2 { font-size: 18px; }
+  .need ul { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }
+</style>

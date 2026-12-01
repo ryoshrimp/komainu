@@ -1,3 +1,6 @@
 /target
 **/__pycache__/
+/site/node_modules/
+/site/dist/
+/site/.astro/
 scripts/mcp-e2e/node_modules

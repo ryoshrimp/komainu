@@ -1,0 +1,16 @@
+{
+  "name": "komainu-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check:links": "node scripts/check-links.mjs"
+  },
+  "dependencies": {
+    "astro": "^7.4.13",
+    "budoux": "^0.10.4",
+    "marked": "^18.3.0"
+  }
+}
