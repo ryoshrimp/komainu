@@ -14,9 +14,10 @@ set of library crates you can embed in your own axum application.
 Status: early development. The goal is to learn OAuth by building it, and to publish it as open source.
 
 > [!NOTE]
-> This is the `develop` branch, which may contain changes that are not released yet. For the
-> latest release, see the [`main` branch](https://github.com/ryoshrimp/komainu/tree/main),
-> [crates.io](https://crates.io/crates/komainu) or <https://komainu.id>.
+> Development happens on the default branch, `develop`, which may contain changes that are not
+> released yet. The latest release is on the
+> [`main` branch](https://github.com/ryoshrimp/komainu/tree/main),
+> [crates.io](https://crates.io/crates/komainu) and <https://komainu.id>.
 
 ## What is supported
 
