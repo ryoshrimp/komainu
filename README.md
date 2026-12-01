@@ -35,19 +35,20 @@ Grants and endpoints:
   `[signing].algorithms` must contain `RS256`, or register the client with
   `--introspection-signed-response-alg ES256`; otherwise the request gets a `500`). The answer is
   not encrypted. A resource server can call it with the `IntrospectionVerifier` of the
-  `komainu-bearer-introspection` crate (see its [README](crates/bearer-introspection/README.md))
+  `introspection` feature of the `komainu-resource-server` crate (see its [documentation](crates/resource-server/src/introspection/mod.rs))
 - Resource indicators ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)): `resource` on
   `/authorize` and `/token`, which can be repeated. Each value must be in the client's
   `--access-token-audience` list, else `invalid_target`; the requested values are the audience
   (`aud`) of the access token, opaque or JWT, and the consent screen lists them. A client with two
   or more allowed resources must send `resource` on `POST /token`
 - Bearer token helper for a resource server in the same process ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750),
-  the `komainu-bearer` crate, `komainu::bearer`): an axum layer that reads the `Authorization`
+  the `komainu-resource-server` crate, `komainu::resource_server` without the `jwt` and
+  `introspection` verifiers): an axum layer that reads the `Authorization`
   header (the form body when enabled), checks the token and its audience, answers `400`, `401`
   and `403` with `WWW-Authenticate: Bearer` (and `resource_metadata`), and gives the handler the
   token with `require_scopes`. A token in the URI query is never read
 - Protected resource metadata ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)) for a resource
-  server: `ProtectedResourceMetadata` in `komainu-bearer` builds the JSON document and an axum
+  server: `ProtectedResourceMetadata` in `komainu-resource-server` builds the JSON document and an axum
   `Router` that serves it at `/.well-known/oauth-protected-resource` plus the resource's path,
   `BearerConfig::with_metadata` puts its URL in the `resource_metadata` of the challenge, and
   `Komainu::protected_resource_metadata` fills `authorization_servers` with komainu's issuer
@@ -390,8 +391,8 @@ A resource server checks, as RFC 9068 §4 says:
 6. `exp` is in the future (allow a clock skew of tens of seconds at most)
 7. decide with `scope`; a `sub` equal to `client_id` is the client, not a user
 
-The `JwtVerifier` of the `komainu-bearer-jwt` crate does steps 1 to 6 for you and maps the claims
-for step 7 (see its [README](crates/bearer-jwt/README.md)): give it to `BearerLayer` as the
+The `JwtVerifier` of the `komainu-resource-server` crate (feature `jwt`) does steps 1 to 6 for you and maps the claims
+for step 7 (see its [documentation](crates/resource-server/src/jwt/mod.rs)): give it to `BearerLayer` as the
 `TokenVerifier`. It gets and caches the keys, and fetches them again for an unknown `kid`.
 
 To do the steps by hand with `komainu-jose`: `jwt::decode` does 1 to 6, with two caveats. It takes the algorithm from the
@@ -447,7 +448,7 @@ komainu keeps the status codes, headers, cookies and CSRF checks. Examples:
 ```sh
 cargo run -p komainu --example minimal          # PostgreSQL (DATABASE_URL) and the default screens
 cargo run -p komainu --example custom_screens   # in-memory store and a Japanese login screen
-cargo run -p komainu --example resource_server  # a protected /api/items in the same process (komainu::bearer)
+cargo run -p komainu --example resource_server  # a protected /api/items in the same process (komainu::resource_server)
 ```
 
 The `komainu-testkit` crate has in-memory adapters and a conformance suite
@@ -464,9 +465,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-postgres` | PostgreSQL implementation of the ports, with migrations |
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-adapter-reqwest` | `ReqwestJwksFetcher` and `ReqwestMetadataDocumentFetcher`, which fetch client `jwks_uri` and client ID metadata documents |
-| `komainu-bearer` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer |
-| `komainu-bearer-jwt` | `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process |
-| `komainu-bearer-introspection` | `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
+| `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
 | `komainu-jose` | JWS, JWK and JWT with RS256 and ES256 |

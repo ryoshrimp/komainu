@@ -43,6 +43,20 @@ jobs:
       - run: cargo clippy --workspace --all-targets --features pg-tests -- -D warnings
       - run: cargo test --workspace --features pg-tests
       - run: cargo test -p komainu --no-default-features --features http,std --test builder
+      - run: cargo clippy -p komainu-resource-server --all-targets -- -D warnings
+      - run: cargo clippy -p komainu-resource-server --all-targets --features jwt -- -D warnings
+      - run: cargo clippy -p komainu-resource-server --all-targets --features introspection -- -D warnings
+      - run: cargo clippy -p komainu-resource-server --all-targets --all-features -- -D warnings
+      - run: cargo test -p komainu-resource-server
+      - run: cargo test -p komainu-resource-server --all-features
+      - name: komainu-resource-server without features depends on neither reqwest nor komainu-jose
+        run: |
+          deps=$(cargo tree -p komainu-resource-server -e normal --prefix none)
+          if grep -E '^(reqwest|komainu-jose) ' <<<"$deps"; then exit 1; fi
+      - name: komainu-resource-server with introspection does not depend on komainu-jose
+        run: |
+          deps=$(cargo tree -p komainu-resource-server -e normal --prefix none --features introspection)
+          if grep -E '^komainu-jose ' <<<"$deps"; then exit 1; fi
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
   deny:

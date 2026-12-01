@@ -1,4 +1,4 @@
-//! A komainu-issued opaque access token, verified by `komainu-bearer-introspection` through `/introspect`.
+//! A komainu-issued opaque access token, verified by `komainu-resource-server` (feature `introspection`) through `/introspect`.
 
 mod common;
 
@@ -13,11 +13,11 @@ use base64::engine::general_purpose::STANDARD;
 use common::*;
 use http_body_util::BodyExt;
 use komainu_application::RegisterClient;
-use komainu_bearer::{Authenticated, BearerConfig, BearerLayer, Clock};
-use komainu_bearer_introspection::{
+use komainu_domain::{GrantType, ResourceUri};
+use komainu_resource_server::introspection::{
     ClientCredentials, IntrospectionEndpoint, IntrospectionVerifier,
 };
-use komainu_domain::{GrantType, ResourceUri};
+use komainu_resource_server::{Authenticated, BearerConfig, BearerLayer, Clock};
 use komainu_testkit::FixedClock;
 use serde_json::Value;
 use time::OffsetDateTime;

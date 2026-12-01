@@ -1,4 +1,4 @@
-//! A komainu-issued JWT access token, verified by `komainu-bearer-jwt` through `/jwks`.
+//! A komainu-issued JWT access token, verified by `komainu-resource-server` (feature `jwt`) through `/jwks`.
 
 mod common;
 
@@ -15,10 +15,10 @@ use http_body_util::BodyExt;
 use komainu_application::{
     RegistrationMode, RegistrationPolicy, RegistrationService, SigningConfig, TokenService,
 };
-use komainu_bearer::{Authenticated, BearerConfig, BearerLayer};
-use komainu_bearer_jwt::{Algorithm, Clock, JwtVerifier, KeySource};
 use komainu_domain::{AccessTokenFormat, GrantType, ResourceUri, SigningAlgorithm, SigningPolicy};
 use komainu_http::HttpConfig;
+use komainu_resource_server::jwt::{Algorithm, JwtVerifier, KeySource};
+use komainu_resource_server::{Authenticated, BearerConfig, BearerLayer, Clock};
 use komainu_testkit::{FixedClock, TestEnv};
 use serde_json::Value;
 use time::OffsetDateTime;

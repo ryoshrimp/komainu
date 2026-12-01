@@ -9,9 +9,7 @@ members = [
     "crates/adapter-reqwest",
     "crates/testkit",
     "crates/http",
-    "crates/bearer",
-    "crates/bearer-jwt",
-    "crates/bearer-introspection",
+    "crates/resource-server",
     "crates/komainu",
     "crates/server",
 ]
@@ -33,9 +31,7 @@ komainu-adapter-std = { path = "crates/adapter-std", version = "0.1.0-alpha.3" }
 komainu-adapter-reqwest = { path = "crates/adapter-reqwest", version = "0.1.0-alpha.3" }
 komainu-testkit = { path = "crates/testkit", version = "0.1.0-alpha.3" }
 komainu-http = { path = "crates/http", version = "0.1.0-alpha.3" }
-komainu-bearer = { path = "crates/bearer", version = "0.1.0-alpha.3" }
-komainu-bearer-jwt = { path = "crates/bearer-jwt", version = "0.1.0-alpha.3" }
-komainu-bearer-introspection = { path = "crates/bearer-introspection", version = "0.1.0-alpha.3" }
+komainu-resource-server = { path = "crates/resource-server", version = "0.1.0-alpha.3" }
 komainu = { path = "crates/komainu", version = "0.1.0-alpha.3" }
 
 # DDD building blocks (only komainu-domain and komainu-jose depend on it)

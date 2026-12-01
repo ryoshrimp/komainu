@@ -14,9 +14,9 @@ The [MCP authorization specification](https://modelcontextprotocol.io/specificat
   metadata of your MCP server ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)), reads its
   metadata ([RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)), registers (or uses a client ID
   metadata document), and gets an access token with PKCE.
-- Your MCP server is the resource server. It uses `komainu-bearer` and a verifier crate
-  (`komainu-bearer-introspection` or `komainu-bearer-jwt`) to check the token on every request.
-  The [example](../crates/bearer-introspection/examples/mcp_server.rs) is a complete MCP server
+- Your MCP server is the resource server. It uses `komainu-resource-server` and one of its verifiers
+  (the `introspection` or the `jwt` feature) to check the token on every request.
+  The [example](../crates/resource-server/examples/mcp_server.rs) is a complete MCP server
   built with [`rmcp`](https://crates.io/crates/rmcp) that does this.
 
 [docs/security/mcp-authorization.md](security/mcp-authorization.md) lists each requirement of the
@@ -105,7 +105,7 @@ and [Client ID metadata documents](../README.md#client-id-metadata-documents) fo
 
 ## 3. Protect your MCP server
 
-Start from the example, [`mcp_server.rs`](../crates/bearer-introspection/examples/mcp_server.rs).
+Start from the example, [`mcp_server.rs`](../crates/resource-server/examples/mcp_server.rs).
 It is an `rmcp` Streamable HTTP server with one tool (`whoami`).
 
 **Register the MCP server in komainu** as a confidential client that may introspect tokens issued
@@ -125,15 +125,15 @@ in the example), with a lowercase scheme and host and no trailing `/`. The same 
 byte for byte (see [#104](https://github.com/ryoshrimp/komainu/issues/104)).
 
 For a JWT-verifying server, start from
-[`jwt_mcp_server.rs`](../crates/bearer-jwt/examples/jwt_mcp_server.rs) instead. It needs no client
+[`jwt_mcp_server.rs`](../crates/resource-server/examples/jwt_mcp_server.rs) instead. It needs no client
 in komainu and no secret, only `MCP_AS_ISSUER`, `MCP_RESOURCE` and `MCP_LISTEN`:
-`cargo run -p komainu-bearer-jwt --example jwt_mcp_server`.
+`cargo run -p komainu-resource-server --features jwt --example jwt_mcp_server`.
 
 **Run the example:**
 
 ```sh
 MCP_CLIENT_ID=<client_id> MCP_CLIENT_SECRET=<client_secret> \
-  cargo run -p komainu-bearer-introspection --example mcp_server
+  cargo run -p komainu-resource-server --features introspection --example mcp_server
 ```
 
 | Variable | Required | Default |
@@ -183,7 +183,7 @@ Two limits of the example to know before you copy it:
 
 ## 4. Choosing a verifier
 
-| | Introspection (`komainu-bearer-introspection`) | JWT (`komainu-bearer-jwt`) |
+| | Introspection (`introspection` feature of `komainu-resource-server`) | JWT (`jwt` feature of `komainu-resource-server`) |
 |---|---|---|
 | How | Asks komainu's `POST /introspect` about every token | Checks the signature and claims of an [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) JWT with the keys at `GET /jwks` |
 | Revocation | Seen on the next request | Not seen before `exp` |
@@ -195,9 +195,9 @@ Clients that register through DCR or CIMD get opaque access tokens unless you se
 `access_token_format = "jwt"` in `[registration]` or `[client_metadata_document]` (this needs
 `access_token_audiences` and `[signing]`; `access_token_signing_alg` is `ES256` by default). Use
 the JWT verifier for clients that get JWTs and prefer to save the round trip; otherwise use
-introspection. The two crates are described in
-their READMEs: [komainu-bearer-introspection](../crates/bearer-introspection/README.md) and
-[komainu-bearer-jwt](../crates/bearer-jwt/README.md).
+introspection. The two verifiers are described in
+their module documentation: [`introspection`](../crates/resource-server/src/introspection/mod.rs) and
+[`jwt`](../crates/resource-server/src/jwt/mod.rs).
 
 ## 5. Try it locally
 
