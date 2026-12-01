@@ -1,9 +1,11 @@
 // リポジトリの Markdown を HTML にする。リンクはサイトか GitHub に向け直す。
 import path from 'node:path';
 import { localePath, type Lang } from '../i18n';
+import { docHeading } from '../i18n/doc-headings';
 import { Marked, type Token } from 'marked';
 import { allSpecs } from '../data/specs';
 import { guideHref, guidePages, slugify } from './guide-sections';
+import { phraseHtml } from './phrase';
 import { repoUrl } from './repo';
 
 /** `source`（リポジトリの根からのパス）の中に書かれたリンクを向け直す。 */
@@ -47,12 +49,18 @@ function plainText(html: string): string {
     .replaceAll('&#39;', "'");
 }
 
-/** ブロックの Markdown。見出しに id を付け、表は横に流せる箱で包む。 */
+/**
+ * ブロックの Markdown。見出しに id を付け、表は横に流せる箱で包む。
+ * 日本語ページでは見出しだけを対訳表の文言に置き換える。id は英語の見出しから作るので変わらない。
+ */
 export function renderMarkdown(markdown: string, source: string, lang: Lang): string {
   const html = parser(source, lang).parse(markdown, { async: false });
   return html
     .replace(/<h([2-4])>([\s\S]*?)<\/h\1>/g, (_, level: string, inner: string) => {
-      return `<h${level} id="${slugify(plainText(inner))}">${inner}</h${level}>`;
+      const text = plainText(inner);
+      const id = slugify(text);
+      if (lang === 'en') return `<h${level} id="${id}">${inner}</h${level}>`;
+      return `<h${level} id="${id}" lang="ja"><span class="phrase">${phraseHtml(docHeading(text, lang, source))}</span></h${level}>`;
     })
     .replaceAll('<table>', '<div class="table-scroll"><table>')
     .replaceAll('</table>', '</table></div>');

@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import { localePath, ui, type Lang } from '../i18n';
+import Phrase from '../components/Phrase.astro';
 import Code from '../components/Code.astro';
 import { specHref } from '../data/specs';
 import { workspaceVersion } from '../lib/repo';
@@ -71,8 +72,8 @@ let komainu = Komainu::builder()
       <h1 class="serif">{t.heroTitle[0]}<br>{t.heroTitle[1]}</h1>
       <p class="lead">{t.lead}</p>
       <div class="actions">
-        <a class="btn btn-primary" href={localePath(lang, '/get-started/')}>{t.getStarted}</a>
-        <a class="btn btn-outline" href="https://github.com/ryoshrimp/komainu">{t.viewOnGithub}</a>
+        <a class="btn btn-primary" href={localePath(lang, '/get-started/')}><Phrase lang={lang} text={t.getStarted} /></a>
+        <a class="btn btn-outline" href="https://github.com/ryoshrimp/komainu"><Phrase lang={lang} text={t.viewOnGithub} /></a>
       </div>
     </div>
     <div class="seigaiha emblem">
@@ -88,7 +89,7 @@ let komainu = Komainu::builder()
   <section id="mcp" class="wrap block">
     <div class="stack intro">
       <p class="eyebrow">{t.mcpEyebrow}</p>
-      <h2 class="section-title">{t.bothSides}</h2>
+      <h2 class="section-title"><Phrase lang={lang} text={t.bothSides} /></h2>
       <p class="muted">{t.bothSidesText}</p>
     </div>
     <div class="pair">
@@ -97,14 +98,14 @@ let komainu = Komainu::builder()
           <div class="side-head">
             <p class="kanji-num" aria-hidden="true" lang="ja">{side.kanji}</p>
             <div>
-              <h3>{side.title}</h3>
+              <h3><Phrase lang={lang} text={side.title} /></h3>
               <p class="small muted">{side.sub}</p>
             </div>
           </div>
           <div class="stack">
             {side.rows.map((row) => (
               <a class="side-row" href={localePath(lang, specHref(row.id))}>
-                <span>{row.text}</span>
+                <span><Phrase lang={lang} text={row.text} /></span>
                 <span class="mono muted">{row.rfc}</span>
               </a>
             ))}
@@ -117,42 +118,42 @@ let komainu = Komainu::builder()
   <section id="features" class="seigaiha">
     <div class="wrap block">
       <div class="heading-row">
-        <h2 class="section-title on-wave">{t.secure}</h2>
+        <h2 class="section-title on-wave"><Phrase lang={lang} text={t.secure} /></h2>
         <p class="muted on-wave">{t.secureSub}</p>
       </div>
       <div class="features">
         {features.map((feature) => (
           <div class="card feature">
             <p class="kanji-num small" aria-hidden="true" lang="ja">{feature.num}</p>
-            <h3>{feature.title}</h3>
+            <h3><Phrase lang={lang} text={feature.title} /></h3>
             <p class="small muted">{feature.text}</p>
           </div>
         ))}
       </div>
-      <p class="on-wave more"><a href={localePath(lang, '/specs/')}><strong>{t.seeEvery}</strong></a></p>
+      <p class="on-wave more"><a href={localePath(lang, '/specs/')}><strong><Phrase lang={lang} text={t.seeEvery} /></strong></a></p>
     </div>
   </section>
 
   <section id="install" class="wrap block">
     <div class="heading-row">
-      <h2 class="section-title">{t.install}</h2>
+      <h2 class="section-title"><Phrase lang={lang} text={t.install} /></h2>
       <p class="muted">{t.installSub}</p>
     </div>
     <div class="ways">
       <div class="stack way">
-        <h3>{t.asServer}</h3>
+        <h3><Phrase lang={lang} text={t.asServer} /></h3>
         <p class="small muted">{t.asServerText}</p>
         <Code code={serverCode} />
       </div>
       <div class="stack way">
-        <h3>{t.asLibrary}</h3>
+        <h3><Phrase lang={lang} text={t.asLibrary} /></h3>
         <p class="small muted">{t.asLibraryText}</p>
         <Code code={libraryCode} lang="rust" />
       </div>
     </div>
     <div class="actions">
-      <a class="btn btn-primary" href={localePath(lang, '/get-started/')}>{t.readGuide}</a>
-      <a class="btn btn-outline" href="https://docs.rs/komainu">{t.apiDocs}</a>
+      <a class="btn btn-primary" href={localePath(lang, '/get-started/')}><Phrase lang={lang} text={t.readGuide} /></a>
+      <a class="btn btn-outline" href="https://docs.rs/komainu"><Phrase lang={lang} text={t.apiDocs} /></a>
     </div>
   </section>
 </Base>
@@ -161,6 +162,7 @@ let komainu = Komainu::builder()
   .hero { padding-top: 48px; padding-bottom: 72px; display: flex; flex-wrap: wrap; align-items: center; gap: 56px; }
   .hero-copy { flex: 1 1 460px; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
   .hero-copy h1 { font-size: clamp(44px, 6.4vw, 84px); line-height: 1.08; letter-spacing: -0.01em; }
+  .hero-copy h1:lang(ja) { line-height: 1.2; letter-spacing: 0; }
   .hero-copy .lead { max-width: 30em; }
   .hero-copy .actions { padding-top: 8px; }
   .version { align-self: flex-start; font-size: 14px; font-weight: 500; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 4px 14px; }
@@ -175,8 +177,9 @@ let komainu = Komainu::builder()
   .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 20px; }
   .side { padding: 32px; display: flex; flex-direction: column; gap: 20px; }
   .side-head { display: flex; align-items: center; gap: 20px; }
-  .side-head .kanji-num { font-size: 64px; line-height: 1; }
+  .side-head .kanji-num { font-size: clamp(48px, 14vw, 64px); line-height: 1; }
   .side-head h3 { font-size: 22px; line-height: 1.3; }
+  .side-head h3:lang(ja) { font-size: 20px; }
   .side-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; padding: 12px 0; border-top: 1px solid var(--line); text-decoration: none; color: var(--ink); }
   .side-row .mono { font-size: 13px; }
 

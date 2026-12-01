@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import Phrase from '../components/Phrase.astro';
 import { specGroups, specHref } from '../data/specs';
 import { localePath, ui, type Lang } from '../i18n';
 import { repoUrl } from '../lib/repo';
@@ -24,7 +25,7 @@ const jose = ['RFC 7515', 'RFC 7517', 'RFC 7518', 'RFC 7519', 'RFC 7638', 'RFC 8
   <div class="narrow">
     <div class="stack" style="gap: 16px; max-width: 44em">
       <p class="eyebrow">{t.eyebrow}</p>
-      <h1 class="page-title">{t.heading}</h1>
+      <h1 class="page-title"><Phrase lang={lang} text={t.heading} /></h1>
       <p class="lead">{t.lead}</p>
     </div>
 
@@ -35,7 +36,7 @@ const jose = ['RFC 7515', 'RFC 7517', 'RFC 7518', 'RFC 7519', 'RFC 7638', 'RFC 8
 
     {specGroups.map((group) => (
       <section class="stack group" style="gap: 16px">
-        <h2 class="sub-title">{group.title[lang]}</h2>
+        <h2 class="sub-title"><Phrase lang={lang} text={group.title[lang]} /></h2>
         <ul class="card rows">
           {group.specs.map((spec) => (
             <li id={spec.id} data-mcp={spec.mcp ? '' : undefined}>
@@ -48,7 +49,7 @@ const jose = ['RFC 7515', 'RFC 7517', 'RFC 7518', 'RFC 7519', 'RFC 7638', 'RFC 8
               </div>
               <p class="marks">
                 {spec.mcp && <span class="badge-mcp">MCP</span>}
-                <a class="small" href={localePath(lang, specHref(spec.id))}><strong>{t.checklist}</strong></a>
+                <a class="small" href={localePath(lang, specHref(spec.id))}><strong><Phrase lang={lang} text={t.checklist} /></strong></a>
               </p>
             </li>
           ))}
@@ -58,14 +59,14 @@ const jose = ['RFC 7515', 'RFC 7517', 'RFC 7518', 'RFC 7519', 'RFC 7638', 'RFC 8
 
     <div class="card-grid">
       <div class="card aside">
-        <h2>{t.jose}</h2>
+        <h2><Phrase lang={lang} text={t.jose} /></h2>
         <p class="small muted">{t.joseText}</p>
         <p class="mono">{jose.map((number) => <a href={rfcUrl(number)}>{number}</a>)}</p>
       </div>
       <div class="card aside">
-        <h2>{t.notYet}</h2>
+        <h2><Phrase lang={lang} text={t.notYet} /></h2>
         <p class="small muted">{t.notYetText}</p>
-        <p class="small"><a href={`${repoUrl}/issues/35`}><strong>{t.follow}</strong></a></p>
+        <p class="small"><a href={`${repoUrl}/issues/35`}><strong><Phrase lang={lang} text={t.follow} /></strong></a></p>
       </div>
     </div>
   </div>

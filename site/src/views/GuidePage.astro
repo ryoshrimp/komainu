@@ -1,6 +1,7 @@
 ---
 // 元文書（docs/getting-started.md、docs/mcp.md、README.md）の節から、ガイドの 1 ページを描画する。
 import Base from '../layouts/Base.astro';
+import Phrase from '../components/Phrase.astro';
 import GuideNav from '../components/GuideNav.astro';
 import { guideMarkdown, slugify, type GuidePage } from '../lib/guide-sections';
 import { renderMarkdown } from '../lib/markdown';
@@ -29,7 +30,7 @@ const editAnchor = Array.isArray(page.headings) ? `#${slugify(page.headings[0]!)
     <article class="article">
       <div class="stack" style="gap: 16px">
         <p class="eyebrow">{t.eyebrow}</p>
-        <h1 class="page-title">{page.title[lang]}</h1>
+        <h1 class="page-title"><Phrase lang={lang} text={page.title[lang]} /></h1>
         {page.source === 'docs/getting-started.md' && <p class="small muted">{t.continuesBefore}<a href={localePath(lang, '/get-started/')}>{t.runServer}</a>{t.continuesAfter}</p>}
         {u.englishNote && <p class="small muted">{u.englishNote}</p>}
       </div>

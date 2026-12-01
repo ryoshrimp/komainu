@@ -1,0 +1,13 @@
+---
+// 見出しなどの短い文言。日本語は文節で折り返すようにする（lib/phrase.ts）。英語はそのまま出す。
+import type { Lang } from '../i18n';
+import { phraseHtml } from '../lib/phrase';
+
+interface Props {
+  lang: Lang;
+  text: string;
+}
+
+const { lang, text } = Astro.props;
+---
+{lang === 'ja' ? <span class="phrase" set:html={phraseHtml(text)} /> : text}

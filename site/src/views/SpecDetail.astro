@@ -1,9 +1,11 @@
 ---
 // 仕様ごとのページ。中身は docs/security/<id>.md から作る。
 import Base from '../layouts/Base.astro';
+import Phrase from '../components/Phrase.astro';
 import { specById, specHref, type Spec } from '../data/specs';
 import { loadChecklist } from '../lib/checklist';
 import { localePath, ui, type Lang } from '../i18n';
+import { docHeading } from '../i18n/doc-headings';
 import { guidePages, slugify } from '../lib/guide-sections';
 import { repoUrl } from '../lib/repo';
 
@@ -45,33 +47,33 @@ const marks: Record<string, string> = { met: '●', configured: '●', partial: 
     </div>
 
     <section class="stack" style="gap: 16px; max-width: 46em">
-      <h2 class="sub-title">{t.spec.plainWords}</h2>
+      <h2 class="sub-title"><Phrase lang={lang} text={t.spec.plainWords} /></h2>
       {spec.plain[lang].map((paragraph) => <p>{paragraph}</p>)}
     </section>
 
     {guideLinks.length > 0 && (
       <section class="stack" style="gap: 12px">
-        <h2 class="sub-title">{t.spec.inKomainu}</h2>
+        <h2 class="sub-title"><Phrase lang={lang} text={t.spec.inKomainu} /></h2>
         <ul class="links">
-          {guideLinks.map((guide) => <li><a href={guide.href}><strong>{guide.title}</strong></a></li>)}
+          {guideLinks.map((guide) => <li><a href={guide.href}><strong><Phrase lang={lang} text={guide.title} /></strong></a></li>)}
         </ul>
       </section>
     )}
 
     <section class="stack" style="gap: 20px">
-      <h2 class="sub-title">{t.spec.reqByReq}</h2>
+      <h2 class="sub-title"><Phrase lang={lang} text={t.spec.reqByReq} /></h2>
       {t.englishNote && <p class="small muted">{t.englishNote}</p>}
       <ul class="counts">
         {checklist.counts.map((entry) => (
           <li class="card">
             <strong class="serif">{entry.count}</strong>
-            <span class="small muted">{t.status[entry.kind]}</span>
+            <span class="small muted"><Phrase lang={lang} text={t.status[entry.kind]} /></span>
           </li>
         ))}
       </ul>
       {checklist.tables.map((table) => (
         <>
-          {table.title && <h3 class="table-title" id={slugify(table.title)} lang={docLang}>{table.title}</h3>}
+          {table.title && <h3 class="table-title" id={slugify(table.title)}><Phrase lang={lang} text={docHeading(table.title, lang, checklist.source)} /></h3>}
           {table.leadHtml && <div class="prose" lang={docLang} set:html={table.leadHtml} />}
           <div class="table-scroll">
             <table>
@@ -98,7 +100,7 @@ const marks: Record<string, string> = { met: '●', configured: '●', partial: 
 
     {related.length > 0 && (
       <section class="stack" style="gap: 16px">
-        <h2 class="sub-title">{t.spec.worksWith}</h2>
+        <h2 class="sub-title"><Phrase lang={lang} text={t.spec.worksWith} /></h2>
         <ul class="related">
           {related.map((other) => (
             <li class="card">
@@ -128,6 +130,7 @@ const marks: Record<string, string> = { met: '●', configured: '●', partial: 
   .counts strong { font-size: 32px; line-height: 1.2; }
   .table-title { font-size: 20px; margin-top: 8px; }
   table { min-width: 760px; }
+  thead th { white-space: nowrap; }
   .section { white-space: nowrap; }
   .requirement { min-width: 220px; }
   .status { white-space: nowrap; font-weight: 700; }

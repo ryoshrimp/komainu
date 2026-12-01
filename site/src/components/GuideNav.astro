@@ -1,5 +1,6 @@
 ---
 // Get started の左の目次。current はいまのページの slug（最初のページは ''）。
+import Phrase from './Phrase.astro';
 import { guidePages } from '../lib/guide-sections';
 import { localePath, ui, type Lang } from '../i18n';
 
@@ -24,7 +25,7 @@ const referencePages = guidePages.filter((p) => p.group === 'reference');
         <a
           href={localePath(lang, page.slug ? `/get-started/${page.slug}/` : '/get-started/')}
           aria-current={page.slug === current ? 'page' : undefined}
-        >{page.title}</a>
+        ><Phrase lang={lang} text={page.title} /></a>
       ))}
     </div>
   ))}
@@ -34,9 +35,9 @@ const referencePages = guidePages.filter((p) => p.group === 'reference');
       <a
         href={localePath(lang, `/get-started/${page.slug}/`)}
         aria-current={page.slug === current ? 'page' : undefined}
-      >{page.title[lang]}</a>
+      ><Phrase lang={lang} text={page.title[lang]} /></a>
     ))}
-    <a href={localePath(lang, '/specs/')}>{t.supportedSpecs}</a>
+    <a href={localePath(lang, '/specs/')}><Phrase lang={lang} text={t.supportedSpecs} /></a>
     <a href="https://docs.rs/komainu">{t.rustApi}</a>
   </div>
 </nav>
