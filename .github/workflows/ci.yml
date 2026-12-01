@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 env:
@@ -28,6 +28,21 @@ jobs:
           else
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
           fi
+
+  # main に入れてよいのは、このリポジトリの develop と hotfix/* だけ。
+  # main は Cloudflare の本番ブランチなので、リリース前の変更が直接入るとサイトが先に更新される。
+  base-branch:
+    if: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull requests to main come from develop or hotfix/*
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          if [ "$SAME_REPO" = true ] && [[ "$HEAD_REF" == develop || "$HEAD_REF" == hotfix/* ]]; then exit 0; fi
+          echo "::error::main accepts pull requests only from develop or hotfix/*. Open this pull request against develop."
+          exit 1
 
   lint:
     needs: changes
@@ -88,7 +103,7 @@ jobs:
       - run: cargo test -p komainu-resource-server --all-features
 
   check:
-    needs: [lint, test, features]
+    needs: [base-branch, lint, test, features, site]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
