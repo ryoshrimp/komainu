@@ -217,7 +217,7 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 - リダイレクト URI のスキームは `https` である。公開クライアントだけが、ループバックの `http`（RFC 8252 §7.3）と、ドットを含む逆ドメイン形式のカスタムスキーム（RFC 8252 §7.1）を使える。機密クライアントに `http` は許さない（RFC 9700 §2.6）。ループバック URI はポートを無視して照合し、プライベート URI スキームは `clients.allow_private_use_redirect_schemes` が `true` のときだけ受け付ける（→ [§4.21](#リダイレクト-uri-の照合と登録)）。
 - `default_scopes` は `allowed_scopes` の部分集合である。`allowed_scopes` は、設定の `[[scopes]]` で定義したスコープだけを使える。
 - CORS を許す `allowed_origins` は、公開クライアントだけが最大 10 件持つ（→ [§4.21](#ブラウザベースのアプリcors)）。
-- JWT アクセストークン、Introspection の許可、署名アルゴリズムに関する登録内容は → `tokens/`。
+- JWT アクセストークン、Introspection の許可、署名アルゴリズムに関する登録内容は → [tokens §4.1](../tokens/README.md#41-アクセストークンの形式)、[§4.4](../tokens/README.md#44-introspection)。
 
 ### 4.10 発行する値の形式と長さ
 

@@ -5,6 +5,7 @@
 |---|---|
 | [core/](core/README.md) 認可サーバーのコア | ドメインモデル、port と adapter、認可コード・クライアントクレデンシャル・リフレッシュトークン、ログイン・同意・セッション、監査、サーバーと管理 CLI |
 | [clients/](clients/README.md) クライアント登録と認証 | 動的クライアント登録（RFC 7591 / 7592）、Client ID Metadata Document、登録ポリシーの検査、自己申告のクライアントの画面の警告と認可エラーの保留、JWT アサーション（`private_key_jwt`、`jwt-bearer` グラント、信頼する発行者） |
+| [tokens/](tokens/README.md) トークン | アクセストークンの形式（opaque と JWT）、audience と Resource Indicators（RFC 8707）、Introspection（RFC 7662）と JWT 形式の応答（RFC 9701）、失効（RFC 7009） |
 
 ## 運用
 - 領域の文書は main の実装の現状を表し、状態欄を持たない
@@ -58,10 +59,17 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | `duration-limits/` | #76, PR #72, PR #75, PR #81 | [core §4.21 クライアントが動く環境（時間の設定の上限）](core/README.md#時間の設定の上限) | |
 | `dynamic-client-registration/` | #30, PR #72 | [clients §4.1 登録のモードとエンドポイント](clients/README.md#41-登録のモードとエンドポイント)、[clients §4.2 初期アクセストークン](clients/README.md#42-初期アクセストークン)、[clients §4.3 クライアントメタデータの検証](clients/README.md#43-クライアントメタデータの検証)、[clients §4.4 更新と削除](clients/README.md#44-更新と削除)、[clients §4.5 software statement](clients/README.md#45-software-statement)、[clients §4.8 自己申告のクライアントの画面と認可エラー](clients/README.md#48-自己申告のクライアントの画面と認可エラー)、[clients §4.10 監査と保存](clients/README.md#410-監査と保存) | |
 | `framing-and-pkce-reuse/` | #56, #57, PR #86 | [core §4.20 PKCE](core/README.md#420-pkce)、[core §4.21 クライアントが動く環境（画面の埋め込み）](core/README.md#画面の埋め込みframe_ancestors) | |
+| `jwt-access-token-for-dcr-cimd/` | #101, PR #110 | [tokens §4.9 DCR と CIMD のクライアントのポリシー](tokens/README.md#49-dcr-と-cimd-のクライアントのポリシー)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
+| `jwt-access-tokens/` | #29, PR #61 | [tokens §4.1 アクセストークンの形式](tokens/README.md#41-アクセストークンの形式)、[tokens §4.3 失効と JWT](tokens/README.md#43-失効と-jwt)、[tokens §4.8 運用](tokens/README.md#48-運用)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
 | `jwt-bearer-mark-used/` | #115, #30, PR #123 | [clients §5 jwt-bearer でも使用を記録する（mark_used）](clients/README.md#jwt-bearer-でも使用を記録するmark_used) | |
+| `jwt-introspection-response/` | #29, PR #65 | [tokens §4.5 JWT 形式の Introspection 応答](tokens/README.md#45-jwt-形式の-introspection-応答)、[tokens §4.7 メタデータ](tokens/README.md#47-メタデータ)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録)、[tokens §6 未対応と今後](tokens/README.md#6-未対応と今後) | |
 | `native-apps/` | #28, PR #54 | [core §4.21 クライアントが動く環境（リダイレクト URI の照合と登録）](core/README.md#リダイレクト-uri-の照合と登録) | |
 | `pkce/` | PR #21 | [core §4.20 PKCE](core/README.md#420-pkce) | |
 | `pkce/README.md` U-3 | #97 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #97 |
 | `policy-access-token-audiences-validation/` | #109, #101, PR #112 | [clients §4.9 ポリシーの設定と検査](clients/README.md#49-ポリシーの設定と検査) | |
 | `private-use-redirect-schemes/` | #103, PR #122 | [core §4.21 クライアントが動く環境（リダイレクト URI の照合と登録）](core/README.md#リダイレクト-uri-の照合と登録) | |
+| `resource-indicators/` | #28, PR #68 | [tokens §4.2 audience と Resource Indicators](tokens/README.md#42-audience-と-resource-indicators)、[tokens §4.4 Introspection](tokens/README.md#44-introspection)、[tokens §4.8 運用](tokens/README.md#48-運用)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録)、[tokens §6 未対応と今後](tokens/README.md#6-未対応と今後) | #67 |
 | `security-bcp/` | #28, PR #58 | [core §4.21 クライアントが動く環境（リダイレクト URI の照合と登録）](core/README.md#リダイレクト-uri-の照合と登録)、[core §4.21 クライアントが動く環境（リダイレクトの状態コード）](core/README.md#リダイレクトの状態コード) | |
+| `token-introspection/` | #29, PR #64 | [tokens §4.4 Introspection](tokens/README.md#44-introspection)、[tokens §4.7 メタデータ](tokens/README.md#47-メタデータ)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
+| `token-revocation/` | PR #13 | [tokens §4.6 失効](tokens/README.md#46-失効)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
+| `token-revocation/README.md` U-1 | #92 | [tokens §6 未対応と今後](tokens/README.md#6-未対応と今後) | #92 |
