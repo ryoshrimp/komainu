@@ -17,19 +17,19 @@ a breaking change bumps the minor version.
   builders `with_access_token_format` and `with_access_token_signing_alg`. The server
   configuration has the keys `access_token_format` and `access_token_signing_alg` in
   `[registration]` and `[client_metadata_document]`. The example `jwt_mcp_server` in
-  `komainu-bearer-jwt` (`cargo run -p komainu-bearer-jwt --example jwt_mcp_server`) is new, and
+  `komainu-resource-server` (`cargo run -p komainu-resource-server --features jwt --example jwt_mcp_server`) is new, and
   `scripts/mcp-e2e/run.sh [opaque|jwt|all]` runs a scenario for each format (CI runs both).
 - The login screen and the consent screen show an extra warning when a DCR or CIMD client's redirect
   URI is an `http` URI on loopback (`http://localhost`, `http://127.0.0.1` or `http://[::1]`). New fields: `LoginScreen::loopback_redirect`
   and `ConsentScreen::loopback_redirect` in `komainu-http`, `ConsentPrompt::loopback_redirect` and
   `LoginFormView::loopback_redirect` in `komainu-application`.
-- `Challenge::with_scope` and `Challenge::scope` in `komainu-bearer`, with
+- `Challenge::with_scope` and `Challenge::scope` in `komainu-resource-server`, with
   `ChallengeError::InvalidScope` and `ChallengeError::DuplicateScope`: the 401 responses (missing
   token, `invalid_token`) now carry the `scope` attribute of the challenge. A 400 never has it and a
   403 keeps only the scopes the handler required. The `mcp_server` example sets `scope="mcp"`.
 - Support for protecting an MCP server with komainu as its authorization server: the example
-  `mcp_server` in `komainu-bearer-introspection` (`cargo run -p komainu-bearer-introspection
-  --example mcp_server`, an `rmcp` server that checks tokens by introspection), the checklist
+  `mcp_server` in `komainu-resource-server` (`cargo run -p komainu-resource-server
+  --features introspection --example mcp_server`, an `rmcp` server that checks tokens by introspection), the checklist
   [docs/security/mcp-authorization.md](docs/security/mcp-authorization.md) for the MCP authorization
   specification (2026-07-28), the guide [docs/mcp.md](docs/mcp.md), and the end-to-end check
   `scripts/mcp-e2e/run.sh` (an MCP TypeScript SDK client, run in CI by the `mcp-e2e` job).
@@ -42,36 +42,33 @@ a breaking change bumps the minor version.
   `Komainu::metadata_response` and `BuildError::SignedMetadataRequiresSigning`. In
   `komainu-application`: `CachedJwtSigner`, which reuses a signed JWT while the signing key stays
   active (used for `signed_metadata`). The checklist is [docs/security/rfc8414.md](docs/security/rfc8414.md).
-- The `komainu-bearer-jwt` crate, for a resource server in another process: `JwtVerifier`, a
+- The `jwt` feature of `komainu-resource-server` (`komainu_resource_server::jwt`), for a resource server in another process: `JwtVerifier`, a
   `TokenVerifier` that checks RFC 9068 JWT access tokens locally (`typ`, allowed `alg`, signature,
   `iss`, `aud`, `exp`), with `JwtVerifierBuilder`, `KeySource` (`JwksUri`, `Discover` through RFC 8414
-  metadata, `Static`), `BuildError`, `KeyFetchError`, and `Clock` with `SystemClock`. Keys are
+  metadata, `Static`), `BuildError` and `KeyFetchError`. Keys are
   cached and fetched again for an unknown `kid`. A revocation is not detected before `exp`.
-- The `komainu-bearer-introspection` crate, for a resource server in another process:
+- The `introspection` feature of `komainu-resource-server` (`komainu_resource_server::introspection`), for a resource server in another process:
   `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's introspection
   endpoint (RFC 7662) about every token, with `IntrospectionVerifierBuilder`,
   `IntrospectionEndpoint` (`Url`, `Discover` through RFC 8414 metadata), `ClientCredentials`,
   `ClientAuthMethod` (`ClientSecretBasic`, `ClientSecretPost`), `BuildError` and
   `IntrospectionError`. Answers are not cached, so a revocation is seen on the next request.
-- `komainu-bearer`: the shared parts for token verifiers, `Clock` and `SystemClock`,
-  `ServerUrlKind` with `check_server_url` (the URL rules for an authorization server's issuer,
-  `jwks_uri` and endpoints) and `authorization_server_metadata_url` (the RFC 8414 §3.1 metadata
-  URL), and `parse_scope` (a `scope` value to a set). They moved from `komainu-bearer-jwt`
-  without a change in behavior.
+- `komainu-resource-server`: the shared parts for token verifiers, `Clock` and `SystemClock`.
 - `komainu-jose`: `jws::peek_header`, which reads the header of a JWS Compact string without
   verifying the signature (it fails like `jws::verify` on a malformed token, `alg: none` or `crit`).
-- The `komainu-bearer` crate (RFC 6750, for a resource server): `bearer_from_headers`,
+- The `komainu-resource-server` crate (RFC 6750, for a resource server): `bearer_from_headers`,
   `bearer_from_form`, `BearerToken`, `BearerError`, `Challenge` (with `realm` and RFC 9728
   `resource_metadata`), `BearerConfig` (the resource server's own Resource URI is required;
   `allow_form_body`, `with_max_form_bytes`, `with_challenge`), the axum `BearerLayer`, the
   `Authenticated` extractor with `require_scopes`, `BearerRejection`, and the `TokenVerifier`
   trait with `VerifiedToken` and `VerifyError`. The audience is always checked; a token in the URI query is never read.
 - `komainu_http::TokenServiceVerifier`, a `TokenVerifier` for a resource server in the same
-  process as komainu, and `komainu::bearer` (the `http` feature re-exports `komainu-bearer`).
+  process as komainu, and `komainu::resource_server` (the `http` feature re-exports `komainu-resource-server`,
+  without the `jwt` and `introspection` verifiers).
 - The example `resource_server` (`cargo run -p komainu --example resource_server`) and the
   checklist [docs/security/rfc6750.md](docs/security/rfc6750.md).
 - Protected resource metadata (RFC 9728) for a resource server: `ProtectedResourceMetadata` and
-  `ProtectedResourceMetadataError` in `komainu-bearer` (the JSON document and `router()`, which
+  `ProtectedResourceMetadataError` in `komainu-resource-server` (the JSON document and `router()`, which
   serves it at `/.well-known/oauth-protected-resource` plus the resource's path),
   `BearerConfig::with_metadata` and `BearerConfig::metadata` (the challenge's `resource_metadata`
   becomes the document's URL), `BearerConfigError::MetadataResourceMismatch`, and
@@ -648,8 +645,6 @@ a breaking change bumps the minor version.
 - An authorization request whose `code_challenge` was already used for an issued code of the same
   client is now rejected with `invalid_request`. Clients that send a constant `code_verifier`
   must make a new one for each request.
-- `komainu_bearer_jwt::Clock` and `komainu_bearer_jwt::SystemClock` are now re-exports of
-  `komainu_bearer::Clock` and `komainu_bearer::SystemClock`; the paths and the types stay usable.
 
 ### Fixed
 

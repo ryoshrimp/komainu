@@ -11,8 +11,8 @@ argument prints the usage and exits with 2):
 
 | Scenario | MCP server example | Access token of the DCR client |
 |---|---|---|
-| `opaque` | `crates/bearer-introspection/examples/mcp_server.rs` (introspection) | opaque |
-| `jwt` | `crates/bearer-jwt/examples/jwt_mcp_server.rs` | JWT (`[signing]` on) |
+| `opaque` | `crates/resource-server/examples/mcp_server.rs` (introspection) | opaque |
+| `jwt` | `crates/resource-server/examples/jwt_mcp_server.rs` | JWT (`[signing]` on) |
 
 Check 11 confirms the format of the access token the SDK received. The jwt scenario uses a fixed
 `signing.encryption_key` that is written in `run.sh` and is for this e2e only; never use it
