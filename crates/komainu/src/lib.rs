@@ -10,7 +10,7 @@
 //! |---|---|
 //! | `std` (default) | [`adapter_std`]: system clock, OS randomness, Argon2id hasher; builder defaults |
 //! | `postgres` (default) | [`adapter_postgres`]: the PostgreSQL store |
-//! | `http` (default) | [`http`]: the axum router and the screens; [`Komainu::router`]; [`bearer`]: Bearer token helpers and protected resource metadata |
+//! | `http` (default) | [`http`]: the axum router and the screens; [`Komainu::router`]; [`resource_server`]: Bearer token helpers and protected resource metadata (without the `jwt` and `introspection` verifiers) |
 //! | `reqwest` (default) | [`adapter_reqwest`]: SSRF-safe fetchers of `jwks_uri` and client ID metadata documents; the builder's default fetchers |
 //!
 //! The router is built for axum 0.8; add `axum = "0.8"` to your own dependencies to merge or
@@ -79,7 +79,7 @@ pub use komainu_adapter_reqwest as adapter_reqwest;
 pub use komainu_http as http;
 
 #[cfg(feature = "http")]
-pub use komainu_bearer as bearer;
+pub use komainu_resource_server as resource_server;
 
 pub use komainu_application::{
     ApplicationConfigError, KeySealer, RevokeOutcome, RotationReport, SealError, SigningConfig,
@@ -91,3 +91,6 @@ pub use komainu_domain::{SigningAlgorithm, SigningPolicy};
 pub use komainu_adapter_std::AesGcmKeySealer;
 
 pub use builder::{BuildError, Komainu, KomainuBuilder};
+
+#[cfg(all(doctest, feature = "http"))]
+mod compile_fail;

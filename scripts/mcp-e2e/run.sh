@@ -84,8 +84,8 @@ fi
 
 step "build"
 cargo build -p komainu-server --bin komainu
-cargo build -p komainu-bearer-introspection --example mcp_server
-cargo build -p komainu-bearer-jwt --example jwt_mcp_server
+cargo build -p komainu-resource-server --features introspection --example mcp_server
+cargo build -p komainu-resource-server --features jwt --example jwt_mcp_server
 TARGET="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 KOMAINU="$TARGET/debug/komainu"
 

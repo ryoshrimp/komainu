@@ -101,23 +101,23 @@ impl Komainu {
     /// server's tokens, with `authorization_servers` set to the issuer.
     ///
     /// Add more members with the `with_*` methods of the result, then pass it to
-    /// [`komainu_bearer::BearerConfig::with_metadata`].
+    /// [`komainu_resource_server::BearerConfig::with_metadata`].
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`komainu_bearer::ProtectedResourceMetadata::new`] for `resource`, and
-    /// `InvalidAuthorizationServer` when the issuer is not an acceptable identifier, such as
-    /// a non-loopback `http` URL from [`HttpConfig::new_insecure`] or a value that is not in
-    /// normalized form (`https://Auth.example`).
+    /// Returns the errors of [`komainu_resource_server::ProtectedResourceMetadata::new`] for
+    /// `resource`, and `InvalidAuthorizationServer` when the issuer is not an acceptable
+    /// identifier, such as a non-loopback `http` URL from [`HttpConfig::new_insecure`] or a value
+    /// that is not in normalized form (`https://Auth.example`).
     #[cfg(feature = "http")]
     pub fn protected_resource_metadata(
         &self,
         resource: &str,
     ) -> Result<
-        komainu_bearer::ProtectedResourceMetadata,
-        komainu_bearer::ProtectedResourceMetadataError,
+        komainu_resource_server::ProtectedResourceMetadata,
+        komainu_resource_server::ProtectedResourceMetadataError,
     > {
-        komainu_bearer::ProtectedResourceMetadata::new(resource)?
+        komainu_resource_server::ProtectedResourceMetadata::new(resource)?
             .with_authorization_server(&self.metadata().issuer)
     }
 }

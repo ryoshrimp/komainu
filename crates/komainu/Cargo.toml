@@ -11,7 +11,7 @@ categories = ["authentication", "web-programming::http-server"]
 
 [features]
 default = ["http", "postgres", "std", "reqwest"]
-http = ["dep:komainu-http", "dep:axum", "dep:komainu-bearer"]
+http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server"]
 postgres = ["dep:komainu-adapter-postgres"]
 std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]
@@ -21,7 +21,7 @@ komainu-domain.workspace = true
 komainu-application.workspace = true
 komainu-http = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
-komainu-bearer = { workspace = true, optional = true }
+komainu-resource-server = { workspace = true, optional = true }
 komainu-adapter-postgres = { workspace = true, optional = true }
 komainu-adapter-std = { workspace = true, optional = true }
 komainu-adapter-reqwest = { workspace = true, optional = true }

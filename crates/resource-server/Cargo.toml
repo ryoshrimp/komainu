@@ -1,0 +1,78 @@
+[package]
+name = "komainu-resource-server"
+description = "Resource server support for komainu access tokens: RFC 6750 bearer tokens, RFC 9728 protected resource metadata, and token verification by RFC 9068 JWT or RFC 7662 introspection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["oauth2", "resource-server", "bearer", "jwt", "introspection"]
+categories = ["authentication", "web-programming::http-server"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+jwt = ["dep:komainu-jose", "dep:reqwest"]
+introspection = ["dep:reqwest"]
+
+[dependencies]
+# Required by the root (the former bearer crate)
+axum.workspace = true
+url.workspace = true
+thiserror.workspace = true
+form_urlencoded.workspace = true
+tower.workspace = true
+http-body-util.workspace = true
+tracing.workspace = true
+time.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Per verification method
+komainu-jose = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time"] }
+axum.workspace = true
+rmcp = { workspace = true, features = ["server", "macros", "transport-streamable-http-server"] }
+url.workspace = true
+
+[[example]]
+name = "mcp_server"
+required-features = ["introspection"]
+
+[[example]]
+name = "jwt_mcp_server"
+required-features = ["jwt"]
+
+[[test]]
+name = "layer"
+
+[[test]]
+name = "metadata"
+
+[[test]]
+name = "jwt_fetch"
+required-features = ["jwt"]
+
+[[test]]
+name = "jwt_verify"
+required-features = ["jwt"]
+
+[[test]]
+name = "introspection_build"
+required-features = ["introspection"]
+
+[[test]]
+name = "introspection_discover"
+required-features = ["introspection"]
+
+[[test]]
+name = "introspection_verify"
+required-features = ["introspection"]
+
+[lints]
+workspace = true

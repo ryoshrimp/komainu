@@ -10,8 +10,8 @@ use axum::response::{IntoResponse, Response};
 use komainu_application::{
     ClientInformation, RegistrationError, RegistrationMode, RegistrationRequest, RequestContext,
 };
-use komainu_bearer::{BearerError, Challenge, InvalidRequestReason, bearer_from_headers};
 use komainu_domain::{OpaqueToken, Secret};
+use komainu_resource_server::{BearerError, Challenge, InvalidRequestReason, bearer_from_headers};
 use serde::Serialize;
 
 use crate::middleware::Ctx;
@@ -46,7 +46,7 @@ fn invalid_metadata(description: &str) -> Response {
     )
 }
 
-/// 401 or 400 with a `WWW-Authenticate: Bearer` challenge built by `komainu-bearer`.
+/// 401 or 400 with a `WWW-Authenticate: Bearer` challenge built by `komainu-resource-server`.
 fn bearer_failure(error: &BearerError) -> Response {
     let (status, code, description) = match error {
         BearerError::Missing => (
