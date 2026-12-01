@@ -3,7 +3,7 @@
 ## 領域
 | 領域 | 内容 |
 |---|---|
-（T2〜T9 で、作った領域の行とリンクを足す）
+| [core/](core/README.md) 認可サーバーのコア | ドメインモデル、port と adapter、認可コード・クライアントクレデンシャル・リフレッシュトークン、ログイン・同意・セッション、監査、サーバーと管理 CLI |
 
 ## 運用
 - 領域の文書は main の実装の現状を表し、状態欄を持たない
@@ -11,9 +11,39 @@
 - マイルストーンの区切りで、`changes/` の文書を領域の文書に統合して消す。統合の直前のコミットにタグ `design-docs-<マイルストーン>` を打つ
 
 ## ロードマップ
-（T2 で authorization-server/README.md §8 の表を移す）
+RFC 6749 コアの後に足していく機能の順番。上から順に進める。
+
+| 順番 | 内容 | 状態 |
+|---|---|---|
+| 済 | トークン失効エンドポイント（RFC 7009）。`token-revocation/` の設計書 | 0.1.0-alpha.2 で実装済み |
+| 済 | JOSE クレート `komainu-jose`（JWS / JWK / JWT）。`jose/` の設計書 | 0.1.0-alpha.3 で実装済み |
+| 済 | PKCE（RFC 7636）。`pkce/` の設計書 | 次のリリースで実装済み（Unreleased） |
+| 済 | 認可サーバーメタデータ（RFC 8414）。`authorization-server-metadata/` の設計書 | 次のリリースで実装済み（Unreleased） |
+| 済 | JWT アサーションによるクライアント認証（`private_key_jwt`）と認可グラント（RFC 7521 / 7523）。`assertion/` の設計書、[#19](https://github.com/ryoshrimp/komainu/issues/19) | 次のリリースで実装済み（Unreleased） |
+| 済 | AS 署名鍵・JWKS・グラントと認証方式の拡張ポイント（[#27](https://github.com/ryoshrimp/komainu/issues/27)）。`signing-keys/` の設計書 | 次のリリースで実装済み（Unreleased） |
+| 済 | 認可応答の `iss` パラメータ（RFC 9207）と `authorization_response_iss_parameter_supported`。`authorization-response-iss/` の設計書 | 次のリリースで実装済み（Unreleased） |
+| 済 | ネイティブアプリ対応（RFC 8252）。`native-apps/` の設計書 | 次のリリースで実装済み（Unreleased） |
+| 済 | OAuth 2.0 セキュリティ BCP（RFC 9700）の点検と対応。`security-bcp/` の設計書、[チェックリスト](../security/rfc9700.md) | 次のリリースで実装済み（Unreleased） |
+| 済 | ブラウザベースのアプリ対応（RFC 10017）: `/token`・`/revoke` の CORS とリフレッシュトークンの最大寿命。`browser-based-apps/` の設計書、[チェックリスト](../security/rfc10017.md) | 次のリリースで実装済み（Unreleased） |
+| 済 | JWT アクセストークン（RFC 9068）。クライアントごとの形式・audience・署名アルゴリズム。`jwt-access-tokens/` の設計書、[チェックリスト](../security/rfc9068.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
+| 済 | トークン Introspection（RFC 7662）。`POST /introspect`、クライアントの `introspection_allowed`。`token-introspection/` の設計書、[チェックリスト](../security/rfc7662.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
+| 済 | JWT 形式の Introspection 応答（RFC 9701）。クライアントの `introspection_signed_response_alg`、`Accept: application/token-introspection+jwt`。`jwt-introspection-response/` の設計書、[チェックリスト](../security/rfc9701.md)、[#29](https://github.com/ryoshrimp/komainu/issues/29) | 次のリリースで実装済み（Unreleased） |
+| 済 | Resource Indicators（RFC 8707）。`resource` による audience の決定、クライアントの `introspection_resources`、Introspection の audience による絞り込み。`resource-indicators/` の設計書、[チェックリスト](../security/rfc8707.md)、[#28](https://github.com/ryoshrimp/komainu/issues/28) | 次のリリースで実装済み（Unreleased） |
+| 済 | 動的クライアント登録（RFC 7591 / 7592）。`POST /register`、`GET/PUT/DELETE /register/{client_id}`、初期アクセストークン、software statement、未確認クライアントの表示と、RFC 9700 §4.11.2 のエラー保留。`dynamic-client-registration/` の設計書、[RFC 7591 チェックリスト](../security/rfc7591.md)、[RFC 7592 チェックリスト](../security/rfc7592.md)、[#30](https://github.com/ryoshrimp/komainu/issues/30) | 次のリリースで実装済み（Unreleased） |
+| 済 | Client ID Metadata Document（draft-ietf-oauth-client-id-metadata-document-03）。URL の `client_id`、SSRF 対策付きの文書の取得、`[client_metadata_document]` の設定、AS メタデータの `client_id_metadata_document_supported`。`client-id-metadata-document/` の設計書、[チェックリスト](../security/client-id-metadata-document.md)、[#30](https://github.com/ryoshrimp/komainu/issues/30) | 次のリリースで実装済み（Unreleased） |
+| 未定 | OIDC | 順番は未定 |
+| 保留 | SAML 2.0 アサーション（RFC 7522） | 保留。XML 署名の検証が要るため。需要が出たら RFC 7521 の共通部分に足す |
 
 ## 旧文書との対応
 旧文書はタグ `design-docs-m1` で開ける（`git show design-docs-m1:docs/design/<旧パス>`、または GitHub でタグを選ぶ）。
 | 旧文書 | 出どころ | 新しい節 | 参照している開いた Issue |
 |---|---|---|---|
+| `authorization-server/` | PR #1 | [core §1 概要](core/README.md#1-概要)、[core §2 責務と範囲](core/README.md#2-責務と範囲)、[core §3 構成](core/README.md#3-構成)、[core §4 振る舞いの決定](core/README.md#4-振る舞いの決定)、[core §5 設計判断の記録](core/README.md#5-設計判断の記録)、[core §6 未対応と今後](core/README.md#6-未対応と今後) | |
+| `authorization-server/README.md` §8 | #35 | [ロードマップ](README.md#ロードマップ) | #35 |
+| `authorization-server/README.md` Q-2 | #93 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #93 |
+| `authorization-server/README.md` Q-6 | #94 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #94 |
+| `authorization-server/README.md` Q-7 | #95 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #95 |
+| `authorization-server/README.md` Q-8 | #2 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #2 |
+| `authorization-server/README.md` Q-9 | #96 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #96 |
+| `authorization-server/README.md` Q-10 | #3 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #3 |
+| `authorization-server/application.md` 発行する値の形式と長さ | #134 | [core §4.10 発行する値の形式と長さ](core/README.md#410-発行する値の形式と長さ) | #134 |
