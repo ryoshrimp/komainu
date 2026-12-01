@@ -364,12 +364,17 @@ a breaking change bumps the minor version.
   whose `code_challenge` was already used for an issued code of the same client, and writes the
   audit event `authorization.pkce_challenge_reused` (`AuditKind::AuthorizationPkceChallengeReused`).
   `AuthorizationCodeRepository::exists_with_challenge`.
+- `Client::MAX_ACCESS_TOKEN_AUDIENCES` in `komainu-domain`, the largest number of
+  `access_token_audiences` a client can have (10).
 
 ### Changed
 
 - Breaking (new values): `ApplicationConfigError::JwtAccessTokenWithoutAudience`,
   `JwtAccessTokenWithoutSigning` and `JwtAccessTokenAlgorithmDisabled`. An exhaustive `match` on
   `ApplicationConfigError` no longer compiles.
+- Breaking (new values): `ApplicationConfigError::AccessTokenAudiencesTooMany` and
+  `AccessTokenAudienceDuplicated`. An exhaustive `match` on `ApplicationConfigError` no longer
+  compiles.
 - `AccessTokenInfo` (from `TokenService::verify_access_token`) has a new public field `audiences`;
   code that builds `AccessTokenInfo` with a struct literal must set it.
 - A client with two or more `access_token_audiences` must send `resource` on `POST /token`; when
@@ -631,6 +636,9 @@ a breaking change bumps the minor version.
 
 - An extremely large duration setting no longer makes cleanup, token issuing or start-up panic
   (#76).
+- `ApplicationConfig::validate` rejects more than 10 or duplicate `access_token_audiences` in a
+  used `RegistrationPolicy` or `ClientMetadataDocumentPolicy`, so the server exits with code 2
+  instead of failing every registration or metadata document fetch (#109).
 
 ## [0.1.0-alpha.3] - 2026-11-24
 
