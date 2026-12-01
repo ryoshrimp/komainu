@@ -9,6 +9,8 @@ a breaking change bumps the minor version.
 
 ## [Unreleased]
 
+## [0.1.0-alpha.4] - 2026-12-01
+
 ### Added
 
 - JWT access tokens for DCR and CIMD clients ([#101](https://github.com/ryoshrimp/komainu/issues/101)).
@@ -56,6 +58,16 @@ a breaking change bumps the minor version.
 - `komainu-resource-server`: the shared parts for token verifiers, `Clock` and `SystemClock`.
 - `komainu-jose`: `jws::peek_header`, which reads the header of a JWS Compact string without
   verifying the signature (it fails like `jws::verify` on a malformed token, `alg: none` or `crit`).
+- `komainu-jose`: `jwt::Validation::accept_audience`, which accepts more `aud` values in addition
+  to the one given to `Validation::new`, and `jwt::peek_unverified`, which reads the registered
+  claims of a JWT without verifying anything (only to pick the verification key).
+- The checklists [docs/security/rfc6749.md](docs/security/rfc6749.md),
+  [docs/security/rfc7009.md](docs/security/rfc7009.md),
+  [docs/security/rfc7523.md](docs/security/rfc7523.md),
+  [docs/security/rfc7636.md](docs/security/rfc7636.md),
+  [docs/security/rfc8252.md](docs/security/rfc8252.md) and
+  [docs/security/rfc9207.md](docs/security/rfc9207.md), and the list of all checklists
+  [docs/security/README.md](docs/security/README.md).
 - The `komainu-resource-server` crate (RFC 6750, for a resource server): `bearer_from_headers`,
   `bearer_from_form`, `BearerToken`, `BearerError`, `Challenge` (with `realm` and RFC 9728
   `resource_metadata`), `BearerConfig` (the resource server's own Resource URI is required;
@@ -735,7 +747,8 @@ in an axum application.
   (`komainu_testkit::conformance`).
 - `minimal` and `custom_screens` examples in the `komainu` crate.
 
-[Unreleased]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.3...HEAD
+[Unreleased]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.4...HEAD
+[0.1.0-alpha.4]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.3...v0.1.0-alpha.4
 [0.1.0-alpha.3]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.2...v0.1.0-alpha.3
 [0.1.0-alpha.2]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.1...v0.1.0-alpha.2
 [0.1.0-alpha.1]: https://github.com/ryoshrimp/komainu/releases/tag/v0.1.0-alpha.1
