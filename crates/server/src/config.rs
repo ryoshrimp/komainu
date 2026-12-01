@@ -10,11 +10,14 @@ use figment::Figment;
 use figment::providers::{Env, Format, Toml};
 use komainu::AesGcmKeySealer;
 use komainu::adapter_std::OsSecureRandom;
-use komainu::application::RegistrationMode;
+use komainu::application::{HostPattern, RegistrationMode};
 use komainu::domain::{
-    GrantType, ResourceUri, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
+    AccessTokenFormat, GrantType, ResourceUri, ScopeToken, Secret, SigningAlgorithm,
+    TokenEndpointAuthMethod,
 };
-use komainu::http::{ContentSecurityPolicy, HttpConfig, HttpConfigError};
+use komainu::http::{
+    ContentSecurityPolicy, HttpConfig, HttpConfigError, MetadataConfig, MetadataConfigError, Url,
+};
 use serde::Deserialize;
 
 /// Defaults of every item that has one. `server.public_base_url` and `database.url` have
@@ -56,12 +59,30 @@ rotation_interval_secs = 3600
 
 [clients]
 allow_public = false
+allow_private_use_redirect_schemes = false
 
 [registration]
 mode = "disabled"
 access_token_audiences = []
+access_token_format = "opaque"
+access_token_signing_alg = "ES256"
 unused_client_ttl_secs = 86400
 require_software_statement = false
+
+[client_metadata_document]
+enabled = false
+allowed_hosts = []
+allowed_scopes = []
+access_token_audiences = []
+access_token_format = "opaque"
+access_token_signing_alg = "ES256"
+max_document_bytes = 5120
+unused_client_ttl_secs = 86400
+
+[metadata]
+ui_locales_supported = []
+publish_scopes = true
+signed_metadata = false
 
 [cleanup]
 enabled = true
@@ -104,6 +125,8 @@ pub struct Config {
     pub signing: SigningSection,
     pub clients: ClientsConfig,
     pub registration: RegistrationConfig,
+    pub client_metadata_document: ClientMetadataDocumentConfig,
+    pub metadata: MetadataSection,
     #[serde(default)]
     pub scopes: Vec<ScopeConfig>,
     pub cleanup: CleanupConfig,
@@ -174,6 +197,7 @@ impl SigningSection {
 #[derive(Debug, Deserialize)]
 pub struct ClientsConfig {
     pub allow_public: bool,
+    pub allow_private_use_redirect_schemes: bool,
 }
 
 /// Dynamic client registration (`[registration]`).
@@ -184,9 +208,50 @@ pub struct RegistrationConfig {
     /// Scopes a dynamic client may request. Omitted: every defined scope.
     pub allowed_scopes: Option<Vec<String>>,
     pub access_token_audiences: Vec<String>,
+    /// `opaque` or `jwt`.
+    pub access_token_format: String,
+    /// `ES256` or `RS256`. Used only when `access_token_format` is `jwt`.
+    pub access_token_signing_alg: String,
     /// 0 turns the automatic deletion of unused dynamic clients off.
     pub unused_client_ttl_secs: u64,
     pub require_software_statement: bool,
+}
+
+/// Client ID metadata documents (`[client_metadata_document]`).
+#[derive(Debug, Deserialize)]
+pub struct ClientMetadataDocumentConfig {
+    pub enabled: bool,
+    /// `app.example.com` (exact) or `*.example.com` (subdomains). Empty: every host.
+    pub allowed_hosts: Vec<String>,
+    /// Scopes such a client may request. Empty: every defined scope.
+    pub allowed_scopes: Vec<String>,
+    pub access_token_audiences: Vec<String>,
+    /// `opaque` or `jwt`.
+    pub access_token_format: String,
+    /// `ES256` or `RS256`. Used only when `access_token_format` is `jwt`.
+    pub access_token_signing_alg: String,
+    /// Largest document body in bytes, `1..=65536`.
+    pub max_document_bytes: usize,
+    /// 0 turns the automatic deletion of unused clients off; otherwise 3600 to 3153600000.
+    pub unused_client_ttl_secs: u64,
+}
+
+/// Optional authorization server metadata members (`[metadata]`).
+#[derive(Debug, Deserialize)]
+pub struct MetadataSection {
+    /// `service_documentation`: an absolute http(s) URL.
+    #[serde(default)]
+    pub service_documentation: Option<String>,
+    #[serde(default)]
+    pub op_policy_uri: Option<String>,
+    #[serde(default)]
+    pub op_tos_uri: Option<String>,
+    /// Well-formed language tags, e.g. `["ja", "en-US"]`.
+    pub ui_locales_supported: Vec<String>,
+    /// `false` omits `scopes_supported`.
+    pub publish_scopes: bool,
+    /// `true` adds `signed_metadata`; `[signing]` must be enabled.
+    pub signed_metadata: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -331,6 +396,53 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
         ));
     }
 
+    let secs_limited = [
+        ("server.shutdown_timeout_secs", server.shutdown_timeout_secs),
+        (
+            "database.acquire_timeout_secs",
+            config.database.acquire_timeout_secs,
+        ),
+        ("session.ttl_secs", config.session.ttl_secs),
+        (
+            "oauth.authorization_code_ttl_secs",
+            config.oauth.authorization_code_ttl_secs,
+        ),
+        (
+            "oauth.access_token_ttl_secs",
+            config.oauth.access_token_ttl_secs,
+        ),
+        (
+            "oauth.refresh_token_ttl_secs",
+            config.oauth.refresh_token_ttl_secs,
+        ),
+        (
+            "oauth.refresh_token_max_lifetime_secs",
+            config.oauth.refresh_token_max_lifetime_secs.unwrap_or(0),
+        ),
+        (
+            "oauth.authorization_request_ttl_secs",
+            config.oauth.authorization_request_ttl_secs,
+        ),
+        (
+            "registration.unused_client_ttl_secs",
+            config.registration.unused_client_ttl_secs,
+        ),
+        ("cleanup.interval_secs", config.cleanup.interval_secs),
+        ("cleanup.grace_secs", config.cleanup.grace_secs),
+    ];
+    for (name, value) in secs_limited {
+        if value > MAX_DURATION_SECS {
+            return Err(invalid(format!(
+                "{name} must be {MAX_DURATION_SECS} or less"
+            )));
+        }
+    }
+    if config.cleanup.audit_retention_days > MAX_DURATION_DAYS {
+        return Err(invalid(format!(
+            "cleanup.audit_retention_days must be {MAX_DURATION_DAYS} or less"
+        )));
+    }
+
     let mut seen = BTreeSet::new();
     for scope in &config.scopes {
         ScopeToken::try_new(scope.name.clone()).map_err(|e| invalid(format!("scopes: {e}")))?;
@@ -347,6 +459,7 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
     }
 
     validate_registration(&config.registration)?;
+    client_metadata_document_parts(&config.client_metadata_document)?;
 
     if config.server.listen == config.ops.listen {
         return Err(invalid("server.listen and ops.listen must differ"));
@@ -354,6 +467,12 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
 
     validate_extension_points(&config.oauth)?;
     validate_signing(&config.signing)?;
+    metadata_config(&config.metadata)?;
+    if config.metadata.signed_metadata && !config.signing.enabled() {
+        return Err(invalid(
+            "metadata.signed_metadata requires signing to be enabled (set signing.encryption_key)",
+        ));
+    }
 
     validate_log_filter(&config.log)?;
 
@@ -367,15 +486,36 @@ fn validate_registration(registration: &RegistrationConfig) -> Result<(), Config
     registration_parts(registration).map(|_| ())
 }
 
+/// Parses `{section}.access_token_format` and `{section}.access_token_signing_alg`.
+fn access_token_parts(
+    section: &str,
+    format: &str,
+    alg: &str,
+) -> Result<(AccessTokenFormat, SigningAlgorithm), ConfigError> {
+    let format = format.parse().map_err(|_| {
+        invalid(format!(
+            "{section}.access_token_format: unknown format: {format}"
+        ))
+    })?;
+    let alg = alg.parse().map_err(|_| {
+        invalid(format!(
+            "{section}.access_token_signing_alg: unknown algorithm: {alg}"
+        ))
+    })?;
+    Ok((format, alg))
+}
+
 /// The typed values of [`registration_parts`].
 pub struct RegistrationParts {
     pub mode: RegistrationMode,
     pub audiences: Vec<ResourceUri>,
     pub scopes: Option<Vec<ScopeToken>>,
+    pub access_token_format: AccessTokenFormat,
+    pub access_token_signing_alg: SigningAlgorithm,
 }
 
-/// The typed `mode`, `access_token_audiences` and `allowed_scopes` of `[registration]`.
-/// `validate` and the wiring both use it, so they cannot disagree.
+/// Validates `[registration]` and returns its typed values. `validate` and the wiring both use
+/// it, so they cannot disagree.
 pub fn registration_parts(
     registration: &RegistrationConfig,
 ) -> Result<RegistrationParts, ConfigError> {
@@ -404,11 +544,147 @@ pub fn registration_parts(
                 .collect::<Result<Vec<_>, _>>()
         })
         .transpose()?;
+    let (access_token_format, access_token_signing_alg) = access_token_parts(
+        "registration",
+        &registration.access_token_format,
+        &registration.access_token_signing_alg,
+    )?;
     Ok(RegistrationParts {
         mode,
         audiences,
         scopes,
+        access_token_format,
+        access_token_signing_alg,
     })
+}
+
+/// The typed values of [`client_metadata_document_parts`].
+pub struct ClientMetadataDocumentParts {
+    pub hosts: Vec<HostPattern>,
+    pub audiences: Vec<ResourceUri>,
+    /// `None`: every defined scope.
+    pub scopes: Option<Vec<ScopeToken>>,
+    /// `None`: never delete.
+    pub unused_client_ttl_secs: Option<u64>,
+    pub access_token_format: AccessTokenFormat,
+    pub access_token_signing_alg: SigningAlgorithm,
+}
+
+/// Smallest non-zero `client_metadata_document.unused_client_ttl_secs` (one hour).
+const MIN_UNUSED_CLIENT_TTL_SECS: u64 = 3600;
+/// Largest `client_metadata_document.max_document_bytes`.
+const MAX_DOCUMENT_BYTES_LIMIT: usize = 65536;
+
+/// Validates `[client_metadata_document]` and returns its typed values. `validate` and the
+/// wiring both use it, so they cannot disagree.
+pub fn client_metadata_document_parts(
+    config: &ClientMetadataDocumentConfig,
+) -> Result<ClientMetadataDocumentParts, ConfigError> {
+    let hosts = config
+        .allowed_hosts
+        .iter()
+        .map(|host| {
+            HostPattern::parse(host).map_err(|e| {
+                invalid(format!(
+                    "client_metadata_document.allowed_hosts: {host:?}: {e}"
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let audiences = config
+        .access_token_audiences
+        .iter()
+        .map(|audience| {
+            ResourceUri::try_new(audience.clone()).map_err(|e| {
+                invalid(format!(
+                    "client_metadata_document.access_token_audiences: {audience}: {e}"
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let scopes = if config.allowed_scopes.is_empty() {
+        None
+    } else {
+        Some(
+            config
+                .allowed_scopes
+                .iter()
+                .map(|scope| {
+                    ScopeToken::try_new(scope.clone()).map_err(|e| {
+                        invalid(format!("client_metadata_document.allowed_scopes: {e}"))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        )
+    };
+    if !(1..=MAX_DOCUMENT_BYTES_LIMIT).contains(&config.max_document_bytes) {
+        return Err(invalid(format!(
+            "client_metadata_document.max_document_bytes must be 1 to {MAX_DOCUMENT_BYTES_LIMIT}"
+        )));
+    }
+    let unused_client_ttl_secs = match config.unused_client_ttl_secs {
+        0 => None,
+        value if (MIN_UNUSED_CLIENT_TTL_SECS..=MAX_DURATION_SECS).contains(&value) => Some(value),
+        _ => {
+            return Err(invalid(format!(
+                "client_metadata_document.unused_client_ttl_secs must be 0 or \
+                 {MIN_UNUSED_CLIENT_TTL_SECS} to {MAX_DURATION_SECS}"
+            )));
+        }
+    };
+    let (access_token_format, access_token_signing_alg) = access_token_parts(
+        "client_metadata_document",
+        &config.access_token_format,
+        &config.access_token_signing_alg,
+    )?;
+    Ok(ClientMetadataDocumentParts {
+        hosts,
+        audiences,
+        scopes,
+        unused_client_ttl_secs,
+        access_token_format,
+        access_token_signing_alg,
+    })
+}
+
+/// Validates `[metadata]` and returns the typed value. `validate` and the wiring both call it.
+pub fn metadata_config(section: &MetadataSection) -> Result<MetadataConfig, ConfigError> {
+    let url = |key: &str, value: &Option<String>| -> Result<Option<Url>, ConfigError> {
+        value
+            .as_deref()
+            .map(|text| {
+                Url::parse(text)
+                    .map_err(|e| invalid(format!("metadata.{key}: not an absolute URL: {e}")))
+            })
+            .transpose()
+    };
+    let document = |key: &str, error: MetadataConfigError| match error {
+        MetadataConfigError::InvalidDocumentUrl => {
+            invalid(format!("metadata.{key}: must be http or https"))
+        }
+        other => invalid(format!("metadata.{key}: {other}")),
+    };
+    let mut config = MetadataConfig::new();
+    if let Some(value) = url("service_documentation", &section.service_documentation)? {
+        config = config
+            .with_service_documentation(value)
+            .map_err(|e| document("service_documentation", e))?;
+    }
+    if let Some(value) = url("op_policy_uri", &section.op_policy_uri)? {
+        config = config
+            .with_op_policy_uri(value)
+            .map_err(|e| document("op_policy_uri", e))?;
+    }
+    if let Some(value) = url("op_tos_uri", &section.op_tos_uri)? {
+        config = config
+            .with_op_tos_uri(value)
+            .map_err(|e| document("op_tos_uri", e))?;
+    }
+    Ok(config
+        .with_ui_locales_supported(section.ui_locales_supported.iter().cloned())
+        .map_err(|e| invalid(format!("metadata.ui_locales_supported: {e}")))?
+        .with_publish_scopes(section.publish_scopes)
+        .with_signed_metadata(section.signed_metadata))
 }
 
 /// Parses `registration.mode`.
@@ -449,10 +725,12 @@ fn validate_extension_points(oauth: &OauthConfig) -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// Never puts `signing.encryption_key` into a message.
-/// Upper bound for the `signing.*_days` settings, so date arithmetic cannot overflow.
-const MAX_SIGNING_DAYS: u64 = 36_500;
+/// Largest value of a `*_days` duration setting: 100 years, as `ApplicationConfig::MAX_DURATION`.
+const MAX_DURATION_DAYS: u64 = 36_500;
+/// Largest value of a `*_secs` duration setting: 100 years, as `ApplicationConfig::MAX_DURATION`.
+const MAX_DURATION_SECS: u64 = MAX_DURATION_DAYS * 86_400; // 3_153_600_000
 
+/// Never puts `signing.encryption_key` into a message.
 fn validate_signing(signing: &SigningSection) -> Result<(), ConfigError> {
     if signing.enabled()
         && AesGcmKeySealer::from_base64(&signing.encryption_key, Arc::new(OsSecureRandom)).is_err()
@@ -481,9 +759,9 @@ fn validate_signing(signing: &SigningSection) -> Result<(), ConfigError> {
         ("signing.prepublish_days", signing.prepublish_days),
         ("signing.retire_overlap_days", signing.retire_overlap_days),
     ] {
-        if value > MAX_SIGNING_DAYS {
+        if value > MAX_DURATION_DAYS {
             return Err(invalid(format!(
-                "{name} must be {MAX_SIGNING_DAYS} or less"
+                "{name} must be {MAX_DURATION_DAYS} or less"
             )));
         }
     }
@@ -507,6 +785,24 @@ mod tests {
     use figment::Jail;
 
     use super::*;
+
+    #[test]
+    fn unknown_access_token_values_are_rejected() {
+        for section in ["registration", "client_metadata_document"] {
+            let message = |format: &str, alg: &str| {
+                access_token_parts(section, format, alg)
+                    .expect_err("rejected")
+                    .to_string()
+            };
+            assert!(message("JWT", "ES256").contains(&format!(
+                "{section}.access_token_format: unknown format: JWT"
+            )));
+            assert!(message("jwt", "es256").contains(&format!(
+                "{section}.access_token_signing_alg: unknown algorithm: es256"
+            )));
+            assert!(access_token_parts(section, "jwt", "RS256").is_ok());
+        }
+    }
 
     const EXAMPLE: &str = include_str!("../../../config/komainu.example.toml");
 
@@ -765,6 +1061,355 @@ mod tests {
             ] {
                 with_extra(jail, "[oauth]", line).expect_err(line);
             }
+            Ok(())
+        });
+    }
+
+    fn client_metadata_document_error(extra: &str) -> String {
+        let mut text = None;
+        Jail::expect_with(|jail| {
+            jail.create_file(
+                "komainu.toml",
+                &format!("{EXAMPLE}\n[client_metadata_document]\n{extra}\n"),
+            )?;
+            text = Some(load_validated(jail).expect_err("rejected").to_string());
+            Ok(())
+        });
+        text.expect("ran")
+    }
+
+    #[test]
+    fn client_metadata_document_is_off_by_default_and_its_example_is_valid() {
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", EXAMPLE)?;
+            let config = load_validated(jail).expect("valid");
+            let section = &config.client_metadata_document;
+            assert!(!section.enabled);
+            assert_eq!(section.max_document_bytes, 5120);
+            assert_eq!(section.unused_client_ttl_secs, 86400);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn client_metadata_document_host_patterns_are_checked() {
+        for host in ["*.", "", "*.*.example.com"] {
+            let text = client_metadata_document_error(&format!("allowed_hosts = [\"{host}\"]"));
+            assert!(
+                text.contains("client_metadata_document.allowed_hosts"),
+                "{host}: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn client_metadata_document_limits_are_checked() {
+        for value in ["0", "65537"] {
+            let text = client_metadata_document_error(&format!("max_document_bytes = {value}"));
+            assert!(text.contains("max_document_bytes"), "{value}: {text}");
+        }
+        let text = client_metadata_document_error("unused_client_ttl_secs = 60");
+        assert!(text.contains("unused_client_ttl_secs"), "{text}");
+    }
+
+    #[test]
+    fn max_duration_matches_the_application_limit() {
+        assert_eq!(
+            MAX_DURATION_SECS,
+            komainu::application::ApplicationConfig::MAX_DURATION.whole_seconds() as u64
+        );
+    }
+
+    /// The example file with `line` in a section appended at the end.
+    fn appended(section: &str, line: &str) -> String {
+        format!("{EXAMPLE}\n{section}\n{line}\n")
+    }
+
+    /// The example file with `key` set to `value` (replacing the line the example has, if any).
+    fn set_value(header: &str, key: &str, value: u64) -> String {
+        let line = EXAMPLE
+            .lines()
+            .find(|line| line.starts_with(&format!("{key} = ")));
+        match line {
+            Some(line) => EXAMPLE.replace(&format!("\n{line}\n"), &format!("\n{key} = {value}\n")),
+            None => with_section(header, &format!("{key} = {value}")),
+        }
+    }
+
+    fn load_text(file: &str) -> Result<Config, ConfigError> {
+        let mut result = None;
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", file)?;
+            result = Some(load_validated(jail));
+            Ok(())
+        });
+        result.expect("ran")
+    }
+
+    #[test]
+    fn duration_settings_are_limited_to_100_years() {
+        let over_secs = MAX_DURATION_SECS + 1;
+        let over_days = MAX_DURATION_DAYS + 1;
+        let cases: [(&str, &str, u64, u64); 11] = [
+            (
+                "server",
+                "shutdown_timeout_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            (
+                "database",
+                "acquire_timeout_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            ("session", "ttl_secs", over_secs, MAX_DURATION_SECS),
+            (
+                "oauth",
+                "authorization_code_ttl_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            (
+                "oauth",
+                "access_token_ttl_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            (
+                "oauth",
+                "refresh_token_ttl_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            (
+                "oauth",
+                "refresh_token_max_lifetime_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            (
+                "oauth",
+                "authorization_request_ttl_secs",
+                over_secs,
+                MAX_DURATION_SECS,
+            ),
+            ("cleanup", "interval_secs", over_secs, MAX_DURATION_SECS),
+            ("cleanup", "grace_secs", over_secs, MAX_DURATION_SECS),
+            (
+                "cleanup",
+                "audit_retention_days",
+                over_days,
+                MAX_DURATION_DAYS,
+            ),
+        ];
+        for (section, key, over, limit) in cases {
+            let header = format!("[{section}]");
+            let header = header.as_str();
+            let name = format!("{section}.{key}");
+            let bad = set_value(header, key, over);
+            let text = load_text(&bad).expect_err(&name).to_string();
+            assert!(
+                text.contains(&format!("{name} must be {limit} or less")),
+                "{text}"
+            );
+            let ok = set_value(header, key, limit);
+            load_text(&ok).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+
+        let name = "registration.unused_client_ttl_secs";
+        let bad = appended(
+            "[registration]",
+            &format!("unused_client_ttl_secs = {over_secs}"),
+        );
+        let text = load_text(&bad).expect_err(name).to_string();
+        assert!(
+            text.contains(&format!("{name} must be {MAX_DURATION_SECS} or less")),
+            "{text}"
+        );
+        for value in [0, MAX_DURATION_SECS] {
+            let ok = appended(
+                "[registration]",
+                &format!("unused_client_ttl_secs = {value}"),
+            );
+            load_text(&ok).unwrap_or_else(|e| panic!("{name} = {value}: {e}"));
+        }
+    }
+
+    #[test]
+    fn client_metadata_document_unused_client_ttl_has_an_upper_limit() {
+        let message =
+            "client_metadata_document.unused_client_ttl_secs must be 0 or 3600 to 3153600000";
+        for value in ["60", "3153600001"] {
+            let text = client_metadata_document_error(&format!("unused_client_ttl_secs = {value}"));
+            assert!(text.contains(message), "{value}: {text}");
+        }
+        for value in [0, 3600, MAX_DURATION_SECS] {
+            let ok = appended(
+                "[client_metadata_document]",
+                &format!("unused_client_ttl_secs = {value}"),
+            );
+            load_text(&ok).unwrap_or_else(|e| panic!("{value}: {e}"));
+        }
+    }
+
+    #[test]
+    fn client_metadata_document_boundaries_are_accepted() {
+        Jail::expect_with(|jail| {
+            let file = format!(
+                "{EXAMPLE}\n[client_metadata_document]\nmax_document_bytes = 65536\n\
+                 unused_client_ttl_secs = 3600\nallowed_hosts = [\"a.example.com\", \"*.example.com\"]\n"
+            );
+            jail.create_file("komainu.toml", &file)?;
+            let config = load_validated(jail).expect("valid");
+            let parts =
+                client_metadata_document_parts(&config.client_metadata_document).expect("parts");
+            assert_eq!(parts.hosts.len(), 2);
+            assert_eq!(parts.unused_client_ttl_secs, Some(3600));
+            assert!(parts.scopes.is_none());
+            Ok(())
+        });
+    }
+
+    fn metadata_text(extra: &str) -> Result<Config, ConfigError> {
+        let mut result = None;
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", &format!("{EXAMPLE}\n[metadata]\n{extra}\n"))?;
+            result = Some(load_validated(jail));
+            Ok(())
+        });
+        result.expect("ran")
+    }
+
+    #[test]
+    fn metadata_defaults_publish_scopes_and_do_not_sign() {
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", EXAMPLE)?;
+            let config = load_validated(jail).expect("valid");
+            let parts = metadata_config(&config.metadata).expect("parts");
+            assert!(parts.publish_scopes());
+            assert!(!parts.signed_metadata());
+            assert!(parts.service_documentation().is_none());
+            assert!(parts.op_policy_uri().is_none());
+            assert!(parts.op_tos_uri().is_none());
+            assert!(parts.ui_locales_supported().is_empty());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn metadata_keys_reach_the_config() {
+        let config = metadata_text(
+            "service_documentation = \"https://docs.example.com/\"\n\
+             op_policy_uri = \"https://example.com/policy\"\n\
+             op_tos_uri = \"http://example.com/tos\"\n\
+             ui_locales_supported = [\"ja\", \"en-US\"]\n\
+             publish_scopes = false",
+        )
+        .expect("valid");
+        let parts = metadata_config(&config.metadata).expect("parts");
+        assert_eq!(
+            parts.service_documentation().map(Url::as_str),
+            Some("https://docs.example.com/")
+        );
+        assert_eq!(
+            parts.op_policy_uri().map(Url::as_str),
+            Some("https://example.com/policy")
+        );
+        assert_eq!(
+            parts.op_tos_uri().map(Url::as_str),
+            Some("http://example.com/tos")
+        );
+        assert_eq!(parts.ui_locales_supported(), ["ja", "en-US"]);
+        assert!(!parts.publish_scopes());
+        assert!(!parts.signed_metadata());
+        Jail::expect_with(|jail| {
+            let file = with_section("[signing]", &format!("encryption_key = \"{KEY}\""))
+                + "\n[metadata]\nsigned_metadata = true\n";
+            jail.create_file("komainu.toml", &file).expect("write");
+            let config = load_validated(jail).expect("valid");
+            let parts = metadata_config(&config.metadata).expect("parts");
+            assert!(parts.signed_metadata());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn metadata_values_are_checked() {
+        for (extra, key) in [
+            (
+                "service_documentation = \"docs\"",
+                "metadata.service_documentation",
+            ),
+            ("op_tos_uri = \"ftp://x\"", "metadata.op_tos_uri"),
+            (
+                "op_policy_uri = \"mailto:a@example.com\"",
+                "metadata.op_policy_uri",
+            ),
+            (
+                "ui_locales_supported = [\"ja_JP\"]",
+                "metadata.ui_locales_supported",
+            ),
+            (
+                "ui_locales_supported = [\"en\", \"EN\"]",
+                "metadata.ui_locales_supported",
+            ),
+        ] {
+            let text = metadata_text(extra).expect_err("rejected").to_string();
+            assert!(text.starts_with(key), "{extra}: {text}");
+        }
+    }
+
+    #[test]
+    fn signed_metadata_requires_signing() {
+        let text = metadata_text("signed_metadata = true")
+            .expect_err("rejected")
+            .to_string();
+        assert_eq!(
+            text,
+            "metadata.signed_metadata requires signing to be enabled (set signing.encryption_key)"
+        );
+        Jail::expect_with(|jail| {
+            let file = with_section("[signing]", &format!("encryption_key = \"{KEY}\""))
+                + "\n[metadata]\nsigned_metadata = true\n";
+            jail.create_file("komainu.toml", &file).expect("write");
+            let config = load_validated(jail).expect("valid");
+            assert!(config.metadata.signed_metadata);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn clients_allow_private_use_redirect_schemes_defaults_to_false() {
+        Jail::expect_with(|jail| {
+            let minimal = EXAMPLE.replace("allow_private_use_redirect_schemes = false", "");
+            assert_ne!(minimal, EXAMPLE);
+            jail.create_file("komainu.toml", &minimal)?;
+            let config = load_validated(jail).expect("valid");
+            assert!(!config.clients.allow_private_use_redirect_schemes);
+
+            let enabled = EXAMPLE.replace(
+                "allow_private_use_redirect_schemes = false",
+                "allow_private_use_redirect_schemes = true",
+            );
+            assert_ne!(enabled, EXAMPLE);
+            jail.create_file("komainu.toml", &enabled)?;
+            let config = load_validated(jail).expect("valid");
+            assert!(config.clients.allow_private_use_redirect_schemes);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn clients_allow_private_use_redirect_schemes_reads_the_env() {
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", EXAMPLE)?;
+            jail.set_env(
+                "KOMAINU_CLIENTS__ALLOW_PRIVATE_USE_REDIRECT_SCHEMES",
+                "true",
+            );
+            let config = load_validated(jail).expect("valid");
+            assert!(config.clients.allow_private_use_redirect_schemes);
             Ok(())
         });
     }

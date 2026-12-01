@@ -73,11 +73,13 @@ async fn login_screen(
                 },
                 client_name: &view.client_name,
                 unverified: view.unverified,
+                client_id_host: view.client_id_host.as_deref(),
                 redirect_host: &view.redirect_host,
+                loopback_redirect: view.loopback_redirect,
                 username,
                 error,
             };
-            screens.render(StatusCode::OK, |r| r.login(&screen))
+            screens.render_framed(StatusCode::OK, &view.frame_ancestors, |r| r.login(&screen))
         }
         Err(error) => authorize_failure(screens, error, None).0,
     }

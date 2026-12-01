@@ -1,0 +1,176 @@
+# Security checklists
+
+One checklist per specification that komainu supports. Each one lists the requirements of the
+specification, says whether komainu meets them, and links every gap to an issue.
+
+| Specification | Checklist | Side | Open gaps |
+|---|---|---|---|
+| RFC 6749, OAuth 2.0 | [rfc6749.md](rfc6749.md) | Authorization server | #134 |
+| RFC 6750, Bearer Token Usage | [rfc6750.md](rfc6750.md) | Resource server | — |
+| RFC 7009, Token Revocation | [rfc7009.md](rfc7009.md) | Authorization server | — |
+| RFC 7521 and RFC 7523, JWT assertions | [rfc7523.md](rfc7523.md) | Authorization server | #135, #136 |
+| RFC 7591, Dynamic Client Registration | [rfc7591.md](rfc7591.md) | Authorization server | #130, #131, #132, #133 |
+| RFC 7592, Registration Management | [rfc7592.md](rfc7592.md) | Authorization server | #78 |
+| RFC 7636, PKCE | [rfc7636.md](rfc7636.md) | Authorization server | — |
+| RFC 7662, Token Introspection | [rfc7662.md](rfc7662.md) | Authorization server | #67 |
+| RFC 8252, OAuth 2.0 for Native Apps | [rfc8252.md](rfc8252.md) | Authorization server | — |
+| RFC 8414, Authorization Server Metadata | [rfc8414.md](rfc8414.md) | Authorization server | — |
+| RFC 8707, Resource Indicators | [rfc8707.md](rfc8707.md) | Authorization server | — |
+| RFC 9068, JWT Profile for Access Tokens | [rfc9068.md](rfc9068.md) | Authorization server | — |
+| RFC 9207, Issuer Identification | [rfc9207.md](rfc9207.md) | Authorization server | — |
+| RFC 9700, Security Best Current Practice | [rfc9700.md](rfc9700.md) | Authorization server | #2, #32, #40 |
+| RFC 9701, JWT Response for Token Introspection | [rfc9701.md](rfc9701.md) | Authorization server | #67 |
+| RFC 9728, Protected Resource Metadata | [rfc9728.md](rfc9728.md) | Resource server | #32 |
+| RFC 10017, OAuth 2.0 for Browser-Based Applications | [rfc10017.md](rfc10017.md) | Authorization server | #2 |
+| OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document-03) | [client-id-metadata-document.md](client-id-metadata-document.md) | Authorization server | #80, #89, #90, #126, #127, #128, #129 |
+| MCP authorization (version 2026-07-28) | [mcp-authorization.md](mcp-authorization.md) | Authorization server and resource server | #104, #105, #127 |
+
+Not covered: the JOSE specifications (RFC 7515 to RFC 7519) and the JWT BCP (RFC 8725), which
+`komainu-jose` builds on. Issue #137 tracks a checklist for them.
+
+## How a checklist is written
+
+**File and heading.** A checklist for an RFC is `rfc<number>.md` (lower case, number only) and its
+first heading is `# RFC <number> checklist`. RFC 7521 and RFC 7523 share `rfc7523.md`, and its
+introduction says it covers both. Other specifications take a descriptive name, such as
+`mcp-authorization.md` with `# MCP Authorization checklist`.
+
+**Layout.** In this order:
+
+1. The heading.
+2. An introduction: a link to the specification with its full name in italics, one sentence on what
+   it defines, and a sentence saying that the page lists the requirements that concern an
+   **authorization server** (or a resource server, for a checklist on that side) and whether komainu
+   meets them.
+3. A bulleted list: `Checked on` (the date, and "against the code at the commit that adds this
+   file"), `Keep it current` (a pull request that adds or changes a security feature updates the
+   matching row in the same pull request), `Design notes` (paths such as
+   `../design/<dir>/README.md`), and `See also` (related checklists, written as ``the [RFC 9700
+   checklist](rfc9700.md)``). After a review (see below), the `Checked on` bullet ends with a
+   sentence that names the statuses whose rows were re-checked on that date, for example "The rows
+   marked Gap and Not implemented, and all links, were re-checked on 2026-12-01."
+4. The definition of `Status`: one bullet for each value the file uses.
+5. The table `| Section | Requirement | Status | Notes |`.
+6. Optionally `## Notes`, with a `### <topic>` subsection for an explanation that does not fit in
+   a cell, and `## Using it` after it when the page needs a pointer to a guide. Another `##`
+   section (`Upgrading`, `Known gaps`) may follow, and a checklist that covers both sides may
+   split the table by side (`mcp-authorization.md`).
+
+**Columns.**
+
+- `Section`: the section of the specification, such as `§3.1.2`, or `§3.1.2, §4.1.3` for
+  several. A section of another specification names it, such as `RFC 7521 §5.2`. A requirement
+  without a section number has `—`. The MCP checklist names the page and the section of the MCP
+  specification, such as `Authorization, Token Handling`.
+- `Requirement`: the keyword first, then a summary in English: `MUST: ...`, `SHOULD NOT: ...`.
+  A parameter is written as `` `token` (REQUIRED) ``.
+- `Status`: one of the values below.
+- `Notes`: what meets the requirement (a function, a type, a configuration key, a CLI option, the
+  response status and error code) and where komainu is stricter or looser than the specification.
+  The code is linked by file, and a new link has no line number. A row that overlaps a row of
+  the RFC 9700 checklist starts `Notes` with `See §x of the [RFC 9700 checklist](rfc9700.md).`
+  and takes its `Status` from that row. A row that does not overlap but is related ends `Notes`
+  with `See also §x of the [RFC 9700 checklist](rfc9700.md).`
+
+**Which requirements are listed.**
+
+- Every requirement on the side the checklist covers (the authorization server, or the resource
+  server) that uses a BCP 14 keyword (MUST, SHOULD, MAY and their variants).
+- A requirement on a side the checklist does not cover (a client, or the other server) is listed as
+  `Not applicable` only when komainu enforces it or it bears on komainu's behavior. The others share
+  one row at the end of the table: `Client and resource server requirements not listed above`.
+- The requirements of a feature that komainu does not have (the implicit grant, the password
+  grant) share one `Not applicable` row for each feature.
+
+**Status.** A row uses one of these values, and a checklist defines only the ones it uses.
+
+| Value | Meaning |
+|---|---|
+| `Met` | komainu does it. `Notes` points to the code, to a design document or to another checklist. |
+| `Met when configured` | komainu does it only when the operator sets the option named in `Notes`. |
+| `Partially met` | komainu does part of it. `Notes` says which part. For a MUST or SHOULD, it ends with `The rest is tracked by #n.` |
+| `Gap (#n)` | komainu does not do it. Issue #n tracks it. |
+| `Not implemented` | komainu does not do it, and no issue tracks it. The requirement is optional (MAY or OPTIONAL). A MUST or SHOULD that komainu leaves out on purpose also has this value, and `Notes` starts with `Not followed on purpose: <reason> (#n, closed).` |
+| `Not applicable` | The requirement is for a client, a resource server or an operator, or for a feature komainu does not have. |
+
+**Gaps and issues.**
+
+- Every `Gap (#n)` and every MUST or SHOULD that is only partly met has an issue. One issue holds
+  one gap. Rows with the same cause share the issue and each names its number.
+- Look for an existing issue before opening one (`gh issue list --state all --search "<keyword>"`).
+  Use an open issue when there is one. An issue closed as not planned makes the row `Not
+  implemented`, with the reason in `Notes`. An issue closed as a duplicate sends you to the
+  original.
+- A new issue has a title that says what to do and the section in parentheses
+  (`認可エンドポイントで未知のパラメーターを無視する（RFC 6749 §3.1）`), or, when the first step
+  is to decide whether komainu should meet the requirement, `〜かを決める（RFC 7009 §2.1
+  SHOULD）`. Its body has the sections 背景 (the row, the present behavior, the requirement with
+  its keyword), やること (a checkbox for the fix and one for the checklist row) and 参考 (the
+  checklist, the code, the specification). Issues are written in Japanese. For a gap found in the
+  MCP checklist, the body also quotes the requirement from the specification (with its URL) and
+  proposes a fix. The label is `bug` for a MUST gap, `enhancement` for a SHOULD gap and
+  `question` for a decision.
+- Milestones: a gap issue is opened without a milestone, and a maintainer sets one later. A gap
+  found in the MCP checklist goes to M1 when it breaks a MUST of MCP or stops an MCP client from
+  working, and to M4 otherwise.
+
+## Reviewing the checklists
+
+Review a checklist when a feature that it covers is added or changed, and at the end of each
+milestone.
+
+1. For every `Gap (#n)`, look at the issue (`gh issue view n --json state,stateReason`).
+   - Open and still not met: keep the row.
+   - Met by now: change the row to `Met`, write the evidence in `Notes` and comment on the issue.
+     Leave closing it to a person.
+   - Closed, and met: change the row to `Met`.
+   - Closed as not planned: change the row to `Not implemented`, and start `Notes` with
+     `Not followed on purpose: <the conclusion of the issue> (#n, closed).`
+   - Closed as a duplicate: use the original issue and decide again.
+2. For every `Partially met`, `Not implemented` and `Met when configured` row, check that the
+   function, option and behavior that `Notes` names are still in the code. A MUST or SHOULD row that
+   is `Not implemented` or `Partially met` and has no issue gets an issue, and the row becomes `Gap
+   (#n)` or ends with `The rest is tracked by #n.` A `Not implemented` row that has a closed
+   not-planned issue (`Not followed on purpose`) is the exception and needs none. A `Partially met`
+   row for a MAY needs none either.
+3. For every row, check that each function, type and constant that `Notes` names is still in the
+   linked file (or in `crates/` when the row links none), and grep for anything that was moved or
+   renamed. A link text that carries a line number (`[client.rs:1154]`) must still point at the
+   item the number meant, so fix the number when it has moved.
+4. Run the link check from the repository root:
+
+   ```
+   python3 -I scripts/check_md_links.py docs/security/*.md
+   ```
+
+   It builds anchors the way GitHub does, as an approximation (lower case, no backticks, no
+   punctuation other than `_` and `-`, spaces to `-`, `-1` and `-2` for repeated headings). It exits
+   with 0 and prints nothing when every relative link points to an existing file and every `#anchor`
+   matches a heading of that file. Otherwise it prints `<file>:<line>: missing <target>` or
+   `<file>:<line>: no anchor <target>` and exits with 1. It skips links inside code blocks and
+   inline code. It does not check external URLs, `file.rs:NNN` line numbers, the names in `Notes`,
+   setext headings, HTML `id` attributes, reference-style links (`[x]: path`), `](<...>)` links and
+   percent-encoded paths, and the checklists use none of these.
+5. After the review, add the re-checked sentence to the `Checked on` bullet (and update the date).
+   When a `Gap (#n)` or a `The rest is tracked by #n.` changes, update the `Open gaps` column of the
+   table above. If a row uses a status that the `Status` list of the file does not define, add the
+   value to the list.
+6. Add a row to the table above when a new checklist is added, and a `Not covered` note when a
+   specification is left out.
+
+### Decisions
+
+- The checklists are not reorganized when they are reviewed. The columns, the sections and the
+  order of the rows stay, and a review changes the rows, the `Checked on` bullet and the `Status`
+  list. The wording of the `Status` definitions is not made uniform either.
+- `Not implemented` keeps its definition ("no issue tracks it, and the requirement is optional")
+  even though a MUST or SHOULD that is left out on purpose also uses it. The `Not followed on
+  purpose` sentence in `Notes` explains those rows, so the definition does not need to change.
+- A gap found while a checklist is written or reviewed gets an issue and nothing more. The fix
+  is not part of the review.
+- The link check is not part of CI. Running it is part of the review above. An external link
+  checker (lychee, markdown-link-check) would add a dependency, and a script that uses only the
+  standard library is enough.
+- The checklists are in English only and are not translated, because they are for users.
+- A checklist for each of RFC 7515 to RFC 7519 and RFC 8725 (JOSE and the JWT BCP) is not written
+  as part of the review. Issue #137 tracks it.

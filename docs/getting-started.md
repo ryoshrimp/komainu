@@ -48,6 +48,8 @@ description = "Modify your data"
 
 All other items have defaults; see [config/komainu.example.toml](../config/komainu.example.toml).
 
+Duration settings (`*_secs`, `*_days`) are at most 100 years (`3153600000` seconds, `36500` days).
+
 ## 3. Migrate and register clients
 
 ```sh
@@ -62,6 +64,10 @@ echo 'a-long-enough-password' | komainu user create alice
 
 Each `client create` prints `client_id` and `client_secret`. Copy the secret now; it cannot be
 shown again (`komainu client rotate-secret` issues a new one).
+
+To let a page show the login and consent screens in a frame, add `--frame-ancestor ORIGIN`
+(repeatable); without it the screens refuse framing. The page must be on the same site as the
+server: for a server at `https://auth.example.com`, use `--frame-ancestor https://app.example.com`.
 
 A confidential client cannot use an `http` redirect URI
 ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §2.6), so even for a local trial the `web`
@@ -90,6 +96,47 @@ The answer has `client_id`, `client_secret`, and `registration_access_token` wit
 `registration_client_uri` for managing the client later. See the
 [README](../README.md#dynamic-client-registration).
 
+A client can also use an `https` URL as its `client_id`, with no registration, by turning on
+[client ID metadata documents](../README.md#client-id-metadata-documents) (draft version 03):
+
+```toml
+[client_metadata_document]
+enabled = true
+allowed_hosts = ["*.example.com"]   # empty accepts every host
+allowed_scopes = ["read"]           # empty: every scope of [[scopes]]
+unused_client_ttl_secs = 86400      # 0 turns the deletion off, otherwise 3600 to 3153600000
+```
+
+The first `/authorize` for `https://app.example.com/oauth/client.json` fetches that document. The
+server binary has a fetcher; a program that embeds komainu with `default-features = false` and
+without the `reqwest` feature must call
+`KomainuBuilder::with_metadata_document_fetcher`, or `KomainuBuilder::build` fails with
+`BuildError::MissingMetadataDocumentFetcher`.
+
+Optional members of the authorization server metadata ([RFC 8414](https://www.rfc-editor.org/rfc/rfc8414))
+are set in `[metadata]` (every key is optional):
+
+```toml
+[metadata]
+service_documentation = "https://docs.example.com/"  # absolute http(s) URL
+op_policy_uri = "https://example.com/policy"         # policy for client registrants
+op_tos_uri = "https://example.com/terms"             # terms of service
+ui_locales_supported = ["ja", "en-US"]               # language tags of the UI; default []
+publish_scopes = true                                # default true; false leaves scopes_supported out
+signed_metadata = false                              # default false; true adds signed_metadata
+```
+
+`signed_metadata = true` needs `[signing]` to be on (`signing.encryption_key`, see
+[7. Enable signing keys](#7-enable-signing-keys-optional)); otherwise the
+configuration check fails with `metadata.signed_metadata requires signing to be enabled (set
+signing.encryption_key)`. The signed JWT is reused while the same signing key is active. If komainu
+cannot sign, `GET /.well-known/oauth-authorization-server` still answers `200` with the document
+without `signed_metadata`, and with `Cache-Control: no-store` and `Pragma: no-cache`. If the key
+store fails after a first signing, komainu keeps using the last signed JWT and answers with
+`public, max-age=3600`. A URL that is not an absolute `http`
+or `https` URL, or a malformed language tag, stops the server at startup with
+`metadata.<key>: <reason>`. See the [RFC 8414 checklist](security/rfc8414.md).
+
 ## 5. Client credentials
 
 ```sh
@@ -109,6 +156,9 @@ VERIFIER=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
 CHALLENGE=$(printf %s "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 echo "$CHALLENGE"
 ```
+
+Make a new `code_verifier` for every authorization request: a request is rejected when a code was
+already issued with the same `code_challenge`.
 
 Open this URL in a browser (replace `WEB_ID` and `CHALLENGE`):
 
@@ -348,6 +398,10 @@ the authorization request, for example `http://127.0.0.1:51234/callback`. Withou
 the browser is sent to the registered URI, which has no port. Use the same `redirect_uri` in the
 token request. PKCE is required as usual.
 
+A private-use scheme redirect URI such as `com.example.app:/callback` (RFC 8252 §7.1) is rejected
+by default. To use one, set `allow_private_use_redirect_schemes = true` in `[clients]`. MCP allows
+only `localhost` and HTTPS redirect URIs, so a server for MCP clients should leave it `false`.
+
 The token request sends `client_id` and `code_verifier`, and no client authentication:
 
 ```sh
@@ -405,7 +459,8 @@ see the [checklist](security/rfc10017.md)).
   defines. If it has a path (for example `https://example.com/auth`), RFC 8414 section 3.1 puts
   the document at `/.well-known/oauth-authorization-server/auth`, so the reverse proxy must
   forward that URL to the backend's `/.well-known/oauth-authorization-server`. This assumes the
-  proxy strips `/auth` before passing requests to the backend. With nginx:
+  proxy strips `/auth` before passing requests to the backend. A program that embeds komainu can
+  return the same response from its own route with `Komainu::metadata_response`. With nginx:
 
   ```nginx
   location = /.well-known/oauth-authorization-server/auth {
@@ -432,3 +487,5 @@ see the [checklist](security/rfc10017.md)).
   flight.
 - In production, set `server.public_base_url` to an `https` URL, keep `session.cookie_secure = true`,
   and terminate TLS in a reverse proxy.
+
+Next: to protect an MCP server with komainu, see [MCP](mcp.md).

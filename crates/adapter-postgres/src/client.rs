@@ -19,7 +19,7 @@ macro_rules! columns {
          updated_at, allowed_origins, access_token_format, access_token_audiences, \
          access_token_signing_alg, introspection_allowed, introspection_signed_response_alg, \
          introspection_resources, origin, registration_metadata, registration_token_hash, \
-         first_used_at, deleted_at"
+         first_used_at, deleted_at, metadata_fetched_at, metadata_expires_at, frame_ancestors"
     };
 }
 
@@ -34,6 +34,10 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
     let allowed_origins = col::<Vec<String>>(row, "allowed_origins")?
         .into_iter()
         .map(|o| valid(Origin::try_new(o), "clients.allowed_origins"))
+        .collect::<Result<_, _>>()?;
+    let frame_ancestors = col::<Vec<String>>(row, "frame_ancestors")?
+        .into_iter()
+        .map(|o| valid(Origin::try_new(o), "clients.frame_ancestors"))
         .collect::<Result<_, _>>()?;
     let access_token_audiences = col::<Vec<String>>(row, "access_token_audiences")?
         .into_iter()
@@ -62,6 +66,25 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         )?)),
         (Some(_), Some(_)) => return Err(corrupted("clients.jwks")),
     };
+    let origin = ClientOrigin::from_str(&col::<String>(row, "origin")?)
+        .map_err(|_| corrupted("clients.origin"))?;
+    let mut registration_metadata =
+        col::<Option<Json<RegistrationMetadata>>>(row, "registration_metadata")?
+            .map(|Json(metadata)| metadata);
+    // A metadata document client keeps its display metadata in the same column.
+    let metadata_document = if origin == ClientOrigin::MetadataDocument {
+        Some(MetadataDocumentState {
+            metadata: registration_metadata
+                .take()
+                .ok_or_else(|| corrupted("clients.registration_metadata"))?,
+            fetched_at: col::<Option<OffsetDateTime>>(row, "metadata_fetched_at")?
+                .ok_or_else(|| corrupted("clients.metadata_fetched_at"))?,
+            expires_at: col::<Option<OffsetDateTime>>(row, "metadata_expires_at")?
+                .ok_or_else(|| corrupted("clients.metadata_expires_at"))?,
+        })
+    } else {
+        None
+    };
     Ok(Client::from_record(ClientRecord {
         id: valid(ClientId::try_new(col(row, "id")?), "clients.id")?,
         name: valid(ClientName::try_new(col(row, "name")?), "clients.name")?,
@@ -77,6 +100,7 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         skip_consent: col(row, "skip_consent")?,
         keys,
         allowed_origins,
+        frame_ancestors,
         access_token_format: AccessTokenFormat::from_str(&col::<String>(
             row,
             "access_token_format",
@@ -97,16 +121,12 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         introspection_resources,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
-        origin: ClientOrigin::from_str(&col::<String>(row, "origin")?)
-            .map_err(|_| corrupted("clients.origin"))?,
-        registration_metadata: col::<Option<Json<RegistrationMetadata>>>(
-            row,
-            "registration_metadata",
-        )?
-        .map(|Json(metadata)| metadata),
+        origin,
+        registration_metadata,
         registration_token_hash: col::<Option<Vec<u8>>>(row, "registration_token_hash")?
             .map(|b| hash_from_db(b, "clients.registration_token_hash"))
             .transpose()?,
+        metadata_document,
         first_used_at: col(row, "first_used_at")?,
         deleted_at: col(row, "deleted_at")?,
         created_at: col(row, "created_at")?,
@@ -161,9 +181,10 @@ impl ClientRepository for PgUnitOfWork {
                  jwks, jwks_uri, status, created_at, updated_at, allowed_origins, access_token_format, \
                  access_token_audiences, access_token_signing_alg, introspection_allowed, \
                  introspection_signed_response_alg, introspection_resources, origin, \
-                 registration_metadata, registration_token_hash, first_used_at, deleted_at) \
+                 registration_metadata, registration_token_hash, first_used_at, deleted_at, \
+                 metadata_fetched_at, metadata_expires_at, frame_ancestors) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)",
+                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -180,7 +201,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.status.as_str())
             .bind(r.created_at)
             .bind(r.updated_at)
-            .bind(allowed_origins_to_db(&r))
+            .bind(origins_to_db(&r.allowed_origins))
             .bind(r.access_token_format.as_str())
             .bind(access_token_audiences_to_db(&r))
             .bind(r.access_token_signing_alg.as_str())
@@ -188,10 +209,13 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.introspection_signed_response_alg.as_str())
             .bind(introspection_resources_to_db(&r))
             .bind(r.origin.as_str())
-            .bind(r.registration_metadata.as_ref().map(Json))
+            .bind(registration_metadata_to_db(&r).map(Json))
             .bind(r.registration_token_hash.as_ref().map(hash_to_db))
             .bind(r.first_used_at)
             .bind(r.deleted_at)
+            .bind(r.metadata_document.as_ref().map(|m| m.fetched_at))
+            .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
+            .bind(origins_to_db(&r.frame_ancestors))
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -211,7 +235,8 @@ impl ClientRepository for PgUnitOfWork {
                  access_token_audiences = $18, access_token_signing_alg = $19, \
                  introspection_allowed = $20, introspection_signed_response_alg = $21, \
                  introspection_resources = $22, origin = $23, registration_metadata = $24, \
-                 registration_token_hash = $25, deleted_at = $26 WHERE id = $1",
+                 registration_token_hash = $25, deleted_at = $26, metadata_fetched_at = $27, \
+                 metadata_expires_at = $28, frame_ancestors = $29 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -228,7 +253,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.status.as_str())
             .bind(r.created_at)
             .bind(r.updated_at)
-            .bind(allowed_origins_to_db(&r))
+            .bind(origins_to_db(&r.allowed_origins))
             .bind(r.access_token_format.as_str())
             .bind(access_token_audiences_to_db(&r))
             .bind(r.access_token_signing_alg.as_str())
@@ -236,9 +261,12 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.introspection_signed_response_alg.as_str())
             .bind(introspection_resources_to_db(&r))
             .bind(r.origin.as_str())
-            .bind(r.registration_metadata.as_ref().map(Json))
+            .bind(registration_metadata_to_db(&r).map(Json))
             .bind(r.registration_token_hash.as_ref().map(hash_to_db))
             .bind(r.deleted_at)
+            .bind(r.metadata_document.as_ref().map(|m| m.fetched_at))
+            .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
+            .bind(origins_to_db(&r.frame_ancestors))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -334,6 +362,64 @@ impl ClientRepository for PgUnitOfWork {
             Ok(ids)
         })
     }
+
+    fn delete_unused_metadata_document(
+        &mut self,
+        created_before: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<Vec<ClientId>, StoreError>> {
+        Box::pin(async move {
+            let rows = sqlx::query(
+                "SELECT id FROM clients WHERE origin = 'metadata_document' \
+                 AND first_used_at IS NULL AND status <> 'deleted' AND created_at <= $1 \
+                 ORDER BY id COLLATE \"C\" FOR UPDATE",
+            )
+            .bind(created_before)
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(map_sqlx)?;
+            let ids = rows
+                .iter()
+                .map(|row| valid(ClientId::try_new(col(row, "id")?), "clients.id"))
+                .collect::<Result<Vec<_>, _>>()?;
+            let raw: Vec<String> = ids.iter().map(|id| id.as_inner().clone()).collect();
+            // Same order as the purge of deleted clients; `trusted_issuer_clients` cascades.
+            // The audit log keeps its `client_id` text and is left alone.
+            macro_rules! delete_of_clients {
+                ($table:literal) => {
+                    sqlx::query(concat!(
+                        "DELETE FROM ",
+                        $table,
+                        " WHERE client_id = ANY($1)"
+                    ))
+                    .bind(&raw)
+                    .execute(&mut *self.tx)
+                    .await
+                    .map_err(map_sqlx)?
+                };
+            }
+            delete_of_clients!("authorization_codes");
+            delete_of_clients!("access_tokens");
+            delete_of_clients!("refresh_tokens");
+            delete_of_clients!("authorization_requests");
+            delete_of_clients!("deferred_authorization_errors");
+            delete_of_clients!("consents");
+            delete_of_clients!("grants");
+            sqlx::query("DELETE FROM clients WHERE id = ANY($1)")
+                .bind(&raw)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(map_sqlx)?;
+            Ok(ids)
+        })
+    }
+}
+
+/// The `registration_metadata` column holds the display metadata of dynamic and metadata
+/// document clients.
+fn registration_metadata_to_db(r: &ClientRecord) -> Option<&RegistrationMetadata> {
+    r.registration_metadata
+        .as_ref()
+        .or_else(|| r.metadata_document.as_ref().map(|m| &m.metadata))
 }
 
 fn redirect_uris_to_db(r: &ClientRecord) -> Vec<String> {
@@ -343,11 +429,8 @@ fn redirect_uris_to_db(r: &ClientRecord) -> Vec<String> {
         .collect()
 }
 
-fn allowed_origins_to_db(r: &ClientRecord) -> Vec<String> {
-    r.allowed_origins
-        .iter()
-        .map(|o| o.as_str().to_owned())
-        .collect()
+fn origins_to_db(origins: &[Origin]) -> Vec<String> {
+    origins.iter().map(|o| o.as_str().to_owned()).collect()
 }
 
 fn access_token_audiences_to_db(r: &ClientRecord) -> Vec<String> {

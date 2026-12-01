@@ -33,13 +33,14 @@ use tower_http::trace::TraceLayer;
 
 pub use bearer::TokenServiceVerifier;
 pub use csp::{ContentSecurityPolicy, CspError};
-pub use metadata::AuthorizationServerMetadata;
+pub use metadata::{AuthorizationServerMetadata, MetadataConfig, MetadataConfigError};
 pub use screens::{
     ConsentScreen, DefaultScreens, ErrorKind, ErrorRedirectScreen, ErrorScreen, FormTarget,
     LoggedOutScreen, LoginErrorKind, LoginScreen, RenderError, ScreenRenderer, ScreenRequest,
     form_fields,
 };
 pub use state::{AppState, AppStateError, HttpConfig, HttpConfigError};
+pub use url::Url;
 
 /// All endpoints plus the middleware stack.
 ///

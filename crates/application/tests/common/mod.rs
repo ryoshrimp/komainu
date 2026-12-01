@@ -105,6 +105,7 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         skip_consent: false,
         keys: None,
         allowed_origins: Vec::new(),
+        frame_ancestors: Vec::new(),
         access_token_format: AccessTokenFormat::Opaque,
         access_token_audiences: Vec::new(),
         access_token_signing_alg: SigningAlgorithm::Rs256,
@@ -155,12 +156,26 @@ pub fn register(fx: &Fixture, input: RegisterClient) -> Registered {
 /// Stores a dynamically registered client (RFC 7591) with the one redirect URI: confidential
 /// for an `https` URI, public otherwise (loopback and private-use URIs are for native apps).
 pub fn insert_dynamic_client(fx: &Fixture, id: &str, redirect_uri: &str) -> ClientId {
+    insert_dynamic(fx, id, &[redirect_uri], redirect_uri.starts_with("https:"))
+}
+
+/// A dynamically registered public client with these redirect URIs.
+pub fn insert_dynamic_public_client(fx: &Fixture, id: &str, redirect_uris: &[&str]) -> ClientId {
+    insert_dynamic(fx, id, redirect_uris, false)
+}
+
+fn insert_dynamic(
+    fx: &Fixture,
+    id: &str,
+    redirect_uris: &[&str],
+    confidential_client: bool,
+) -> ClientId {
     let hash = |seed: &str| {
         OpaqueToken::try_new(Secret::new(format!("{seed:0<43}")))
             .unwrap()
             .hash()
     };
-    let template = if redirect_uri.starts_with("https:") {
+    let template = if confidential_client {
         confidential(&ALL_GRANTS)
     } else {
         public(&[GrantType::AuthorizationCode])
@@ -173,13 +188,17 @@ pub fn insert_dynamic_client(fx: &Fixture, id: &str, redirect_uri: &str) -> Clie
             name: ClientName::try_new("Dynamic App".to_owned()).unwrap(),
             client_type: template.client_type,
             auth_method: template.auth_method,
-            redirect_uris: vec![RedirectUri::try_new(redirect_uri.to_owned()).unwrap()],
+            redirect_uris: redirect_uris
+                .iter()
+                .map(|u| RedirectUri::try_new((*u).to_owned()).unwrap())
+                .collect(),
             grant_types: template.grant_types,
             allowed_scopes: template.allowed_scopes,
             default_scopes: template.default_scopes,
             skip_consent: false,
             keys: None,
             allowed_origins: Vec::new(),
+            frame_ancestors: Vec::new(),
             access_token_format: template.access_token_format,
             access_token_audiences: Vec::new(),
             access_token_signing_alg: template.access_token_signing_alg,
@@ -226,15 +245,31 @@ pub fn credentials(name: &str, password: &str) -> LoginCredentials {
     }
 }
 
+/// A new challenge (a reused one is rejected, RFC 9700 §2.1.1); its verifier is remembered.
+fn fresh_challenge() -> String {
+    let (verifier, challenge) = komainu_testkit::pkce::fresh_pair();
+    VERIFIERS.with_borrow_mut(|m| m.insert(challenge.clone(), verifier));
+    challenge
+}
+
+thread_local! {
+    // Per test thread: the in-memory random source repeats codes across fixtures.
+    static VERIFIERS: std::cell::RefCell<std::collections::HashMap<String, String>> =
+        Default::default();
+}
+
 pub fn params(client_id: &ClientId, extra: &[(&str, &str)]) -> AuthorizeParams {
     let mut pairs = vec![
         ("response_type".to_owned(), "code".to_owned()),
         ("client_id".to_owned(), client_id.as_inner().to_string()),
         ("redirect_uri".to_owned(), REDIRECT.to_owned()),
         ("state".to_owned(), "xyz".to_owned()),
-        ("code_challenge".to_owned(), CODE_CHALLENGE.to_owned()),
         ("code_challenge_method".to_owned(), "S256".to_owned()),
     ];
+    // A caller that overrides the challenge brings its own; no pair is made for it.
+    if !extra.iter().any(|(k, _)| *k == "code_challenge") {
+        pairs.push(("code_challenge".to_owned(), fresh_challenge()));
+    }
     for (k, v) in extra {
         pairs.retain(|(name, _)| name != k);
         pairs.push(((*k).to_owned(), (*v).to_owned()));
@@ -268,6 +303,7 @@ pub fn obtain_code(fx: &Fixture, client: &ClientId, user: &str, extra: &[(&str, 
 /// Like `obtain_code`, with the authorization parameters given as they are (so `resources` can
 /// be set).
 pub fn obtain_code_with(fx: &Fixture, user: &str, params: AuthorizeParams) -> String {
+    let challenge = params.code_challenge.clone();
     let started = block_on(fx.authz.start(&ctx(), params, None)).unwrap();
     let rid = request_id(&started.outcome);
     let csrf = started.csrf_token.unwrap();
@@ -289,15 +325,48 @@ pub fn obtain_code_with(fx: &Fixture, user: &str, params: AuthorizeParams) -> St
         AuthorizeOutcome::LoginRequired { .. } => panic!("still not logged in"),
         AuthorizeOutcome::ErrorRedirectConfirmation { .. } => panic!("unexpected confirmation"),
     };
-    query_param(&location, "code").expect("location carries a code")
+    let code = query_param(&location, "code").expect("location carries a code");
+    VERIFIERS.with_borrow_mut(|map| {
+        let verifier = challenge.and_then(|c| {
+            (c == CODE_CHALLENGE)
+                .then(|| CODE_VERIFIER.to_owned())
+                .or_else(|| map.get(&c).cloned())
+        });
+        if let Some(verifier) = verifier {
+            map.insert(code.clone(), verifier);
+        }
+    });
+    code
+}
+
+/// The verifier that matches the challenge `code` was issued for. Panics for a code not issued by
+/// `obtain_code*` with a known challenge, so a mix-up cannot weaken a test silently.
+pub fn verifier_of(code: &str) -> String {
+    VERIFIERS
+        .with_borrow(|m| m.get(code).cloned())
+        .unwrap_or_else(|| panic!("no code_verifier is known for code {code}"))
+}
+
+/// Every verifier handed out in this test.
+pub fn known_verifiers() -> Vec<String> {
+    VERIFIERS.with_borrow(|m| m.values().cloned().collect())
 }
 
 pub fn code_request(code: &str) -> TokenRequest {
+    code_request_with(code, verifier_of(code))
+}
+
+/// A request for a code that was never issued, so any verifier does.
+pub fn unissued_code_request(code: &str) -> TokenRequest {
+    code_request_with(code, CODE_VERIFIER.to_owned())
+}
+
+fn code_request_with(code: &str, verifier: String) -> TokenRequest {
     TokenRequest {
         grant_type: Some("authorization_code".to_owned()),
         code: Some(code.to_owned()),
         redirect_uri: Some(REDIRECT.to_owned()),
-        code_verifier: Some(CODE_VERIFIER.to_owned()),
+        code_verifier: Some(verifier),
         ..TokenRequest::default()
     }
 }
@@ -468,4 +537,39 @@ pub fn failure_reasons(fx: &Fixture) -> Vec<String> {
         .filter(|e| e.kind == komainu_application::AuditKind::ClientAuthenticationFailed)
         .map(|e| e.details.get("reason").cloned().unwrap_or_default())
         .collect()
+}
+
+// ---- JWT access tokens of dynamic and metadata document clients ----
+
+/// An env whose signing keys (ES256 and RS256) are already created.
+pub fn rotated_signing_env(config: ApplicationConfig) -> TestEnv {
+    let signing = komainu_application::SigningConfig::new(
+        vec![SigningAlgorithm::Es256, SigningAlgorithm::Rs256],
+        komainu_domain::SigningPolicy::default(),
+    )
+    .unwrap();
+    let env = TestEnv::new(config).with_signing(signing);
+    let service = env.deps.signing_keys.clone().unwrap();
+    block_on(service.rotate_due(&ctx())).unwrap();
+    env
+}
+
+/// The dependencies of `fx` (same store and signing keys) with `config`.
+pub fn reconfigured(fx: &Fixture, config: ApplicationConfig) -> komainu_application::Dependencies {
+    let mut deps = fx.env.deps.clone();
+    deps.config = std::sync::Arc::new(config);
+    deps
+}
+
+/// The decoded JSON object of the `index`th part (0: header, 1: payload) of a compact JWS.
+pub fn jws_part(token: &str, index: usize) -> serde_json::Map<String, serde_json::Value> {
+    use base64::Engine;
+    let raw = token.split('.').nth(index).expect("a JWS has three parts");
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(raw)
+        .expect("base64url");
+    match serde_json::from_slice(&bytes).unwrap() {
+        serde_json::Value::Object(map) => map,
+        other => panic!("not an object: {other}"),
+    }
 }

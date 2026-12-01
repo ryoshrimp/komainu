@@ -73,6 +73,7 @@ pub(crate) fn authorize_failure(
             redirect(screens.redirect_status, &location),
             "redirect_error",
         ),
+        AuthorizeError::ClientMetadataUnavailable => (screens.metadata_unavailable(), "error_page"),
         AuthorizeError::Store(error) => {
             tracing::error!(%error, "store error");
             (screens.unavailable(), "error_page")
@@ -119,12 +120,18 @@ fn outcome_response(
                 },
                 client_name: &prompt.client_name,
                 unverified: prompt.unverified,
+                client_id_host: prompt.client_id_host.as_deref(),
                 redirect_host: &prompt.redirect_host,
+                loopback_redirect: prompt.loopback_redirect,
                 scopes: &prompt.scopes,
                 resources: &prompt.resources,
             };
             (
-                with_csrf_cookie(screens.render(StatusCode::OK, |r| r.consent(&screen))),
+                with_csrf_cookie(screens.render_framed(
+                    StatusCode::OK,
+                    &prompt.frame_ancestors,
+                    |r| r.consent(&screen),
+                )),
                 "consent_required",
             )
         }

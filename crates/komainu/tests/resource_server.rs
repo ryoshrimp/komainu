@@ -10,15 +10,15 @@ use axum::routing::get;
 use http_body_util::BodyExt;
 use komainu::Komainu;
 use komainu::application::{ApplicationConfig, RegisterClient, RequestContext, ScopeDefinition};
-use komainu::bearer::{
-    Authenticated, BearerConfig, BearerLayer, BearerRejection, ProtectedResourceMetadata,
-    ProtectedResourceMetadataError,
-};
 use komainu::domain::{
     AccessTokenFormat, ClientName, ClientType, GrantType, ResourceUri, ScopeSet, ScopeToken,
     SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use komainu::http::{HttpConfig, TokenServiceVerifier};
+use komainu::resource_server::{
+    Authenticated, BearerConfig, BearerLayer, BearerRejection, ProtectedResourceMetadata,
+    ProtectedResourceMetadataError,
+};
 use komainu_testkit::InMemoryUnitOfWorkFactory;
 use serde_json::Value;
 use tower::ServiceExt;
@@ -70,6 +70,7 @@ async fn app() -> (Router, String, String) {
                 skip_consent: false,
                 keys: None,
                 allowed_origins: Vec::new(),
+                frame_ancestors: Vec::new(),
                 access_token_format: AccessTokenFormat::Opaque,
                 access_token_audiences: vec![ResourceUri::try_new(RESOURCE.to_owned()).unwrap()],
                 access_token_signing_alg: SigningAlgorithm::Rs256,

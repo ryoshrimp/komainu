@@ -2,15 +2,16 @@
 
 use std::sync::Arc;
 
+use komainu_application::client_metadata::ClientMetadataDocumentResolver;
 use komainu_application::{
     AdminService, ApplicationConfig, ApplicationConfigError, AssertionSubjectResolver,
     AuthorizationService, BuiltinAuthenticator, Clock, Dependencies, JwksFetcher, JwksResolver,
-    KeySealer, MaintenanceService, MappingTableSubjectResolver, PasswordHasher,
-    RegistrationService, ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService,
-    UnitOfWorkFactory,
+    KeySealer, MaintenanceService, MappingTableSubjectResolver, MetadataDocumentFetcher,
+    PasswordHasher, RegistrationService, ResourceOwnerAuthenticator, SecureRandom,
+    SigningKeyService, TokenService, UnitOfWorkFactory,
 };
 #[cfg(feature = "http")]
-use komainu_http::{AppState, HttpConfig, ScreenRenderer};
+use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
 
 /// The use case services and, with the `http` feature, the HTTP router.
 ///
@@ -72,8 +73,9 @@ impl Komainu {
         komainu_http::router(self.state.clone())
     }
 
-    /// The RFC 8414 metadata. It is the same value the router serves at
-    /// `/.well-known/oauth-authorization-server`, and it implements
+    /// The RFC 8414 metadata, without `signed_metadata`. It is the body the router serves at
+    /// `/.well-known/oauth-authorization-server`, except that when `signed_metadata` is
+    /// enabled the router's body also has that member. It implements
     /// `axum::response::IntoResponse`.
     ///
     /// The router always serves the metadata at that path relative to where it is mounted.
@@ -81,33 +83,41 @@ impl Komainu {
     /// `Router::nest("/auth", komainu.router())`, RFC 8414 §3.1 expects the metadata at
     /// `/.well-known/oauth-authorization-server/auth` on the host. Route that URL to
     /// `/auth/.well-known/oauth-authorization-server`, or add your own route that returns
-    /// this value.
+    /// [`Self::metadata_response`], which is the router's response including
+    /// `signed_metadata`. Returning this value directly omits `signed_metadata`.
     #[cfg(feature = "http")]
     pub fn metadata(&self) -> &komainu_http::AuthorizationServerMetadata {
         self.state.metadata()
+    }
+
+    /// Same response as the router's `GET /.well-known/oauth-authorization-server`
+    /// (including `signed_metadata` when it is enabled). Use it from your own route when the issuer has a path.
+    #[cfg(feature = "http")]
+    pub async fn metadata_response(&self) -> axum::response::Response {
+        self.state.metadata_response().await
     }
 
     /// Protected resource metadata (RFC 9728) for a resource server that accepts this
     /// server's tokens, with `authorization_servers` set to the issuer.
     ///
     /// Add more members with the `with_*` methods of the result, then pass it to
-    /// [`komainu_bearer::BearerConfig::with_metadata`].
+    /// [`komainu_resource_server::BearerConfig::with_metadata`].
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`komainu_bearer::ProtectedResourceMetadata::new`] for `resource`, and
-    /// `InvalidAuthorizationServer` when the issuer is not an acceptable identifier, such as
-    /// a non-loopback `http` URL from [`HttpConfig::new_insecure`] or a value that is not in
-    /// normalized form (`https://Auth.example`).
+    /// Returns the errors of [`komainu_resource_server::ProtectedResourceMetadata::new`] for
+    /// `resource`, and `InvalidAuthorizationServer` when the issuer is not an acceptable
+    /// identifier, such as a non-loopback `http` URL from [`HttpConfig::new_insecure`] or a value
+    /// that is not in normalized form (`https://Auth.example`).
     #[cfg(feature = "http")]
     pub fn protected_resource_metadata(
         &self,
         resource: &str,
     ) -> Result<
-        komainu_bearer::ProtectedResourceMetadata,
-        komainu_bearer::ProtectedResourceMetadataError,
+        komainu_resource_server::ProtectedResourceMetadata,
+        komainu_resource_server::ProtectedResourceMetadataError,
     > {
-        komainu_bearer::ProtectedResourceMetadata::new(resource)?
+        komainu_resource_server::ProtectedResourceMetadata::new(resource)?
             .with_authorization_server(&self.metadata().issuer)
     }
 }
@@ -125,12 +135,15 @@ pub struct KomainuBuilder {
     password_hasher: Option<Arc<dyn PasswordHasher>>,
     authenticator: Option<Arc<dyn ResourceOwnerAuthenticator>>,
     jwks_fetcher: Option<Arc<dyn JwksFetcher>>,
+    metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
     subject_resolver: Option<Arc<dyn AssertionSubjectResolver>>,
     key_sealer: Option<Arc<dyn KeySealer>>,
     #[cfg(feature = "http")]
     http_config: Option<HttpConfig>,
     #[cfg(feature = "http")]
     screens: Option<Arc<dyn ScreenRenderer>>,
+    #[cfg(feature = "http")]
+    metadata_config: Option<MetadataConfig>,
 }
 
 impl KomainuBuilder {
@@ -178,11 +191,24 @@ impl KomainuBuilder {
         self
     }
 
-    /// Fetches the JWKS of clients registered with `jwks_uri`. Default with `jwks-uri`:
+    /// Fetches the JWKS of clients registered with `jwks_uri`. Default with `reqwest`:
     /// `ReqwestJwksFetcher` with its default settings. Without a fetcher, `jwks_uri` clients
     /// cannot authenticate.
     pub fn jwks_fetcher(mut self, fetcher: Arc<dyn JwksFetcher>) -> Self {
         self.jwks_fetcher = Some(fetcher);
+        self
+    }
+
+    /// Fetches client ID metadata documents. Used only when
+    /// `ApplicationConfig::client_metadata_document` is enabled. Default with `reqwest`:
+    /// `ReqwestMetadataDocumentFetcher` with its default settings. Without the `reqwest` feature
+    /// a fetcher is required when the policy is enabled; otherwise [`KomainuBuilder::build`]
+    /// returns [`BuildError::MissingMetadataDocumentFetcher`].
+    pub fn with_metadata_document_fetcher(
+        mut self,
+        fetcher: Arc<dyn MetadataDocumentFetcher>,
+    ) -> Self {
+        self.metadata_document_fetcher = Some(fetcher);
         self
     }
 
@@ -220,12 +246,22 @@ impl KomainuBuilder {
         self
     }
 
+    /// Optional metadata members (RFC 8414). Default: `MetadataConfig::new()`.
+    /// With `signed_metadata`, `ApplicationConfig::signing` must be set
+    /// (otherwise `BuildError::SignedMetadataRequiresSigning`).
+    #[cfg(feature = "http")]
+    pub fn with_metadata_config(mut self, config: MetadataConfig) -> Self {
+        self.metadata_config = Some(config);
+        self
+    }
+
     /// Assembles the parts. Does no I/O: connect and migrate the store beforehand.
     ///
     /// # Errors
     ///
-    /// Returns a [`BuildError`] when the application configuration is invalid, a required
-    /// part is missing or the password hasher cannot be created.
+    /// Returns a [`BuildError`] when the application configuration is invalid, a required part
+    /// (including a part that the configuration requires, such as the key sealer or the metadata
+    /// document fetcher) is missing or the password hasher cannot be created.
     pub fn build(self) -> Result<Komainu, BuildError> {
         let store = self.store.ok_or(BuildError::MissingStore)?;
 
@@ -275,18 +311,44 @@ impl KomainuBuilder {
         let http_config =
             http_config.with_csrf_cookie_ttl(application_config.authorization_request_ttl);
 
+        #[cfg(feature = "http")]
+        let metadata_config = self.metadata_config.unwrap_or_default();
+        #[cfg(feature = "http")]
+        if metadata_config.signed_metadata() && application_config.signing.is_none() {
+            return Err(BuildError::SignedMetadataRequiresSigning);
+        }
+
         let jwks_fetcher = self.jwks_fetcher;
-        #[cfg(feature = "jwks-uri")]
+        #[cfg(feature = "reqwest")]
         let jwks_fetcher = match jwks_fetcher {
             Some(fetcher) => Some(fetcher),
             None => {
-                let fetcher = komainu_adapter_http::ReqwestJwksFetcher::new(
-                    komainu_adapter_http::JwksFetcherConfig::default(),
+                let fetcher = komainu_adapter_reqwest::ReqwestJwksFetcher::new(
+                    komainu_adapter_reqwest::JwksFetcherConfig::default(),
                 )
                 .map_err(BuildError::JwksFetcher)?;
                 Some(Arc::new(fetcher) as Arc<dyn JwksFetcher>)
             }
         };
+
+        let metadata_document_fetcher = self.metadata_document_fetcher;
+        #[cfg(feature = "reqwest")]
+        let metadata_document_fetcher = match metadata_document_fetcher {
+            None if application_config.client_metadata_document.enabled => {
+                let fetcher = komainu_adapter_reqwest::ReqwestMetadataDocumentFetcher::new(
+                    komainu_adapter_reqwest::MetadataDocumentFetcherConfig::default(),
+                )
+                .map_err(BuildError::MetadataDocumentFetcher)?;
+                Some(Arc::new(fetcher) as Arc<dyn MetadataDocumentFetcher>)
+            }
+            other => other,
+        };
+
+        if application_config.client_metadata_document.enabled
+            && metadata_document_fetcher.is_none()
+        {
+            return Err(BuildError::MissingMetadataDocumentFetcher);
+        }
 
         let signing_keys = match &application_config.signing {
             Some(signing) => {
@@ -305,6 +367,10 @@ impl KomainuBuilder {
         let deps = Dependencies {
             store,
             jwks: Arc::new(JwksResolver::new(jwks_fetcher, clock.clone())),
+            client_metadata_documents: Arc::new(ClientMetadataDocumentResolver::new(
+                metadata_document_fetcher,
+                clock.clone(),
+            )),
             subject_resolver: self
                 .subject_resolver
                 .unwrap_or_else(|| Arc::new(MappingTableSubjectResolver)),
@@ -324,7 +390,9 @@ impl KomainuBuilder {
         let state = {
             let state = AppState::new(authorization.clone(), token.clone(), http_config)
                 .map_err(BuildError::IssuerMismatch)?
-                .with_registration(registration.clone());
+                .with_registration(registration.clone())
+                .with_client_metadata_document(deps.config.client_metadata_document.enabled)
+                .with_metadata_config(metadata_config);
             let state = match &signing_keys {
                 Some(service) => state.with_signing_keys(service.clone()),
                 None => state,
@@ -368,9 +436,21 @@ pub enum BuildError {
     /// `ApplicationConfig::signing` is set but no key sealer was given.
     #[error("a key sealer is required when signing is enabled; call KomainuBuilder::key_sealer")]
     MissingKeySealer,
+    /// `ApplicationConfig::client_metadata_document` is enabled but there is no fetcher: the
+    /// `reqwest` feature is off and [`KomainuBuilder::with_metadata_document_fetcher`] was not
+    /// called.
+    #[error(
+        "a metadata document fetcher is required when client ID metadata documents are enabled; \
+         enable the `reqwest` feature or call KomainuBuilder::with_metadata_document_fetcher"
+    )]
+    MissingMetadataDocumentFetcher,
     /// `ApplicationConfig::validate` failed.
     #[error("invalid application configuration: {0}")]
     InvalidConfig(#[source] ApplicationConfigError),
+    /// `MetadataConfig::signed_metadata` is on but `ApplicationConfig::signing` is `None`.
+    #[cfg(feature = "http")]
+    #[error("signed metadata requires signing; set ApplicationConfig::signing")]
+    SignedMetadataRequiresSigning,
     /// The Argon2 hasher could not be initialized.
     #[error("failed to initialize the password hasher: {0}")]
     PasswordHasher(#[source] Box<dyn std::error::Error + Send + Sync>),
@@ -379,7 +459,11 @@ pub enum BuildError {
     #[error("invalid HTTP state: {0}")]
     IssuerMismatch(#[source] komainu_http::AppStateError),
     /// The HTTP client for `jwks_uri` could not be created.
-    #[cfg(feature = "jwks-uri")]
+    #[cfg(feature = "reqwest")]
     #[error("failed to build the JWKS fetcher: {0}")]
-    JwksFetcher(#[source] komainu_adapter_http::BuildError),
+    JwksFetcher(#[source] komainu_adapter_reqwest::BuildError),
+    /// The HTTP client for client ID metadata documents could not be created.
+    #[cfg(feature = "reqwest")]
+    #[error("failed to build the metadata document fetcher: {0}")]
+    MetadataDocumentFetcher(#[source] komainu_adapter_reqwest::BuildError),
 }

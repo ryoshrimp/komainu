@@ -6,7 +6,9 @@ use axum::http::header::{ACCEPT_LANGUAGE, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use komainu_application::{NonRedirectableError, ScopeView};
+use komainu_domain::Origin;
 
+use crate::security_headers::FrameAncestors;
 use crate::state::AppState;
 
 /// Names of the form fields the screens must send back.
@@ -105,11 +107,19 @@ pub struct LoginScreen<'a> {
     pub form: FormTarget<'a>,
     /// Display name of the client.
     pub client_name: &'a str,
-    /// True when the client registered itself (RFC 7591), so its name is self-asserted.
+    /// True when the client registered itself (RFC 7591) or is a client ID metadata document
+    /// client, so its name is self-asserted.
     pub unverified: bool,
+    /// Host of the client ID URL; `Some` only for client ID metadata document clients.
+    pub client_id_host: Option<&'a str>,
     /// Host of the redirect URI (`host:port` for a non-default port, the scheme name for a
     /// private-use scheme).
     pub redirect_host: &'a str,
+    /// True when `unverified` is true and the redirect URI is a loopback URI (`http` with
+    /// `localhost`, `127.0.0.1` or `[::1]`), so any program on the user's device could
+    /// receive the response. The default screens then show an extra warning. Always false
+    /// when `unverified` is false.
+    pub loopback_redirect: bool,
     /// Username to pre-fill; empty on the first display.
     pub username: &'a str,
     /// Set when the previous attempt failed.
@@ -126,11 +136,19 @@ pub struct ConsentScreen<'a> {
     pub form: FormTarget<'a>,
     /// Display name of the client.
     pub client_name: &'a str,
-    /// True when the client registered itself (RFC 7591), so its name is self-asserted.
+    /// True when the client registered itself (RFC 7591) or is a client ID metadata document
+    /// client, so its name is self-asserted.
     pub unverified: bool,
+    /// Host of the client ID URL; `Some` only for client ID metadata document clients.
+    pub client_id_host: Option<&'a str>,
     /// Host of the redirect URI (`host:port` for a non-default port, the scheme name for a
     /// private-use scheme).
     pub redirect_host: &'a str,
+    /// True when `unverified` is true and the redirect URI is a loopback URI (`http` with
+    /// `localhost`, `127.0.0.1` or `[::1]`), so any program on the user's device could
+    /// receive the response. The default screens then show an extra warning. Always false
+    /// when `unverified` is false.
+    pub loopback_redirect: bool,
     /// Requested scopes, sorted by name.
     pub scopes: &'a [ScopeView],
     /// Target resources (RFC 8707): the request order, or the allow list order when omitted.
@@ -208,6 +226,8 @@ pub enum ErrorKind {
     RedirectUriMismatch,
     /// `redirect_uri` is required but missing.
     MissingRedirectUri,
+    /// `redirect_uri` has a private-use scheme, which this server does not allow.
+    RedirectUriSchemeNotAllowed,
     /// The authorization request is unknown, expired or already used.
     RequestNotFound,
     /// The CSRF token does not match.
@@ -216,6 +236,10 @@ pub enum ErrorKind {
     LoginRequired,
     /// Store failure or another internal error (status 500).
     TemporarilyUnavailable,
+    /// The client's metadata document was rejected.
+    InvalidClientMetadataDocument,
+    /// The client's metadata document could not be fetched now (status 503).
+    ClientMetadataUnavailable,
 }
 
 impl ErrorKind {
@@ -229,12 +253,21 @@ impl ErrorKind {
             Self::InvalidRedirectUri => "redirect_uri is invalid.",
             Self::RedirectUriMismatch => "redirect_uri does not match a registered URI.",
             Self::MissingRedirectUri => "redirect_uri is required for this client.",
+            Self::RedirectUriSchemeNotAllowed => {
+                "The redirect_uri scheme is not allowed by this server."
+            }
             Self::RequestNotFound => {
                 "This authorization request has expired or was already used. Please start again from the application."
             }
             Self::CsrfMismatch => "The form has expired. Please start again from the application.",
             Self::LoginRequired => "Please sign in again.",
             Self::TemporarilyUnavailable => "Temporarily unavailable.",
+            Self::InvalidClientMetadataDocument => {
+                "The application's metadata could not be verified."
+            }
+            Self::ClientMetadataUnavailable => {
+                "The application's metadata is temporarily unavailable. Please try again later."
+            }
         }
     }
 }
@@ -248,9 +281,13 @@ impl From<NonRedirectableError> for ErrorKind {
             NonRedirectableError::InvalidRedirectUri => Self::InvalidRedirectUri,
             NonRedirectableError::RedirectUriMismatch => Self::RedirectUriMismatch,
             NonRedirectableError::MissingRedirectUri => Self::MissingRedirectUri,
+            NonRedirectableError::RedirectUriSchemeNotAllowed => Self::RedirectUriSchemeNotAllowed,
             NonRedirectableError::RequestNotFound => Self::RequestNotFound,
             NonRedirectableError::CsrfMismatch => Self::CsrfMismatch,
             NonRedirectableError::LoginRequired => Self::LoginRequired,
+            NonRedirectableError::InvalidClientMetadataDocument => {
+                Self::InvalidClientMetadataDocument
+            }
         }
     }
 }
@@ -285,7 +322,9 @@ struct LoginPage<'a> {
     base_url: &'a str,
     client_name: &'a str,
     unverified: bool,
+    client_id_host: Option<&'a str>,
     redirect_host: &'a str,
+    loopback_redirect: bool,
     request_id: &'a str,
     csrf_token: &'a str,
     username: &'a str,
@@ -298,7 +337,9 @@ struct ConsentPage<'a> {
     base_url: &'a str,
     client_name: &'a str,
     unverified: bool,
+    client_id_host: Option<&'a str>,
     redirect_host: &'a str,
+    loopback_redirect: bool,
     scopes: &'a [ScopeView],
     resources: &'a [String],
     request_id: &'a str,
@@ -340,7 +381,9 @@ impl ScreenRenderer for DefaultScreens {
             base_url: screen.request.base_url,
             client_name: screen.client_name,
             unverified: screen.unverified,
+            client_id_host: screen.client_id_host,
             redirect_host: screen.redirect_host,
+            loopback_redirect: screen.loopback_redirect,
             request_id: screen.form.authorization_request_id,
             csrf_token: screen.form.csrf_token,
             username: screen.username,
@@ -353,7 +396,9 @@ impl ScreenRenderer for DefaultScreens {
             base_url: screen.request.base_url,
             client_name: screen.client_name,
             unverified: screen.unverified,
+            client_id_host: screen.client_id_host,
             redirect_host: screen.redirect_host,
+            loopback_redirect: screen.loopback_redirect,
             scopes: screen.scopes,
             resources: screen.resources,
             request_id: screen.form.authorization_request_id,
@@ -432,6 +477,23 @@ impl<'a> ScreenCtx<'a> {
         }
     }
 
+    /// Like [`render`](Self::render), and attaches [`FrameAncestors`] to a successful response
+    /// when `frame_ancestors` is not empty.
+    pub(crate) fn render_framed(
+        &self,
+        status: StatusCode,
+        frame_ancestors: &[Origin],
+        f: impl FnOnce(&dyn ScreenRenderer) -> Result<String, RenderError>,
+    ) -> Response {
+        let mut response = self.render(status, f);
+        if !frame_ancestors.is_empty() && response.status() == status {
+            response
+                .extensions_mut()
+                .insert(FrameAncestors(frame_ancestors.to_vec()));
+        }
+        response
+    }
+
     /// The error screen with `status` (400 or 500).
     pub(crate) fn error(&self, status: StatusCode, kind: ErrorKind) -> Response {
         let screen = ErrorScreen {
@@ -445,6 +507,14 @@ impl<'a> ScreenCtx<'a> {
     /// The `400` error screen of a non-redirectable error.
     pub(crate) fn bad_request(&self, error: NonRedirectableError) -> Response {
         self.error(StatusCode::BAD_REQUEST, ErrorKind::from(error))
+    }
+
+    /// The `503` error screen of a client metadata document that cannot be fetched now.
+    pub(crate) fn metadata_unavailable(&self) -> Response {
+        self.error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorKind::ClientMetadataUnavailable,
+        )
     }
 
     /// The `500` error screen of a store failure.
@@ -481,7 +551,9 @@ mod tests {
                 form: form("https://auth.example.com/login"),
                 client_name: "Example <App>",
                 unverified: false,
+                client_id_host: None,
                 redirect_host: "app.example",
+                loopback_redirect: false,
                 username,
                 error,
             })
@@ -519,7 +591,9 @@ mod tests {
                 form: form("https://auth.example.com/authorize/decision"),
                 client_name: "Example <App>",
                 unverified: false,
+                client_id_host: None,
                 redirect_host: "app.example",
+                loopback_redirect: false,
                 scopes: &scopes,
                 resources: &[],
             })
@@ -543,7 +617,9 @@ mod tests {
                 form: form("https://auth.example.com/authorize/decision"),
                 client_name: "Example <App>",
                 unverified: false,
+                client_id_host: None,
                 redirect_host: "app.example",
+                loopback_redirect: false,
                 scopes: &scopes,
                 resources: &resources,
             })
@@ -579,7 +655,9 @@ mod tests {
                 form: form("https://auth.example.com/login"),
                 client_name: "Example <App>",
                 unverified: true,
+                client_id_host: None,
                 redirect_host: "app.example:8443",
+                loopback_redirect: false,
                 username: "",
                 error: None,
             })
@@ -599,12 +677,57 @@ mod tests {
                 form: form("https://auth.example.com/authorize/decision"),
                 client_name: "Example <App>",
                 unverified: true,
+                client_id_host: None,
                 redirect_host: "com.example.app",
+                loopback_redirect: false,
                 scopes: &scopes,
                 resources: &[],
             })
             .unwrap();
         assert_eq!(body, include_str!("snapshots/consent_unverified.html"));
+    }
+
+    #[test]
+    fn metadata_document_login_matches_snapshot() {
+        let body = DefaultScreens
+            .login(&LoginScreen {
+                request: REQUEST,
+                form: form("https://auth.example.com/login"),
+                client_name: "Example <App>",
+                unverified: true,
+                client_id_host: Some("app.example"),
+                redirect_host: "app.example:8443",
+                loopback_redirect: false,
+                username: "",
+                error: None,
+            })
+            .unwrap();
+        assert_eq!(body, include_str!("snapshots/login_metadata_document.html"));
+    }
+
+    #[test]
+    fn metadata_document_consent_matches_snapshot() {
+        let scopes = [ScopeView {
+            name: "read".into(),
+            description: "Read your data".into(),
+        }];
+        let body = DefaultScreens
+            .consent(&ConsentScreen {
+                request: REQUEST,
+                form: form("https://auth.example.com/authorize/decision"),
+                client_name: "Example <App>",
+                unverified: true,
+                client_id_host: Some("app.example"),
+                redirect_host: "app.example:8443",
+                loopback_redirect: false,
+                scopes: &scopes,
+                resources: &[],
+            })
+            .unwrap();
+        assert_eq!(
+            body,
+            include_str!("snapshots/consent_metadata_document.html")
+        );
     }
 
     #[test]
@@ -619,5 +742,55 @@ mod tests {
             })
             .unwrap();
         assert_eq!(body, include_str!("snapshots/error_redirect.html"));
+    }
+
+    #[test]
+    fn loopback_login_matches_snapshot() {
+        let body = DefaultScreens
+            .login(&LoginScreen {
+                request: REQUEST,
+                form: form("https://auth.example.com/login"),
+                client_name: "Example <App>",
+                unverified: true,
+                client_id_host: Some("app.example"),
+                redirect_host: "127.0.0.1:3000",
+                loopback_redirect: true,
+                username: "",
+                error: None,
+            })
+            .unwrap();
+        assert_eq!(body, include_str!("snapshots/login_loopback.html"));
+    }
+
+    #[test]
+    fn loopback_consent_matches_snapshot() {
+        let scopes = [ScopeView {
+            name: "read".into(),
+            description: "Read your data".into(),
+        }];
+        let body = DefaultScreens
+            .consent(&ConsentScreen {
+                request: REQUEST,
+                form: form("https://auth.example.com/authorize/decision"),
+                client_name: "Example <App>",
+                unverified: true,
+                client_id_host: Some("app.example"),
+                redirect_host: "127.0.0.1:3000",
+                loopback_redirect: true,
+                scopes: &scopes,
+                resources: &[],
+            })
+            .unwrap();
+        assert_eq!(body, include_str!("snapshots/consent_loopback.html"));
+    }
+
+    #[test]
+    fn redirect_uri_scheme_not_allowed_has_its_own_message() {
+        let kind = ErrorKind::from(NonRedirectableError::RedirectUriSchemeNotAllowed);
+        assert_eq!(kind, ErrorKind::RedirectUriSchemeNotAllowed);
+        assert_eq!(
+            kind.default_message(),
+            "The redirect_uri scheme is not allowed by this server."
+        );
     }
 }

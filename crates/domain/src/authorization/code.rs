@@ -92,7 +92,7 @@ impl AuthorizationCode {
             pkce: request.pkce().clone(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: now,
-            expires_at: now + ttl,
+            expires_at: now.saturating_add(ttl),
             events: Vec::new(),
         };
         let (client_id, subject) = (code.client_id.clone(), code.subject.clone());
@@ -414,5 +414,18 @@ pub(crate) mod tests {
         ));
         let restored = AuthorizationCode::from_record(code.to_record());
         assert_eq!(restored.to_record(), code.to_record());
+    }
+
+    #[test]
+    fn issue_with_max_ttl_saturates() {
+        let mut req = request(true);
+        req.approve(subject(), t0()).unwrap();
+        let code =
+            AuthorizationCode::issue(TokenHash::from_bytes([7; 32]), &req, t0(), Duration::MAX)
+                .unwrap();
+        assert_eq!(
+            code.to_record().expires_at,
+            t0().saturating_add(Duration::MAX)
+        );
     }
 }

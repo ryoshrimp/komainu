@@ -49,6 +49,8 @@ impl Env {
             settings.application,
             settings.http,
             settings.key_sealer,
+            settings.metadata_document_fetcher,
+            settings.metadata,
         )
         .unwrap()
     }
@@ -186,6 +188,58 @@ async fn cli_allowed_origins_are_created_cleared_and_exclusive() {
     let cleared = env.run(&["client", "update", &id, "--clear-allowed-origins"]);
     assert_eq!(cleared.status.code(), Some(0));
     assert_eq!(field(&common::stdout(&cleared), "allowed_origins"), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_frame_ancestors_are_created_replaced_cleared_and_exclusive() {
+    let env = env().await;
+    let out = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "app",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--frame-ancestor",
+        "https://app.example",
+        "--frame-ancestor",
+        "https://b.example",
+    ]));
+    let id = field(&out, "client_id").to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "frame_ancestors"),
+        "https://app.example https://b.example"
+    );
+    let json = common::stdout(&env.run(&["client", "show", &id, "--output", "json"]));
+    assert!(
+        json.contains(r#""frame_ancestors":["https://app.example","https://b.example"]"#),
+        "{json}"
+    );
+    let replaced = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--frame-ancestor",
+        "https://c.example",
+    ]);
+    assert_eq!(replaced.status.code(), Some(0));
+    assert_eq!(
+        field(&common::stdout(&replaced), "frame_ancestors"),
+        "https://c.example"
+    );
+    let both = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--frame-ancestor",
+        "https://d.example",
+        "--clear-frame-ancestors",
+    ]);
+    assert_eq!(both.status.code(), Some(2));
+    let cleared = env.run(&["client", "update", &id, "--clear-frame-ancestors"]);
+    assert_eq!(cleared.status.code(), Some(0));
+    assert_eq!(field(&common::stdout(&cleared), "frame_ancestors"), "");
 }
 
 const SIGNING_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";

@@ -1,11 +1,13 @@
 use axum::http::HeaderValue;
+use komainu_domain::Origin;
 
 const STRICT: &str = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
 const FRAME_ANCESTORS_NONE: &str = "frame-ancestors 'none'";
 
 /// The `Content-Security-Policy` komainu sends with HTML responses.
 ///
-/// The policy always ends with `frame-ancestors 'none'`; it cannot be changed.
+/// The policy always ends with `frame-ancestors 'none'`; it cannot be set here. The login
+/// and consent screens of a client that has `frame_ancestors` replace it with that list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentSecurityPolicy {
     value: String,
@@ -52,6 +54,21 @@ impl ContentSecurityPolicy {
         let value = format!("{directives}; {FRAME_ANCESTORS_NONE}");
         HeaderValue::from_str(&value).map_err(|_| CspError::InvalidHeaderValue)?;
         Ok(Self { value })
+    }
+
+    /// The header value with `frame-ancestors 'none'` replaced by `origins` (space-separated,
+    /// in order). Returns [`as_str`](Self::as_str) unchanged when `origins` is empty.
+    pub(crate) fn with_frame_ancestors(&self, origins: &[Origin]) -> String {
+        if origins.is_empty() {
+            return self.value.clone();
+        }
+        // Both constructors guarantee the trailing `frame-ancestors 'none'`.
+        let head = self
+            .value
+            .strip_suffix(FRAME_ANCESTORS_NONE)
+            .expect("ContentSecurityPolicy always ends with frame-ancestors 'none'");
+        let list: Vec<&str> = origins.iter().map(Origin::as_str).collect();
+        format!("{head}frame-ancestors {}", list.join(" "))
     }
 
     /// The full header value komainu sends.
@@ -113,6 +130,32 @@ mod tests {
                 .unwrap()
                 .as_str(),
             "default-src 'self'; frame-ancestors 'none'"
+        );
+    }
+
+    fn origins(values: &[&str]) -> Vec<Origin> {
+        values
+            .iter()
+            .map(|v| Origin::try_new(*v).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn with_frame_ancestors_replaces_none() {
+        let strict = ContentSecurityPolicy::strict();
+        assert_eq!(strict.with_frame_ancestors(&[]), STRICT);
+        assert_eq!(
+            strict.with_frame_ancestors(&origins(&["https://app.example"])),
+            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors https://app.example"
+        );
+        assert_eq!(
+            strict.with_frame_ancestors(&origins(&["https://app.example", "https://b.example"])),
+            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors https://app.example https://b.example"
+        );
+        let custom = ContentSecurityPolicy::custom("default-src 'self'").unwrap();
+        assert_eq!(
+            custom.with_frame_ancestors(&origins(&["https://app.example", "https://b.example"])),
+            "default-src 'self'; frame-ancestors https://app.example https://b.example"
         );
     }
 

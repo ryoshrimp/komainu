@@ -6,18 +6,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use komainu::adapter_postgres::{PgStoreConfig, PgUnitOfWorkFactory};
+use komainu::adapter_reqwest::{MetadataDocumentFetcherConfig, ReqwestMetadataDocumentFetcher};
 use komainu::adapter_std::{OsSecureRandom, SystemClock};
 use komainu::application::{
-    ApplicationConfig, RegistrationPolicy, RequestContext, ScopeDefinition, new_uuid_v7,
+    ApplicationConfig, ClientMetadataDocumentPolicy, MetadataDocumentFetcher, RegistrationPolicy,
+    RequestContext, ScopeDefinition, new_uuid_v7,
 };
 use komainu::domain::{GrantType, ScopeToken, TokenEndpointAuthMethod};
-use komainu::http::{ContentSecurityPolicy, HttpConfig};
+use komainu::http::{ContentSecurityPolicy, HttpConfig, MetadataConfig};
 use komainu::{
     AesGcmKeySealer, KeySealer, Komainu, SigningAlgorithm, SigningConfig, SigningPolicy,
 };
 
 use crate::config::{
-    CleanupConfig, Config, LogConfig, RegistrationConfig, RegistrationParts, registration_parts,
+    CleanupConfig, ClientMetadataDocumentConfig, ClientMetadataDocumentParts, Config, LogConfig,
+    RegistrationConfig, RegistrationParts, client_metadata_document_parts, metadata_config,
+    registration_parts,
 };
 
 /// Request body limit of the form endpoints (server.md: fixed, not configurable).
@@ -37,6 +41,12 @@ pub struct Settings {
     pub key_sealer: Option<Arc<dyn KeySealer>>,
     /// How often the signing keys are rotated (`signing.rotation_interval_secs`).
     pub rotation_interval: Duration,
+    /// Fetches client ID metadata documents; `Some` exactly when
+    /// `client_metadata_document.enabled`. Its body limit is `max_document_bytes`. Replace it
+    /// before [`services`] to inject another fetcher (tests do).
+    pub metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
+    /// Optional authorization server metadata members (`[metadata]`).
+    pub metadata: MetadataConfig,
 }
 
 /// Maps `[registration]` to the policy. `unused_client_ttl_secs = 0` means no automatic deletion.
@@ -45,9 +55,13 @@ fn registration_policy(config: RegistrationConfig) -> anyhow::Result<Registratio
         mode,
         audiences,
         scopes,
+        access_token_format,
+        access_token_signing_alg,
     } = registration_parts(&config)?;
     let mut policy = RegistrationPolicy::new(mode)
         .with_access_token_audiences(audiences)
+        .with_access_token_format(access_token_format)
+        .with_access_token_signing_alg(access_token_signing_alg)
         .with_unused_client_ttl(match config.unused_client_ttl_secs {
             0 => None,
             value => Some(secs(value)),
@@ -57,6 +71,43 @@ fn registration_policy(config: RegistrationConfig) -> anyhow::Result<Registratio
         policy = policy.with_allowed_scopes(scopes);
     }
     Ok(policy)
+}
+
+/// Maps `[client_metadata_document]` to the policy and, when enabled, the fetcher whose body
+/// limit is `max_document_bytes`.
+#[allow(clippy::type_complexity)]
+fn client_metadata_document_policy(
+    config: &ClientMetadataDocumentConfig,
+) -> anyhow::Result<(
+    ClientMetadataDocumentPolicy,
+    Option<Arc<dyn MetadataDocumentFetcher>>,
+)> {
+    let ClientMetadataDocumentParts {
+        hosts,
+        audiences,
+        scopes,
+        unused_client_ttl_secs,
+        access_token_format,
+        access_token_signing_alg,
+    } = client_metadata_document_parts(config)?;
+    let mut policy = ClientMetadataDocumentPolicy::new(config.enabled)
+        .with_allowed_hosts(hosts)
+        .with_access_token_audiences(audiences)
+        .with_access_token_format(access_token_format)
+        .with_access_token_signing_alg(access_token_signing_alg)
+        .with_unused_client_ttl(unused_client_ttl_secs.map(secs));
+    if let Some(scopes) = scopes {
+        policy = policy.with_allowed_scopes(scopes);
+    }
+    let fetcher = if config.enabled {
+        let mut fetcher_config = MetadataDocumentFetcherConfig::default();
+        fetcher_config.max_body_bytes = config.max_document_bytes;
+        let fetcher = ReqwestMetadataDocumentFetcher::new(fetcher_config)?;
+        Some(Arc::new(fetcher) as Arc<dyn MetadataDocumentFetcher>)
+    } else {
+        None
+    };
+    Ok((policy, fetcher))
 }
 
 fn secs(value: u64) -> time::Duration {
@@ -77,6 +128,8 @@ impl Settings {
             signing,
             clients,
             registration,
+            client_metadata_document,
+            metadata,
             scopes,
             cleanup,
             log,
@@ -114,12 +167,17 @@ impl Settings {
             .with_login_session_ttl(secs(session.ttl_secs))
             .with_require_state(oauth.require_state)
             .with_allow_public_clients(clients.allow_public)
+            .with_allow_private_use_redirect_schemes(clients.allow_private_use_redirect_schemes)
             .with_scopes(scopes)
             .with_purge_grace(secs(cleanup.grace_secs))
             .with_audit_retention(time::Duration::days(
                 i64::try_from(cleanup.audit_retention_days).unwrap_or(i64::MAX),
             ));
-        let application = application.with_registration(registration_policy(registration)?);
+        let (metadata_document_policy, metadata_document_fetcher) =
+            client_metadata_document_policy(&client_metadata_document)?;
+        let application = application
+            .with_registration(registration_policy(registration)?)
+            .with_client_metadata_document(metadata_document_policy);
         let mut application = match oauth.refresh_token_max_lifetime_secs {
             Some(value) => application.with_refresh_token_max_lifetime(secs(value)),
             None => application,
@@ -176,6 +234,8 @@ impl Settings {
             log,
             key_sealer,
             rotation_interval: Duration::from_secs(signing.rotation_interval_secs),
+            metadata_document_fetcher,
+            metadata: metadata_config(&metadata)?,
         })
     }
 }
@@ -205,13 +265,19 @@ pub fn services(
     application: ApplicationConfig,
     http: HttpConfig,
     key_sealer: Option<Arc<dyn KeySealer>>,
+    metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
+    metadata: MetadataConfig,
 ) -> anyhow::Result<Services> {
     let mut builder = Komainu::builder()
         .store(store)
         .application_config(application)
-        .http_config(http);
+        .http_config(http)
+        .with_metadata_config(metadata);
     if let Some(sealer) = key_sealer {
         builder = builder.key_sealer(sealer);
+    }
+    if let Some(fetcher) = metadata_document_fetcher {
+        builder = builder.with_metadata_document_fetcher(fetcher);
     }
     let komainu = builder.build()?;
     Ok(Services { komainu })
@@ -232,6 +298,7 @@ mod tests {
     use figment::Jail;
 
     use komainu::application::ApplicationConfigError;
+    use komainu::domain::AccessTokenFormat;
 
     use super::*;
     use crate::config;
@@ -240,6 +307,15 @@ mod tests {
     const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
     fn settings(extra_oauth: &str, extra_signing: &str) -> anyhow::Result<Settings> {
+        settings_with(extra_oauth, extra_signing, "")
+    }
+
+    /// `settings` with `sections` (whole TOML sections) appended after `[signing]`.
+    fn settings_with(
+        extra_oauth: &str,
+        extra_signing: &str,
+        sections: &str,
+    ) -> anyhow::Result<Settings> {
         let mut result = None;
         Jail::expect_with(|jail| {
             let mut file = EXAMPLE
@@ -248,6 +324,7 @@ mod tests {
             if !extra_signing.is_empty() {
                 file.push_str(&format!("\n[signing]\n{extra_signing}\n"));
             }
+            file.push_str(&format!("\n{sections}\n"));
             jail.create_file("komainu.toml", &file)?;
             let mut config = config::load(None).expect("load");
             config::validate(&mut config).expect("validate");
@@ -262,7 +339,11 @@ mod tests {
     }
 
     fn rejection(extra_oauth: &str, extra_signing: &str) -> String {
-        let error = settings(extra_oauth, extra_signing)
+        rejection_with(extra_oauth, extra_signing, "")
+    }
+
+    fn rejection_with(extra_oauth: &str, extra_signing: &str, sections: &str) -> String {
+        let error = settings_with(extra_oauth, extra_signing, sections)
             .err()
             .expect("rejected");
         let text = format!("{error:#}");
@@ -337,5 +418,132 @@ mod tests {
         assert!(settings("", "").expect("ok").key_sealer.is_none());
         let on = settings("", &format!("encryption_key = \"{KEY}\"")).expect("ok");
         assert!(on.key_sealer.is_some());
+    }
+
+    fn metadata_document_settings(extra: &str) -> Settings {
+        let mut result = None;
+        Jail::expect_with(|jail| {
+            let file = format!("{EXAMPLE}\n[client_metadata_document]\n{extra}\n");
+            jail.create_file("komainu.toml", &file)?;
+            let mut config = config::load(None).expect("load");
+            config::validate(&mut config).expect("validate");
+            result = Some(Settings::from_config(config).expect("settings"));
+            Ok(())
+        });
+        result.expect("ran")
+    }
+
+    #[test]
+    fn access_token_format_defaults_to_opaque_es256() {
+        let settings = settings("", "").expect("ok");
+        let registration = &settings.application.registration;
+        assert_eq!(registration.access_token_format, AccessTokenFormat::Opaque);
+        assert_eq!(
+            registration.access_token_signing_alg,
+            SigningAlgorithm::Es256
+        );
+        let cimd = &settings.application.client_metadata_document;
+        assert_eq!(cimd.access_token_format, AccessTokenFormat::Opaque);
+        assert_eq!(cimd.access_token_signing_alg, SigningAlgorithm::Es256);
+    }
+
+    #[test]
+    fn access_token_format_and_alg_are_passed_to_both_policies() {
+        let jwt = "access_token_format = \"jwt\"\naccess_token_signing_alg = \"ES256\"\n\
+                   access_token_audiences = [\"https://api.example.com/\"]\n";
+        let settings = settings_with(
+            "",
+            &signing(""),
+            &format!("[registration]\nmode = \"open\"\n{jwt}"),
+        )
+        .expect("ok");
+        let policy = &settings.application.registration;
+        assert_eq!(policy.access_token_format, AccessTokenFormat::Jwt);
+        assert_eq!(policy.access_token_signing_alg, SigningAlgorithm::Es256);
+        settings.application.validate().expect("valid");
+
+        let settings = settings_with(
+            "",
+            &signing(""),
+            &format!("[client_metadata_document]\nenabled = true\n{jwt}"),
+        )
+        .expect("ok");
+        let policy = &settings.application.client_metadata_document;
+        assert_eq!(policy.access_token_format, AccessTokenFormat::Jwt);
+        assert_eq!(policy.access_token_signing_alg, SigningAlgorithm::Es256);
+        settings.application.validate().expect("valid");
+    }
+
+    #[test]
+    fn jwt_access_token_misconfiguration_is_rejected_by_the_application_validation() {
+        let text = rejection_with(
+            "",
+            &signing(""),
+            "[registration]\nmode = \"open\"\naccess_token_format = \"jwt\"\n",
+        );
+        assert!(
+            text.contains(
+                "registration.access_token_format = \"jwt\" requires registration.access_token_audiences"
+            ),
+            "{text}"
+        );
+        let text = rejection_with(
+            "",
+            &signing(""),
+            "[client_metadata_document]\nenabled = true\naccess_token_format = \"jwt\"\n\
+             access_token_signing_alg = \"RS256\"\naccess_token_audiences = [\"https://api.example.com/\"]\n",
+        );
+        assert!(
+            text.contains(
+                "client_metadata_document.access_token_signing_alg RS256 is not in signing.algorithms"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn client_metadata_document_is_disabled_without_a_fetcher_by_default() {
+        let settings = settings("", "").expect("ok");
+        let policy = &settings.application.client_metadata_document;
+        assert!(!policy.enabled);
+        assert!(settings.metadata_document_fetcher.is_none());
+        assert_eq!(policy.unused_client_ttl, Some(time::Duration::hours(24)));
+    }
+
+    #[test]
+    fn client_metadata_document_section_maps_to_the_policy_and_a_fetcher() {
+        let settings = metadata_document_settings(
+            "enabled = true\nallowed_hosts = [\"*.example.com\"]\nallowed_scopes = [\"read\"]\n\
+             access_token_audiences = [\"https://api.example.com/\"]\n\
+             max_document_bytes = 1024\nunused_client_ttl_secs = 7200",
+        );
+        let policy = &settings.application.client_metadata_document;
+        assert!(policy.enabled);
+        assert!(policy.allowed_hosts[0].matches("app.example.com"));
+        assert_eq!(policy.allowed_hosts.len(), 1);
+        assert!(!policy.allowed_hosts[0].matches("other.test"));
+        let scopes = policy.allowed_scopes.as_ref().expect("scopes");
+        assert_eq!(scopes.len(), 1);
+        assert_eq!(scopes[0].as_str(), "read");
+        assert_eq!(policy.access_token_audiences.len(), 1);
+        assert_eq!(
+            policy.access_token_audiences[0].as_str(),
+            "https://api.example.com/"
+        );
+        assert_eq!(policy.unused_client_ttl, Some(time::Duration::hours(2)));
+        assert!(settings.metadata_document_fetcher.is_some());
+        settings.application.validate().expect("valid");
+    }
+
+    #[test]
+    fn client_metadata_document_ttl_zero_means_never_delete() {
+        let settings = metadata_document_settings("unused_client_ttl_secs = 0");
+        assert_eq!(
+            settings
+                .application
+                .client_metadata_document
+                .unused_client_ttl,
+            None
+        );
     }
 }

@@ -1,0 +1,326 @@
+# 署名鍵と JOSE の設計
+
+- 最終更新: 2026-12-01
+- 関連仕様: [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)（JWS）、[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517)（JWK）、[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518)（JWA）、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)（JWT）、[RFC 7520](https://www.rfc-editor.org/rfc/rfc7520)（JOSE の例）、[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)（JWK Thumbprint）、[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725)（JWT BCP）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（`jwks_uri`）
+- 関連 crate: `komainu-jose`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-postgres`、`komainu-http`、`komainu-server`、`komainu`
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)
+
+## 1. 概要
+
+認可サーバー（AS）自身の署名鍵の管理と、その下にある JOSE の実装（`komainu-jose`）を扱う。
+
+- 署名鍵。生成、暗号化しての保存、自動ローテーション、手動操作（CLI）、`GET /jwks` での公開を行う。application に「現役鍵で JWS / JWT に署名する口」があり、JWT アクセストークン、JWT 形式の Introspection 応答、`signed_metadata` が同じ口を使う。
+- 拡張ポイント。トークンエンドポイントのグラント種別とクライアント認証方式は、クレート内部の登録式の仕組み（trait とレジストリ）に載る。メタデータの `grant_types_supported` などの一覧はレジストリから自動で組み立て、設定で無効にした方式は一覧からもエンドポイントからも消える。
+- JOSE。`komainu-jose` は RS256 と ES256 だけの小さな JOSE の実装で、JWS Compact、公開鍵の JWK、JWT の主張を扱う。RustCrypto を土台にし、I/O と時計の読み取りを持たず、他の komainu の crate に依存しない。
+
+## 2. 責務と範囲
+
+### やっていること
+
+- AS 署名鍵のドメインモデル、ローテーションの計画（純粋関数）、PostgreSQL とインメモリでの永続化
+- 秘密鍵の暗号化（AES-256-GCM。鍵暗号化鍵は設定から渡す）
+- 自動ローテーション（定期タスク）と手動操作（CLI: 一覧、即時ローテーション、失効、鍵暗号化鍵の生成）
+- `GET /jwks` とメタデータの `jwks_uri`
+- application 内の署名 API（`sign_jws`、`sign_jwt`）
+- グラント種別とクライアント認証方式の内部レジストリと、supported 一覧の自動生成、設定による個別の無効化
+- `komainu-jose`: 鍵の生成（ES256、RSA 2048 / 3072 / 4096）、PKCS#8（PEM / DER）の秘密鍵、SPKI と公開 JWK の読み書き、JWK Set、RFC 7638 のサムプリント、JWS Compact の署名と検証、JWT の符号化と復号
+
+### やらないこと
+
+- 鍵暗号化鍵の交換（既存の暗号文の再暗号化）。交換したいときは鍵をすべて失効させて作り直す（§4.9、§6 の #91）
+- 外部の KMS / HSM の実装（`KeySealer` port を差し替えれば対応できる形にはしてある）（#150）
+- 拡張ポイント（`GrantHandler`、`ClientAuthMethod`）のライブラリ利用者への公開。`pub(crate)` に留める（#151）
+- 暗号化（JWE）（#145）、EdDSA / RS384 / RS512 / PS* / ES384 / ES512 / HS*、`alg: none`、JWS JSON Serialization、RFC 7797、ネストした JWT
+- 秘密鍵の JWK の読み書き、`jku` / `x5u` / `jwk` / `x5c` ヘッダーの信頼（無視する）
+- 外部の JWT と JWKS を受け入れるときの `komainu-jose` の扱いの見直し（#98）
+- クライアントの公開鍵の登録と assertion の検証は [clients](../clients/README.md)、JWT アクセストークンと Introspection 応答への署名の使い方は [tokens](../tokens/README.md)、`signed_metadata` は [metadata](../metadata/README.md) が扱う
+
+## 3. 構成
+
+| 層 | 型 | 役割 |
+|----|----|------|
+| domain | `SigningKey`、`SigningPolicy`、`KeyStatus` | 鍵の状態と、ローテーションの方針。jose に依存せず、公開 JWK は文字列、秘密鍵は暗号文のバイト列で持つ |
+| application | `SigningKeyService` | `rotate_due`、`rotate_now`、`revoke`、`list`、`jwks_json`、`sign_jws`、`sign_jwt`。復号した署名器のキャッシュを持つ |
+| application | `KeySealer` | 秘密鍵の封印と開封の port |
+| application | `GrantHandler` と `GrantRegistry`、`ClientAuthMethod` と `AuthMethodRegistry` | 内部の拡張ポイント。すべて `pub(crate)` |
+| adapter-std | `AesGcmKeySealer` | AES-256-GCM の `KeySealer` |
+| adapter-postgres | `signing_keys` テーブル | 鍵の永続化と、サーバー間の排他 |
+| http | `GET /jwks` | 公開鍵の JWKS |
+| server | `[signing]` セクション、`komainu key ...`、定期ローテーション | 設定と運用 |
+| komainu | `KomainuBuilder::key_sealer`、`Komainu::signing_keys()` | ライブラリ利用者向けの口 |
+| jose | `komainu-jose` | JWS、JWK、JWT |
+
+JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`JoseError`、`JwkSet`、`RsaKeySize`、`SigningKey`、`VerifyingKey`、`Kid`、`Secret` である。
+
+## 4. 振る舞いの決定
+
+### 4.1 署名を有効にする条件
+
+署名は、鍵暗号化鍵（`signing.encryption_key` が空でない）と `algorithms` の両方があるときだけ有効になる。鍵暗号化鍵を平文の保存に切り替える設定はない。署名が無効のときは `GET /jwks` が 404 を返し、メタデータに `jwks_uri` が載らず、`komainu key` の鍵のサブコマンドは DB に接続する前に `Exit::usage("signing is disabled: set signing.encryption_key")`（終了コード 2）で終わる。`key generate-encryption-key` だけは設定も DB も読まずに動く。
+
+署名が有効なときは、起動時に `listen` より前に `rotate_due` を一度実行し（エラーなら `Exit::runtime`）、その後は `rotation_interval_secs` ごとに実行する。各アルゴリズムの現役鍵がないときは、このとき作られる。失敗は `tracing::error` で記録し、次の周期で再試行する。ライブラリでは、ビルドが非同期でないので `rotate_due` を組み込み側が起動時と定期的に呼ぶ。
+
+### 4.2 鍵の状態と寿命
+
+`SigningPolicy` の既定は、有効期間（`active_days`）90 日、事前公開（`prepublish_days`）7 日（1 時間以上、有効期間より短い）、退役後の重なり（`retire_overlap_days`）7 日（0 以上）である。`retire_overlap_days` はアクセストークンの有効期間以上でなければならない。短いと `ApplicationConfigError::RetireOverlapTooShort`（`signing retire overlap must be at least the access token lifetime`）になる。
+
+| 状態 | 条件 | JWKS | 署名 |
+|------|------|------|------|
+| Pending | `now < activates_at` | 載る | 使わない |
+| Active | `activates_at <= now < retires_at` | 載る | 使う |
+| Retired | `retires_at <= now < deletes_at` | 載る | 使わない |
+| Expired | `deletes_at <= now` | 載らない（削除の対象） | 使わない |
+
+署名には、現役のうち `activates_at` が最新の鍵を使う（同点なら `kid` が大きい方）。
+
+#### ローテーションの計画
+
+`plan_rotation` は純粋関数で、次を決める。
+
+- Expired の鍵を削除する。設定にないアルゴリズムの鍵も同じ扱いで、新しくは作らず、寿命で消える。
+- 設定した各アルゴリズムについて、現役も保留中もないなら、今すぐ現役の鍵を作る。現役がなく保留中があるなら、新しく作らず最も早い保留中の鍵を有効にする（署名できない状態を早く解消するため）。
+- 現役があり、後続の保留中がなく、`now >= retires_at - prepublish` なら、`activates_at = 現役の retires_at` の次の鍵を作る。
+- それ以外は何もしない。
+
+例: t0 に鍵 A（`retires_at = t0 + 90d`、`deletes_at = t0 + 97d`）ができる。t0 + 83d 以降のローテーションで鍵 B ができ、すぐ JWKS に載る。A は t0 + 90d で署名に使われなくなり、t0 + 97d 以降のローテーションで削除される。
+
+### 4.3 鍵の生成と保存
+
+- アルゴリズムは ES256（P-256）と RS256（RSA 2048）である。`kid` は RFC 7638 の JWK Thumbprint（SHA-256、base64url で 43 文字）で、番号の管理は要らない。
+- 鍵の生成は `komainu-jose` の OS の乱数を使う（注入した `SecureRandom` ではない）。
+- 秘密鍵は `signing_keys` テーブル（インメモリ実装は testkit）に、AES-256-GCM で封印して保存する。形式は `0x01 || nonce(12) || 暗号文 || タグ(16)`、nonce は `SecureRandom` から取り、AAD は `komainu:signing-key:` に `kid` を続けたものである。AAD により、行の入れ替えや改ざんを検出する。
+- `SealedPrivateKey` の `Debug` は長さだけを出す。
+
+### 4.4 複数のサーバーでの排他
+
+`rotate_due`、`rotate_now`、`revoke` は、トランザクションの先頭で `pg_advisory_xact_lock(hashtextextended('komainu:signing_keys', 0))` を取る。ロックはトランザクションの終わりで解ける。アルゴリズムごとの作成がサーバー全体で一度だけになる。テーブルロックにしないのは、他の処理を止めないためである。
+
+### 4.5 署名器のキャッシュ
+
+`SigningKeyService` は、復号した署名器を `std::sync::Mutex` の中に `CACHE_TTL`（60 秒）だけ持つ。対象は Pending と Active の鍵だけである。キャッシュがある間は DB に触れない。JWKS は、期限切れになった鍵を最大 60 秒残しうる。自分の `rotate_due`・`rotate_now`・`revoke` の後はキャッシュを捨てる。署名のエラーは次のとおり。
+
+| `SigningKeyError` | 文言 |
+|-------------------|------|
+| `AlgorithmNotEnabled` | `signing algorithm is not enabled: {alg}` |
+| `NoActiveKey` | `no active signing key for {alg}` |
+| `NotFound` | `signing key not found` |
+| `Crypto` | `key operation failed: {0}` |
+| `Store` | `store error: {0}` |
+
+### 4.6 `GET /jwks`
+
+- 常にルーティングされる。署名が無効なら 404（本文なし）。
+- 成功は 200、`Content-Type: application/json;charset=UTF-8`、`Cache-Control: public, max-age=300`、`Access-Control-Allow-Origin: *`。本文は `{"keys":[...]}` で、各 JWK に `kid`、`use: sig`、`alg` がある。鍵がなくても `{"keys":[]}` で 200 を返す。
+- ストアか暗号のエラーは 500 の `{"error":"server_error"}`（`no-store`）で、`tracing::error!` で `failed to build the JWKS` と記録する。
+- パスは `/jwks` である。RFC 8414 の `jwks_uri` は任意の URL でよく、`/.well-known/jwks.json` は IANA に登録されていない。メタデータの `jwks_uri` は `{public_base_url}/jwks` で、署名鍵が有効なときだけ載る（[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)）。
+
+### 4.7 CLI
+
+| コマンド | 動作 |
+|----------|------|
+| `komainu key list [--format text\|json]` | 鍵の一覧。text は `{kid}  {alg}  {status}  activates=…  retires=…  deletes=…`、json は `kid`、`algorithm`、`status`（`pending` / `active` / `retired` / `expired`）、`created_at`、`activates_at`、`retires_at`、`deletes_at` |
+| `komainu key rotate --alg <ES256\|RS256>` | 新しい鍵を即座に現役にし、既存の Pending と Active を退役させる（`deletes_at = now + overlap`）。事前公開しないので、古い JWKS のキャッシュを持つ検証側が失敗しうる。漏えい時の対応として許し、`docs/getting-started.md` に書く。サーバーは 60 秒のキャッシュの期限内に拾う |
+| `komainu key revoke <KID>` | 行を削除する。そのアルゴリズムの最後の現役鍵なら、保留中があればそれを有効にし、なければ今すぐ新しい鍵を作る |
+| `komainu key generate-encryption-key` | 32 バイトの標準 base64（44 文字）を表示する |
+
+終了コードは、`AlgorithmNotEnabled` が 2、`NotFound` が 3、`NoActiveKey`・`Crypto`・`Store` が 1 である。失効は行の削除なので、漏えいした鍵が JWKS に残らない。猶予をおきたいときは `rotate` で退役させる。
+
+### 4.8 監査
+
+`signing_key.created`、`signing_key.activated`、`signing_key.retired`、`signing_key.deleted`、`signing_key.revoked` を記録する。`rotate_due` の操作者は `system`、CLI は `admin` で、詳細に `kid` と `alg` を含め、秘密は含めない。定期ローテーションは `komainu_signing_keys_rotated_total{kind=created|activated|deleted}` のメトリクスを出し、作成・有効化・削除をログに `info` で残す。
+
+### 4.9 サーバーの設定と鍵暗号化鍵
+
+`[signing]` の項目は次のとおりである。
+
+| キー | 既定 | 制約 |
+|------|------|------|
+| `encryption_key` | `""`（署名を無効にする） | 32 バイトの標準 base64。`Secret` で `Debug` に出ず、エラーにも値を含めない。環境変数は `KOMAINU_SIGNING__ENCRYPTION_KEY` |
+| `algorithms` | `["ES256"]` | `ES256`、`RS256` |
+| `active_days` | 90 | 1 以上 |
+| `prepublish_days` | 7 | 1 以上、`active_days` より小さい |
+| `retire_overlap_days` | 7 | 0 以上、アクセストークンの有効期間以上 |
+| `rotation_interval_secs` | 3600 | 60 以上、`prepublish_days` の秒数より小さい |
+
+検証のエラー文言は `signing.algorithms: unknown algorithm: {value}`、`signing.prepublish_days must be less than signing.active_days`、`signing.rotation_interval_secs must be 60 or greater and less than signing.prepublish_days in seconds`、`signing.encryption_key must be 32 bytes in standard base64 (see \`komainu key generate-encryption-key\`)` である。
+
+鍵暗号化鍵は交換できない。失ったとき、あるいは交換したいときの手順は次のとおりである。
+
+1. すべてのサーバーを止め、新しい鍵暗号化鍵を設定する。
+2. `komainu key list` で鍵を確かめる。
+3. 保留中、退役、期限切れの鍵を先に、現役の鍵を最後に `key revoke` する。現役の鍵を失効すると、新しい鍵暗号化鍵で封印した代わりの鍵が作られる。
+4. 復号できない保留中や現役の鍵が残る間は、署名と `/jwks` が失敗する。
+5. 古い鍵で発行したトークンは検証できなくなる。
+
+### 4.10 ライブラリの組み込み
+
+`KomainuBuilder::key_sealer(...)` で `KeySealer` を渡す。`build()` は `application_config.validate()` を呼び、失敗は `BuildError::InvalidConfig`（`invalid application configuration: {0}`）になる。署名が有効で封印の実装がないと `BuildError::MissingKeySealer`（`a key sealer is required when signing is enabled; call KomainuBuilder::key_sealer`）になる。`KeySealer`、`SigningKeyService` などは再エクスポートされ、`AesGcmKeySealer` は `std` の機能で使える。
+
+### 4.11 グラント種別とクライアント認証方式のレジストリ
+
+- `GrantHandler` の組み込みは `authorization_code`、`client_credentials`、`refresh_token`、`urn:ietf:params:oauth:grant-type:jwt-bearer` の順、`ClientAuthMethod` は `client_secret_basic`、`client_secret_post`、`private_key_jwt`、`none` の順である。
+- `is_available` は設定から使えるかを決める。`jwt-bearer` と `private_key_jwt` は `config.issuer` が要り、`none` は `allow_public_clients` が要る。`private_key_jwt` の署名アルゴリズムは RS256 と ES256 である。
+- `ServerCapabilities` は両レジストリから `grant_types`、トークンと失効の認証方式、`*_auth_signing_algs` を作る。
+- ドメインの `GrantType` と `TokenEndpointAuthMethod` の enum は、クライアントの保存と管理が使うので残す。
+
+#### 無効にした方式の振る舞い
+
+- 設定は `[oauth]` の `disabled_grant_types`（`client_credentials`、`refresh_token`、`urn:ietf:params:oauth:grant-type:jwt-bearer`）と `disabled_auth_methods`（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、`none`）で、既定は空である。
+- 使えない、または無効なグラントは、クライアント認証より前に `unsupported_grant_type` を返す（RFC 6749 §5.2。AS が扱わないグラントの扱い）。クライアントの `grant_types` にないグラントは `unauthorized_client` を返す。`refresh_token` を無効にすると、リフレッシュトークンを発行しない。
+- 無効な認証方式は `invalid_client` を返し、監査に `method=<方式>`、`reason=method_disabled` を残す。Basic を試みたときは 401 と `WWW-Authenticate` をつける。`/revoke` も同じである。
+- 管理 CLI は、無効な方式のクライアントを新しく作れない。`AdminError::AuthMethodDisabled(method)`（`client authentication method is disabled: {}`）と `AdminError::GrantTypeDisabled(grant)`（`grant type is disabled: {}`）を既存の検査より先に返し、CLI は `Exit::usage` にする。既存のクライアントの登録内容には触れない。
+- `authorization_code` は無効にできない（`/authorize` と `response_types` が結びつくため）。起動時の検証が `authorization_code cannot be disabled` で失敗する。認証方式は少なくとも一つ残す必要があり、検証が `at least one client authentication method must stay enabled` で失敗する。これらは `ApplicationConfig::validate() -> ApplicationConfigError { AuthorizationCodeDisabled, NoAuthMethod, RetireOverlapTooShort }` が返し、ビルダーとサーバー設定の両方が呼ぶ。
+
+### 4.12 komainu-jose の対象
+
+- 対象は RS256 と ES256 である。`Algorithm` は `#[non_exhaustive]`。`alg` は鍵に結びつく（RSA は RS256、P-256 は ES256）。
+- 依存は RustCrypto（`rsa`、`p256`、`sha2`、`base64`、`pkcs8`、`zeroize`、`rand`、`serde`、`serde_json`、`ddd-toolkit` の secret と derive）に限る。dev では `jsonwebtoken` と `proptest` を使う。
+- I/O を持たず、時計も読まない（`now` は復号の引数）。他の komainu の crate に依存しない。
+
+### 4.13 識別子と型
+
+- `Kid` は 1〜256 バイトの `0x21..=0x7E`（`InvalidValue { field: "kid" }`）で、比較は完全一致である。
+- `typ` は 1〜64 文字の表示可能 ASCII である。比較は RFC 7515 §4.1.9 に従い、先頭の `application/` を外して大文字小文字を区別しない。
+- 秘密鍵は `Secret` で渡す。`SigningKey` の `Debug` は鍵の中身を出さない。
+
+### 4.14 JWS の検証
+
+検証は次の順で進み、各段階で失敗すれば止まる。
+
+1. 長さの上限（`DEFAULT_MAX_TOKEN_LEN` は 8192。`Malformed("token too long")`）
+2. 3 つの部分に分かれ、ヘッダーと署名が空でない
+3. base64url が厳密（パディングなし、正規形。`Malformed("base64url")`）
+4. ヘッダーの JSON が厳密（重複キーを拒む）
+5. `alg`（`none` や未知は `UnsupportedAlgorithm`）
+6. `crit` があれば `UnsupportedHeader("crit")`
+7. `kid`、`typ`、`cty` の型。`typ` の検査（`InvalidTyp`）
+8. 鍵の選択。`kid` があれば最初の一致で、なければ `KeyNotFound`、`alg` が違えば `AlgorithmMismatch`。`kid` がなければ、同じ `alg` の鍵を順に試し、なければ `KeyNotFound`
+9. 署名（`InvalidSignature`）
+
+`jws::peek_header(token, max_token_len)` は、検証の前にヘッダーを読む口として公開されている（署名は確かめない）。
+
+### 4.15 JWT の復号と符号化
+
+- 復号は JWS の検証のあと、`cty` があれば `UnsupportedHeader("cty")`、主張を厳密に読み、型を確かめる（`InvalidClaim`）。`exp`、`nbf`、`iat` は整数だけで、小数は拒む。
+- 検査の順は `iss`、`aud`、`exp`、`nbf`、`iat` である。`exp` は `now >= exp + leeway` で `Expired`、`nbf` は `now < nbf - leeway` で `NotYetValid`、`iat` は `iat > now + leeway` で `InvalidClaim("iat")` である。時刻は UNIX 秒の `i64` で、飽和演算である。
+- `Validation::new(issuer, audience)` の `leeway` の既定は 60 秒、上限は 3600 秒（それ以上は切り詰め、サブ秒は捨てる）である。`accept_audience(..)` で受け付ける `aud` を足せる。`require_typ`、`max_token_len` も設定できる。`iss` は一つだけである。
+- 符号化では、カスタムの主張はオブジェクトでなければならず、登録済みの名前を含めると `DuplicateClaim` になる。出力の順は `iss`、`sub`、`aud`、`exp`、`nbf`、`iat`、`jti`、カスタム（辞書順）で、時刻は整数秒である。`Claims<T = NoCustomClaims>` で型を指定する。
+- ES256 の署名は 64 バイトの `r||s` で、high-S も受け付ける。署名は RFC 6979 の決定的な方式である。RS256 は PKCS1v15 である。
+
+### 4.16 鍵の読み込みと JWK
+
+- PKCS#8 と SPKI の PEM は、ラベルが `PRIVATE KEY` と `PUBLIC KEY` のものだけ受け付ける（ほかは `InvalidKey("expected pkcs8")`、`InvalidKey("expected spki")`）。OID は `rsaEncryption` か `id-ecPublicKey` と `prime256v1` で、ほかは `InvalidKey("unsupported key type")` である。
+- RSA のモジュラスは 2048〜4096 ビット（`InvalidKey("rsa modulus size")`）、公開指数 `e` は 3 以上の奇数で 2^33 − 1 以下（`InvalidKey("rsa e")`）。
+- JWK の読み込みは、秘密のパラメーターがあれば `InvalidKey("private key parameters")`、`use` が `sig` 以外なら `InvalidKey("use")`、`alg` が鍵と合わなければ `InvalidKey("alg")`、`kid` が不正なら `InvalidKey("kid")`、EC の点が不正なら `InvalidKey("ec point")` である。ほかのメンバーは無視する。
+- JWK の出力は、メンバーの順が固定である。RSA は `kty`、`kid`、`use: sig`、`alg`、`n`、`e`、EC は `kty`、`kid`、`use`、`alg`、`crv: P-256`、`x`、`y` である。
+- サムプリントは RFC 7638 の SHA-256 を base64url（43 文字）にしたものである（RFC 7638 §3.1 のテストベクターで確かめる）。
+- `JwkSet::from_json` は、`kty` が RSA と EC 以外のもの、P-256 以外の EC、`use` が `sig` 以外のもの、未知の `alg` を読み飛ばす。`kty` がなければ `InvalidKey("kty")`、既知の `alg` が鍵と合わなければ `InvalidKey("alg")`、`kid` の重複は `InvalidKey("duplicate kid")` である。`kid` のない鍵は繰り返せる。API は `JwkSet::new`、`keys()`、`find(&Kid)`、`to_json` である。
+- JSON は厳密に読み、重複キーをすべての深さで拒む。`serde_json::Value` は重複キーを黙って落とすので使わない。理由は `<kind>: utf-8`、`syntax`、`not an object`、`duplicate key`（`kind` は `header`、`claims`、`jwk`、`jwks`）と `jwks: keys` である。
+- JWK を `serde_json::Value` から読む API はなく、`from_jwk` と `from_json` が文字列を受ける。クライアントメタデータの `jwks` は、保存した文字列から `JwkSet::from_json` で読む。
+
+### 4.17 エラー
+
+`JoseError` は `#[non_exhaustive]` で、トークン・鍵・主張の値を持たず、静的な文字列だけを持つ。
+
+| 種類 | 文言 |
+|------|------|
+| `InvalidValue { field, reason }` | `invalid {field}: {reason}` |
+| `Malformed` | `malformed input: {0}` |
+| `UnsupportedAlgorithm` | `unsupported algorithm` |
+| `UnsupportedHeader` | `unsupported header parameter: {0}` |
+| `KeyNotFound` | `no matching key` |
+| `AlgorithmMismatch` | `algorithm does not match the key` |
+| `InvalidSignature` | `invalid signature` |
+| `InvalidTyp` | `invalid typ` |
+| `InvalidKey` | `invalid key: {0}` |
+| `KeyGeneration` | `key generation failed` |
+| `Encoding` | `encoding failed: {0}` |
+| `MissingClaim`、`InvalidClaim`、`DuplicateClaim` | `missing claim: {0}`、`invalid claim: {0}`、`duplicate claim: {0}` |
+| `InvalidIssuer`、`InvalidAudience` | `invalid issuer`、`invalid audience` |
+| `Expired`、`NotYetValid` | `token expired`、`token not yet valid` |
+
+### 4.18 検証と運用上の注意
+
+- RFC のテストベクター、`jsonwebtoken` との相互運用、プロパティテストと fuzz で確かめる。CI は `cargo-deny` で勧告を確かめる。
+- RSA 4096 の鍵生成は数秒かかりうる。起動時とローテーションのときだけ行う。
+
+## 5. 設計判断の記録
+
+### 署名鍵は鍵暗号化鍵があるときだけ有効にする
+
+- 決めたこと: 鍵暗号化鍵がなければ署名全体を無効にし、平文で保存する選択肢を置かない。無効のときは jwks_uri を含む署名関連の API、メタデータ、CLI が現れない。
+- 理由: 秘密鍵を平文で DB に置く設定を作らない。
+- 出どころ: #27、PR #49
+
+### 鍵の失効は行の削除にする
+
+- 決めたこと: `revoke` は行を削除する。猶予をおいて退役させたいときは `rotate_now` を使う。
+- 理由: 漏えいした鍵が JWKS に残るべきでない。
+- 出どころ: #27、PR #49
+
+### 排他は advisory lock で取る
+
+- 決めたこと: `pg_advisory_xact_lock` を、ローテーション、即時ローテーション、失効の最初に取る。
+- 理由: アルゴリズムごとの作成がサーバー全体で一度だけになる。テーブルロックは他の処理を止める。
+- 出どころ: #27、PR #49
+
+### 暗号は AES-256-GCM（RustCrypto の `aes-gcm`）にする
+
+- 決めたこと: `aes-gcm` を `komainu-adapter-std` だけで使う。nonce は `SecureRandom` から取り、`getrandom` を直に呼ばない。AAD に `kid` を含める。
+- 理由: `sha2`、`p256` と同じ世代の RustCrypto にそろえる。AAD で行の入れ替えを検出する。
+- 出どころ: #27、PR #49
+
+### 鍵暗号化鍵の交換は見送る
+
+- 決めたこと: 暗号文の再暗号化はしない。鍵をすべて失効させて作り直す手順で対応する。
+- 理由: 発行済みの JWT を無効にしない交換の設計には、鍵の世代の管理が要る。署名鍵の管理とは別に設計する。
+- 出どころ: #27、PR #49。後続は #91（§6）
+
+### グラントと認証方式を内部レジストリに載せる
+
+- 決めたこと: `GrantHandler` / `ClientAuthMethod` を `pub(crate)` で登録式にする。メタデータの一覧はレジストリから作る。
+- 理由: 新しいグラントや認証方式の追加で、ハンドラーを一つ書いてレジストリに足せばメタデータまで反映される。公開 API の約束は、使い方が固まってから決める。
+- 出どころ: #27、PR #49
+
+### 使えないグラントは `unsupported_grant_type`、`authorization_code` は無効にできない
+
+- 決めたこと: 無効なグラントはクライアント認証の前に `unsupported_grant_type`、クライアントが許していないものは `unauthorized_client`。
+- 理由: RFC 6749 §5.2 で AS が扱わない種別は `unsupported_grant_type` である。`authorization_code` は `/authorize` と結びつく。
+- 出どころ: #27、PR #49
+
+### komainu-jose は RustCrypto の上に自作する
+
+- 決めたこと: RS256 と ES256 だけの小さな JOSE を、`rsa` 0.10、`p256`、`sha2` で作る。
+- 理由: 必要な範囲が小さい。RUSTSEC-2023-0071 は `rsa` 0.10 で修正済みである。
+- 却下した案: `aws-lc-rs`（C の依存がある）、`ring`（PKCS#8 の生成に制約がある）
+- 出どころ: PR #16
+
+### JSON は重複キーを拒む自前の読み込みにする
+
+- 決めたこと: ヘッダー、主張、JWK を重複キーを拒む `Visitor` で読む。
+- 理由: `serde_json::Value` は重複キーを黙って落とし、検証と使用で解釈が割れうる。
+- 却下した案: `serde_json::Value` で読む
+- 出どころ: PR #16
+
+### JWK は文字列だけから読む
+
+- 決めたこと: JWK と JWK Set は `from_jwk` と `from_json` で文字列から読み、`serde_json::Value` を受ける API を持たない。呼び出し側は `JwkSet::from_json` で読む。
+- 理由: 重複キーを厳密に検査するため、値になる前の文字列から読む必要がある。
+- 出どころ: PR #16
+
+### JWT の `exp`・`nbf`・`iat` は整数に限る
+
+- 決めたこと: 小数の NumericDate を `InvalidClaim` で拒む。
+- 理由: 解釈のぶれを避ける。外部との相互運用の見直しは #98 で扱う。
+- 出どころ: PR #16、#98
+
+## 6. 未対応と今後
+
+| 内容 | Issue |
+|------|-------|
+| 鍵暗号化鍵を、発行済みの JWT を無効にせずに交換できるようにする | #91 |
+| 外部の JWT と JWKS を受け入れるときの `komainu-jose` の扱いを見直す。含むもの: 小数の NumericDate を拒むこと（U2）、`kid` のない JWS が候補の鍵を順にすべて試し、候補数に上限がないこと（U3）、外部の JWKS に `kid` の規則を破る鍵が一つでもあると JWKS 全体が `InvalidKey("kid")` で失敗すること（U6） | #98 |
+| 外部の KMS / HSM の `KeySealer` を用意するかを決める | #150 |
+| `GrantHandler` と `ClientAuthMethod` をライブラリ利用者へ公開するかを決める | #151 |
+| JAR / JARM などの署名の利用 | #41 |
+| JWE（暗号化）への対応。[tokens §6](../tokens/README.md#6-未対応と今後) の項目と同じで、`komainu-jose` に JWE がない | #145 |

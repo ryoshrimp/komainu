@@ -7,8 +7,8 @@ use komainu_domain::{
     AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, AuthorizationRequestStatus,
     Client, ClientId, ClientOrigin, CodeChallenge, CodeChallengeMethod, Consent,
     DeferredAuthorizationError, GrantType, LoginSession, NewAuthorizationRequest,
-    NewDeferredAuthorizationError, OpaqueToken, PkceChallenge, RedirectUri, ResourceUri, ScopeSet,
-    State, Subject,
+    NewDeferredAuthorizationError, OpaqueToken, Origin, PkceChallenge, RedirectUri, ResourceUri,
+    ScopeSet, State, Subject,
 };
 use time::OffsetDateTime;
 
@@ -16,6 +16,7 @@ pub use error::{AuthorizeError, AuthorizeErrorCode, LoginError, NonRedirectableE
 pub use params::AuthorizeParams;
 
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
+use crate::client_metadata::{ResolveEndpoint, ResolveError};
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
@@ -36,15 +37,25 @@ pub struct ScopeView {
 #[derive(Debug, Clone)]
 pub struct ConsentPrompt {
     pub client_name: String,
-    /// True for a dynamically registered client, whose name is self-asserted.
+    /// True for a dynamically registered or metadata document client, whose name is
+    /// self-asserted.
     pub unverified: bool,
+    /// The host of the client ID URL; `Some` only for metadata document clients.
+    pub client_id_host: Option<String>,
     /// Where the user agent is sent afterwards; see [`redirect_host`].
     pub redirect_host: String,
+    /// True when the client is unverified (see `unverified`) and the redirect URI of this
+    /// request is a loopback URI (`RedirectUri::is_loopback`), so any program on the user's
+    /// device could receive the response. Always false when `unverified` is false.
+    pub loopback_redirect: bool,
     /// Requested scopes, sorted by name. `description` is "" for scopes not in config.
     pub scopes: Vec<ScopeView>,
     /// Target resources (RFC 8707) in this order: the request order, or the
     /// allow list order when omitted. Empty when there are none.
     pub resources: Vec<String>,
+    /// Origins that may frame this screen; see `Client::frame_ancestors`. Empty: the screen
+    /// cannot be framed.
+    pub frame_ancestors: Vec<Origin>,
 }
 
 /// The data of the confirmation screen shown before an error is redirected.
@@ -86,10 +97,19 @@ pub struct StartResult {
 #[derive(Debug, Clone)]
 pub struct LoginFormView {
     pub client_name: String,
-    /// True for a dynamically registered client, whose name is self-asserted.
+    /// True for a dynamically registered or metadata document client, whose name is
+    /// self-asserted.
     pub unverified: bool,
+    /// The host of the client ID URL; `Some` only for metadata document clients.
+    pub client_id_host: Option<String>,
     /// Where the user agent is sent afterwards; see [`redirect_host`].
     pub redirect_host: String,
+    /// Same as `ConsentPrompt::loopback_redirect`, for the redirect URI of the pending
+    /// request. Always false for a deferred error, which sends only an error.
+    pub loopback_redirect: bool,
+    /// Origins that may frame this screen; see `Client::frame_ancestors`. Empty: the screen
+    /// cannot be framed.
+    pub frame_ancestors: Vec<Origin>,
 }
 
 #[derive(Debug)]
@@ -147,8 +167,28 @@ fn redirect_host(uri: &RedirectUri) -> String {
     }
 }
 
+/// Dynamic and metadata document clients describe themselves, so their name and redirect URIs
+/// are self-asserted.
 fn is_unverified(client: &Client) -> bool {
-    client.origin() == ClientOrigin::Dynamic
+    matches!(
+        client.origin(),
+        ClientOrigin::Dynamic | ClientOrigin::MetadataDocument
+    )
+}
+
+/// True when the client is unverified and `uri` is a loopback URI; see
+/// `ConsentPrompt::loopback_redirect`.
+fn is_loopback_redirect(client: &Client, uri: &RedirectUri) -> bool {
+    is_unverified(client) && uri.is_loopback()
+}
+
+/// The host of the client ID URL, for metadata document clients only.
+fn client_id_host(client: &Client) -> Option<String> {
+    if client.origin() == ClientOrigin::MetadataDocument {
+        client.id().metadata_document_host()
+    } else {
+        None
+    }
 }
 
 fn is_request_not_found(error: &AuthorizeError) -> bool {
@@ -202,12 +242,28 @@ impl AuthorizationService {
         };
         let unknown = || non_redirectable(NonRedirectableError::UnknownClient);
         let client_id = ClientId::try_new(raw_client_id.to_owned()).map_err(|_| unknown())?;
+        match deps
+            .client_metadata_documents
+            .prepare(deps, ctx, &client_id, ResolveEndpoint::Authorize)
+            .await
+        {
+            Ok(()) => {}
+            Err(ResolveError::Transient) => return Err(AuthorizeError::ClientMetadataUnavailable),
+            Err(ResolveError::Terminal(_)) => {
+                return Err(non_redirectable(
+                    NonRedirectableError::InvalidClientMetadataDocument,
+                ));
+            }
+            Err(ResolveError::Store(e)) => return Err(AuthorizeError::Store(e)),
+        }
+        let serves_documents = deps.client_metadata_documents.serves(deps);
         let mut uow = deps.store.begin().await?;
         let client = uow
             .clients()
             .find(&client_id)
             .await?
             .filter(Client::is_active)
+            .filter(|client| serves_documents || client.origin() != ClientOrigin::MetadataDocument)
             .ok_or_else(unknown)?;
         let presented = match params.redirect_uri.as_deref() {
             Some(raw) => Some(
@@ -227,6 +283,11 @@ impl AuthorizationService {
                         non_redirectable(NonRedirectableError::MissingRedirectUri)
                     }
                 })?;
+        if redirect_uri.is_private_use() && !deps.config.allow_private_use_redirect_schemes {
+            return Err(non_redirectable(
+                NonRedirectableError::RedirectUriSchemeNotAllowed,
+            ));
+        }
 
         // 4: state must be valid before it can be echoed.
         let fail = |code, description: &str| Rejection {
@@ -361,6 +422,30 @@ impl AuthorizationService {
             }
         };
 
+        // 10b: a challenge of an issued code must not be reused (RFC 9700 §2.1.1).
+        if uow
+            .authorization_codes()
+            .exists_with_challenge(client.id(), &challenge)
+            .await?
+        {
+            let event = audit_event(
+                deps,
+                ctx,
+                AuditKind::AuthorizationPkceChallengeReused,
+                AuditOutcome::Failure,
+                AuditActor::Client,
+            )
+            .client(client.id());
+            uow.audit_log().append(&event).await?;
+            let rejection = Rejection {
+                code: AuthorizeErrorCode::InvalidRequest,
+                description: "code_challenge was already used".to_owned(),
+            };
+            return self
+                .reject(uow, client, redirect_uri, echo, rejection, session)
+                .await;
+        }
+
         // 11: the pending request.
         let csrf = new_opaque_token(deps.random.as_ref());
         let request = AuthorizationRequest::create(
@@ -414,9 +499,11 @@ impl AuthorizationService {
             .session_subject(uow.as_mut(), session, now)
             .await?
             .is_some();
-        // A dynamic client's redirect URI is self-asserted, so even a signed-in user is asked
-        // first.
+        // A dynamic or metadata document client's redirect URI is self-asserted, so even a
+        // signed-in user is asked first.
         if signed_in && !is_unverified(&client) {
+            // Persists audit events appended by the caller.
+            uow.commit().await?;
             return Err(redirect_error(
                 &redirect_uri,
                 rejection.code,
@@ -471,18 +558,26 @@ impl AuthorizationService {
     ) -> Result<LoginFormView, AuthorizeError> {
         let now = self.deps.clock.now();
         let mut uow = self.deps.store.begin().await?;
-        let (client, redirect_uri) = match self.load_pending(uow.as_mut(), request_id, now).await {
-            Ok((request, client)) => (client, request.redirect_uri().clone()),
-            Err(e) if is_request_not_found(&e) => {
-                let (deferred, client) = self.load_deferred(uow.as_mut(), request_id, now).await?;
-                (client, deferred.redirect_uri().clone())
-            }
-            Err(e) => return Err(e),
-        };
+        let (client, redirect_uri, loopback_redirect) =
+            match self.load_pending(uow.as_mut(), request_id, now).await {
+                Ok((request, client)) => {
+                    let loopback = is_loopback_redirect(&client, request.redirect_uri());
+                    (client, request.redirect_uri().clone(), loopback)
+                }
+                Err(e) if is_request_not_found(&e) => {
+                    let (deferred, client) =
+                        self.load_deferred(uow.as_mut(), request_id, now).await?;
+                    (client, deferred.redirect_uri().clone(), false)
+                }
+                Err(e) => return Err(e),
+            };
         Ok(LoginFormView {
             client_name: client.name().as_inner().to_string(),
             unverified: is_unverified(&client),
+            client_id_host: client_id_host(&client),
             redirect_host: redirect_host(&redirect_uri),
+            loopback_redirect,
+            frame_ancestors: client.frame_ancestors().to_vec(),
         })
     }
 
@@ -562,7 +657,7 @@ impl AuthorizationService {
         uow.commit().await?;
         Ok(LoggedIn {
             session_token: token,
-            expires_at: now + deps.config.login_session_ttl,
+            expires_at: now.saturating_add(deps.config.login_session_ttl),
             max_age: deps.config.login_session_ttl,
         })
     }
@@ -776,6 +871,10 @@ impl AuthorizationService {
             .find(request.client_id())
             .await?
             .filter(Client::is_active)
+            .filter(|c| {
+                self.deps.client_metadata_documents.serves(&self.deps)
+                    || c.origin() != ClientOrigin::MetadataDocument
+            })
             .ok_or_else(not_found)?;
         Ok((request, client))
     }
@@ -799,6 +898,10 @@ impl AuthorizationService {
             .find(deferred.client_id())
             .await?
             .filter(Client::is_active)
+            .filter(|c| {
+                self.deps.client_metadata_documents.serves(&self.deps)
+                    || c.origin() != ClientOrigin::MetadataDocument
+            })
             .ok_or_else(not_found)?;
         Ok((deferred, client))
     }
@@ -920,13 +1023,16 @@ impl AuthorizationService {
             prompt: ConsentPrompt {
                 client_name: client.name().as_inner().to_string(),
                 unverified: is_unverified(client),
+                client_id_host: client_id_host(client),
                 redirect_host: redirect_host(request.redirect_uri()),
+                loopback_redirect: is_loopback_redirect(client, request.redirect_uri()),
                 scopes,
                 resources: request
                     .resources()
                     .iter()
                     .map(|r| r.as_str().to_owned())
                     .collect(),
+                frame_ancestors: client.frame_ancestors().to_vec(),
             },
         })
     }

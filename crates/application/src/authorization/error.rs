@@ -12,6 +12,10 @@ pub enum AuthorizeError {
         location: String,
         error: AuthorizeErrorCode,
     },
+    /// The client's metadata document could not be fetched now. Show an error page (503);
+    /// never redirected.
+    #[error("client metadata document temporarily unavailable")]
+    ClientMetadataUnavailable,
     /// Store failure at any stage. Never redirected.
     #[error("store error: {0}")]
     Store(StoreError),
@@ -32,12 +36,19 @@ pub enum NonRedirectableError {
     MissingClientId,
     #[error("unknown client")]
     UnknownClient,
+    /// The client's metadata document was rejected (draft-ietf-oauth-client-id-metadata-document-03).
+    #[error("client metadata document is invalid")]
+    InvalidClientMetadataDocument,
     #[error("redirect_uri is malformed")]
     InvalidRedirectUri,
     #[error("redirect_uri does not match a registered value")]
     RedirectUriMismatch,
     #[error("redirect_uri is missing")]
     MissingRedirectUri,
+    /// The redirect URI has a private-use scheme and
+    /// `ApplicationConfig::allow_private_use_redirect_schemes` is false.
+    #[error("redirect_uri scheme is not allowed")]
+    RedirectUriSchemeNotAllowed,
     /// Request id unknown, expired, or already approved/denied.
     #[error("authorization request not found")]
     RequestNotFound,

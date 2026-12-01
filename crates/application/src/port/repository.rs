@@ -4,9 +4,10 @@
 
 use komainu_domain::{
     AccessToken, AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, Client, ClientId,
-    Consent, DeferredAuthorizationError, ExternalSubject, Grant, GrantId, InitialAccessToken,
-    InitialAccessTokenId, IssuerId, LoginSession, RefreshToken, ServerSigningKey, SigningKeyId,
-    Subject, SubjectMapping, TokenHash, TrustedIssuer, User, UserId, Username,
+    CodeChallenge, Consent, DeferredAuthorizationError, ExternalSubject, Grant, GrantId,
+    InitialAccessToken, InitialAccessTokenId, IssuerId, LoginSession, RefreshToken,
+    ServerSigningKey, SigningKeyId, Subject, SubjectMapping, TokenHash, TrustedIssuer, User,
+    UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -46,6 +47,15 @@ pub trait ClientRepository: Send {
         &mut self,
         created_before: OffsetDateTime,
         now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<Vec<ClientId>, StoreError>>;
+    /// Physically deletes metadata document clients with `first_used_at IS NULL`,
+    /// `created_at <= created_before` and `status <> 'deleted'`, together with the rows that
+    /// refer to them (authorization codes, access tokens, refresh tokens, authorization
+    /// requests, deferred authorization errors, consents, grants, trusted issuer links).
+    /// Audit events are kept. Returns their ids.
+    fn delete_unused_metadata_document(
+        &mut self,
+        created_before: OffsetDateTime,
     ) -> BoxFuture<'_, Result<Vec<ClientId>, StoreError>>;
 }
 
@@ -124,6 +134,13 @@ pub trait AuthorizationCodeRepository: Send {
     ) -> BoxFuture<'_, Result<Option<AuthorizationCode>, StoreError>>;
     fn insert(&mut self, code: &AuthorizationCode) -> BoxFuture<'_, Result<(), StoreError>>;
     fn update(&mut self, code: &AuthorizationCode) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// Whether a code of `client_id` with `challenge` exists, in any status and including
+    /// expired rows that are not purged yet (RFC 9700 §2.1.1).
+    fn exists_with_challenge(
+        &mut self,
+        client_id: &ClientId,
+        challenge: &CodeChallenge,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
 }
 
 pub trait ConsentRepository: Send {

@@ -56,6 +56,9 @@ async fn revoke_inner(
                 None,
             );
         }
+        Err(TokenError::TemporarilyUnavailable) => {
+            return (failure(&RevocationError::TemporarilyUnavailable), None);
+        }
         Err(TokenError::Server(source)) => {
             return (failure(&RevocationError::Server(source)), None);
         }

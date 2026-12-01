@@ -6,6 +6,7 @@ use std::pin::Pin;
 mod authenticator;
 mod clock;
 mod jwks;
+mod metadata_document;
 mod password;
 mod random;
 mod repository;
@@ -16,6 +17,9 @@ mod subject;
 pub use authenticator::{AuthenticationOutcome, LoginCredentials, ResourceOwnerAuthenticator};
 pub use clock::Clock;
 pub use jwks::{JwksFetchError, JwksFetcher};
+pub use metadata_document::{
+    FetchedMetadataDocument, MetadataDocumentFetchError, MetadataDocumentFetcher,
+};
 pub use password::{PasswordHashError, PasswordHasher};
 pub use random::SecureRandom;
 pub use repository::*;

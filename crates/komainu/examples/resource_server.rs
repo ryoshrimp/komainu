@@ -19,12 +19,12 @@ use komainu::adapter_std::{OsSecureRandom, SystemClock};
 use komainu::application::{
     ApplicationConfig, RegisterClient, RequestContext, ScopeDefinition, new_uuid_v7,
 };
-use komainu::bearer::{Authenticated, BearerConfig, BearerLayer, BearerRejection};
 use komainu::domain::{
     AccessTokenFormat, ClientName, ClientType, GrantType, ResourceUri, ScopeSet, ScopeToken,
     SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use komainu::http::{HttpConfig, TokenServiceVerifier};
+use komainu::resource_server::{Authenticated, BearerConfig, BearerLayer, BearerRejection};
 use komainu_testkit::InMemoryUnitOfWorkFactory;
 
 const ISSUER: &str = "http://127.0.0.1:3000";
@@ -66,6 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 skip_consent: false,
                 keys: None,
                 allowed_origins: Vec::new(),
+                frame_ancestors: Vec::new(),
                 access_token_format: AccessTokenFormat::Opaque,
                 access_token_audiences: vec![ResourceUri::try_new(RESOURCE.to_owned())?],
                 access_token_signing_alg: SigningAlgorithm::Rs256,

@@ -44,7 +44,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 29] = [
+pub(super) static CASES: [StoreCase; 34] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -54,6 +54,7 @@ pub(super) static CASES: [StoreCase; 29] = [
     case!(unique_violation_is_conflict),
     case!(client_duplicate_id_is_conflict),
     case!(client_allowed_origins_roundtrip),
+    case!(client_frame_ancestors_roundtrip),
     case!(client_access_token_format_roundtrip),
     case!(client_introspection_allowed_roundtrip),
     case!(client_introspection_signed_response_alg_roundtrip),
@@ -62,6 +63,9 @@ pub(super) static CASES: [StoreCase; 29] = [
     case!(purge_expired_deletes_only_expired_rows),
     case!(client_dynamic_registration_roundtrip),
     case!(client_delete_unused_dynamic),
+    case!(client_metadata_document_roundtrip),
+    case!(client_delete_unused_metadata_document),
+    case!(grant_revoked_by_client_metadata_invalidated_roundtrip),
     case!(initial_access_token_roundtrip),
     case!(purge_expired_deletes_deleted_clients_with_related_rows),
     case!(purge_audit_events_deletes_old_events),
@@ -74,6 +78,7 @@ pub(super) static CASES: [StoreCase; 29] = [
     case!(signing_key_duplicate_kid_is_conflict),
     case!(signing_key_update_schedule_and_delete),
     case!(signing_key_uncommitted_insert_is_invisible),
+    case!(authorization_code_exists_with_challenge),
 ];
 
 async fn seed_client_in(uow: &mut dyn UnitOfWork, id: &str) -> CaseResult {
@@ -713,6 +718,47 @@ async fn client_allowed_origins_roundtrip(store: Store) -> CaseResult {
     Ok(())
 }
 
+async fn client_frame_ancestors_roundtrip(store: Store) -> CaseResult {
+    let origin = |v: &str| Origin::try_new(v).unwrap();
+    let mut record = client_record("c1");
+    record.frame_ancestors = vec![
+        origin("https://b.example"),
+        origin("https://a.example:8443"),
+    ];
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert with frame_ancestors"
+    );
+    record.frame_ancestors = vec![origin("https://c.example")];
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after update of frame_ancestors"
+    );
+    record.frame_ancestors = Vec::new();
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record),
+        "clients().find after clearing frame_ancestors"
+    );
+    Ok(())
+}
+
 async fn client_access_token_format_roundtrip(store: Store) -> CaseResult {
     let uri = |v: &str| ResourceUri::try_new(v).unwrap();
     let mut record = client_record("c1");
@@ -1172,6 +1218,94 @@ async fn concurrent_code_redemption_has_one_winner(store: Store) -> CaseResult {
     let (first, second) = tokio::join!(try_redeem(&store, 0), try_redeem(&store, 1));
     let wins = u32::from(first?) + u32::from(second?);
     ensure_eq!(wins, 1, "number of transactions that redeemed the code");
+    Ok(())
+}
+
+/// `exists_with_challenge` matches on client and challenge, in any status, until the code is
+/// purged.
+async fn authorization_code_exists_with_challenge(store: Store) -> CaseResult {
+    async fn exists(
+        store: &Store,
+        client: &str,
+        challenge: &CodeChallenge,
+    ) -> Result<bool, CaseFailure> {
+        let mut uow = store.begin().await?;
+        Ok(uow
+            .authorization_codes()
+            .exists_with_challenge(&cid(client), challenge)
+            .await?)
+    }
+    seed_client(&store, "a").await?;
+    seed_client(&store, "b").await?;
+    let challenge = pkce().challenge().clone();
+    let other =
+        CodeChallenge::try_new("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_owned()).unwrap();
+    ensure_eq!(
+        exists(&store, "a", &challenge).await?,
+        false,
+        "exists before insert"
+    );
+    let record = AuthorizationCodeRecord {
+        id: hash(1),
+        client_id: cid("a"),
+        subject: subject("alice"),
+        redirect_uri: uri("https://a.example/cb"),
+        redirect_uri_provided: true,
+        scope: scope("read"),
+        resources: Vec::new(),
+        pkce: pkce(),
+        status: AuthorizationCodeStatus::Issued,
+        issued_at: t(0),
+        expires_at: t(600),
+    };
+    {
+        let mut uow = store.begin().await?;
+        uow.grants()
+            .insert(&Grant::from_record(grant_record(1, "a")))
+            .await?;
+        uow.authorization_codes()
+            .insert(&AuthorizationCode::from_record(record))
+            .await?;
+        uow.commit().await?;
+    }
+    ensure_eq!(
+        exists(&store, "a", &challenge).await?,
+        true,
+        "same client and challenge"
+    );
+    ensure_eq!(
+        exists(&store, "b", &challenge).await?,
+        false,
+        "other client"
+    );
+    ensure_eq!(exists(&store, "a", &other).await?, false, "other challenge");
+    {
+        let mut uow = store.begin().await?;
+        let Some(mut code) = uow.authorization_codes().find_for_update(&hash(1)).await? else {
+            return Err(CaseFailure::new("the inserted code is missing".to_owned()));
+        };
+        code.redeem(
+            &cid("a"),
+            Some(&uri("https://a.example/cb")),
+            &code_verifier(),
+            gid(1),
+            t(1),
+        )
+        .map_err(|e| CaseFailure::new(format!("redeem: {e:?}")))?;
+        uow.authorization_codes().update(&code).await?;
+        uow.commit().await?;
+    }
+    ensure_eq!(
+        exists(&store, "a", &challenge).await?,
+        true,
+        "redeemed code"
+    );
+    {
+        let mut uow = store.begin().await?;
+        uow.purge().purge_expired(t(600)).await?;
+        uow.commit().await?;
+    }
+    ensure_eq!(exists(&store, "a", &challenge).await?, false, "purged code");
     Ok(())
 }
 
@@ -1676,6 +1810,261 @@ async fn client_delete_unused_dynamic(store: Store) -> CaseResult {
     ensure!(
         uow.clients().delete_unused_dynamic(t(1000), t(300)).await? == vec![cid("new")],
         "a second delete_unused_dynamic did not select only the remaining unused client"
+    );
+    Ok(())
+}
+
+async fn client_metadata_document_roundtrip(store: Store) -> CaseResult {
+    let record = metadata_document_client_record("https://app.example/c", 0);
+    let mut uow = store.begin().await?;
+    uow.clients()
+        .insert(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients()
+            .find(&cid("https://app.example/c"))
+            .await?
+            .map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert of a metadata document client"
+    );
+    let mut next = record;
+    next.updated_at = t(10);
+    let state = next.metadata_document.as_mut().unwrap();
+    state.fetched_at = t(10);
+    state.expires_at = t(3610);
+    state.metadata.contacts = vec!["new@app.example".to_owned()];
+    uow.clients()
+        .update(&Client::from_record(next.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients()
+            .find_for_update(&cid("https://app.example/c"))
+            .await?
+            .map(|c| c.to_record()),
+        Some(next),
+        "clients().find_for_update after update of a metadata document client"
+    );
+    Ok(())
+}
+
+async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
+    let mut used = metadata_document_client_record("https://used.example/c", 0);
+    used.first_used_at = Some(t(5));
+    let mut deleted = metadata_document_client_record("https://deleted.example/c", 0);
+    deleted.status = ClientStatus::Deleted;
+    deleted.deleted_at = Some(t(6));
+    let mut uow = store.begin().await?;
+    for record in [
+        metadata_document_client_record("https://old-b.example/c", 0),
+        metadata_document_client_record("https://old-a.example/c", 100),
+        metadata_document_client_record("https://new.example/c", 101),
+        used,
+        deleted,
+        dynamic_client_record("dyn", 71, 0),
+        client_record("admin"),
+    ] {
+        uow.clients().insert(&Client::from_record(record)).await?;
+    }
+    // Rows that refer to an old client.
+    let old = "https://old-a.example/c";
+    uow.grants()
+        .insert(&Grant::from_record(grant_record(1, old)))
+        .await?;
+    uow.access_tokens()
+        .insert(&AccessToken::from_record(AccessTokenRecord {
+            id: hash(81),
+            grant_id: gid(1),
+            client_id: cid(old),
+            subject: None,
+            scope: ScopeSet::empty(),
+            audiences: Vec::new(),
+            issued_at: t(0),
+            expires_at: t(5000),
+        }))
+        .await?;
+    uow.authorization_requests()
+        .insert(&AuthorizationRequest::from_record(
+            AuthorizationRequestRecord {
+                id: AuthorizationRequestId::new(uuid::Uuid::from_u128(1)),
+                client_id: cid(old),
+                redirect_uri: uri("https://a.example/cb"),
+                redirect_uri_provided: true,
+                scope: scope("read"),
+                resources: Vec::new(),
+                state: None,
+                csrf_token_hash: hash(9),
+                pkce: pkce(),
+                status: AuthorizationRequestStatus::Pending,
+                subject: None,
+                created_at: t(0),
+                updated_at: t(0),
+                expires_at: t(5000),
+            },
+        ))
+        .await?;
+    uow.refresh_tokens()
+        .insert(&RefreshToken::from_record(RefreshTokenRecord {
+            id: hash(82),
+            grant_id: gid(1),
+            client_id: cid(old),
+            status: RefreshTokenStatus::Active,
+            issued_at: t(0),
+            expires_at: t(5000),
+        }))
+        .await?;
+    uow.authorization_codes()
+        .insert(&AuthorizationCode::from_record(AuthorizationCodeRecord {
+            id: hash(83),
+            client_id: cid(old),
+            subject: subject("alice"),
+            redirect_uri: uri("https://a.example/cb"),
+            redirect_uri_provided: true,
+            scope: scope("read"),
+            resources: Vec::new(),
+            pkce: pkce(),
+            status: AuthorizationCodeStatus::Issued,
+            issued_at: t(0),
+            expires_at: t(5000),
+        }))
+        .await?;
+    uow.deferred_authorization_errors()
+        .insert(&DeferredAuthorizationError::from_record(
+            DeferredAuthorizationErrorRecord {
+                id: AuthorizationRequestId::new(uuid::Uuid::from_u128(2)),
+                client_id: cid(old),
+                redirect_uri: uri("https://a.example/cb"),
+                state: None,
+                error: "invalid_scope".to_owned(),
+                error_description: "scope is not allowed".to_owned(),
+                csrf_token_hash: hash(9),
+                created_at: t(0),
+                expires_at: t(5000),
+            },
+        ))
+        .await?;
+    uow.consents()
+        .upsert(&Consent::from_record(ConsentRecord {
+            id: ConsentId {
+                subject: subject("alice"),
+                client_id: cid(old),
+            },
+            scope: scope("read"),
+            resources: Vec::new(),
+            created_at: t(0),
+            updated_at: t(0),
+        }))
+        .await?;
+    uow.trusted_issuers()
+        .insert(&TrustedIssuer::from_record(issuer_record(
+            "https://issuer.example",
+            &[old, "admin"],
+        )))
+        .await?;
+    let ids = uow
+        .clients()
+        .delete_unused_metadata_document(t(100))
+        .await?;
+    ensure_eq!(
+        ids,
+        vec![
+            cid("https://old-a.example/c"),
+            cid("https://old-b.example/c")
+        ],
+        "delete_unused_metadata_document ids"
+    );
+    for (id, expected) in [
+        ("https://old-a.example/c", false),
+        ("https://old-b.example/c", false),
+        ("https://new.example/c", true),
+        ("https://used.example/c", true),
+        ("https://deleted.example/c", true),
+        ("dyn", true),
+        ("admin", true),
+    ] {
+        ensure_eq!(
+            uow.clients().find(&cid(id)).await?.is_some(),
+            expected,
+            format!("existence of {id}")
+        );
+    }
+    ensure!(
+        uow.grants().find(gid(1)).await?.is_none(),
+        "a grant of a deleted metadata document client remains"
+    );
+    ensure!(
+        uow.refresh_tokens()
+            .find_for_update(&hash(82))
+            .await?
+            .is_none(),
+        "a refresh token of a deleted metadata document client remains"
+    );
+    ensure!(
+        uow.authorization_codes()
+            .find_for_update(&hash(83))
+            .await?
+            .is_none(),
+        "an authorization code of a deleted metadata document client remains"
+    );
+    ensure!(
+        uow.deferred_authorization_errors()
+            .find(AuthorizationRequestId::new(uuid::Uuid::from_u128(2)))
+            .await?
+            .is_none(),
+        "a deferred authorization error of a deleted metadata document client remains"
+    );
+    ensure!(
+        uow.consents()
+            .find(&subject("alice"), &cid(old))
+            .await?
+            .is_none(),
+        "a consent of a deleted metadata document client remains"
+    );
+    ensure!(
+        uow.authorization_requests()
+            .find_for_update(AuthorizationRequestId::new(uuid::Uuid::from_u128(1)))
+            .await?
+            .is_none(),
+        "an authorization request of a deleted metadata document client remains"
+    );
+    ensure_eq!(
+        uow.trusted_issuers()
+            .find(&issuer_id("https://issuer.example"))
+            .await?
+            .map(|i| i.to_record().allowed_clients),
+        Some(vec![cid("admin")].into_iter().collect()),
+        "trusted issuer links after delete_unused_metadata_document"
+    );
+    ensure!(
+        uow.clients()
+            .delete_unused_metadata_document(t(100))
+            .await?
+            .is_empty(),
+        "a second delete_unused_metadata_document deleted something"
+    );
+    Ok(())
+}
+
+async fn grant_revoked_by_client_metadata_invalidated_roundtrip(store: Store) -> CaseResult {
+    let id = "https://app.example/c";
+    let mut uow = store.begin().await?;
+    uow.clients()
+        .insert(&Client::from_record(metadata_document_client_record(id, 0)))
+        .await?;
+    let mut grant = Grant::from_record(grant_record(1, id));
+    uow.grants().insert(&grant).await?;
+    grant.revoke(RevocationReason::ClientMetadataInvalidated, t(5));
+    uow.grants().update(&grant).await?;
+    ensure_eq!(
+        uow.grants()
+            .find(gid(1))
+            .await?
+            .map(|g| g.to_record().status),
+        Some(GrantStatus::Revoked {
+            revoked_at: t(5),
+            reason: RevocationReason::ClientMetadataInvalidated,
+        }),
+        "grants().find after revoke(ClientMetadataInvalidated)"
     );
     Ok(())
 }

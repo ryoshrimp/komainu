@@ -1,6 +1,7 @@
 # komainu example configuration. Every item is shown with its default value.
 # Environment variables override this file: KOMAINU_<SECTION>__<KEY>, for example
 # KOMAINU_DATABASE__URL. [[scopes]] cannot be set through the environment.
+# Duration settings (*_secs, *_days) are at most 100 years (3153600000 seconds, 36500 days).
 
 [server]
 listen = "0.0.0.0:8080"
@@ -46,14 +47,38 @@ require_state = false
 
 [clients]
 allow_public = false
+allow_private_use_redirect_schemes = false   # true accepts native-app schemes such as com.example.app:/cb (RFC 8252); MCP allows only https and localhost
 
 # Dynamic client registration (RFC 7591 / 7592). Off by default.
 # [registration]
 # mode = "disabled"               # "disabled" | "initial_access_token" | "open"
 # allowed_scopes = ["read"]       # omit to allow every scope defined below
-# access_token_audiences = []     # resource URIs given to every dynamic client
-# unused_client_ttl_secs = 86400  # delete never-used dynamic clients after this; 0 turns it off
+# access_token_audiences = []     # resource URIs given to every dynamic client; at most 10, no duplicates
+# access_token_format = "opaque"      # "opaque" | "jwt": format of their access tokens; "jwt" needs access_token_audiences and [signing]
+# access_token_signing_alg = "ES256"  # "ES256" | "RS256": used only when access_token_format is "jwt"; must be in signing.algorithms
+# unused_client_ttl_secs = 86400  # delete never-used dynamic clients after this; 0 turns it off, else 3600 to 3153600000
 # require_software_statement = false
+
+# Client ID metadata documents (draft-ietf-oauth-client-id-metadata-document-03): an https URL
+# as client_id, fetched from that URL. Off by default.
+# [client_metadata_document]
+# enabled = false
+# allowed_hosts = []              # "app.example.com" or "*.example.com"; empty allows every host
+# allowed_scopes = []             # empty allows every scope defined below
+# access_token_audiences = []     # resource URIs given to every such client; at most 10, no duplicates
+# access_token_format = "opaque"      # "opaque" | "jwt": format of their access tokens; "jwt" needs access_token_audiences and [signing]
+# access_token_signing_alg = "ES256"  # "ES256" | "RS256": used only when access_token_format is "jwt"; must be in signing.algorithms
+# max_document_bytes = 5120       # 1 to 65536
+# unused_client_ttl_secs = 86400  # delete never-used clients after this; 0 turns it off, else 3600 to 3153600000
+
+# Optional members of the authorization server metadata (RFC 8414).
+# [metadata]
+# service_documentation = "https://docs.example.com/"  # human-readable documentation; absolute http(s) URL
+# op_policy_uri = "https://example.com/policy"         # policy for client registrants
+# op_tos_uri = "https://example.com/terms"             # terms of service
+# ui_locales_supported = ["ja", "en-US"]               # language tags of the UI
+# publish_scopes = true                                # false omits scopes_supported
+# signed_metadata = false                              # true adds signed_metadata; needs [signing]
 
 [[scopes]]
 name = "read"

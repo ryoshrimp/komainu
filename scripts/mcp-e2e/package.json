@@ -1,0 +1,10 @@
+{
+  "name": "komainu-mcp-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end check of komainu with the MCP TypeScript SDK",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
+}

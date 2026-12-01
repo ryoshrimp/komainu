@@ -297,6 +297,42 @@ impl ClientRepository for InMemoryUnitOfWork {
         }
         ready(Ok(ids))
     }
+
+    fn delete_unused_metadata_document(
+        &mut self,
+        created_before: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<Vec<ClientId>, StoreError>> {
+        let s = &mut self.working;
+        // The map iterates in ascending ID order.
+        let gone: BTreeSet<ClientId> = s
+            .clients
+            .values()
+            .filter(|r| {
+                r.origin == ClientOrigin::MetadataDocument
+                    && r.first_used_at.is_none()
+                    && r.status != ClientStatus::Deleted
+                    && r.created_at <= created_before
+            })
+            .map(|r| r.id.clone())
+            .collect();
+        // Same deletion as the purge of deleted clients; PostgreSQL cascades
+        // `trusted_issuer_clients`. The audit log is left alone.
+        for issuer in s.trusted_issuers.values_mut() {
+            issuer.allowed_clients.retain(|c| !gone.contains(c));
+        }
+        s.authorization_codes
+            .retain(|_, r| !gone.contains(&r.client_id));
+        s.access_tokens.retain(|_, r| !gone.contains(&r.client_id));
+        s.refresh_tokens.retain(|_, r| !gone.contains(&r.client_id));
+        s.authorization_requests
+            .retain(|_, r| !gone.contains(&r.client_id));
+        s.deferred_authorization_errors
+            .retain(|_, r| !gone.contains(&r.client_id));
+        s.consents.retain(|_, r| !gone.contains(&r.id.client_id));
+        s.grants.retain(|_, r| !gone.contains(&r.client_id));
+        s.clients.retain(|id, _| !gone.contains(id));
+        ready(Ok(gone.into_iter().collect()))
+    }
 }
 
 impl InMemoryUnitOfWork {
@@ -591,6 +627,19 @@ impl AuthorizationCodeRepository for InMemoryUnitOfWork {
             record,
             "authorization code",
         ))
+    }
+
+    fn exists_with_challenge(
+        &mut self,
+        client_id: &ClientId,
+        challenge: &CodeChallenge,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let found = self
+            .working
+            .authorization_codes
+            .values()
+            .any(|r| r.client_id == *client_id && r.pkce.challenge() == challenge);
+        ready(Ok(found))
     }
 }
 
@@ -1024,6 +1073,7 @@ mod tests {
                 skip_consent: false,
                 keys: None,
                 allowed_origins: Vec::new(),
+                frame_ancestors: Vec::new(),
                 access_token_format: AccessTokenFormat::Opaque,
                 access_token_audiences: Vec::new(),
                 access_token_signing_alg: SigningAlgorithm::Rs256,

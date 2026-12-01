@@ -56,6 +56,7 @@ pub(super) fn client_record(id: &str) -> ClientRecord {
         skip_consent: true,
         keys: None,
         allowed_origins: Vec::new(),
+        frame_ancestors: Vec::new(),
         access_token_format: AccessTokenFormat::Opaque,
         access_token_audiences: Vec::new(),
         access_token_signing_alg: SigningAlgorithm::Rs256,
@@ -66,6 +67,7 @@ pub(super) fn client_record(id: &str) -> ClientRecord {
         origin: ClientOrigin::Admin,
         registration_metadata: None,
         registration_token_hash: None,
+        metadata_document: None,
         first_used_at: None,
         deleted_at: None,
         created_at: t(0),
@@ -96,6 +98,32 @@ pub(super) fn dynamic_client_record(id: &str, token: u8, created: i64) -> Client
     });
     record.created_at = t(created);
     record.updated_at = t(created);
+    record
+}
+
+/// A client resolved from a metadata document: public, no secret, created at `created`.
+pub(super) fn metadata_document_client_record(id: &str, created: i64) -> ClientRecord {
+    let mut record = client_record(id);
+    record.client_type = ClientType::Public;
+    record.auth_method = TokenEndpointAuthMethod::None;
+    record.secret_hash = None;
+    record.skip_consent = false;
+    record.origin = ClientOrigin::MetadataDocument;
+    record.created_at = t(created);
+    record.updated_at = t(created);
+    record.metadata_document = Some(MetadataDocumentState {
+        metadata: RegistrationMetadata {
+            client_uri: Localized {
+                default: Some(HttpsUrl::try_new("https://app.example/".to_owned()).unwrap()),
+                tagged: BTreeMap::new(),
+            },
+            contacts: vec!["ops@app.example".to_owned()],
+            ..Default::default()
+        },
+        fetched_at: t(created),
+        expires_at: t(created + 3600),
+    });
+    record.registration_metadata = None;
     record
 }
 

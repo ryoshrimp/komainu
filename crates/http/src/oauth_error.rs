@@ -47,6 +47,7 @@ fn description(error: &TokenError) -> &'static str {
             InvalidTargetReason::NoLongerAllowed => "resource is no longer allowed for this client",
             InvalidTargetReason::JwtRequiresResource => "a jwt access token requires a resource",
         },
+        TokenError::TemporarilyUnavailable => "The client metadata is temporarily unavailable.",
         TokenError::Server(_) => "Temporarily unavailable.",
     }
 }
@@ -64,6 +65,7 @@ pub(crate) fn token_error_response(error: &TokenError) -> Response {
             }
             (StatusCode::UNAUTHORIZED, headers)
         }
+        TokenError::TemporarilyUnavailable => (StatusCode::SERVICE_UNAVAILABLE, token_headers()),
         TokenError::Server(_) => (StatusCode::INTERNAL_SERVER_ERROR, token_headers()),
         _ => (StatusCode::BAD_REQUEST, token_headers()),
     };
@@ -93,6 +95,10 @@ pub(crate) fn revocation_error_response(error: &RevocationError) -> Response {
         RevocationError::InvalidGrant => (
             StatusCode::BAD_REQUEST,
             "The token was issued to another client.",
+        ),
+        RevocationError::TemporarilyUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The client metadata is temporarily unavailable.",
         ),
         RevocationError::Server(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -129,6 +135,10 @@ pub(crate) fn introspection_error_response(error: &IntrospectionError) -> Respon
         IntrospectionError::InvalidClient { .. } => {
             (StatusCode::UNAUTHORIZED, "Client authentication failed.")
         }
+        IntrospectionError::TemporarilyUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The client metadata is temporarily unavailable.",
+        ),
         IntrospectionError::Server(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "Temporarily unavailable.",

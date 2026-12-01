@@ -63,7 +63,7 @@ impl RefreshToken {
         if !grant.is_active() {
             return Err(DomainError::InvalidState("grant is revoked"));
         }
-        let mut expires_at = now + ttl;
+        let mut expires_at = now.saturating_add(ttl);
         if let Some(limit) = max_lifetime.and_then(|max| grant.created_at().checked_add(max)) {
             if limit <= now {
                 return Err(DomainError::invalid(
@@ -252,5 +252,14 @@ mod tests {
             Err(RotateRefreshTokenError::ClientMismatch)
         );
         assert_eq!(token.rotate(&cid(), t0() + Duration::seconds(99)), Ok(()));
+    }
+
+    #[test]
+    fn issue_with_max_ttl_saturates() {
+        let token = RefreshToken::issue(HASH, &code_grant(), t0(), Duration::MAX, None).unwrap();
+        assert_eq!(
+            token.to_record().expires_at,
+            t0().saturating_add(Duration::MAX)
+        );
     }
 }

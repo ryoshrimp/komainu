@@ -1,11 +1,11 @@
 //! Bearer token verification inside the authorization server's process.
 
 use komainu_application::TokenService;
-use komainu_bearer::{BearerToken, BoxFuture, TokenVerifier, VerifiedToken, VerifyError};
+use komainu_resource_server::{BearerToken, BoxFuture, TokenVerifier, VerifiedToken, VerifyError};
 
 /// [`TokenVerifier`] that calls `TokenService::verify_access_token` in this process.
 ///
-/// Use it with [`BearerLayer`](komainu_bearer::BearerLayer) when the resource server runs in the same
+/// Use it with [`BearerLayer`](komainu_resource_server::BearerLayer) when the resource server runs in the same
 /// process as the authorization server.
 #[derive(Clone)]
 pub struct TokenServiceVerifier {

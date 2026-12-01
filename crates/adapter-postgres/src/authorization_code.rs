@@ -160,4 +160,24 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
             Ok(())
         })
     }
+
+    fn exists_with_challenge(
+        &mut self,
+        client_id: &ClientId,
+        challenge: &CodeChallenge,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let client_id = client_id.as_inner().to_owned();
+        let challenge = challenge.as_inner().to_owned();
+        Box::pin(async move {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM authorization_codes \
+                 WHERE client_id = $1 AND code_challenge = $2)",
+            )
+            .bind(client_id)
+            .bind(challenge)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(map_sqlx)
+        })
+    }
 }

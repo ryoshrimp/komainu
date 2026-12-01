@@ -183,6 +183,12 @@ fn service(db: &TestDb) -> komainu_application::TokenService {
     let deps = Dependencies {
         store: Arc::new(db.factory.clone()),
         clock: clock.clone(),
+        client_metadata_documents: Arc::new(
+            komainu_application::client_metadata::ClientMetadataDocumentResolver::new(
+                None,
+                clock.clone(),
+            ),
+        ),
         jwks: Arc::new(komainu_application::JwksResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
         signing_keys: None,
@@ -328,6 +334,12 @@ async fn tokens_are_stored_hashed_only() {
     let deps = Dependencies {
         store: Arc::new(db.factory.clone()),
         clock: clock.clone(),
+        client_metadata_documents: Arc::new(
+            komainu_application::client_metadata::ClientMetadataDocumentResolver::new(
+                None,
+                clock.clone(),
+            ),
+        ),
         jwks: Arc::new(komainu_application::JwksResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
         signing_keys: None,
@@ -354,6 +366,7 @@ async fn tokens_are_stored_hashed_only() {
                 skip_consent: true,
                 keys: None,
                 allowed_origins: Vec::new(),
+                frame_ancestors: Vec::new(),
                 access_token_format: AccessTokenFormat::Opaque,
                 access_token_audiences: Vec::new(),
                 access_token_signing_alg: SigningAlgorithm::Rs256,

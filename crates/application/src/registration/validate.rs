@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use komainu_domain::{
-    Client, ClientId, ClientKeys, ClientName, ClientType, DomainError, GrantType, HttpsUrl,
-    JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata, ScopeSet, ScopeToken,
-    SigningAlgorithm, TokenEndpointAuthMethod,
+    AccessTokenFormat, Client, ClientId, ClientKeys, ClientName, ClientType, DomainError,
+    GrantType, HttpsUrl, JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata,
+    ScopeSet, ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::Value;
 
@@ -78,8 +78,13 @@ pub(super) fn validate(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let grant_list: Vec<GrantType> = grant_types.iter().copied().collect();
-    Client::check_redirect_uris(client_type, &grant_list, &redirect_uris)
-        .map_err(|e| RegistrationError::redirect_uri(e.to_string()))?;
+    Client::check_redirect_uris(
+        client_type,
+        &grant_list,
+        &redirect_uris,
+        deps.config.allow_private_use_redirect_schemes,
+    )
+    .map_err(|e| RegistrationError::redirect_uri(e.to_string()))?;
 
     let allowed: Vec<ScopeToken> = match &policy.allowed_scopes {
         Some(scopes) => scopes.clone(),
@@ -124,15 +129,47 @@ pub(super) fn validate(
         ));
     }
 
+    let (name_column, metadata) = display_metadata(members, id.as_inner().to_string())?;
+
+    let new = NewClient {
+        id: id.clone(),
+        name: name_column,
+        client_type,
+        auth_method,
+        redirect_uris,
+        grant_types,
+        default_scopes: scope.clone(),
+        allowed_scopes: scope,
+        skip_consent: false,
+        keys,
+        allowed_origins: Vec::new(),
+        frame_ancestors: Vec::new(),
+        access_token_format: policy.access_token_format,
+        access_token_audiences: policy.access_token_audiences.clone(),
+        access_token_signing_alg: match policy.access_token_format {
+            AccessTokenFormat::Jwt => policy.access_token_signing_alg,
+            AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
+        },
+        introspection_allowed: false,
+        introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_resources: Vec::new(),
+    };
+    Ok((new, metadata))
+}
+
+/// Reads the display members (`client_name` with language tags, `client_uri`, `logo_uri`,
+/// `tos_uri`, `policy_uri`, `contacts`, `software_id`, `software_version`). `default_name` is
+/// the name column when `client_name` is absent. Shared with client ID metadata documents.
+pub(crate) fn display_metadata(
+    members: &Members,
+    default_name: String,
+) -> Result<(ClientName, RegistrationMetadata), RegistrationError> {
     let mut name = localized(members, "client_name", |v| {
         ClientName::try_new(v.clone())
             .map(|_| v)
             .map_err(domain_error)
     })?;
-    let default_name = name
-        .default
-        .take()
-        .unwrap_or_else(|| id.as_inner().to_string());
+    let default_name = name.default.take().unwrap_or(default_name);
     let name_column = ClientName::try_new(default_name).map_err(domain_error)?;
     let https = |v: String| HttpsUrl::try_new(v).map_err(domain_error);
     let contacts =
@@ -167,25 +204,5 @@ pub(super) fn validate(
         software_statement: None,
         software_statement_issuer: None,
     };
-
-    let new = NewClient {
-        id: id.clone(),
-        name: name_column,
-        client_type,
-        auth_method,
-        redirect_uris,
-        grant_types,
-        default_scopes: scope.clone(),
-        allowed_scopes: scope,
-        skip_consent: false,
-        keys,
-        allowed_origins: Vec::new(),
-        access_token_format: komainu_domain::AccessTokenFormat::Opaque,
-        access_token_audiences: policy.access_token_audiences.clone(),
-        access_token_signing_alg: SigningAlgorithm::Rs256,
-        introspection_allowed: false,
-        introspection_signed_response_alg: SigningAlgorithm::Rs256,
-        introspection_resources: Vec::new(),
-    };
-    Ok((new, metadata))
+    Ok((name_column, metadata))
 }

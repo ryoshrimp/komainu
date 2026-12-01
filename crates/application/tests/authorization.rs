@@ -1024,7 +1024,11 @@ fn expired_deferred_error_is_not_found() {
 
 /// A dynamic client whose redirect URI is `redirect_uri`, with the admin client's user signed in.
 fn dynamic_setup(redirect_uri: &str) -> (Fixture, ClientId, OpaqueToken) {
-    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let fx = Fixture::with_config(
+        config()
+            .with_allow_public_clients(true)
+            .with_allow_private_use_redirect_schemes(true),
+    );
     let admin_client = register(&fx, confidential(&ALL_GRANTS));
     create_user(&fx, "alice");
     let session = live_session(&fx, &admin_client.id);
@@ -1209,4 +1213,386 @@ fn admin_client_consent_is_not_unverified() {
     };
     assert!(!prompt.unverified);
     assert_eq!(prompt.redirect_host, "app.example");
+}
+
+#[test]
+fn login_session_ttl_that_overflows_does_not_panic() {
+    // Not validated: `Fixture` does not call `ApplicationConfig::validate`.
+    let fx = Fixture::with_config(config().with_login_session_ttl(time::Duration::MAX));
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    live_session(&fx, &client.id);
+}
+
+// ---- PKCE challenge reuse (RFC 9700 §2.1.1) ----
+
+const REUSED: &str = "pkce_challenge_reused";
+const REUSED_KIND: &str = "authorization.pkce_challenge_reused";
+
+fn reused_events(fx: &Fixture) -> Vec<komainu_application::AuditEvent> {
+    fx.env
+        .store
+        .audit_events()
+        .into_iter()
+        .filter(|e| e.kind.as_str() == REUSED_KIND)
+        .collect()
+}
+
+fn assert_reused_redirect(location: &str) {
+    assert!(location.starts_with(REDIRECT), "{location}");
+    assert_eq!(
+        query_param(location, "error").as_deref(),
+        Some("invalid_request")
+    );
+    assert_eq!(
+        query_param(location, "error_description").as_deref(),
+        Some("code_challenge+was+already+used")
+    );
+    assert_eq!(query_param(location, "state").as_deref(), Some("xyz"));
+    assert!(location.ends_with(&format!("&iss={ISS}")), "{location}");
+}
+
+fn assert_reused_event(fx: &Fixture, client: &ClientId) {
+    let events = reused_events(fx);
+    assert_eq!(events.len(), 1, "{REUSED}");
+    let event = &events[0];
+    assert_eq!(event.outcome, komainu_application::AuditOutcome::Failure);
+    assert_eq!(event.actor, komainu_application::AuditActor::Client);
+    assert_eq!(event.client_id.as_ref(), Some(client));
+    assert!(event.details.is_empty());
+}
+
+/// Issues a code for `client` with `challenge`.
+fn issue_with(fx: &Fixture, client: &ClientId, challenge: &str) {
+    obtain_code(fx, client, "alice", &[("code_challenge", challenge)]);
+}
+
+#[test]
+fn r1_a_reused_challenge_is_redirected_as_invalid_request() {
+    let (fx, client) = setup(false);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client.id, &challenge);
+    let requests = fx.env.store.state().authorization_requests.len();
+    let location = redirect_location(start_signed_in(
+        &fx,
+        params(&client.id, &[("code_challenge", &challenge)]),
+    ));
+    assert_reused_redirect(&location);
+    assert_eq!(fx.env.store.state().authorization_requests.len(), requests);
+    // R-5: the audit event survives the immediate redirect, and has no challenge.
+    assert_reused_event(&fx, &client.id);
+    assert!(!format!("{:?}", reused_events(&fx)).contains(&challenge));
+}
+
+#[test]
+fn r2_without_a_session_the_error_follows_the_login() {
+    let (fx, client) = setup(false);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client.id, &challenge);
+    let s = start(&fx, params(&client.id, &[("code_challenge", &challenge)])).unwrap();
+    let rid = request_id(&s.outcome);
+    assert!(matches!(s.outcome, AuthorizeOutcome::LoginRequired { .. }));
+    // Recorded when `/authorize` is received, not again after the login.
+    assert_reused_event(&fx, &client.id);
+    let logged = block_on(fx.authz.login(
+        &ctx(),
+        rid,
+        &s.csrf_token.unwrap(),
+        credentials("alice", PASSWORD),
+    ))
+    .unwrap();
+    let outcome = block_on(fx.authz.resume(&ctx(), rid, Some(&logged.session_token))).unwrap();
+    let AuthorizeOutcome::Redirect { location } = outcome else {
+        panic!("expected redirect, got {outcome:?}");
+    };
+    assert_reused_redirect(&location);
+    assert_reused_event(&fx, &client.id);
+}
+
+#[test]
+fn r2b_a_dynamic_client_gets_the_confirmation_screen_first() {
+    let (fx, client, session) = dynamic_setup(REDIRECT);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client, &challenge);
+    let result = block_on(fx.authz.start(
+        &ctx(),
+        params(&client, &[("code_challenge", &challenge)]),
+        Some(&session),
+    ))
+    .unwrap();
+    let AuthorizeOutcome::ErrorRedirectConfirmation { request_id, prompt } = result.outcome else {
+        panic!("expected a confirmation, got {:?}", result.outcome);
+    };
+    assert_eq!(prompt.error, "invalid_request");
+    assert_reused_event(&fx, &client);
+    let outcome = block_on(fx.authz.confirm_error_redirect(
+        &ctx(),
+        request_id,
+        &result.csrf_token.unwrap(),
+        Some(&session),
+    ))
+    .unwrap();
+    let AuthorizeOutcome::Redirect { location } = outcome else {
+        panic!("expected redirect, got {outcome:?}");
+    };
+    assert_reused_redirect(&location);
+    assert_reused_event(&fx, &client);
+}
+
+#[test]
+fn r3_resending_before_a_code_is_issued_is_accepted() {
+    let (fx, client) = setup(true);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    let p = || params(&client.id, &[("code_challenge", &challenge)]);
+    let first = start(&fx, p()).unwrap();
+    let second = start(&fx, p()).unwrap();
+    for s in [first, second] {
+        assert!(matches!(s.outcome, AuthorizeOutcome::LoginRequired { .. }));
+        let rid = request_id(&s.outcome);
+        let logged = block_on(fx.authz.login(
+            &ctx(),
+            rid,
+            &s.csrf_token.unwrap(),
+            credentials("alice", PASSWORD),
+        ))
+        .unwrap();
+        match block_on(fx.authz.resume(&ctx(), rid, Some(&logged.session_token))).unwrap() {
+            AuthorizeOutcome::Redirect { location } => {
+                assert!(query_param(&location, "code").is_some(), "{location}");
+            }
+            other => panic!("expected a code, got {other:?}"),
+        }
+    }
+    assert!(reused_events(&fx).is_empty());
+}
+
+#[test]
+fn r4_the_check_is_per_client() {
+    let (fx, client) = setup(false);
+    let other = register(&fx, confidential(&ALL_GRANTS));
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client.id, &challenge);
+    let s = start(&fx, params(&other.id, &[("code_challenge", &challenge)])).unwrap();
+    assert!(matches!(s.outcome, AuthorizeOutcome::LoginRequired { .. }));
+    assert!(reused_events(&fx).is_empty());
+}
+
+#[test]
+fn r6_other_errors_come_first_and_leave_no_audit_event() {
+    let (fx, client) = setup(false);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client.id, &challenge);
+    let location = redirect_location(start_signed_in(
+        &fx,
+        params(
+            &client.id,
+            &[("code_challenge", &challenge), ("scope", "admin")],
+        ),
+    ));
+    assert_eq!(
+        query_param(&location, "error").as_deref(),
+        Some("invalid_scope")
+    );
+    assert!(reused_events(&fx).is_empty());
+}
+
+#[test]
+fn r7_a_purged_code_no_longer_counts() {
+    let (fx, client) = setup(false);
+    let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+    issue_with(&fx, &client.id, &challenge);
+    let session = live_session(&fx, &client.id);
+    let reused = || {
+        block_on(fx.authz.start(
+            &ctx(),
+            params(&client.id, &[("code_challenge", &challenge)]),
+            Some(&session),
+        ))
+    };
+    assert_reused_redirect(&redirect_location(reused()));
+    // Past the code's lifetime and the purge grace period.
+    fx.env.clock.advance(time::Duration::days(3));
+    block_on(fx.maintenance.purge_expired(&ctx())).unwrap();
+    assert!(fx.env.store.state().authorization_codes.is_empty());
+    let session = live_session(&fx, &client.id);
+    let outcome = block_on(fx.authz.start(
+        &ctx(),
+        params(&client.id, &[("code_challenge", &challenge)]),
+        Some(&session),
+    ))
+    .unwrap()
+    .outcome;
+    // Accepted: the stored consent covers the request, so a new code is issued.
+    let AuthorizeOutcome::Redirect { location } = outcome else {
+        panic!("expected redirect, got {outcome:?}");
+    };
+    assert!(query_param(&location, "code").is_some(), "{location}");
+}
+
+fn consent_and_login_flags(
+    fx: &Fixture,
+    client: &ClientId,
+    session: &OpaqueToken,
+    uri: &str,
+) -> (bool, bool) {
+    let outcome = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(client, uri, &[("scope", "read")]),
+        Some(session),
+    ))
+    .unwrap()
+    .outcome;
+    let AuthorizeOutcome::ConsentRequired { prompt, .. } = outcome else {
+        panic!("expected consent for {uri}, got {outcome:?}");
+    };
+    let started = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(client, uri, &[("scope", "read")]),
+        None,
+    ))
+    .unwrap();
+    let view = block_on(fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    (prompt.loopback_redirect, view.loopback_redirect)
+}
+
+#[test]
+fn loopback_redirect_is_flagged_for_dynamic_clients() {
+    for uri in [
+        "http://127.0.0.1:3000/cb",
+        "http://localhost:3000/cb",
+        "http://[::1]:3000/cb",
+    ] {
+        let (fx, client, session) = dynamic_setup(uri);
+        assert_eq!(
+            consent_and_login_flags(&fx, &client, &session, uri),
+            (true, true),
+            "{uri}"
+        );
+    }
+}
+
+#[test]
+fn non_loopback_redirect_is_not_flagged() {
+    for uri in ["https://app.example/cb", "com.example.app:/cb"] {
+        let (fx, client, session) = dynamic_setup(uri);
+        assert_eq!(
+            consent_and_login_flags(&fx, &client, &session, uri),
+            (false, false),
+            "{uri}"
+        );
+    }
+}
+
+#[test]
+fn loopback_redirect_is_judged_per_request() {
+    let (fx, _, session) = dynamic_setup(REDIRECT);
+    let client = insert_dynamic_public_client(
+        &fx,
+        "multi",
+        &["https://app.example/cb", "http://127.0.0.1:3000/cb"],
+    );
+    for (uri, expected) in [
+        ("https://app.example/cb", false),
+        ("http://127.0.0.1:3000/cb", true),
+    ] {
+        assert_eq!(
+            consent_and_login_flags(&fx, &client, &session, uri),
+            (expected, expected),
+            "{uri}"
+        );
+    }
+}
+
+#[test]
+fn admin_public_client_has_no_loopback_warning() {
+    let uri = "http://127.0.0.1:3000/cb";
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let admin_client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    let session = live_session(&fx, &admin_client.id);
+    let mut template = public(&[GrantType::AuthorizationCode]);
+    template.redirect_uris = vec![RedirectUri::try_new(uri.into()).unwrap()];
+    let client = register_public(&fx, template);
+    let outcome = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&client, uri, &[("scope", "read")]),
+        Some(&session),
+    ))
+    .unwrap()
+    .outcome;
+    let AuthorizeOutcome::ConsentRequired { prompt, .. } = outcome else {
+        panic!("expected consent, got {outcome:?}");
+    };
+    assert!(!prompt.unverified);
+    assert!(!prompt.loopback_redirect);
+    let started = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&client, uri, &[("scope", "read")]),
+        None,
+    ))
+    .unwrap();
+    let view = block_on(fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    assert!(!view.unverified);
+    assert!(!view.loopback_redirect);
+}
+
+#[test]
+fn deferred_error_login_has_no_loopback_warning() {
+    let uri = "http://127.0.0.1:3000/cb";
+    let (fx, client, _) = dynamic_setup(uri);
+    let started = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&client, uri, &[("scope", "admin")]),
+        None,
+    ))
+    .unwrap();
+    assert!(matches!(
+        started.outcome,
+        AuthorizeOutcome::LoginRequired { .. }
+    ));
+    let view = block_on(fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    assert!(view.unverified);
+    assert!(!view.loopback_redirect);
+}
+
+#[test]
+fn private_use_redirect_uri_is_refused_at_authorize_by_default() {
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let client = insert_dynamic_client(&fx, "dyn", "com.example.app:/cb");
+    let result = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&client, "com.example.app:/cb", &[("scope", "read")]),
+        None,
+    ));
+    assert!(matches!(
+        non_redirectable(result),
+        NonRedirectableError::RedirectUriSchemeNotAllowed
+    ));
+    let control = insert_dynamic_public_client(&fx, "pub", &["https://app.example/cb"]);
+    let started = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&control, "https://app.example/cb", &[("scope", "read")]),
+        None,
+    ))
+    .unwrap();
+    assert!(matches!(
+        started.outcome,
+        AuthorizeOutcome::LoginRequired { .. }
+    ));
+}
+
+#[test]
+fn private_use_redirect_uri_is_accepted_at_authorize_when_allowed() {
+    let uri = "com.example.app:/cb";
+    let (fx, client, session) = dynamic_setup(uri);
+    let started = block_on(fx.authz.start(
+        &ctx(),
+        dynamic_params(&client, uri, &[("scope", "read")]),
+        Some(&session),
+    ))
+    .unwrap();
+    assert!(matches!(
+        started.outcome,
+        AuthorizeOutcome::ConsentRequired { .. }
+    ));
 }

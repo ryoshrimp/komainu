@@ -34,7 +34,7 @@ impl LoginSession {
             id,
             subject,
             created_at: now,
-            expires_at: now + ttl,
+            expires_at: now.saturating_add(ttl),
         }
     }
 
@@ -84,6 +84,21 @@ mod tests {
         assert_eq!(
             LoginSession::from_record(session.to_record()).to_record(),
             session.to_record()
+        );
+    }
+
+    #[test]
+    fn start_with_max_ttl_saturates() {
+        let t = OffsetDateTime::UNIX_EPOCH;
+        let session = LoginSession::start(
+            TokenHash::from_bytes([0; 32]),
+            Subject::try_new("u".to_owned()).unwrap(),
+            t,
+            Duration::MAX,
+        );
+        assert_eq!(
+            session.to_record().expires_at,
+            t.saturating_add(Duration::MAX)
         );
     }
 }

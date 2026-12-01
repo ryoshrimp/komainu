@@ -3,7 +3,9 @@
 {% block content %}
 <h1>{{ client_name }} wants to access your account</h1>{% if unverified %}
 <p role="note"><strong>Unverified application</strong></p>
-<p>You will be redirected to <strong>{{ redirect_host }}</strong></p>{% endif %}
+<p>You will be redirected to <strong>{{ redirect_host }}</strong></p>{% if let Some(host) = client_id_host %}
+<p>Client ID host: <strong>{{ host }}</strong></p>{% endif %}{% if loopback_redirect %}
+<p role="note"><strong>Warning:</strong> You will be redirected to a program on this device. Any program running on this device could receive this access, not only the application named above. Continue only if you started this from an application you trust.</p>{% endif %}{% endif %}
 <p>This application is requesting permission to:</p>
 <ul>
 {% for scope in scopes %}

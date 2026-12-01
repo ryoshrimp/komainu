@@ -64,6 +64,9 @@ pub enum AuditKind {
     ClientDisabled,
     ClientEnabled,
     ClientDeleted,
+    /// A metadata document client's grants were revoked because its document became invalid,
+    /// or its authentication method changed family.
+    ClientMetadataInvalidated,
     /// An initial access token was issued.
     InitialAccessTokenIssued,
     /// An initial access token was revoked.
@@ -82,6 +85,8 @@ pub enum AuditKind {
     AuthorizationDenied,
     AuthorizationCodeIssued,
     AuthorizationCodeReplayDetected,
+    /// An authorization request reused the `code_challenge` of an issued code.
+    AuthorizationPkceChallengeReused,
     RefreshTokenReplayDetected,
     GrantRevoked,
     TokenIssued,
@@ -117,6 +122,7 @@ impl AuditKind {
             Self::ClientDisabled => "client.disabled",
             Self::ClientEnabled => "client.enabled",
             Self::ClientDeleted => "client.deleted",
+            Self::ClientMetadataInvalidated => "client.metadata_invalidated",
             Self::InitialAccessTokenIssued => "initial_access_token.issued",
             Self::InitialAccessTokenRevoked => "initial_access_token.revoked",
             Self::RegistrationRejected => "client_registration.rejected",
@@ -132,6 +138,7 @@ impl AuditKind {
             Self::AuthorizationDenied => "authorization.denied",
             Self::AuthorizationCodeIssued => "authorization_code.issued",
             Self::AuthorizationCodeReplayDetected => "authorization_code.replay_detected",
+            Self::AuthorizationPkceChallengeReused => "authorization.pkce_challenge_reused",
             Self::RefreshTokenReplayDetected => "refresh_token.replay_detected",
             Self::GrantRevoked => "grant.revoked",
             Self::TokenIssued => "token.issued",

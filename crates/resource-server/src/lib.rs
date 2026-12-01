@@ -1,0 +1,37 @@
+#![doc = include_str!("../README.md")]
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+mod authenticated;
+mod challenge;
+mod clock;
+mod config;
+mod error;
+mod extract;
+mod layer;
+mod metadata;
+#[cfg(any(feature = "jwt", feature = "introspection"))]
+mod remote;
+#[cfg(any(feature = "jwt", feature = "introspection"))]
+mod scope;
+#[cfg(any(feature = "jwt", feature = "introspection"))]
+mod server_url;
+mod verifier;
+
+#[cfg(feature = "introspection")]
+pub mod introspection;
+#[cfg(feature = "jwt")]
+pub mod jwt;
+
+pub use authenticated::{Authenticated, BearerRejection};
+pub use challenge::{Challenge, ChallengeError};
+pub use clock::{Clock, SystemClock};
+pub use config::{BearerConfig, BearerConfigError};
+pub use error::{BearerError, InvalidRequestReason};
+pub use extract::{BearerToken, bearer_from_form, bearer_from_headers};
+pub use layer::{BearerLayer, BearerService};
+pub use metadata::{ProtectedResourceMetadata, ProtectedResourceMetadataError};
+pub use verifier::{BoxFuture, TokenVerifier, VerifiedToken, VerifyError};
+
+#[cfg(doctest)]
+mod compile_fail;

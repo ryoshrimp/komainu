@@ -9,20 +9,78 @@ a breaking change bumps the minor version.
 
 ## [Unreleased]
 
+## [0.1.0-alpha.4] - 2026-12-01
+
 ### Added
 
-- The `komainu-bearer` crate (RFC 6750, for a resource server): `bearer_from_headers`,
+- JWT access tokens for DCR and CIMD clients ([#101](https://github.com/ryoshrimp/komainu/issues/101)).
+  `RegistrationPolicy` and `ClientMetadataDocumentPolicy` have the fields `access_token_format`
+  (default `Opaque`) and `access_token_signing_alg` (default `Es256`, used only for `Jwt`) and the
+  builders `with_access_token_format` and `with_access_token_signing_alg`. The server
+  configuration has the keys `access_token_format` and `access_token_signing_alg` in
+  `[registration]` and `[client_metadata_document]`. The example `jwt_mcp_server` in
+  `komainu-resource-server` (`cargo run -p komainu-resource-server --features jwt --example jwt_mcp_server`) is new, and
+  `scripts/mcp-e2e/run.sh [opaque|jwt|all]` runs a scenario for each format (CI runs both).
+- The login screen and the consent screen show an extra warning when a DCR or CIMD client's redirect
+  URI is an `http` URI on loopback (`http://localhost`, `http://127.0.0.1` or `http://[::1]`). New fields: `LoginScreen::loopback_redirect`
+  and `ConsentScreen::loopback_redirect` in `komainu-http`, `ConsentPrompt::loopback_redirect` and
+  `LoginFormView::loopback_redirect` in `komainu-application`.
+- `Challenge::with_scope` and `Challenge::scope` in `komainu-resource-server`, with
+  `ChallengeError::InvalidScope` and `ChallengeError::DuplicateScope`: the 401 responses (missing
+  token, `invalid_token`) now carry the `scope` attribute of the challenge. A 400 never has it and a
+  403 keeps only the scopes the handler required. The `mcp_server` example sets `scope="mcp"`.
+- Support for protecting an MCP server with komainu as its authorization server: the example
+  `mcp_server` in `komainu-resource-server` (`cargo run -p komainu-resource-server
+  --features introspection --example mcp_server`, an `rmcp` server that checks tokens by introspection), the checklist
+  [docs/security/mcp-authorization.md](docs/security/mcp-authorization.md) for the MCP authorization
+  specification (2026-07-28), the guide [docs/mcp.md](docs/mcp.md), and the end-to-end check
+  `scripts/mcp-e2e/run.sh` (an MCP TypeScript SDK client, run in CI by the `mcp-e2e` job).
+- Optional authorization server metadata members (RFC 8414), set in the new `[metadata]` section of
+  the server configuration (`service_documentation`, `op_policy_uri`, `op_tos_uri`,
+  `ui_locales_supported`, `publish_scopes`, `signed_metadata`). In `komainu-http`: `MetadataConfig`
+  and `MetadataConfigError`, `AppState::with_metadata_config` and `AppState::metadata_response`, the
+  four new fields of `AuthorizationServerMetadata`, and the re-export `komainu_http::Url`
+  (`komainu::http::Url`). In the facade: `KomainuBuilder::with_metadata_config`,
+  `Komainu::metadata_response` and `BuildError::SignedMetadataRequiresSigning`. In
+  `komainu-application`: `CachedJwtSigner`, which reuses a signed JWT while the signing key stays
+  active (used for `signed_metadata`). The checklist is [docs/security/rfc8414.md](docs/security/rfc8414.md).
+- The `jwt` feature of `komainu-resource-server` (`komainu_resource_server::jwt`), for a resource server in another process: `JwtVerifier`, a
+  `TokenVerifier` that checks RFC 9068 JWT access tokens locally (`typ`, allowed `alg`, signature,
+  `iss`, `aud`, `exp`), with `JwtVerifierBuilder`, `KeySource` (`JwksUri`, `Discover` through RFC 8414
+  metadata, `Static`), `BuildError` and `KeyFetchError`. Keys are
+  cached and fetched again for an unknown `kid`. A revocation is not detected before `exp`.
+- The `introspection` feature of `komainu-resource-server` (`komainu_resource_server::introspection`), for a resource server in another process:
+  `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's introspection
+  endpoint (RFC 7662) about every token, with `IntrospectionVerifierBuilder`,
+  `IntrospectionEndpoint` (`Url`, `Discover` through RFC 8414 metadata), `ClientCredentials`,
+  `ClientAuthMethod` (`ClientSecretBasic`, `ClientSecretPost`), `BuildError` and
+  `IntrospectionError`. Answers are not cached, so a revocation is seen on the next request.
+- `komainu-resource-server`: the shared parts for token verifiers, `Clock` and `SystemClock`.
+- `komainu-jose`: `jws::peek_header`, which reads the header of a JWS Compact string without
+  verifying the signature (it fails like `jws::verify` on a malformed token, `alg: none` or `crit`).
+- `komainu-jose`: `jwt::Validation::accept_audience`, which accepts more `aud` values in addition
+  to the one given to `Validation::new`, and `jwt::peek_unverified`, which reads the registered
+  claims of a JWT without verifying anything (only to pick the verification key).
+- The checklists [docs/security/rfc6749.md](docs/security/rfc6749.md),
+  [docs/security/rfc7009.md](docs/security/rfc7009.md),
+  [docs/security/rfc7523.md](docs/security/rfc7523.md),
+  [docs/security/rfc7636.md](docs/security/rfc7636.md),
+  [docs/security/rfc8252.md](docs/security/rfc8252.md) and
+  [docs/security/rfc9207.md](docs/security/rfc9207.md), and the list of all checklists
+  [docs/security/README.md](docs/security/README.md).
+- The `komainu-resource-server` crate (RFC 6750, for a resource server): `bearer_from_headers`,
   `bearer_from_form`, `BearerToken`, `BearerError`, `Challenge` (with `realm` and RFC 9728
   `resource_metadata`), `BearerConfig` (the resource server's own Resource URI is required;
   `allow_form_body`, `with_max_form_bytes`, `with_challenge`), the axum `BearerLayer`, the
   `Authenticated` extractor with `require_scopes`, `BearerRejection`, and the `TokenVerifier`
   trait with `VerifiedToken` and `VerifyError`. The audience is always checked; a token in the URI query is never read.
 - `komainu_http::TokenServiceVerifier`, a `TokenVerifier` for a resource server in the same
-  process as komainu, and `komainu::bearer` (the `http` feature re-exports `komainu-bearer`).
+  process as komainu, and `komainu::resource_server` (the `http` feature re-exports `komainu-resource-server`,
+  without the `jwt` and `introspection` verifiers).
 - The example `resource_server` (`cargo run -p komainu --example resource_server`) and the
   checklist [docs/security/rfc6750.md](docs/security/rfc6750.md).
 - Protected resource metadata (RFC 9728) for a resource server: `ProtectedResourceMetadata` and
-  `ProtectedResourceMetadataError` in `komainu-bearer` (the JSON document and `router()`, which
+  `ProtectedResourceMetadataError` in `komainu-resource-server` (the JSON document and `router()`, which
   serves it at `/.well-known/oauth-protected-resource` plus the resource's path),
   `BearerConfig::with_metadata` and `BearerConfig::metadata` (the challenge's `resource_metadata`
   becomes the document's URL), `BearerConfigError::MetadataResourceMismatch`, and
@@ -227,9 +285,9 @@ a breaking change bumps the minor version.
   `private_key_jwt` authentication is recorded as `client_authentication.failed` with a
   `reason`. The cleanup job deletes expired assertion records
   (`komainu_cleanup_deleted_total{kind="used_assertions"}`).
-- The new crate `komainu-adapter-http` with `ReqwestJwksFetcher`, which fetches `jwks_uri`
+- The new crate `komainu-adapter-reqwest` with `ReqwestJwksFetcher`, which fetches `jwks_uri`
   documents (public addresses only, no redirects, 5 seconds, 64 KiB). The `komainu` facade enables
-  it with the new `jwks-uri` feature (on by default), and `KomainuBuilder::jwks_fetcher` and
+  it with the new `reqwest` feature (on by default), and `KomainuBuilder::jwks_fetcher` and
   `KomainuBuilder::subject_resolver` replace the fetcher and the subject resolver.
 - Migration `0004` (applied automatically by `migrate`) allows the `private_key_jwt` auth method
   and the `jwt_bearer` grant origin, adds the `jwks` and `jwks_uri` columns to `clients`, and
@@ -275,9 +333,76 @@ a breaking change bumps the minor version.
 - The checklists [docs/security/rfc7591.md](docs/security/rfc7591.md) and
   [docs/security/rfc7592.md](docs/security/rfc7592.md). [docs/security/rfc9700.md](docs/security/rfc9700.md)
   now marks §4.11.2 as met.
+- Client ID Metadata Document support
+  ([draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03),
+  2026-11-02): a client may use an `https` URL as its `client_id`. komainu fetches the JSON document
+  at the URL (SSRF-safe: `https` only, no redirects, no proxy, global addresses only), validates
+  it, and creates a client with `origin = metadata_document` on the first `/authorize`. Off by
+  default. The AS metadata advertises `client_id_metadata_document_supported` when it is on. The
+  checklist is [docs/security/client-id-metadata-document.md](docs/security/client-id-metadata-document.md).
+- The `[client_metadata_document]` section of the server configuration: `enabled` (default
+  `false`), `allowed_hosts` (`host` or `*.suffix`; empty allows every host), `allowed_scopes`
+  (empty means every defined scope), `access_token_audiences`, `max_document_bytes` (default 5120,
+  1 to 65536) and `unused_client_ttl_secs` (default 86400; `0` never deletes, otherwise at least
+  3600). Unused CIMD clients are deleted by the cleanup job (`kind="unused_metadata_document_clients"`).
+- `KomainuBuilder::with_metadata_document_fetcher`, `komainu::BuildError::MetadataDocumentFetcher`
+  and `komainu::BuildError::MissingMetadataDocumentFetcher`.
+  With the `reqwest` feature the builder uses a `ReqwestMetadataDocumentFetcher` by default.
+  Without the feature, `build` returns `BuildError::MissingMetadataDocumentFetcher` when the policy
+  is enabled and no fetcher is given.
+- `ReqwestMetadataDocumentFetcher` and `MetadataDocumentFetcherConfig` in `komainu-adapter-reqwest`,
+  and the port `MetadataDocumentFetcher` (with `FetchedMetadataDocument` and
+  `MetadataDocumentFetchError`) in `komainu-application`.
+- The module `komainu_application::client_metadata`: `ClientMetadataDocumentResolver`,
+  `ResolveEndpoint`, `ResolveError` and `TerminalReason`. `ClientMetadataDocumentPolicy` and
+  `HostPattern` in the application configuration (`ApplicationConfig::with_client_metadata_document`),
+  `MetadataDocumentState` and `MetadataRefresh` in `komainu-domain`, and
+  `AppState::with_client_metadata_document` in `komainu-http`.
+- `StaticMetadataDocumentFetcher` in `komainu-testkit`, and the conformance case for
+  `ClientRepository::delete_unused_metadata_document`.
+- `ConsentPrompt::client_id_host` and `LoginFormView::client_id_host`: the consent and login
+  screens of a CIMD client show the host of its `client_id` (without the port).
+- `frame_ancestors` of a client: the origins that may show its login screen and consent screen in a
+  frame (RFC 9700 §4.16). Only clients registered by an administrator can have them (at most 10).
+  With origins set, these two screens send no `X-Frame-Options` and a `frame-ancestors` of that
+  list; all other screens are unchanged. `komainu client create --frame-ancestor` (repeatable),
+  `komainu client update --frame-ancestor` and `--clear-frame-ancestors`, the field in the output
+  of `komainu client show` and in the JSON of `komainu client list`, and the accessor
+  `Client::frame_ancestors()`.
+- Detection of a reused PKCE challenge (RFC 9700 §2.1.1): `start` rejects an authorization request
+  whose `code_challenge` was already used for an issued code of the same client, and writes the
+  audit event `authorization.pkce_challenge_reused` (`AuditKind::AuthorizationPkceChallengeReused`).
+  `AuthorizationCodeRepository::exists_with_challenge`.
+- `[clients] allow_private_use_redirect_schemes` (default `false`) and
+  `ApplicationConfig::allow_private_use_redirect_schemes` with the builder
+  `with_allow_private_use_redirect_schemes` ([#103](https://github.com/ryoshrimp/komainu/issues/103)).
+  `komainu_http::ErrorKind::RedirectUriSchemeNotAllowed` is the new error screen for a private-use
+  scheme at `/authorize` (the enum is `#[non_exhaustive]`).
+- `Client::MAX_ACCESS_TOKEN_AUDIENCES` in `komainu-domain`, the largest number of
+  `access_token_audiences` a client can have (10).
 
 ### Changed
 
+- Breaking (default behavior): redirect URIs with a private-use scheme (`com.example.app:/cb`) are
+  now rejected by default, both at registration (administrator, DCR and CIMD) and at `/authorize`,
+  because MCP allows only `localhost` and HTTPS. Set
+  `[clients] allow_private_use_redirect_schemes = true` to get the old behavior back. Clients that
+  are already stored are affected: a CIMD client whose document has a private-use redirect URI is
+  treated as an invalid document the next time the document is fetched again (at `/authorize` or
+  `/token`), and all its grants, refresh tokens included, are revoked; a DCR client with such a URI
+  can no longer be updated with `PUT /register/{client_id}` (even to change only its name), because
+  the update sends all fields again and `redirect_uris` is validated; `/authorize` refuses the
+  stored URI. An administrator update that does not change `redirect_uris` still works.
+- Breaking (arguments, new values): `Client::check_redirect_uris` has the new argument
+  `allow_private_use`, and `NonRedirectableError` has the new variant `RedirectUriSchemeNotAllowed`.
+  A call must pass the argument, and an exhaustive `match` on `NonRedirectableError` no longer
+  compiles.
+- Breaking (new values): `ApplicationConfigError::JwtAccessTokenWithoutAudience`,
+  `JwtAccessTokenWithoutSigning` and `JwtAccessTokenAlgorithmDisabled`. An exhaustive `match` on
+  `ApplicationConfigError` no longer compiles.
+- Breaking (new values): `ApplicationConfigError::AccessTokenAudiencesTooMany` and
+  `AccessTokenAudienceDuplicated`. An exhaustive `match` on `ApplicationConfigError` no longer
+  compiles.
 - `AccessTokenInfo` (from `TokenService::verify_access_token`) has a new public field `audiences`;
   code that builds `AccessTokenInfo` with a struct literal must set it.
 - A client with two or more `access_token_audiences` must send `resource` on `POST /token`; when
@@ -477,6 +602,73 @@ a breaking change bumps the minor version.
   that.
 - `komainu client list` and `komainu client show` print the origin of the client and the status
   `deleted`.
+- Breaking (CIMD): `ClientId::try_new` now also accepts the URL form of a Client ID Metadata
+  Document (`https`, no userinfo or fragment, a path other than `/`, no dot segments, under 256
+  bytes); a value that looks like a URL but breaks these rules is still refused.
+- Breaking (CIMD): `ClientOrigin` has a new variant `MetadataDocument` (stored as
+  `metadata_document`), `ClientRecord` has a new field `metadata_document`
+  (`Option<MetadataDocumentState>`), and `RevocationReason` has a new variant
+  `ClientMetadataInvalidated` (`client_metadata_invalidated`). Migration `0013` adds the columns
+  `metadata_fetched_at` and `metadata_expires_at` and widens the `origin` and revocation-reason
+  checks of PostgreSQL.
+- Breaking (CIMD): `NonRedirectableError` has a new variant `InvalidClientMetadataDocument`,
+  `AuthorizeError` has `ClientMetadataUnavailable`, and `TokenError`, `RevocationError` and
+  `IntrospectionError` have `TemporarilyUnavailable`; an exhaustive `match` must handle them.
+  `komainu_http::ErrorKind` has the new variants `InvalidClientMetadataDocument` and
+  `ClientMetadataUnavailable`. A transient failure to fetch the document is `503` (and
+  `503 temporarily_unavailable` at `/token`, `/revoke` and `/introspect`); a terminal failure is an
+  error screen without a redirect, or `invalid_client`.
+- Breaking (CIMD): `Dependencies` has a new field `client_metadata_documents`, and
+  `ApplicationConfig` has a new field `client_metadata_document`. `ApplicationConfigError` (not
+  `#[non_exhaustive]`) has the new variants `ClientMetadataScopeUndefined`,
+  `ClientMetadataUnusedTtlTooShort` and `ClientMetadataHostPatternInvalid`.
+- Breaking (CIMD, traits): `ClientRepository` has the new method
+  `delete_unused_metadata_document`; a store outside this repository must implement it (the
+  conformance suite of `komainu-testkit` covers it). `PurgeReport` has the new field
+  `unused_metadata_document_clients_deleted`.
+- Breaking (CIMD): `ConsentPrompt` and `LoginFormView` have the new field `client_id_host` (a struct
+  literal must set it), `AuthorizationServerMetadata` has the new field
+  `client_id_metadata_document_supported`, and `AuditKind` has the new variant
+  `ClientMetadataInvalidated` (`client.metadata_invalidated`).
+- Breaking: `ConsentPrompt` and `LoginFormView` have the new field `loopback_redirect` (a struct
+  literal must set it).
+- When `[client_metadata_document]` is disabled, or a `ClientMetadataDocumentResolver` has no
+  fetcher (`KomainuBuilder` refuses an enabled policy without a fetcher), a CIMD client that is
+  already stored is treated as an unknown client. Nothing is revoked or deleted, and access
+  tokens already issued stay valid until they expire. Turning the feature on again restores the
+  client.
+- Breaking (new values): `ApplicationConfigError` has the new variant `DurationTooLong`, and
+  `ApplicationConfig` has the new constant `MAX_DURATION` (100 years). `ApplicationConfig::validate`
+  and the settings of the server (`*_secs` and `*_days`) now refuse a duration longer than 100
+  years (`3153600000` seconds, `36500` days).
+- Breaking: `AuthorizationCodeRepository` has the new method `exists_with_challenge`, so every
+  implementation must add it (the in-memory store of `komainu-testkit`, the PostgreSQL adapter and
+  the conformance suite are updated).
+- Breaking (new fields): `NewClient`, `ClientUpdate`, `ClientRecord`, `RegisterClient`,
+  `ClientView`, `LoginFormView` and `ConsentPrompt` have a new public field `frame_ancestors`; code
+  that builds them with a struct literal must set it.
+- Breaking (new values): `AuditKind` has the new variant `AuthorizationPkceChallengeReused`. The
+  enum is exhaustive, so a `match` over it without a wildcard arm no longer compiles.
+- A store adapter outside this repository must save and read `frame_ancestors` of a client. The
+  conformance suite of `komainu-testkit` (`client_frame_ancestors_roundtrip`) checks it.
+- Migrations `0014` (an index on `authorization_codes (client_id, code_challenge)`) and `0015` (the
+  `frame_ancestors` column of `clients`; existing clients get an empty list) are applied
+  automatically by `migrate`.
+- An authorization request whose `code_challenge` was already used for an issued code of the same
+  client is now rejected with `invalid_request`. Clients that send a constant `code_verifier`
+  must make a new one for each request.
+
+### Fixed
+
+- An extremely large duration setting no longer makes cleanup, token issuing or start-up panic
+  (#76).
+- `ApplicationConfig::validate` rejects more than 10 or duplicate `access_token_audiences` in a
+  used `RegistrationPolicy` or `ClientMetadataDocumentPolicy`, so the server exits with code 2
+  instead of failing every registration or metadata document fetch (#109).
+- A dynamic client that only uses the jwt-bearer grant is now marked used when it gets a token, so
+  the cleanup of unused clients (`unused_client_ttl`) no longer deletes it (#115). A client that got
+  its tokens only by jwt-bearer before this fix is marked used the next time it gets one; until
+  then it can still be deleted once it is older than `unused_client_ttl`.
 
 ## [0.1.0-alpha.3] - 2026-11-24
 
@@ -555,7 +747,8 @@ in an axum application.
   (`komainu_testkit::conformance`).
 - `minimal` and `custom_screens` examples in the `komainu` crate.
 
-[Unreleased]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.3...HEAD
+[Unreleased]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.4...HEAD
+[0.1.0-alpha.4]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.3...v0.1.0-alpha.4
 [0.1.0-alpha.3]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.2...v0.1.0-alpha.3
 [0.1.0-alpha.2]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.1...v0.1.0-alpha.2
 [0.1.0-alpha.1]: https://github.com/ryoshrimp/komainu/releases/tag/v0.1.0-alpha.1

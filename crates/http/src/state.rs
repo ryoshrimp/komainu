@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use komainu_application::{
-    AuthorizationService, RegistrationMode, RegistrationService, SigningKeyService, TokenService,
+    AuthorizationService, CachedJwtSigner, RegistrationMode, RegistrationService,
+    SigningKeyService, TokenService,
 };
 
 use crate::csp::ContentSecurityPolicy;
-use crate::metadata::AuthorizationServerMetadata;
+use crate::metadata::{AuthorizationServerMetadata, MetadataConfig};
 use crate::screens::{DefaultScreens, ScreenRenderer};
 
 /// Settings of the HTTP layer.
@@ -177,6 +178,8 @@ pub struct AppState {
     pub(crate) metadata: Arc<AuthorizationServerMetadata>,
     pub(crate) signing_keys: Option<Arc<SigningKeyService>>,
     pub(crate) registration: Option<RegistrationService>,
+    pub(crate) metadata_config: Arc<MetadataConfig>,
+    pub(crate) metadata_signer: Option<Arc<CachedJwtSigner>>,
 }
 
 impl AppState {
@@ -210,10 +213,14 @@ impl AppState {
             metadata: Arc::new(metadata),
             signing_keys: None,
             registration: None,
+            metadata_config: Arc::new(MetadataConfig::new()),
+            metadata_signer: None,
         })
     }
 
-    /// The metadata served at `/.well-known/oauth-authorization-server`.
+    /// The metadata served at `/.well-known/oauth-authorization-server`, without
+    /// `signed_metadata` (that member is added only when the response is built, see
+    /// [`AppState::metadata_response`]).
     pub fn metadata(&self) -> &AuthorizationServerMetadata {
         &self.metadata
     }
@@ -233,7 +240,53 @@ impl AppState {
             .collect();
         self.metadata = Arc::new(metadata);
         self.signing_keys = Some(service);
+        self.rebuild_metadata();
         self
+    }
+
+    /// Applies `config` to the metadata: the optional members, `publish_scopes` and
+    /// `signed_metadata`. Replaces an earlier `MetadataConfig`. The result does not depend on
+    /// the order of this and the other `with_*` methods. `signed_metadata` takes effect only
+    /// together with [`AppState::with_signing_keys`]; without signing keys the member is never
+    /// added.
+    #[must_use]
+    pub fn with_metadata_config(mut self, config: MetadataConfig) -> Self {
+        self.metadata_config = Arc::new(config);
+        self.rebuild_metadata();
+        self
+    }
+
+    /// Applies the `MetadataConfig` to the metadata and (re)creates the signer of
+    /// `signed_metadata`. Called by every method that changes one of the inputs.
+    fn rebuild_metadata(&mut self) {
+        let config = &self.metadata_config;
+        let mut metadata = (*self.metadata).clone();
+        metadata.service_documentation = config
+            .service_documentation()
+            .map(|u| u.as_str().to_owned());
+        metadata.op_policy_uri = config.op_policy_uri().map(|u| u.as_str().to_owned());
+        metadata.op_tos_uri = config.op_tos_uri().map(|u| u.as_str().to_owned());
+        metadata.ui_locales_supported = config.ui_locales_supported().to_vec();
+        metadata.scopes_supported = if config.publish_scopes() {
+            self.token
+                .server_capabilities()
+                .scopes
+                .iter()
+                .map(|scope| scope.as_str().to_owned())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.metadata = Arc::new(metadata);
+        self.metadata_signer = match (&self.signing_keys, config.signed_metadata()) {
+            (Some(service), true) => service
+                .config()
+                .algorithms()
+                // `SigningConfig::new` rejects an empty list, so `first()` is always `Some`.
+                .first()
+                .map(|algorithm| Arc::new(CachedJwtSigner::new(service.clone(), *algorithm))),
+            _ => None,
+        };
     }
 
     /// Passes the registration service. The registration endpoints then work, and unless the
@@ -248,6 +301,19 @@ impl AppState {
             self.metadata = Arc::new(metadata);
         }
         self.registration = Some(service);
+        self
+    }
+
+    /// Advertises client ID metadata documents: with `enabled` the metadata gets
+    /// `client_id_metadata_document_supported: true`; the metadata is derived again. Pass
+    /// `ClientMetadataDocumentPolicy::enabled`. `false` leaves the metadata unchanged.
+    #[must_use]
+    pub fn with_client_metadata_document(mut self, enabled: bool) -> Self {
+        if enabled {
+            let mut metadata = (*self.metadata).clone();
+            metadata.client_id_metadata_document_supported = true;
+            self.metadata = Arc::new(metadata);
+        }
         self
     }
 

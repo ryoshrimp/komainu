@@ -120,6 +120,7 @@ mod flow {
                     skip_consent: false,
                     keys: None,
                     allowed_origins: Vec::new(),
+                    frame_ancestors: Vec::new(),
                     access_token_format: AccessTokenFormat::Opaque,
                     access_token_audiences: Vec::new(),
                     access_token_signing_alg: SigningAlgorithm::Rs256,
@@ -337,6 +338,45 @@ mod flow {
     }
 
     #[tokio::test]
+    async fn metadata_config_is_served_and_metadata_response_matches_the_router() {
+        use komainu::http::{MetadataConfig, Url};
+        let config = MetadataConfig::new()
+            .with_service_documentation(Url::parse("https://docs.example.com/").unwrap())
+            .unwrap();
+        let komainu = builder().with_metadata_config(config).build().unwrap();
+        let routed = send(&komainu, get("/.well-known/oauth-authorization-server", "")).await;
+        assert_eq!(routed.status, StatusCode::OK);
+        let json: serde_json::Value = serde_json::from_str(&routed.body).unwrap();
+        assert_eq!(json["service_documentation"], "https://docs.example.com/");
+
+        let direct = komainu.metadata_response().await;
+        assert_eq!(direct.status(), routed.status);
+        for name in [
+            "cache-control",
+            "content-type",
+            "access-control-allow-origin",
+        ] {
+            assert_eq!(direct.headers().get(name).unwrap(), routed.header(name));
+        }
+        let body = direct.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(String::from_utf8_lossy(&body), routed.body);
+    }
+
+    #[test]
+    fn signed_metadata_without_signing_is_reported() {
+        use komainu::http::MetadataConfig;
+        let error = builder()
+            .with_metadata_config(MetadataConfig::new().with_signed_metadata(true))
+            .build()
+            .err()
+            .unwrap();
+        assert!(matches!(
+            error,
+            komainu::BuildError::SignedMetadataRequiresSigning
+        ));
+    }
+
+    #[tokio::test]
     async fn csrf_cookie_lives_as_long_as_the_authorization_request() {
         let komainu = builder()
             .application_config(
@@ -520,5 +560,177 @@ mod signing {
         assert!(komainu.signing_keys().is_none());
         #[cfg(feature = "http")]
         assert!(komainu.metadata().jwks_uri.is_none());
+    }
+}
+
+#[cfg(all(feature = "http", feature = "reqwest"))]
+mod metadata_document {
+    use std::sync::Arc;
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use komainu::Komainu;
+    use komainu::application::{ApplicationConfig, ClientMetadataDocumentPolicy};
+    use komainu::http::HttpConfig;
+    use komainu_testkit::{
+        FixedClock, InMemoryUnitOfWorkFactory, PlainPasswordHasher, SequenceRandom,
+        StaticMetadataDocumentFetcher,
+    };
+    use tower::ServiceExt;
+
+    const BASE: &str = "https://auth.example.com";
+    // The default fetcher refuses loopback destinations, so this never leaves the machine.
+    const LOCAL_CLIENT: &str = "https%3A%2F%2Flocalhost%2Fclient.json";
+
+    fn builder(enabled: bool) -> komainu::KomainuBuilder {
+        Komainu::builder()
+            .store(InMemoryUnitOfWorkFactory::new())
+            .application_config(
+                ApplicationConfig::new(BASE)
+                    .with_client_metadata_document(ClientMetadataDocumentPolicy::new(enabled)),
+            )
+            .clock(Arc::new(FixedClock::new(
+                time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+            )))
+            .random(Arc::new(SequenceRandom::default()))
+            .password_hasher(Arc::new(PlainPasswordHasher))
+            .http_config(HttpConfig::new(BASE).unwrap())
+    }
+
+    async fn authorize(komainu: &Komainu) -> (StatusCode, String) {
+        let uri = format!(
+            "/authorize?response_type=code&client_id={LOCAL_CLIENT}\
+             &redirect_uri=https%3A%2F%2Fapp.example%2Fcb&state=xyz"
+        );
+        let response = komainu
+            .router()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let (parts, body) = response.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        (parts.status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[test]
+    fn the_metadata_advertises_support_only_when_enabled() {
+        let off = builder(false).build().unwrap();
+        assert!(!off.metadata().client_id_metadata_document_supported);
+        let on = builder(true).build().unwrap();
+        assert!(on.metadata().client_id_metadata_document_supported);
+    }
+
+    #[tokio::test]
+    async fn enabled_without_a_fetcher_uses_the_reqwest_fetcher() {
+        // The reqwest fetcher refuses `localhost` (SSRF guard), which is a terminal failure:
+        // "could not be verified". Without any fetcher the build would fail
+        // (`MissingMetadataDocumentFetcher`).
+        let komainu = builder(true).build().unwrap();
+        let (status, body) = authorize(&komainu).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("could not be verified"), "{body}");
+
+        let disabled = builder(false).build().unwrap();
+        let (status, body) = authorize(&disabled).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!body.contains("could not be verified"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_given_fetcher_replaces_the_default() {
+        let fetcher = StaticMetadataDocumentFetcher::new();
+        let komainu = builder(true)
+            .with_metadata_document_fetcher(Arc::new(fetcher.clone()))
+            .build()
+            .unwrap();
+        let (status, _) = authorize(&komainu).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let url =
+            komainu::domain::ClientId::try_new("https://localhost/client.json".to_owned()).unwrap();
+        assert_eq!(fetcher.calls(&url), 1);
+    }
+}
+
+#[cfg(not(feature = "reqwest"))]
+mod metadata_document_without_reqwest {
+    use std::sync::Arc;
+
+    use komainu::application::{ApplicationConfig, ClientMetadataDocumentPolicy};
+    use komainu::{
+        BuildError, Komainu, KomainuBuilder, SigningAlgorithm, SigningConfig, SigningPolicy,
+    };
+    use komainu_testkit::{InMemoryUnitOfWorkFactory, StaticMetadataDocumentFetcher};
+
+    fn builder(enabled: bool) -> KomainuBuilder {
+        let builder = Komainu::builder()
+            .store(InMemoryUnitOfWorkFactory::new())
+            .application_config(
+                ApplicationConfig::new("https://auth.example.com")
+                    .with_client_metadata_document(ClientMetadataDocumentPolicy::new(enabled)),
+            );
+        #[cfg(not(feature = "std"))]
+        let builder = super::no_std_parts(builder);
+        #[cfg(feature = "http")]
+        let builder = builder
+            .http_config(komainu::http::HttpConfig::new("https://auth.example.com").unwrap());
+        builder
+    }
+
+    #[test]
+    fn enabled_without_a_fetcher_is_a_build_error() {
+        let error = builder(true).build().err().unwrap();
+        assert!(matches!(error, BuildError::MissingMetadataDocumentFetcher));
+        assert_eq!(
+            error.to_string(),
+            "a metadata document fetcher is required when client ID metadata documents are enabled; \
+             enable the `reqwest` feature or call KomainuBuilder::with_metadata_document_fetcher"
+        );
+    }
+
+    #[test]
+    fn enabled_with_a_fetcher_builds_and_advertises() {
+        let result = builder(true)
+            .with_metadata_document_fetcher(Arc::new(StaticMetadataDocumentFetcher::new()))
+            .build();
+        assert!(result.is_ok());
+        #[cfg(feature = "http")]
+        assert!(
+            result
+                .ok()
+                .unwrap()
+                .metadata()
+                .client_id_metadata_document_supported
+        );
+    }
+
+    #[test]
+    fn disabled_without_a_fetcher_builds() {
+        let result = builder(false).build();
+        assert!(result.is_ok());
+        #[cfg(feature = "http")]
+        assert!(
+            !result
+                .ok()
+                .unwrap()
+                .metadata()
+                .client_id_metadata_document_supported
+        );
+    }
+
+    #[test]
+    fn metadata_document_check_comes_before_the_sealer_check() {
+        let config = ApplicationConfig::new("https://auth.example.com")
+            .with_client_metadata_document(ClientMetadataDocumentPolicy::new(true))
+            .with_signing(
+                SigningConfig::new(vec![SigningAlgorithm::Es256], SigningPolicy::default())
+                    .unwrap(),
+            );
+        let error = builder(true)
+            .application_config(config)
+            .build()
+            .err()
+            .unwrap();
+        assert!(matches!(error, BuildError::MissingMetadataDocumentFetcher));
     }
 }

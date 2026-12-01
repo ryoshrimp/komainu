@@ -34,30 +34,39 @@ Grants and endpoints:
   algorithm is the client's `introspection_signed_response_alg` (default `RS256`, so
   `[signing].algorithms` must contain `RS256`, or register the client with
   `--introspection-signed-response-alg ES256`; otherwise the request gets a `500`). The answer is
-  not encrypted
+  not encrypted. A resource server can call it with the `IntrospectionVerifier` of the
+  `introspection` feature of the `komainu-resource-server` crate (see its [documentation](crates/resource-server/src/introspection/mod.rs))
 - Resource indicators ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)): `resource` on
   `/authorize` and `/token`, which can be repeated. Each value must be in the client's
   `--access-token-audience` list, else `invalid_target`; the requested values are the audience
   (`aud`) of the access token, opaque or JWT, and the consent screen lists them. A client with two
   or more allowed resources must send `resource` on `POST /token`
 - Bearer token helper for a resource server in the same process ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750),
-  the `komainu-bearer` crate, `komainu::bearer`): an axum layer that reads the `Authorization`
+  the `komainu-resource-server` crate, `komainu::resource_server` without the `jwt` and
+  `introspection` verifiers): an axum layer that reads the `Authorization`
   header (the form body when enabled), checks the token and its audience, answers `400`, `401`
   and `403` with `WWW-Authenticate: Bearer` (and `resource_metadata`), and gives the handler the
   token with `require_scopes`. A token in the URI query is never read
 - Protected resource metadata ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)) for a resource
-  server: `ProtectedResourceMetadata` in `komainu-bearer` builds the JSON document and an axum
+  server: `ProtectedResourceMetadata` in `komainu-resource-server` builds the JSON document and an axum
   `Router` that serves it at `/.well-known/oauth-protected-resource` plus the resource's path,
   `BearerConfig::with_metadata` puts its URL in the `resource_metadata` of the challenge, and
   `Komainu::protected_resource_metadata` fills `authorization_servers` with komainu's issuer
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
   also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
   `private_key_jwt`, the jwt-bearer grant and the signing algorithms, and `registration_endpoint`
-  when dynamic client registration is on
+  when dynamic client registration is on, and `client_id_metadata_document_supported` when client ID
+  metadata documents are on. The `[metadata]` section adds `service_documentation`, `op_policy_uri`,
+  `op_tos_uri` and `ui_locales_supported`, can hide `scopes_supported`, and can add a signed
+  `signed_metadata` (RFC 8414 §2.1)
 - Dynamic client registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591) and
   [RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)): `POST /register` and
   `GET`, `PUT` and `DELETE /register/{client_id}`. Off by default; see
   [Dynamic client registration](#dynamic-client-registration)
+- OAuth Client ID Metadata Document
+  ([draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03)):
+  a client uses an `https` URL as its `client_id`, and komainu fetches its metadata from that URL.
+  Off by default; see [Client ID metadata documents](#client-id-metadata-documents)
 - The `iss` parameter in authorization responses
   ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), advertised as
   `authorization_response_iss_parameter_supported`
@@ -92,15 +101,18 @@ Grants and endpoints:
   on any free port. `localhost` works but IP literals are recommended. The app must always send
   `redirect_uri` in the authorization request, because omitting it redirects to the registered
   URI, which does not carry the app's current port
-- Private-use URI schemes for public clients must contain a period (reverse domain name,
-  RFC 8252 §7.1), for example `com.example.app:/cb`
+- Private-use URI schemes for public clients (RFC 8252 §7.1) are rejected by default; with
+  `allow_private_use_redirect_schemes = true` they are accepted and must contain a period (reverse
+  domain name), for example `com.example.app:/cb`
 - Remembered consent, which is not used for public clients (RFC 8252 §8.6), and a per-client
   `skip_consent` option
 - JWT access tokens ([RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)), chosen per client: a
   client registered with `--access-token-format jwt` gets an access token that is a signed JWT
   (`typ: at+jwt`), with the audience (`--access-token-audience`) and signing algorithm
   (`--access-token-signing-alg`, RS256 by default) set on the client. The default is still the
-  opaque token. See [JWT access tokens](#jwt-access-tokens)
+  opaque token. A DCR or CIMD client gets a JWT when `[registration]` or
+  `[client_metadata_document]` sets `access_token_format = "jwt"`. See
+  [JWT access tokens](#jwt-access-tokens)
 - A library API to verify access tokens (`TokenService::verify_access_token`)
 
 Operations:
@@ -113,22 +125,19 @@ Operations:
 Secrets (tokens, codes, client secrets, session IDs) are stored only as SHA-256 hashes, passwords
 are stored with Argon2id, and none of these values is written to the logs.
 
-See [docs/security/rfc9700.md](docs/security/rfc9700.md) for how komainu measures up against
-RFC 9700 (OAuth 2.0 Security Best Current Practice), including what it does not do yet,
-[docs/security/rfc10017.md](docs/security/rfc10017.md) for RFC 10017 (OAuth 2.0 for
-Browser-Based Applications), [docs/security/rfc9068.md](docs/security/rfc9068.md) for
-RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens),
-[docs/security/rfc7662.md](docs/security/rfc7662.md) for RFC 7662 (OAuth 2.0 Token
-Introspection), [docs/security/rfc8707.md](docs/security/rfc8707.md) for RFC 8707 (Resource
-Indicators, with what to do when upgrading),
-[docs/security/rfc9701.md](docs/security/rfc9701.md) for RFC 9701 (JWT Response for OAuth Token
-Introspection), [docs/security/rfc6750.md](docs/security/rfc6750.md) for RFC 6750 (Bearer
-Token Usage, the resource server side), [docs/security/rfc7591.md](docs/security/rfc7591.md) for
-RFC 7591 (Dynamic Client Registration), [docs/security/rfc7592.md](docs/security/rfc7592.md)
-for RFC 7592 (Registration Management) and [docs/security/rfc9728.md](docs/security/rfc9728.md)
-for RFC 9728 (Protected Resource Metadata).
+An authorization request that reuses the `code_challenge` of a code already issued to the same
+client is rejected and audited (`authorization.pkce_challenge_reused`). An administrator can let
+chosen origins embed the login and consent screens of a client in a frame (`--frame-ancestor`);
+every other screen refuses framing.
 
-Not supported (yet): OpenID Connect, signed metadata, the implicit
+See [docs/security/](docs/security/README.md) for one checklist per supported specification:
+which requirements komainu meets, and an issue for each one it does not. Start with
+[docs/security/rfc9700.md](docs/security/rfc9700.md) for how komainu measures up against
+RFC 9700 (OAuth 2.0 Security Best Current Practice).
+
+To protect an MCP server with komainu as its authorization server, see [docs/mcp.md](docs/mcp.md).
+
+Not supported (yet): OpenID Connect, the implicit
 and password grants, external identity providers, rate limiting of logins and of `POST /register` (do both in the reverse proxy), TLS termination (use a reverse proxy),
 translations of the built-in screens (they are English only; see
 [Embedding](#embedding-as-a-library) to replace them), and a REST/UI for administration.
@@ -189,8 +198,10 @@ Environment variables override the file: `KOMAINU_<SECTION>__<KEY>`, for example
 | `[database]` | `url` (required), `max_connections`, `acquire_timeout_secs` |
 | `[session]` | `cookie_secure`, `ttl_secs` |
 | `[oauth]` | lifetimes of codes, access tokens, refresh tokens and authorization requests, `require_state` |
-| `[clients]` | `allow_public` |
-| `[registration]` | `mode` (`disabled`, `initial_access_token` or `open`), `allowed_scopes`, `access_token_audiences`, `unused_client_ttl_secs`, `require_software_statement` |
+| `[clients]` | `allow_public`, `allow_private_use_redirect_schemes` |
+| `[registration]` | `mode` (`disabled`, `initial_access_token` or `open`), `allowed_scopes`, `access_token_audiences`, `access_token_format`, `access_token_signing_alg`, `unused_client_ttl_secs`, `require_software_statement` |
+| `[client_metadata_document]` | `enabled`, `allowed_hosts`, `allowed_scopes`, `access_token_audiences`, `access_token_format`, `access_token_signing_alg`, `max_document_bytes`, `unused_client_ttl_secs` |
+| `[metadata]` | `service_documentation`, `op_policy_uri`, `op_tos_uri`, `ui_locales_supported`, `publish_scopes`, `signed_metadata` |
 | `[[scopes]]` | `name` and `description` of every scope clients may use |
 | `[cleanup]` | `enabled`, `interval_secs`, `grace_secs`, `audit_retention_days` |
 | `[log]` | `format` (`json` or `pretty`), `filter` (`RUST_LOG` takes precedence) |
@@ -256,8 +267,10 @@ turn it on:
 ```toml
 [registration]
 mode = "initial_access_token"
-allowed_scopes = ["read"]        # omitted: every scope of [[scopes]]
-unused_client_ttl_secs = 86400   # delete a dynamic client that was never used; 0 turns it off
+allowed_scopes = ["read"]           # omitted: every scope of [[scopes]]
+access_token_format = "opaque"      # "opaque" | "jwt"; jwt needs access_token_audiences and [signing]
+access_token_signing_alg = "ES256"  # "ES256" | "RS256"; used only for jwt
+unused_client_ttl_secs = 86400      # delete a dynamic client that was never used; 0 turns it off
 ```
 
 ```sh
@@ -272,14 +285,61 @@ komainu access-token revoke ID
 The `201` response has `client_id`, the `client_secret` (for a secret method; shown only then),
 `registration_access_token` and `registration_client_uri`. The client reads, replaces and deletes
 its registration with `GET`, `PUT` and `DELETE` on `registration_client_uri`, using the
-registration access token. A dynamic client gets no consent skipping, no introspection rights and
-opaque access tokens only; the consent and login screens call it an unverified application and
-show the host of its redirect URI. Software statements signed by an issuer created with
-`--software-statements allow` are accepted (`require_software_statement` makes them mandatory).
+registration access token. A dynamic client gets no consent skipping and no introspection rights,
+and opaque access tokens unless `access_token_format = "jwt"`; the consent and login screens call
+it an unverified application and show the host of its redirect URI. Software statements signed by
+an issuer created with `--software-statements allow` are accepted (`require_software_statement`
+makes them mandatory).
 `komainu client delete CLIENT_ID` deletes any client. The metadata advertises
 `registration_endpoint` when registration is on. See
 [docs/security/rfc7591.md](docs/security/rfc7591.md) and
 [docs/security/rfc7592.md](docs/security/rfc7592.md).
+
+## Client ID metadata documents
+
+A client may use an `https` URL as its `client_id` instead of registering. komainu implements
+[draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03)
+(2026-11-02); the draft is not final, and the checklist is for that version only. The first
+`/authorize` for the URL fetches the JSON document, validates it and creates a client with the
+origin `metadata_document`. Later requests use the stored client until the cache time of the
+response (`Cache-Control: max-age`, clamped to 5 minutes to 24 hours, 1 hour by default) ends.
+
+To turn it on:
+
+1. Set `[client_metadata_document] enabled = true`.
+2. Set `allowed_hosts` to the hosts you trust (`app.example.com` or `*.example.com`). Empty
+   accepts every host, so any site on the Internet can make a client; use a list in production.
+3. The server binary fetches documents by itself. A program that embeds the `komainu` crate needs
+   its `reqwest` feature (on by default), or its own fetcher passed with
+   `KomainuBuilder::with_metadata_document_fetcher`. Without either, `KomainuBuilder::build`
+   returns `BuildError::MissingMetadataDocumentFetcher`.
+
+```toml
+[client_metadata_document]
+enabled = true
+allowed_hosts = ["*.example.com"]
+allowed_scopes = ["read"]           # empty: every scope of [[scopes]] (unlike [registration])
+access_token_format = "opaque"      # "opaque" | "jwt"; jwt needs access_token_audiences and [signing]
+access_token_signing_alg = "ES256"  # "ES256" | "RS256"; used only for jwt
+max_document_bytes = 5120           # 1 to 65536
+unused_client_ttl_secs = 86400      # delete a client never used; 0 turns it off, else at least 3600
+```
+
+The document is fetched with SSRF protection (`https` only, no redirects, no proxy, global
+addresses only). The consent and login screens call these clients unverified applications and show
+the host of the `client_id` and of the redirect URI. `skip_consent` is always false (a recorded consent still skips the screen for `private_key_jwt` clients, never for public ones), and they get no
+introspection rights. A document must not contain a client secret; a client uses `none` or
+`private_key_jwt`.
+
+Admins: `komainu client disable CLIENT_ID` stops a client, revokes its grants and keeps the
+row, so it stays disabled after a new fetch; use it to block a URL. `komainu client delete
+CLIENT_ID` is a soft delete that frees the URL only after the cleanup job purges the row; until
+then the URL cannot be used. A client that was never used is deleted by the cleanup job after
+`unused_client_ttl_secs`, only while `[client_metadata_document] enabled = true`.
+
+Limits to know: the `client_id` host on the screens has no port, and turning the feature off makes
+the stored clients unknown (tokens already issued stay valid until they expire). See the notes in
+[docs/security/client-id-metadata-document.md](docs/security/client-id-metadata-document.md).
 
 ## JWT access tokens
 
@@ -287,7 +347,9 @@ By default the access token is a random opaque string. A client registered with
 `--access-token-format jwt` gets an [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) JWT instead,
 so a resource server can check it with the public keys at `GET /jwks`, without calling komainu.
 Signing must be on (`[signing]`, see [docs/getting-started.md](docs/getting-started.md)), and
-`algorithms` must contain the client's `--access-token-signing-alg` (RS256 by default).
+`algorithms` must contain the client's `--access-token-signing-alg` (RS256 by default). Clients
+that register through DCR or CIMD get JWTs with `access_token_format = "jwt"` in `[registration]`
+or `[client_metadata_document]` (`access_token_signing_alg` is `ES256` by default there).
 
 ```sh
 komainu client create --name api-client --grant-type client_credentials --scope read \
@@ -314,7 +376,11 @@ A resource server checks, as RFC 9068 §4 says:
 6. `exp` is in the future (allow a clock skew of tens of seconds at most)
 7. decide with `scope`; a `sub` equal to `client_id` is the client, not a user
 
-With `komainu-jose`, `jwt::decode` does 1 to 6, with two caveats. It takes the algorithm from the
+The `JwtVerifier` of the `komainu-resource-server` crate (feature `jwt`) does steps 1 to 6 for you and maps the claims
+for step 7 (see its [documentation](crates/resource-server/src/jwt/mod.rs)): give it to `BearerLayer` as the
+`TokenVerifier`. It gets and caches the keys, and fetches them again for an unknown `kid`.
+
+To do the steps by hand with `komainu-jose`: `jwt::decode` does 1 to 6, with two caveats. It takes the algorithm from the
 key that `kid` selects and does not compare it with the one you expect, so pass only keys of the
 expected algorithm (that is step 2). It does not fetch the JWKS again for an unknown `kid`; it
 fails with `KeyNotFound`, and refetching is up to you.
@@ -367,7 +433,7 @@ komainu keeps the status codes, headers, cookies and CSRF checks. Examples:
 ```sh
 cargo run -p komainu --example minimal          # PostgreSQL (DATABASE_URL) and the default screens
 cargo run -p komainu --example custom_screens   # in-memory store and a Japanese login screen
-cargo run -p komainu --example resource_server  # a protected /api/items in the same process (komainu::bearer)
+cargo run -p komainu --example resource_server  # a protected /api/items in the same process (komainu::resource_server)
 ```
 
 The `komainu-testkit` crate has in-memory adapters and a conformance suite
@@ -383,10 +449,10 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-application` | use cases and the ports (traits) they need |
 | `komainu-adapter-postgres` | PostgreSQL implementation of the ports, with migrations |
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
-| `komainu-bearer` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer |
+| `komainu-adapter-reqwest` | `ReqwestJwksFetcher` and `ReqwestMetadataDocumentFetcher`, which fetch client `jwks_uri` and client ID metadata documents |
+| `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
-| `komainu-adapter-http` | `ReqwestJwksFetcher`, which fetches client `jwks_uri` documents |
 | `komainu-jose` | JWS, JWK and JWT with RS256 and ES256 |
 
 ## Development
