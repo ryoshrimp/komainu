@@ -42,7 +42,7 @@ token endpoints), [client_metadata_admin.rs](../../crates/application/tests/clie
 | §3 | A short URL and a stable URL are RECOMMENDED | Not applicable | Advice to the client. komainu accepts up to 255 bytes |
 | §3 | MUST: a Client Identifier URL is associated with a set of client metadata | Met | The fetched document becomes a client row (`origin = metadata_document`, table `clients`, migration `0013`). Test `valid_document_registers_the_client_once` |
 | §4 | MUST: the document has a `client_id` that matches the URL (simple string comparison) | Met | `interpret` ([document.rs](../../crates/application/src/client_metadata/document.rs)) ends with `ClientIdMismatch` when it differs. Test `mismatching_client_id_on_refetch_is_reported` |
-| §4 | MUST: the document is served with `200 OK`; MAY: more specific content types | Met | Any other status is an error (§6). The `Content-Type` MIME type must be `application/json` (parameters ignored), else `NotJson` ([metadata_document.rs](../../crates/adapter-http/src/metadata_document.rs); tests `maps_errors`, `returns_body_max_age_and_sends_accept`) |
+| §4 | MUST: the document is served with `200 OK`; MAY: more specific content types | Met | Any other status is an error (§6). The `Content-Type` MIME type must be `application/json` (parameters ignored), else `NotJson` ([metadata_document.rs](../../crates/adapter-reqwest/src/metadata_document.rs); tests `maps_errors`, `returns_body_max_age_and_sends_accept`) |
 | §4 | Other specifications MAY add restrictions | Not applicable | komainu adds its own restrictions (§4.1, §5.2 of the design) and lists them in the rows below |
 | §4.1 | MUST NOT: `client_secret` and `client_secret_expires_at` | Met | `interpret` returns `InvalidDocument`. Test `invalid_documents_are_rejected_without_a_row` |
 | §4.1 | MUST NOT: the authentication method is `client_secret_post`, `client_secret_basic` or `client_secret_jwt` | Met | A shared-secret method is never selected (§5), and a document that offers only those is `InvalidDocument`. Test `authentication_method_selection` |
@@ -69,7 +69,7 @@ token endpoints), [client_metadata_admin.rs](../../crates/application/tests/clie
 | §6 | SHOULD: send `Accept: application/json` | Met | Test `returns_body_max_age_and_sends_accept` |
 | §6 | SHOULD: re-fetch periodically | Met | The row stores `metadata_expires_at`; the next `/authorize` or token request after it fetches again, and the grants stay if nothing changed. Tests `identical_refetch_only_extends_the_expiry`, `ttl_follows_max_age_within_bounds` |
 | §6 | MAY: associate a URL with metadata by other means | Not implemented | There is no pre-registration of a URL (see §9.2) |
-| §6 | MUST: `200 OK`; MUST treat other statuses as an error; MUST NOT follow redirects | Met | The fetcher uses `redirect::Policy::none()` and treats a non-200 status as an error ([safe_client.rs](../../crates/adapter-http/src/safe_client.rs), tests `maps_errors`, `forbids_unsafe_destinations`). `408`, `429` and `5xx` are transient, all others terminal (`http_errors_of_the_document_are_invalid_documents`) |
+| §6 | MUST: `200 OK`; MUST treat other statuses as an error; MUST NOT follow redirects | Met | The fetcher uses `redirect::Policy::none()` and treats a non-200 status as an error ([safe_client.rs](../../crates/adapter-reqwest/src/safe_client.rs), tests `maps_errors`, `forbids_unsafe_destinations`). `408`, `429` and `5xx` are transient, all others terminal (`http_errors_of_the_document_are_invalid_documents`) |
 | §6.1 | SHOULD: abort the authorization request on a fetch error | Met | Test `start_reports_temporary_and_terminal_failures_without_redirecting` |
 | §6.1 | SHOULD NOT: a transient failure invalidates the trust or discards the cached metadata | Met | A timeout or `503` leaves the row and the grants as they are; the same refresh token works once the fetch is back. Tests `transient_failure_keeps_everything`, `transient_failure_after_expiry_keeps_the_refresh_token_usable` |
 | §6.1 | SHOULD: a terminal `client_id` mismatch revokes the refresh tokens; MAY: a policy failure does | Met | Every terminal failure (mismatch, invalid document, a host removed from `allowed_hosts`) revokes the client's active grants (`client_metadata_invalidated`). The row is kept. Tests `invalid_refetch_revokes_grants_but_keeps_the_row`, `not_allowed_revokes_the_grants_of_a_stored_client`, `terminal_failure_after_expiry_kills_the_old_refresh_token` |
@@ -124,7 +124,7 @@ allowed_hosts = ["*.example.com"]
 - `max_document_bytes` is 5120 by default, range 1 to 65536. `unused_client_ttl_secs` is 86400 by
   default; `0` never deletes, any other value must be at least 3600.
 - The feature needs a fetcher. The server binary builds one. The `komainu` crate builds one with
-  its `jwks-uri` feature (on by default). Without the feature, pass one with
+  its `reqwest` feature (on by default). Without the feature, pass one with
   `KomainuBuilder::with_metadata_document_fetcher`; otherwise `KomainuBuilder::build` returns
   `BuildError::MissingMetadataDocumentFetcher`.
 
@@ -142,7 +142,7 @@ use `disable`.
 
 1. `client_id_host` on the consent and login screens is the host without the port; the redirect
    host has the port. Two URLs that differ only in the port look the same.
-2. A program that embeds komainu without the `jwks-uri` feature must pass a fetcher to turn the
+2. A program that embeds komainu without the `reqwest` feature must pass a fetcher to turn the
    feature on; otherwise `KomainuBuilder::build` returns
    `BuildError::MissingMetadataDocumentFetcher`. A program that builds `komainu_http::AppState`
    itself decides the advertisement with `AppState::with_client_metadata_document`, and must pass
