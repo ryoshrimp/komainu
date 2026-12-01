@@ -1,4 +1,8 @@
-"""Check relative links and #anchors in Markdown files (see README.md §5.5)."""
+"""Check relative links and #anchors in Markdown files.
+
+Usage: python3 -I scripts/check_md_links.py FILE.md...
+Checks relative links and anchors in any Markdown files in this repo; see docs/security/README.md for how the checklists use it.
+"""
 import re, sys, pathlib
 def slug(h):
     h = re.sub(r'`', '', h.strip().lower())
@@ -25,7 +29,7 @@ def anchors(p):
             out.add(s if n == 0 else f"{s}-{n}")
     return out
 if len(sys.argv) < 2:
-    sys.exit('usage: check_links.py FILE.md...')
+    sys.exit('usage: scripts/check_md_links.py FILE.md... (see docs/security/README.md)')
 bad = 0
 for f in sys.argv[1:]:
     p = pathlib.Path(f)
