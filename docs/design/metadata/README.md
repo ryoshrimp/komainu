@@ -28,8 +28,8 @@
 - OpenID Connect の `/.well-known/openid-configuration`（OIDC の Discovery は #42 で扱う）
 - 組み込み利用者が任意のフィールドを足す API（#84）
 - パスを持つ issuer のときの、ホスト直下のパス（`/.well-known/oauth-authorization-server/<path>`）の提供。リバースプロキシか組み込み側のルーティングで対応する（§4.5）
-- `Cache-Control` の `max-age` の設定とエンドポイントの無効化（起票予定: C-metadata-1）
-- 言語タグ付きのメンバー（`service_documentation#ja` など）（起票予定: C-metadata-2）
+- `Cache-Control` の `max-age` の設定とエンドポイントの無効化（#147）
+- 言語タグ付きのメンバー（`service_documentation#ja` など）（#148）
 - `ui_locales_supported` と画面の言語の照合。画面を描くのは組み込み側（`ScreenRenderer`）で、komainu には画面の対応言語が分からないためである
 
 ## 3. 構成
@@ -181,6 +181,6 @@ location /auth/ {
 |------|-------|
 | 組み込み利用者が任意のフィールドを足す API | #84 |
 | OIDC の Discovery（`/.well-known/openid-configuration`） | #42 |
-| `max-age` を設定できるようにするか、エンドポイントを無効にできるようにするかを決める（今は `max-age=3600` 固定で常に提供する） | （起票予定: C-metadata-1） |
-| 言語タグ付きメンバー（`service_documentation#ja` など）に対応するかを決める | （起票予定: C-metadata-2） |
-| `signed_metadata` の署名アルゴリズムの個別選択と `exp` の付与を決める | （起票予定: C-metadata-3） |
+| `max-age` を設定できるようにするか、エンドポイントを無効にできるようにするかを決める（今は `max-age=3600` 固定で常に提供する） | #147 |
+| 言語タグ付きメンバー（`service_documentation#ja` など）に対応するかを決める | #148 |
+| `signed_metadata` の署名アルゴリズムの個別選択と `exp` の付与を決める | #149 |

@@ -44,8 +44,8 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - Introspection で `iss`・`iat`・`nbf`・`jti`・`username` を検査・読み取りすること、取得に失敗したときに期限切れのメタデータを使い続けること。
 - JWT 検証で `nbf`・`iat`・`jti` を必須にすること、`auth_time` と `acr` を読むこと、RS256 と ES256 以外のアルゴリズム。
 - DPoP（#32）。送信者制約のないトークンだけを扱う。
-- Introspection の応答を JWT で受けること（RFC 9701）と、`private_key_jwt` での RS のクライアント認証（起票予定: C-resource-server-1、C-resource-server-2）
-- PRM の配信での CORS プリフライト（OPTIONS）への応答（起票予定: C-resource-server-3）
+- Introspection の応答を JWT で受けること（RFC 9701）と、`private_key_jwt` での RS のクライアント認証（#152、#153）
+- PRM の配信での CORS プリフライト（OPTIONS）への応答（#154）
 
 ## 3. 構成
 
@@ -328,6 +328,6 @@ RFC 9068 §4 に沿う。`jws::peek_header` で署名を確かめずにヘッダ
 | DPoP（`dpop_*` の PRM メンバーを含む） | #32 |
 | `resource` の scheme と host の大文字小文字が違う URL を別の Resource として扱う件（audience のバイト比較による。`docs/mcp.md` の既知の不足） | #104 |
 | `mcp-e2e` のジョブに `timeout-minutes` を設定する | #120 |
-| AS が JWT 形式の Introspection 応答を出せる（#29。既定の設定で 500 になる不具合は #118）ので、RS でも受けるかを決める。§5 の判断は、今の JSON だけの受け取りの理由である | （起票予定: C-resource-server-1） |
-| Introspection の RS のクライアント認証に `private_key_jwt` を足すか、`introspection_endpoint_auth_methods_supported` で方式を選ぶかを決める | （起票予定: C-resource-server-2） |
-| PRM の配信で CORS プリフライト（OPTIONS）に応じるかを決める | （起票予定: C-resource-server-3） |
+| AS が JWT 形式の Introspection 応答を出せる（#29。既定の設定で 500 になる不具合は #118）ので、RS でも受けるかを決める。§5 の判断は、今の JSON だけの受け取りの理由である | #152 |
+| Introspection の RS のクライアント認証に `private_key_jwt` を足すか、`introspection_endpoint_auth_methods_supported` で方式を選ぶかを決める | #153 |
+| PRM の配信で CORS プリフライト（OPTIONS）に応じるかを決める | #154 |

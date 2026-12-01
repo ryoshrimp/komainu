@@ -98,3 +98,4 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | `token-introspection/` | #29, PR #64 | [tokens §4.4 Introspection](tokens/README.md#44-introspection)、[tokens §4.7 メタデータ](tokens/README.md#47-メタデータ)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
 | `token-revocation/` | PR #13 | [tokens §4.6 失効](tokens/README.md#46-失効)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
 | `token-revocation/README.md` U-1 | #92 | [tokens §6 未対応と今後](tokens/README.md#6-未対応と今後) | #92 |
+| `changes/consolidate-design-docs/` | #111 | [運用](README.md#運用) | |

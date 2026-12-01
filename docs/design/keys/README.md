@@ -28,9 +28,9 @@
 ### やらないこと
 
 - 鍵暗号化鍵の交換（既存の暗号文の再暗号化）。交換したいときは鍵をすべて失効させて作り直す（§4.9、§6 の #91）
-- 外部の KMS / HSM の実装（`KeySealer` port を差し替えれば対応できる形にはしてある）（起票予定: C-keys-1）
-- 拡張ポイント（`GrantHandler`、`ClientAuthMethod`）のライブラリ利用者への公開。`pub(crate)` に留める（起票予定: C-keys-2）
-- 暗号化（JWE）（起票予定: C-tokens-2）、EdDSA / RS384 / RS512 / PS* / ES384 / ES512 / HS*、`alg: none`、JWS JSON Serialization、RFC 7797、ネストした JWT
+- 外部の KMS / HSM の実装（`KeySealer` port を差し替えれば対応できる形にはしてある）（#150）
+- 拡張ポイント（`GrantHandler`、`ClientAuthMethod`）のライブラリ利用者への公開。`pub(crate)` に留める（#151）
+- 暗号化（JWE）（#145）、EdDSA / RS384 / RS512 / PS* / ES384 / ES512 / HS*、`alg: none`、JWS JSON Serialization、RFC 7797、ネストした JWT
 - 秘密鍵の JWK の読み書き、`jku` / `x5u` / `jwk` / `x5c` ヘッダーの信頼（無視する）
 - 外部の JWT と JWKS を受け入れるときの `komainu-jose` の扱いの見直し（#98）
 - クライアントの公開鍵の登録と assertion の検証は [clients](../clients/README.md)、JWT アクセストークンと Introspection 応答への署名の使い方は [tokens](../tokens/README.md)、`signed_metadata` は [metadata](../metadata/README.md) が扱う
@@ -320,7 +320,7 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 |------|-------|
 | 鍵暗号化鍵を、発行済みの JWT を無効にせずに交換できるようにする | #91 |
 | 外部の JWT と JWKS を受け入れるときの `komainu-jose` の扱いを見直す。含むもの: 小数の NumericDate を拒むこと（U2）、`kid` のない JWS が候補の鍵を順にすべて試し、候補数に上限がないこと（U3）、外部の JWKS に `kid` の規則を破る鍵が一つでもあると JWKS 全体が `InvalidKey("kid")` で失敗すること（U6） | #98 |
-| 外部の KMS / HSM の `KeySealer` を用意するかを決める | （起票予定: C-keys-1） |
-| `GrantHandler` と `ClientAuthMethod` をライブラリ利用者へ公開するかを決める | （起票予定: C-keys-2） |
+| 外部の KMS / HSM の `KeySealer` を用意するかを決める | #150 |
+| `GrantHandler` と `ClientAuthMethod` をライブラリ利用者へ公開するかを決める | #151 |
 | JAR / JARM などの署名の利用 | #41 |
-| JWE（暗号化）への対応。[tokens §6](../tokens/README.md#6-未対応と今後) の項目と同じで、`komainu-jose` に JWE がない | （起票予定: C-tokens-2） |
+| JWE（暗号化）への対応。[tokens §6](../tokens/README.md#6-未対応と今後) の項目と同じで、`komainu-jose` に JWE がない | #145 |

@@ -29,13 +29,13 @@ komainu を crates.io に公開し、利用者が自分のバイナリ crate で
 
 ### やらないこと
 
-- リダイレクト型の外部 IdP への認証は、認証 port の形を広げる話として [core §6](../core/README.md#6-未対応と今後) で扱う。Hydra 型のログイン・同意の委譲は、komainu の外でログインと同意の画面を持つ構成で、画面の差し替え（`ScreenRenderer`）の範囲を超える。差し替えられるのは `ResourceOwnerAuthenticator`（ID とパスワードの検証）だけである。委譲を提供するかは OIDC Core（#34）の設計の前に決める（起票予定: C-library-1）
+- リダイレクト型の外部 IdP への認証は、認証 port の形を広げる話として [core §6](../core/README.md#6-未対応と今後) で扱う。Hydra 型のログイン・同意の委譲は、komainu の外でログインと同意の画面を持つ構成で、画面の差し替え（`ScreenRenderer`）の範囲を超える。差し替えられるのは `ResourceOwnerAuthenticator`（ID とパスワードの検証）だけである。委譲を提供するかは OIDC Core（#34）の設計の前に決める（#155）
 - 静的ファイル（CSS、画像、JS）の配信。利用者が別の場所から配信し、CSP で許可する
 - `komainu-server` の CLI と設定ファイルを再利用できる API として出すこと。これらはサーバー内部のもので、組み込み利用者は自分のバイナリで同じ役割を持つ
-- 組み込み利用者向けの ops エンドポイント（`/healthz`、`/readyz`、`/metrics`）と定期削除ジョブを facade で出すこと。今は `komainu-server` の内部にだけあり、提供するかは未定である（起票予定: C-library-2）
+- 組み込み利用者向けの ops エンドポイント（`/healthz`、`/readyz`、`/metrics`）と定期削除ジョブを facade で出すこと。今は `komainu-server` の内部にだけあり、提供するかは未定である（#156）
 - `cargo publish` の実行。取り消せない操作なので、人が手で行う。`scripts/release.py` はドライランまでである
 - 非同期の画面描画。`ScreenRenderer` は同期である。必要なデータは起動時に読み込めるためである
-- 同梱画面の翻訳ファイルの提供。同梱画面は英語だけで、翻訳は `ScreenRenderer` の実装で行う（起票予定: C-library-3）
+- 同梱画面の翻訳ファイルの提供。同梱画面は英語だけで、翻訳は `ScreenRenderer` の実装で行う（#157）
 - `axum` の再エクスポート。利用者が自分で axum の版を選ぶので、komainu が再エクスポートすると版が衝突する。komainu は axum 0.8 を前提とする
 - 取得の crate（`komainu-adapter-reqwest`）を `komainu-adapter-std` へ統合することと、リソースサーバー向けの crate の取得処理と共通にすること。
 - 画面の差し替えにおける CSRF・Cookie・状態コードの上書き。差し替えの範囲は HTML 文字列だけである
@@ -102,7 +102,7 @@ crate の名前は、実装の技術名（`adapter-postgres`、`adapter-std`、`
 #### 使い方の流れ
 
 - 利用者は、PostgreSQL に接続してマイグレーションし（`PgStoreConfig`）、`Komainu::builder()` に部品を渡して `build` し、`router()` を自分の axum アプリへ merge か nest する。`router()` は呼ぶたびに同じ状態の新しいルーターを返す。
-- 運用の入口は `maintenance()`（`check_ready`、`purge_expired` など）である。`/healthz`、`/readyz`、`/metrics` は facade には付かず、利用者が自前で用意する（提供するかは未定。起票予定: C-library-2）。メトリクスは `metrics` crate の記録を利用者の exporter で出す。
+- 運用の入口は `maintenance()`（`check_ready`、`purge_expired` など）である。`/healthz`、`/readyz`、`/metrics` は facade には付かず、利用者が自前で用意する（提供するかは未定。#156）。メトリクスは `metrics` crate の記録を利用者の exporter で出す。
 - 発行者にパスがあり `Router::nest` で mount するときは、RFC 8414 §3.1 のメタデータの URL を利用者のルートで返す。`Komainu::metadata_response` が、署名付きメタデータを含むルーターと同じ応答を返す（→ [metadata](../metadata/README.md)）。
 - 監査ログの `client_ip` を残すには、`axum::serve` に `into_make_service_with_connect_info::<SocketAddr>()` を渡す。
 - example は、PostgreSQL を使う最小の組み立て（`minimal`）、画面とCSPの差し替え（`custom_screens`）、リソースサーバー（`resource_server`）の 3 つである。`minimal` は機密クライアントを登録し、リダイレクト URI にはループバックの `127.0.0.1` の https の URL を使う。
@@ -240,8 +240,8 @@ crate の名前は、実装の技術名（`adapter-postgres`、`adapter-std`、`
 
 | 内容 | Issue |
 |---|---|
-| Hydra 型のログイン・同意の委譲を提供するか。OIDC Core（#34）の設計の前に決める。リダイレクト型の外部 IdP は core §6 で扱う | （起票予定: C-library-1） |
-| 組み込み利用者向けに ops エンドポイント（`/healthz`、`/readyz`、`/metrics`）と定期削除ジョブを facade で出すか | （起票予定: C-library-2） |
-| 同梱画面の多言語化（翻訳の仕組みか、翻訳済みの画面の同梱か） | （起票予定: C-library-3） |
+| Hydra 型のログイン・同意の委譲を提供するか。OIDC Core（#34）の設計の前に決める。リダイレクト型の外部 IdP は core §6 で扱う | #155 |
+| 組み込み利用者向けに ops エンドポイント（`/healthz`、`/readyz`、`/metrics`）と定期削除ジョブを facade で出すか | #156 |
+| 同梱画面の多言語化（翻訳の仕組みか、翻訳済みの画面の同梱か） | #157 |
 | 画面に渡す情報の追加（クライアントのロゴ、利用規約・ポリシーの URL）。入力型は `#[non_exhaustive]` なので、追加は破壊的変更にならない | #130 |
 | 既存の crate の rustdoc の整備、`missing_docs` の強制、既存のエラー列挙と `RequestContext` への `#[non_exhaustive]` | #92 |

@@ -32,9 +32,9 @@
 ### やらないこと
 
 - JWT に `auth_time`・`acr`・`amr`・`groups`・`roles`・`entitlements` などの任意クレームを入れない。認証コンテキストは #34 が扱う
-- JWT アクセストークンと JWT 形式の Introspection 応答を暗号化（JWE）しない。`komainu-jose` に JWE がなく、新しい依存を足さない方針である。RFC 9701 §6 の暗号化応答のメタデータには対応しない（起票予定: C-tokens-2）
-- resource に応じて scope を縮小（downscoping）しない。トークンの `scope` は認可した値のままである（起票予定: C-tokens-3）
-- アクセストークンの有効期間をクライアントごとに持たない。全クライアントで `access_token_ttl` を共通に使う（起票予定: C-tokens-1）
+- JWT アクセストークンと JWT 形式の Introspection 応答を暗号化（JWE）しない。`komainu-jose` に JWE がなく、新しい依存を足さない方針である。RFC 9701 §6 の暗号化応答のメタデータには対応しない（#145）
+- resource に応じて scope を縮小（downscoping）しない。トークンの `scope` は認可した値のままである（#146）
+- アクセストークンの有効期間をクライアントごとに持たない。全クライアントで `access_token_ttl` を共通に使う（#144）
 - リフレッシュトークンを Introspection の対象にしない。リソースサーバーはリフレッシュトークンを持たず、他人のリフレッシュトークンの状態を見せないためである
 - Bearer トークンによる Introspection 呼び出し元の認証、public client による呼び出しを許さない
 - `/introspect` に CORS、レート制限、応答のキャッシュを付けない。成功した Introspection は監査に残さない。リソースサーバーが要求ごとに呼ぶので、監査の表が膨らむためである。メトリクスで数える
@@ -558,6 +558,6 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 | `ResourceUri` が scheme と host の大文字を別の値として扱う。canonical URI の大文字を受け入れるかを決める | #104 |
 | `AdminError::AccessTokenAlgorithmNotEnabled` の doc コメントを、実際の判定（`Dependencies::signing_keys`）に合わせる | #119 |
 | `AuditKind` と `RevocationReason` を `#[non_exhaustive]` にするかを、0.1.0 の前に決める | #92 |
-| resource に応じて scope を縮小するかを決める | （起票予定: C-tokens-3） |
-| アクセストークンの有効期間をクライアントごとに持たせるかを決める | （起票予定: C-tokens-1） |
-| JWT アクセストークンと JWT 形式の Introspection 応答の暗号化（RFC 9701 §6 の `introspection_encrypted_response_alg` / `enc`）と JWE に対応するかを決める | （起票予定: C-tokens-2） |
+| resource に応じて scope を縮小するかを決める | #146 |
+| アクセストークンの有効期間をクライアントごとに持たせるかを決める | #144 |
+| JWT アクセストークンと JWT 形式の Introspection 応答の暗号化（RFC 9701 §6 の `introspection_encrypted_response_alg` / `enc`）と JWE に対応するかを決める | #145 |
