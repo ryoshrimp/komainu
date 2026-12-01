@@ -276,9 +276,9 @@ a breaking change bumps the minor version.
   `private_key_jwt` authentication is recorded as `client_authentication.failed` with a
   `reason`. The cleanup job deletes expired assertion records
   (`komainu_cleanup_deleted_total{kind="used_assertions"}`).
-- The new crate `komainu-adapter-http` with `ReqwestJwksFetcher`, which fetches `jwks_uri`
+- The new crate `komainu-adapter-reqwest` with `ReqwestJwksFetcher`, which fetches `jwks_uri`
   documents (public addresses only, no redirects, 5 seconds, 64 KiB). The `komainu` facade enables
-  it with the new `jwks-uri` feature (on by default), and `KomainuBuilder::jwks_fetcher` and
+  it with the new `reqwest` feature (on by default), and `KomainuBuilder::jwks_fetcher` and
   `KomainuBuilder::subject_resolver` replace the fetcher and the subject resolver.
 - Migration `0004` (applied automatically by `migrate`) allows the `private_key_jwt` auth method
   and the `jwt_bearer` grant origin, adds the `jwks` and `jwks_uri` columns to `clients`, and
@@ -338,10 +338,10 @@ a breaking change bumps the minor version.
   3600). Unused CIMD clients are deleted by the cleanup job (`kind="unused_metadata_document_clients"`).
 - `KomainuBuilder::with_metadata_document_fetcher`, `komainu::BuildError::MetadataDocumentFetcher`
   and `komainu::BuildError::MissingMetadataDocumentFetcher`.
-  With the `jwks-uri` feature the builder uses a `ReqwestMetadataDocumentFetcher` by default.
+  With the `reqwest` feature the builder uses a `ReqwestMetadataDocumentFetcher` by default.
   Without the feature, `build` returns `BuildError::MissingMetadataDocumentFetcher` when the policy
   is enabled and no fetcher is given.
-- `ReqwestMetadataDocumentFetcher` and `MetadataDocumentFetcherConfig` in `komainu-adapter-http`,
+- `ReqwestMetadataDocumentFetcher` and `MetadataDocumentFetcherConfig` in `komainu-adapter-reqwest`,
   and the port `MetadataDocumentFetcher` (with `FetchedMetadataDocument` and
   `MetadataDocumentFetchError`) in `komainu-application`.
 - The module `komainu_application::client_metadata`: `ClientMetadataDocumentResolver`,

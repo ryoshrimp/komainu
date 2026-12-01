@@ -1,23 +1,32 @@
 # Releasing to crates.io
 
-komainu is published as nine crates. They depend on each other, so they are published in this
+komainu is published as thirteen crates. They depend on each other, so they are published in this
 order (the order is encoded in `scripts/release.py`):
 
 1. `komainu-jose`
 2. `komainu-domain`
 3. `komainu-application`
 4. `komainu-adapter-std`
-5. `komainu-testkit`
-6. `komainu-adapter-postgres`
-7. `komainu-http`
-8. `komainu`
-9. `komainu-server`
+5. `komainu-adapter-reqwest`
+6. `komainu-testkit`
+7. `komainu-adapter-postgres`
+8. `komainu-bearer`
+9. `komainu-bearer-jwt`
+10. `komainu-bearer-introspection`
+11. `komainu-http`
+12. `komainu`
+13. `komainu-server`
 
 `komainu-jose` does not depend on the other crates, so it goes first.
 
 `komainu-testkit` comes before `komainu-adapter-postgres` and `komainu-http` because
 `komainu-adapter-postgres`, `komainu-http`, `komainu` and `komainu-server` all have a versioned
 dev-dependency on `komainu-testkit`, which `cargo publish -p` resolves from the registry.
+
+`scripts/release.py` checks `ORDER` against `cargo metadata` before it does anything else: every
+workspace crate that is published must be listed exactly once, and each crate must come after every
+crate it depends on with a version requirement, including dev-dependencies. Dependencies without a
+version requirement (path only) are dropped from the package and are not checked.
 
 ## Before publishing
 
@@ -40,7 +49,7 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
 
 1. Create the GitHub `crates-io` deployment environment. Restrict deployment branches to `main`;
    enable required reviewers if your plan supports it.
-2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the nine
+2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the thirteen
    crates above and add the same GitHub publisher:
 
    | Field | Value |
