@@ -4,7 +4,7 @@
 | 領域 | 内容 |
 |---|---|
 | [core/](core/README.md) 認可サーバーのコア | ドメインモデル、port と adapter、認可コード・クライアントクレデンシャル・リフレッシュトークン、ログイン・同意・セッション、監査、サーバーと管理 CLI |
-| [clients/](clients/README.md) クライアント登録と認証 | 動的クライアント登録（RFC 7591 / 7592）、Client ID Metadata Document、登録ポリシーの検査、自己申告のクライアントの画面の警告と認可エラーの保留 |
+| [clients/](clients/README.md) クライアント登録と認証 | 動的クライアント登録（RFC 7591 / 7592）、Client ID Metadata Document、登録ポリシーの検査、自己申告のクライアントの画面の警告と認可エラーの保留、JWT アサーション（`private_key_jwt`、`jwt-bearer` グラント、信頼する発行者） |
 
 ## 運用
 - 領域の文書は main の実装の現状を表し、状態欄を持たない
@@ -39,6 +39,8 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 旧文書はタグ `design-docs-m1` で開ける（`git show design-docs-m1:docs/design/<旧パス>`、または GitHub でタグを選ぶ）。
 | 旧文書 | 出どころ | 新しい節 | 参照している開いた Issue |
 |---|---|---|---|
+| `assertion/` | #19, PR #26 | [clients §4.11 JWT アサーション](clients/README.md#411-jwt-アサーション)、[clients §5 設計判断の記録](clients/README.md#5-設計判断の記録)、[clients §3 構成](clients/README.md#3-構成)、[clients §6 未対応と今後](clients/README.md#6-未対応と今後) | #51, #89, #135 |
+| `assertion/README.md` F-4 | #136 | [clients §4.11 JWT アサーション](clients/README.md#411-jwt-アサーション) | #136 |
 | `authorization-response-iss/` | #28, PR #52 | [core §4.21 クライアントが動く環境（認可応答の iss）](core/client-environments.md#認可応答の-iss) | |
 | `authorization-server/` | PR #1 | [core §1 概要](core/README.md#1-概要)、[core §2 責務と範囲](core/README.md#2-責務と範囲)、[core §3 構成](core/README.md#3-構成)、[core §4 振る舞いの決定](core/README.md#4-振る舞いの決定)、[core §5 設計判断の記録](core/README.md#5-設計判断の記録)、[core §6 未対応と今後](core/README.md#6-未対応と今後) | |
 | `authorization-server/README.md` §8 | #35 | [ロードマップ](README.md#ロードマップ) | #35 |
@@ -56,6 +58,7 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | `duration-limits/` | #76, PR #72, PR #75, PR #81 | [core §4.21 クライアントが動く環境（時間の設定の上限）](core/client-environments.md#時間の設定の上限) | |
 | `dynamic-client-registration/` | #30, PR #72 | [clients §4.1 登録のモードとエンドポイント](clients/README.md#41-登録のモードとエンドポイント)、[clients §4.2 初期アクセストークン](clients/README.md#42-初期アクセストークン)、[clients §4.3 クライアントメタデータの検証](clients/README.md#43-クライアントメタデータの検証)、[clients §4.4 更新と削除](clients/README.md#44-更新と削除)、[clients §4.5 software statement](clients/README.md#45-software-statement)、[clients §4.8 自己申告のクライアントの画面と認可エラー](clients/README.md#48-自己申告のクライアントの画面と認可エラー)、[clients §4.10 監査と保存](clients/README.md#410-監査と保存) | |
 | `framing-and-pkce-reuse/` | #56, #57, PR #86 | [core §4.20 PKCE](core/README.md#420-pkce)、[core §4.21 クライアントが動く環境（画面の埋め込み）](core/client-environments.md#画面の埋め込みframe_ancestors) | |
+| `jwt-bearer-mark-used/` | #115, #30, PR #123 | [clients §5 jwt-bearer でも使用を記録する（mark_used）](clients/README.md#jwt-bearer-でも使用を記録するmark_used) | |
 | `native-apps/` | #28, PR #54 | [core §4.21 クライアントが動く環境（リダイレクト URI の照合と登録）](core/client-environments.md#リダイレクト-uri-の照合と登録) | |
 | `pkce/` | PR #21 | [core §4.20 PKCE](core/README.md#420-pkce) | |
 | `pkce/README.md` U-3 | #97 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #97 |

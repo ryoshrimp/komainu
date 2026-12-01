@@ -1,20 +1,20 @@
 # クライアント登録と認証の設計
 
 - 最終更新: 2026-12-01
-- 関連仕様: [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)（動的クライアント登録）、[RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)（登録の管理）、[draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/03/)、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.11.2
+- 関連仕様: [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)（動的クライアント登録）、[RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)（登録の管理）、[draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/03/)、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.11.2、[RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)・[RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)（JWT アサーション）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-reqwest`、`komainu-adapter-postgres`、`komainu-server`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)
 
 ## 1. 概要
 
-管理者が CLI で登録する以外に、クライアントが自分で登録する方法を 2 つ持つ。
+クライアントの登録と認証を扱う。管理者が CLI で登録する以外に、クライアントが自分で登録する方法を 2 つ持つ。
 
 - 動的クライアント登録（DCR）。`POST /register` でクライアントを作り、`GET`・`PUT`・`DELETE /register/{client_id}` で読み取り・更新・削除をする。初期アクセストークンで登録を絞ることも、software statement で登録内容を発行者に保証させることもできる。
 - Client ID Metadata Document（CIMD）。`client_id` に https の URL を使い、その URL の JSON 文書でクライアントを表す。初めて見る URL を `/authorize` で取得して検証し、クライアントの行を作る。
 
 どちらのクライアントも、メタデータを自己申告している。そのため、画面に「未確認のアプリ」と出し、リダイレクト先のホストを並べて見せ、リダイレクトできる認可エラーはログインや確認を経てからしか返さない。ポリシーの `access_token_audiences` は起動時に検査する。
 
-どちらも既定では無効である。管理者が登録したクライアントの扱い（クライアントの登録内容、認証、同意）は [core](../core/README.md) が扱う。
+どちらも既定では無効である。クライアントの認証には、`client_secret_*` のほかに JWT アサーションの `private_key_jwt` がある。また、信頼する外部の発行者のアサーションでアクセストークンを得る `jwt-bearer` グラント（RFC 7523）を持つ。どちらも [§4.11](#411-jwt-アサーション) が扱う。管理者が登録したクライアントの扱い（クライアントの登録内容、`client_secret_*` の認証、同意）は [core](../core/README.md) が扱う。
 
 ## 2. 責務と範囲
 
@@ -31,6 +31,9 @@
 - DCR と CIMD のポリシーの `access_token_audiences` の起動時の検査
 - fetcher がないのに CIMD を有効にした組み立ての拒否
 - AS メタデータの `registration_endpoint` と `client_id_metadata_document_supported`
+- `private_key_jwt` によるクライアント認証（トークン・失効・Introspection）と、`jwks_uri` の鍵のキャッシュ（RFC 7521 / 7523）
+- `jwt-bearer` グラントと、信頼する発行者・外部の `sub` の対応づけの管理（管理 CLI の `issuer`）
+- アサーションのリプレイの防止（`used_assertions`）
 
 ### やらないこと
 
@@ -38,6 +41,8 @@
 - クライアントによる `client_id` の指定、`client_secret` の有効期限（`client_secret_expires_at` は常に `0`）
 - PAR（RFC 9126）。komainu にないので、CIMD のドラフトの PAR の規定は該当しない
 - 動的登録での `jwt-bearer` グラント。信頼する発行者との紐付けは管理者の仕事である
+- 自己発行アサーションのグラント（`iss` がクライアント自身）、JAR（request オブジェクト）
+- SAML アサーション（RFC 7522）、`client_secret_jwt`（アサーションの署名は `RS256` と `ES256` だけ）、`jwt-bearer` でのリフレッシュトークン、公開クライアントの `jwt-bearer`、信頼する発行者の `jwks_uri`（#51）
 - ロゴなどの画像の取得と表示
 - OIDC の動的登録に固有のメンバー
 - CIMD の条件付き取得（`ETag`、`Expires`）と、プロセスをまたぐ取得の重複排除。`Cache-Control` だけを読む
@@ -49,13 +54,13 @@
 
 ## 3. 構成
 
-登録と取得は 6 つの crate に分かれる。
+登録と取得とアサーションは 6 つの crate に分かれる。
 
 - `komainu-domain`: クライアントの来歴 `ClientOrigin`（`Admin`・`Dynamic`・`MetadataDocument`）、`ClientId`、登録メタデータ、初期アクセストークン、保留した認可エラー。管理者登録と同じ `Client` の不変条件を使う。
-- `komainu-application`: `registration`（DCR のユースケース、メタデータの検証、software statement の検証）、`client_metadata`（CIMD のリゾルバと文書の検証）、`authorization`（未確認のクライアントの画面用の値と認可エラーの保留）、`config`（ポリシーと起動時の検査）。
+- `komainu-application`: `registration`（DCR のユースケース、メタデータの検証、software statement の検証）、`client_metadata`（CIMD のリゾルバと文書の検証）、`authorization`（未確認のクライアントの画面用の値と認可エラーの保留）、`config`（ポリシーと起動時の検査）、`assertion`（アサーションの検証と `jwks_uri` の鍵のキャッシュ）。`jwt-bearer` とクライアント認証は `token` にある。
 - `komainu-http`: `registration`（エンドポイント）、`screens` と画面のテンプレート、`POST /authorize/error-redirect`。
 - `komainu-adapter-reqwest`: CIMD の文書と `jwks_uri` を取得する HTTP クライアントと、`jwks_uri` の取得、CIMD の fetcher。`reqwest` の feature を切った `komainu` では、fetcher を `KomainuBuilder::with_metadata_document_fetcher` で渡す。
-- `komainu-adapter-postgres`: 保存。
+- `komainu-adapter-postgres`: 保存（信頼する発行者、使われたアサーションを含む）。
 - `komainu-server`: 設定の `[registration]`・`[client_metadata_document]`、管理 CLI の `access-token`・`issuer`・`client`。
 
 ```mermaid
@@ -234,6 +239,99 @@ CIMD の `client_id` は公開の URL なので、攻撃者が正規のクライ
 
 保存は、`clients` に `origin`、`first_used_at`、`deleted_at`、RAT のハッシュ、登録メタデータ（JSON）を持つ。初期アクセストークン、保留した認可エラー、`trusted_issuers` の `software_statements_allowed` は専用の行である。初期アクセストークンと RAT は SHA-256 のハッシュで保存・比較し、ログと監査に平文を出さない。
 
+### 4.11 JWT アサーション
+
+RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `private_key_jwt` と、信頼する発行者のアサーションを使う `jwt-bearer` グラントである。SAML アサーション（RFC 7522）は扱わない（ロードマップで保留）。
+
+- クライアント認証: トークンエンドポイントと失効・Introspection のエンドポイントで、`client_assertion_type` が `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` の `client_assertion` を受け付ける。署名の鍵はクライアントに登録した JWKS か `jwks_uri` である。
+- 認可グラント: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer` と `assertion` を受け付ける。アサーションは、管理者が登録した外部の発行者（信頼する発行者）が署名する。発行者の `sub` を管理者が対応づけたユーザーのアクセストークンを返す。リフレッシュトークンは返さない。
+
+#### 登録と管理
+
+- `komainu client create --auth-method private_key_jwt` には、`--jwks-file` か `--jwks-uri` のどちらか一方を必ず付ける。この 2 つは `private_key_jwt` のときだけ使え、同時には使えない。違反は終了コード 2 である。シークレットは作らず、出力もしない。`client update` も同じ 2 つのオプションを持つ。`client show` は認証方式と、鍵の種類（`jwks (N keys)` か `jwks_uri` の URL）を出す。
+- 鍵の検査は `JwkSet::from_json` で行う。使える鍵が 1〜10 個、秘密のメンバー（`d` など）は拒否する。失敗は `AdminError::InvalidJwks`（終了コード 2）である。`jwks_uri` での登録には、fetcher が組み立てに入っている必要がある（なければ `InvalidJwks`）。`jwks_uri` は https の URL で、userinfo と fragment を持たず、2048 バイト以下である。JWKS を直接持つ場合は 65536 バイト以下である。
+- クライアントの不変条件: `private_key_jwt` は機密クライアントで、シークレットを持たず、鍵が必須である。`client_secret_*` は鍵を持たず、シークレットのハッシュが必須である。`none` は公開クライアントである。`jwt-bearer` グラントは機密クライアントだけが持てる。`rotate_secret` は `private_key_jwt` のクライアントには使えない。`client update` で変えられる認証方式は `client_secret_basic` と `client_secret_post` の間だけで、`private_key_jwt` との行き来はできない（新しいクライアントを登録する）。
+- 動的登録（`POST /register`）は `jwt-bearer` グラントを拒否する（`grant type is not supported`）。CIMD のクライアントは `private_key_jwt` を使えて、文書の `jwks` か `jwks_uri`（どちらか一方）で鍵を示す。CIMD のクライアントは `jwt-bearer` を持てない（[§4.6](#46-client-id-metadata-document)）。
+- 信頼する発行者は `komainu issuer` で管理する。
+  - `create --issuer <URL> --jwks-file <PATH> --client <ID>`（`--client` は繰り返せる）。`--software-statements allow|deny`（既定は `deny`）。
+  - `update`（`--jwks-file`、`--client`、`--software-statements` のどれか 1 つ以上。`--client` は全体を置き換える）、`list`、`show`、`disable`、`enable`。
+  - `map-subject --issuer --subject --username`（同じ発行者と `sub` は上書き）、`unmap-subject`、`list-subjects`。
+  - 発行者の ID は 1〜255 バイトの 0x21〜0x7E で、アサーションの `iss` と完全に一致させる。鍵は JWKS を直接持つ（使える鍵が 1〜10 個）。許可するクライアントは 1〜100 個で、`--software-statements allow` のときだけ 0 個にできる。外部の `sub` は 1〜255 バイトで制御文字を含まない。
+  - 検査の順序は、ドメインの不変条件、JWKS、クライアントの存在（知らないクライアントは `AdminError::UnknownClient`、終了コード 2）である。重複する発行者は終了コード 4、`map-subject` で発行者かユーザーがないときは終了コード 3、解析の失敗は終了コード 2 である。無効なユーザーは対応づけられるが、グラントの時点で拒否される。
+- 監査の種類: `issuer.registered`、`issuer.updated`、`issuer.disabled`、`issuer.enabled`、`issuer.subject_mapped`、`issuer.subject_unmapped`、`assertion.rejected`、クライアント認証の失敗は `client_authentication.failed`（method は `private_key_jwt`）。
+- 無効化: `disabled_auth_methods` に `private_key_jwt`、`disabled_grant_types` に `jwt-bearer` を設定すると機能を止められる（サーバーの `[oauth]`）。止めた方式を使うクライアントの登録は管理で拒否し、メタデータにも出さない。`ApplicationConfig::issuer` は必須の文字列で、アサーションの `aud` の基準になる。
+
+#### クライアント認証（private_key_jwt）
+
+- アサーションのクレームは `iss` と `sub` がともに `client_id`、`aud`、`exp`、`jti` である。署名の algorithm は `RS256` と `ES256` だけで、`none` と HMAC は拒否する。`typ` ヘッダーは見ない（#89）。
+- `aud` は、発行者の識別子か、エンドポイントの URL である。URL を受け付けるエンドポイントは、トークンが `{issuer}/token`、失効が `{issuer}/token` と `{issuer}/revoke`、Introspection が `{issuer}/token` と `{issuer}/introspect` である。発行者の末尾の `/` は取り除いて比べる。
+- 時刻と大きさ: `exp` と `nbf` には 60 秒の leeway を許す。`exp` が現在から 300 秒より先なら拒否する（ちょうど 300 秒は通す）。`jti` は必須で、空と 255 バイト超を拒否する。アサーション全体は 8192 バイト以下である。
+- リクエストの形は、`komainu-http` の `client_auth.rs` が次の順で決める。
+  1. `client_assertion_type` も `client_assertion` もなければ、ほかの方式の処理へ進む。
+  2. 片方だけがあれば `400 invalid_request`。
+  3. 両方があって、`Authorization: Basic` か `client_secret` も付いていれば `400 invalid_request`。
+  4. `client_assertion_type` が上の URN でなければ `401 invalid_client`（`WWW-Authenticate` なし）。
+  5. そうでなければ、アサーションで認証する。
+- `client_id`、`client_secret`、`client_assertion_type`、`client_assertion` のどれかが重複しても `400 invalid_request` である。空文字列は、ないものとして扱う。
+- `400 invalid_request` を返す場合は 3 つある（#136）。
+  1. 複数の認証方式を併用したとき。`client_assertion` と、`Authorization: Basic` か `client_secret` の併用である。
+  2. `client_assertion_type` と `client_assertion` の片方だけがあるとき、または上の 4 つのパラメーターのどれかが重複しているとき。
+  3. フォームの `client_id` がアサーションの `iss` と違うとき。失効と Introspection のエンドポイントでも同じである。この場合は監査に残さない。
+
+  RFC 7521 §4.2.1 はこれらを `invalid_client` とすることを求めるため、この選択の見直しは #136 で決める。
+- 検証の順序（トークン、失効、Introspection で共通）。
+  1. アサーションの署名を検証せずに `iss` と `sub` を読む。どちらかがなければ `malformed`、両者が違えば `subject_mismatch`。
+  2. フォームの `client_id` が `iss` と違えば、上記の `400 invalid_request`。
+  3. `iss` を `ClientId` にできなければ `unknown_client`。URL の `client_id` は CIMD の文書を準備する（取得の失敗が一時的なら `temporarily_unavailable`、確定した失敗は reason `metadata_document_rejected`）。
+  4. 読み取り専用のトランザクションでクライアントを読み、トランザクションを閉じる。なければ（文書を扱わない設定の CIMD クライアントを含む）`unknown_client`、無効なら `client_disabled`、方式が違えば `method_not_allowed`。
+  5. 鍵を決める。JWKS を直接持つなら `JwkSet::from_json`（失敗は `invalid_jwks`）。`jwks_uri` なら `JwksResolver` のキャッシュを使う（取得の失敗と、再取得の間隔が短すぎるときは `key_fetch_failed`）。
+  6. `verify_assertion` で署名とクレームを検証する。`jwks_uri` の鍵で `key_not_found` になれば、1 回だけ再取得して検証し直す（間隔が短すぎれば `key_not_found`）。
+  7. `jti` を新しいトランザクションで記録して、確定する。すでにあれば `replay`。
+  8. リクエストのトランザクションでクライアントを読み直す。無効・方式・鍵のどれかが変わっていれば `client_changed`。
+- 失敗は `401 invalid_client` を `WWW-Authenticate` なしで返し、監査 `client_authentication.failed`（method `private_key_jwt`、reason）を残す。reason は `malformed`、`subject_mismatch`、`unknown_client`、`client_disabled`、`method_not_allowed`、`invalid_jwks`、`key_fetch_failed`、`key_not_found`、`signature`、`issuer`、`audience`、`expired`、`not_yet_valid`、`lifetime_too_long`、`missing_sub`、`missing_jti`、`replay`、`client_changed`、`metadata_document_rejected` である。ストアの失敗はサーバーエラーになる。
+- 成功した後は、クライアントの扱いは `client_secret_*` と同じである。
+
+#### jwks_uri の鍵のキャッシュと取得
+
+- `jwks_uri` の鍵は `JwksResolver` が持つ。キャッシュの有効期間は 3600 秒（`JWKS_CACHE_TTL`）で、ちょうど 3600 秒で無効になる。
+- 未知の `kid` は 1 回だけ再取得する。ただし前回の取得から 60 秒（`JWKS_MIN_REFETCH_INTERVAL`）以上たっているときだけである。取得に失敗したときは、期限切れのキャッシュを使わず、失敗として扱う（`invalid_client`）。失敗は「前回の試行の時刻」だけを更新する。
+- 取得が進行中のときに別の再取得は重ねない。エントリー数の上限は持たない。fetcher がない組み立てでは、取得は `Transport("no fetcher configured")` で失敗する。
+- 取得の安全性は [§4.7](#47-取得の安全性) の規則に従う（https のみ、非グローバルアドレスの拒否、リダイレクトなし、プロキシなし、5 秒のタイムアウト、本文 64 KiB、200 以外は失敗）。取得はデータベースのトランザクションの外で行い、取得中にコネクションを持たない。
+
+#### jwt-bearer グラント
+
+- リクエスト: クライアントは自分の認証方式で認証する。`assertion` がなければ `400 invalid_request`、クライアントが `jwt-bearer` を許されていなければ `400 unauthorized_client` である。スコープは指定がなければクライアントの既定を使う。スコープとリソースインジケーター（`resource`）はアサーションの検証より前に解決する（`invalid_scope` は監査しない）。
+- アサーションの `aud` は、発行者の識別子か `{issuer}/token` である。`iss` は信頼する発行者に完全一致する。`sub` は必須で、検証の時刻と `exp`・`jti` の規則はクライアント認証と同じである。
+- 検証の失敗は `400 invalid_grant` で、監査 `assertion.rejected`（`issuer_presented` は 64 文字に切る、`client_id`、reason）を残す。reason は次のとおり。
+  - `malformed`、`unknown_issuer`、`issuer_disabled`、`client_not_allowed`（発行者の許可するクライアントにない）、`invalid_jwks`
+  - 検証の reason（`key_not_found`、`signature`、`audience`、`expired`、`not_yet_valid`、`lifetime_too_long`、`missing_sub`、`missing_jti`）
+  - `unknown_subject`（`sub` の対応づけがない）、`user_disabled`（対応づけたユーザーが無効か存在しない）、`replay`
+- `sub` からユーザーへの対応づけは `AssertionSubjectResolver` が行う。標準の実装は対応表 `MappingTableSubjectResolver` で、ライブラリの利用者は差し替えられる。
+- 成功すると、`Grant`（origin は `jwt_bearer`）を保存し、`mark_used` でクライアントの使用を記録し、アクセストークンを発行する。リフレッシュトークンは発行しない。監査 `token.issued` に発行者を残す。アクセストークンの有効期間は設定のアクセストークンの TTL で、アサーションの `exp` には合わせない（#135）。
+- アサーションの `jti` は、リクエストのトランザクションの中で `authorization_grant` の種類として記録する。記録の前にスコープなどを解決しているので、記録後に失敗するのはサーバーエラーだけである。
+- `mark_used` は、トークンを発行するときだけ、グラントの保存の直後に呼ぶ。アサーションが拒否されたとき、スコープが不正なときは呼ばない（`client_credentials` と同じ）。これで、`jwt-bearer` だけを使う動的クライアントが、未使用のクライアントの自動削除（`unused_client_ttl`）に消されない。
+- 対応づけたユーザーを無効にすると、そのユーザーの有効なグラント（`jwt-bearer` のものを含む）が失効する。
+
+#### リプレイの防止
+
+- 使われたアサーションは、表 `used_assertions` に記録する。主キーは `(kind, issuer, jti)` で、`kind` は `client_authentication` か `authorization_grant` である。`INSERT ... ON CONFLICT DO NOTHING` で、記録できたかすでにあったかを分ける。複数のインスタンスでも安全である。
+- クライアント認証の `jti` は専用のトランザクションで記録して確定する。後続の処理が失敗しても、同じアサーションの再利用は `401 invalid_client`（reason `replay`）になる。失効のエンドポイントでも、早い段階で返したときを含めて `jti` を残す。
+- 記録の `expires_at` は `exp + 60` 秒（`ASSERTION_LEEWAY`）である。期限を過ぎた記録は、保守の `MaintenanceService::purge_expired` が、`cleanup.grace_secs` の猶予の後に消す（`PurgeCounts::used_assertions`）。
+
+#### メタデータ
+
+- 認可サーバーメタデータの `token_endpoint_auth_methods_supported`、`revocation_endpoint_auth_methods_supported`、`introspection_endpoint_auth_methods_supported` に `private_key_jwt` が入る（Introspection は `none` を除く）。`grant_types_supported` に `jwt-bearer` の URN が入る。`*_endpoint_auth_signing_alg_values_supported` は `["RS256", "ES256"]` である。止めた方式は出さない。
+
+#### 構成上の決まり
+
+- `komainu-application` は `komainu-jose` に直接依存する（`komainu-jose` は I/O を持たず、port にしない）。検証は `assertion/verify.rs`、鍵のキャッシュは `assertion/jwks.rs`、定数は `assertion/mod.rs`（`ASSERTION_LEEWAY`、`ASSERTION_MAX_LIFETIME`、`ASSERTION_MAX_LEN`、`JWKS_CACHE_TTL`、`JWKS_MIN_REFETCH_INTERVAL`）にある。
+- `jwks_uri` の取得は `JwksFetcher` port の後ろにある。実装は `komainu-adapter-reqwest` の `ReqwestJwksFetcher` で、facade は feature `reqwest` で既定の fetcher を作る。fetcher を差し替えるには `KomainuBuilder::jwks_fetcher`、対応づけの解決を差し替えるには `KomainuBuilder::subject_resolver` を使う。
+- 保存は `0004_assertion.sql` が作る。`clients.jwks` と `clients.jwks_uri`（`private_key_jwt` のときだけ、ちょうど一方）、`grants.origin` の `jwt_bearer`、表 `trusted_issuers`、`trusted_issuer_clients`（外部キーはカスケード）、`issuer_subjects`（主キーは `(issuer_id, subject)`）、`used_assertions` である。テスト用のメモリ上のストアは、同じ適合テストを通る。
+
+#### 秘密とログ
+
+- アサーションと鍵の内容、シークレットはログに出さない。`jwks_uri` の SSRF 対策は [§4.7](#47-取得の安全性) と同じである。
+
 ## 5. 設計判断の記録
 
 ### CIMD のクライアントを `clients` の行にする
@@ -334,6 +432,56 @@ CIMD の `client_id` は公開の URL なので、攻撃者が正規のクライ
 - 却下した案: 登録や取得のときにエラーを返す。
 - 出どころ: `policy-access-token-audiences-validation/`（#109）
 
+### SAML アサーションに対応しない
+
+- 決めたこと: RFC 7522（SAML）は扱わない。
+- 理由: 要望がなく、XML 署名の検証が要るため。ロードマップで保留している。
+- 出どころ: #19、#50（クローズ済み）
+
+### 外部の発行者の鍵は JWKS を直接持つ
+
+- 決めたこと: 信頼する発行者の鍵は JWKS の直接指定だけにする。`jwks_uri` は使えない。
+- 理由: 発行者は運用者が登録するので、鍵の更新も CLI で足りる。`JwksResolver` は発行者にも再利用できる。
+- 出どころ: #51（`jwks_uri` を許すかの判断）
+
+### クライアント認証の `jti` を先に確定する
+
+- 決めたこと: クライアント認証の `jti` は、署名とクレームの検証の直後に専用のトランザクションで記録して確定する。
+- 理由: リクエストと一緒に巻き戻すと、認証の後に要求が失敗したとき、盗まれたアサーションを別の `grant_type` で再利用できる。確定すれば、後続が失敗しても再利用は `401` になる。RFC 7523 は要求ごとに新しいアサーションを作る前提なので、再送が `401` になる影響は小さい。
+- 却下した案: リクエストのトランザクションで記録する。
+- 出どころ: #19、PR #26
+
+### グラントのアサーションの `jti` はリクエストのトランザクションで記録する
+
+- 決めたこと: `jwt-bearer` の `jti` は、スコープなどを先に解決してから、リクエストのトランザクションで記録する。
+- 理由: 記録の後に起きる失敗がサーバーエラーだけになり、クライアントの落ち度で `jti` が消費されない。
+- 出どころ: #19、PR #26
+
+### 認証方式の切り替えを許さない
+
+- 決めたこと: `client update` で `client_secret_*` と `private_key_jwt` を行き来できない（`AdminError::Invalid`）。
+- 理由: シークレットと鍵の不変条件が崩れるため。新しいクライアントを登録する。
+- 出どころ: #19、PR #26
+
+### `jwks_uri` の取得をトランザクションの外で行う
+
+- 決めたこと: 取得は最大 5 秒かかるため、読み取り専用のトランザクションでクライアントを読んで閉じ、取得して検証し、`jti` の記録、リクエストのトランザクションの順に進める。リクエストのトランザクションでクライアントを読み直し、変わっていれば `client_changed` で拒否する。
+- 理由: 遅い JWKS の取得でコネクションプールを使い切らないため。
+- 出どころ: #19、PR #26
+
+### 取得に失敗したときは期限切れのキャッシュを使わない
+
+- 決めたこと: `jwks_uri` の取得の失敗では、期限切れの鍵で検証せず、`invalid_client` にする。
+- 理由: 失効した鍵で認証が通る窓を作らないため。
+- 出どころ: #19、PR #26
+
+### jwt-bearer でも使用を記録する（mark_used）
+
+- 決めたこと: `jwt-bearer` でトークンを発行したときも、グラントの保存の直後に `mark_used` を呼ぶ。拒否やスコープの失敗では呼ばない。
+- 理由: `jwt-bearer` だけを使う動的クライアントが、未使用のクライアントの削除で消されないようにするため。
+- 出どころ: #115、PR #123
+- 補足: 既存の `first_used_at` を埋めるマイグレーションは持たない。
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
@@ -351,3 +499,7 @@ CIMD の `client_id` は公開の URL なので、攻撃者が正規のクライ
 | 別のクライアント宛ての RAT を失効させるかを決める | #78 |
 | 事前登録のクライアントにも同意画面でリダイレクト先のホスト名を出す | #105 |
 | 信頼する発行者の `allowed_clients` に削除済みのクライアントを入れられる | #117 |
+| 信頼する発行者の鍵に `jwks_uri` を許すかを決める | #51 |
+| クライアントアサーションの `typ` ヘッダーを確かめるかを決める | #89 |
+| `jwt-bearer` のアクセストークンの有効期間をアサーションに合わせるかを決める | #135 |
+| アサーション認証の複数方式の併用と `client_id` の不一致を `invalid_client` にするかを決める | #136 |

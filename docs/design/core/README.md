@@ -18,7 +18,7 @@ komainu は Rust で書く OAuth 2.0 認可サーバーである。RFC 6749 の�
 ### やっていること
 
 - 認可エンドポイント（`response_type=code` のみ）とトークンエンドポイント（`authorization_code`、`client_credentials`、`refresh_token`）
-- クライアント認証 `client_secret_basic`（必須）と `client_secret_post`（クライアントごとに選ぶ）。`private_key_jwt` は後から足した拡張である（→ `clients/` の JWT アサーション）
+- クライアント認証 `client_secret_basic`（必須）と `client_secret_post`（クライアントごとに選ぶ）。`private_key_jwt` は後から足した拡張である（→ [clients §4.11 JWT アサーション](../clients/README.md#411-jwt-アサーション)）
 - リソースオーナーの認証を port で抽象化し、既定実装として内蔵のユーザーストア（ID とパスワード）、ログイン画面、ログインセッションを持つ
 - 同意画面と、同意の記憶（機密クライアントだけ）、クライアントごとの同意省略（`skip_consent`）
 - リフレッシュトークンのローテーションと、再利用の検知による Grant 単位の失効
