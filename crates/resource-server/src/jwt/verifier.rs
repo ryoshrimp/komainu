@@ -8,6 +8,7 @@ use komainu_jose::{Algorithm, JoseError, JwkSet, VerifyingKey, jws};
 use super::claims::{AccessTokenClaims, to_verified};
 use super::error::{BuildError, KeyFetchError};
 use super::keys::{KeyStore, KeysOutcome, Remote, State, Target};
+use crate::remote;
 use crate::server_url::{ServerUrlKind, authorization_server_metadata_url, check_server_url};
 use crate::{
     BearerToken, BoxFuture, Clock, SystemClock, TokenVerifier, VerifiedToken, VerifyError,
@@ -275,6 +276,8 @@ impl JwtVerifierBuilder {
             |name, d| time::Duration::try_from(d).map_err(|_| BuildError::InvalidSetting { name });
         let cache_ttl = to_time("cache_ttl", self.cache_ttl)?;
         let min_refetch_interval = to_time("min_refetch_interval", self.min_refetch_interval)?;
+        let http_client =
+            || remote::client(self.http_timeout).map_err(|e| BuildError::HttpClient(e.to_string()));
         let source_kind = self.source.kind();
         let prepared = match &self.source {
             KeySource::Discover => {
@@ -285,10 +288,20 @@ impl JwtVerifierBuilder {
                             reason,
                         }
                     })?;
-                Err(Target::Discover {
-                    metadata_url: authorization_server_metadata_url(&issuer),
-                    issuer: self.issuer.clone(),
-                })
+                let client = http_client()?;
+                let target = Target::Discover(Box::new(remote::Discovery::new(
+                    self.issuer.clone(),
+                    authorization_server_metadata_url(&issuer),
+                    "jwks_uri",
+                    remote::DiscoveryConfig {
+                        cache_ttl,
+                        min_refetch_interval,
+                        max_body_bytes: self.max_body_bytes,
+                    },
+                    Arc::clone(&self.clock),
+                    client.clone(),
+                )));
+                Err((target, client))
             }
             KeySource::JwksUri(uri) => {
                 check_server_url(uri, ServerUrlKind::Endpoint).map_err(|reason| {
@@ -297,7 +310,7 @@ impl JwtVerifierBuilder {
                         reason,
                     }
                 })?;
-                Err(Target::Fixed(uri.clone()))
+                Err((Target::Fixed(uri.clone()), http_client()?))
             }
             KeySource::Static(set) => {
                 if !set
@@ -314,27 +327,16 @@ impl JwtVerifierBuilder {
         // `Ok` is a static key set, `Err` a place to fetch from.
         let keys = match prepared {
             Ok(set) => KeyStore::Static(set),
-            Err(target) => {
-                let client = reqwest::Client::builder()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .timeout(self.http_timeout)
-                    .user_agent(concat!(
-                        "komainu-resource-server/",
-                        env!("CARGO_PKG_VERSION")
-                    ))
-                    .build()
-                    .map_err(|e| BuildError::HttpClient(e.to_string()))?;
-                KeyStore::Remote(Box::new(Remote {
-                    client,
-                    target,
-                    algorithms: self.algorithms.clone(),
-                    cache_ttl,
-                    min_refetch_interval,
-                    max_body_bytes: self.max_body_bytes,
-                    clock: Arc::clone(&self.clock),
-                    state: Mutex::new(State::default()),
-                }))
-            }
+            Err((target, client)) => KeyStore::Remote(Box::new(Remote {
+                client,
+                target,
+                algorithms: self.algorithms.clone(),
+                cache_ttl,
+                min_refetch_interval,
+                max_body_bytes: self.max_body_bytes,
+                clock: Arc::clone(&self.clock),
+                state: Mutex::new(State::default()),
+            })),
         };
         let validation = Validation::new(self.issuer.clone(), self.resource.clone())
             .require_typ("at+jwt")

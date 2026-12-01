@@ -5,9 +5,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use komainu_jose::{Algorithm, JwkSet};
 use time::{Duration, OffsetDateTime};
 
-use super::error::KeyFetchError;
+use super::error::{KeyFetchError, from_fetch, from_invalid_metadata};
 use super::fetch;
 use crate::Clock;
+use crate::remote::{self, DiscoveryError};
 
 pub(crate) enum KeysOutcome {
     Keys(Arc<JwkSet>),
@@ -24,10 +25,7 @@ pub(crate) enum KeyStore {
 /// Where the `jwks_uri` comes from.
 pub(crate) enum Target {
     Fixed(String),
-    Discover {
-        metadata_url: String,
-        issuer: String,
-    },
+    Discover(Box<remote::Discovery>),
 }
 
 pub(crate) struct Remote {
@@ -50,8 +48,6 @@ pub(crate) struct State {
     last_attempt: Option<OffsetDateTime>,
     fetching: usize,
     generation: u64,
-    metadata: Option<(String, OffsetDateTime)>,
-    metadata_last_attempt: Option<OffsetDateTime>,
 }
 
 impl State {
@@ -124,36 +120,18 @@ impl Remote {
     /// The `jwks_uri`: the setting, or the metadata's value. `None` when the metadata is not
     /// valid and fetching it would be too soon.
     async fn jwks_uri(&self) -> Result<Option<String>, KeyFetchError> {
-        let (metadata_url, issuer) = match &self.target {
+        let discovery = match &self.target {
             Target::Fixed(uri) => return Ok(Some(uri.clone())),
-            Target::Discover {
-                metadata_url,
-                issuer,
-            } => (metadata_url, issuer),
+            Target::Discover(discovery) => discovery,
         };
-        let now = self.clock.now();
-        {
-            let state = self.lock();
-            if let Some((uri, at)) = &state.metadata
-                && now - *at < self.cache_ttl
-            {
-                return Ok(Some(uri.clone()));
-            }
-            if self.too_soon(state.metadata_last_attempt, now) {
-                return Ok(None);
+        match discovery.get().await {
+            Ok(uri) => Ok(Some(uri)),
+            Err(DiscoveryError::TooSoon) => Ok(None),
+            Err(DiscoveryError::Fetch(e)) => Err(from_fetch(discovery.metadata_url(), e)),
+            Err(DiscoveryError::Invalid(e)) => {
+                Err(from_invalid_metadata(discovery.metadata_url(), e))
             }
         }
-        let result = async {
-            let body = fetch::get(&self.client, metadata_url, self.max_body_bytes).await?;
-            fetch::parse_metadata(metadata_url, &body, issuer)
-        }
-        .await;
-        let mut state = self.lock();
-        state.metadata_last_attempt =
-            Some(state.metadata_last_attempt.map_or(now, |at| at.max(now)));
-        let uri = result?;
-        state.metadata = Some((uri.clone(), now));
-        Ok(Some(uri))
     }
 
     /// Under one lock: drops the state of another `jwks_uri`, re-checks, and counts the fetch.
@@ -189,7 +167,13 @@ impl Remote {
         uri: &str,
         mut guard: Fetching<'_>,
     ) -> Result<Arc<JwkSet>, KeyFetchError> {
-        let body = fetch::get(&self.client, uri, self.max_body_bytes).await?;
+        let request = self
+            .client
+            .get(uri)
+            .header(reqwest::header::ACCEPT, "application/json");
+        let body = remote::read_body(request, self.max_body_bytes)
+            .await
+            .map_err(|e| from_fetch(uri, e))?;
         let keys = Arc::new(fetch::parse_jwks(uri, &body, &self.algorithms)?);
         guard.keys = Some(Arc::clone(&keys));
         Ok(keys)

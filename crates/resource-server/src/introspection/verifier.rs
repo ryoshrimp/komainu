@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 
-use super::endpoint::{Discovery, EndpointResolver};
-use super::error::{BuildError, IntrospectionError};
-use super::http;
+use super::endpoint::EndpointResolver;
+use super::error::{BuildError, IntrospectionError, from_fetch};
 use super::response::{Parsed, parse_response, to_verified};
+use crate::remote;
 use crate::server_url::{ServerUrlKind, authorization_server_metadata_url, check_server_url};
 use crate::{
     BearerToken, BoxFuture, Clock, SystemClock, TokenVerifier, VerifiedToken, VerifyError,
@@ -180,9 +180,9 @@ impl IntrospectionVerifier {
             ClientAuthMethod::ClientSecretPost => {}
         }
         let form = form_body(t, creds);
-        let body = http::send(request.body(form), &url, inner.max_body_bytes)
+        let body = remote::read_body(request.body(form), inner.max_body_bytes)
             .await
-            .map_err(VerifyError::new)?;
+            .map_err(|e| VerifyError::new(from_fetch(&url, e)))?;
         match parse_response(&body, &url).map_err(VerifyError::new)? {
             Parsed::Inactive => Ok(None),
             Parsed::Active(members) => Ok(to_verified(&members, inner.clock.now(), inner.leeway)),
@@ -339,24 +339,20 @@ impl IntrospectionVerifierBuilder {
                 (url.clone(), None)
             }
         };
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(self.http_timeout)
-            .user_agent(concat!(
-                "komainu-resource-server/",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .build()
-            .map_err(|e| BuildError::HttpClient(e.to_string()))?;
+        let client =
+            remote::client(self.http_timeout).map_err(|e| BuildError::HttpClient(e.to_string()))?;
         let resolver = match metadata_url {
-            Some(metadata_url) => EndpointResolver::Discover(Box::new(Discovery::new(
+            Some(metadata_url) => EndpointResolver::Discover(Box::new(remote::Discovery::new(
                 target.clone(),
                 metadata_url,
-                cache_ttl,
-                min_refetch_interval,
+                "introspection_endpoint",
+                remote::DiscoveryConfig {
+                    cache_ttl,
+                    min_refetch_interval,
+                    max_body_bytes: self.max_body_bytes,
+                },
                 Arc::clone(&self.clock),
                 client.clone(),
-                self.max_body_bytes,
             ))),
             None => EndpointResolver::Fixed(target.clone()),
         };

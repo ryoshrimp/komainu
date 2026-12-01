@@ -99,7 +99,6 @@
 
 mod endpoint;
 mod error;
-mod http;
 mod response;
 mod verifier;
 

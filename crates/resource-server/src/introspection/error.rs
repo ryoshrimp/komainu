@@ -1,3 +1,5 @@
+use crate::remote::{DiscoveryError, FetchError, InvalidMetadata};
+
 /// An invalid [`IntrospectionVerifierBuilder`](super::IntrospectionVerifierBuilder) setting.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -92,4 +94,33 @@ pub enum IntrospectionError {
         /// The metadata URL.
         url: String,
     },
+}
+
+/// Maps a failed body reading of `url`.
+pub(crate) fn from_fetch(url: &str, e: FetchError) -> IntrospectionError {
+    let url = url.to_owned();
+    match e {
+        FetchError::Timeout => IntrospectionError::Timeout { url },
+        FetchError::Transport { message } => IntrospectionError::Transport { url, message },
+        FetchError::Status { status } => IntrospectionError::Status { url, status },
+        FetchError::TooLarge { limit } => IntrospectionError::TooLarge { url, limit },
+    }
+}
+
+/// Maps a failed discovery of the metadata at `metadata_url`.
+pub(crate) fn from_discovery(metadata_url: &str, e: DiscoveryError) -> IntrospectionError {
+    let url = metadata_url.to_owned();
+    match e {
+        DiscoveryError::TooSoon => IntrospectionError::Unavailable { url },
+        DiscoveryError::Fetch(e) => from_fetch(metadata_url, e),
+        DiscoveryError::Invalid(e) => {
+            let reason = match e {
+                InvalidMetadata::NotObject => "not a JSON object",
+                InvalidMetadata::IssuerMismatch => "issuer does not match",
+                InvalidMetadata::MissingMember => "missing introspection_endpoint",
+                InvalidMetadata::MemberNotAllowed => "introspection_endpoint is not allowed",
+            };
+            IntrospectionError::InvalidMetadata { url, reason }
+        }
+    }
 }

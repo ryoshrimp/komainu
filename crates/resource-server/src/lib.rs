@@ -11,6 +11,8 @@ mod extract;
 mod layer;
 mod metadata;
 #[cfg(any(feature = "jwt", feature = "introspection"))]
+mod remote;
+#[cfg(any(feature = "jwt", feature = "introspection"))]
 mod scope;
 #[cfg(any(feature = "jwt", feature = "introspection"))]
 mod server_url;

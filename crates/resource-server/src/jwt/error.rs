@@ -1,3 +1,5 @@
+use crate::remote::{FetchError, InvalidMetadata};
+
 /// An invalid [`JwtVerifierBuilder`](super::JwtVerifierBuilder) setting.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -86,4 +88,30 @@ pub enum KeyFetchError {
     /// ago.
     #[error("no valid keys; the last fetch was too recent to try again")]
     Unavailable,
+}
+
+/// Maps a failed body reading of `url`.
+pub(crate) fn from_fetch(url: &str, e: FetchError) -> KeyFetchError {
+    let url = url.to_owned();
+    match e {
+        FetchError::Timeout => KeyFetchError::Timeout { url },
+        FetchError::Transport { message } => KeyFetchError::Transport { url, message },
+        FetchError::Status { status } => KeyFetchError::Status { url, status },
+        FetchError::TooLarge { limit } => KeyFetchError::TooLarge { url, limit },
+    }
+}
+
+/// Maps a failed discovery of the metadata at `url`. `TooSoon` is not an error of its own here,
+/// so it is the caller's to handle.
+pub(crate) fn from_invalid_metadata(url: &str, e: InvalidMetadata) -> KeyFetchError {
+    let reason = match e {
+        InvalidMetadata::NotObject => "not a JSON object",
+        InvalidMetadata::IssuerMismatch => "issuer does not match",
+        InvalidMetadata::MissingMember => "missing jwks_uri",
+        InvalidMetadata::MemberNotAllowed => "jwks_uri is not allowed",
+    };
+    KeyFetchError::InvalidMetadata {
+        url: url.to_owned(),
+        reason,
+    }
 }
