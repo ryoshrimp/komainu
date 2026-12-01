@@ -110,7 +110,7 @@ flowchart LR
 
 型の誤りは `invalid_client_metadata` にする（`redirect_uris` の誤りだけは `invalid_redirect_uri`）。知らないメンバーは無視する。管理者登録と同じ `Client` の不変条件を通し、別の検証を作らない。
 
-- `redirect_uris`: `authorization_code` を使うなら必須で 1〜10 個。リダイレクト URI の規則は [core](../core/client-environments.md#リダイレクト-uri-の照合と登録) のとおりで、DCR 側でも先に検査する。
+- `redirect_uris`: `authorization_code` を使うなら必須で 1〜10 個。リダイレクト URI の規則は [core](../core/README.md#リダイレクト-uri-の照合と登録) のとおりで、DCR 側でも先に検査する。
 - `token_endpoint_auth_method`: `client_secret_basic`（既定）、`client_secret_post`、`none`（公開クライアント）、`private_key_jwt`。サーバーの設定 `clients.allow_public` が偽（ライブラリでは `allow_public_clients`）なら `none` を拒否する。
 - `grant_types`: `authorization_code`（既定）、`refresh_token`、`client_credentials` の部分集合。`jwt-bearer` は拒否する。`client_credentials` は機密クライアントだけ、`refresh_token` は `authorization_code` と併用のときだけ。
 - `response_types`: `code` だけ。
