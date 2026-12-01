@@ -11,7 +11,7 @@ those two roles, from the main page and from its subpages
 and [Security Considerations](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations),
 and says whether komainu meets them. Requirements for an MCP client are in one row at the end.
 
-- Checked on: 2026-12-01, against the code at the commit that adds this file.
+- Checked on: 2026-12-01, against the code at the commit that adds this file. The rows marked Gap, Partially met, Not implemented and Met when configured, and all links, were re-checked on 2026-12-01.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
 - Design notes: [MCP authorization design](../design/mcp-authorization/README.md).
@@ -49,7 +49,7 @@ In the `Section` column, `Authorization` is the main page, and `Discovery`, `Reg
 | Registration, Overview 2 | SHOULD: support OAuth Client ID Metadata Documents | Met when configured | `[client_metadata_document] enabled = true`; draft-ietf-oauth-client-id-metadata-document-03 ([checklist](client-id-metadata-document.md)). The draft MCP names is `-00`; the rows below follow the requirements MCP lists |
 | Registration, CIMD | The AS advertises `client_id_metadata_document_supported` | Met when configured | `true` only when CIMD is enabled ([metadata.rs](../../crates/http/src/metadata.rs), [state.rs](../../crates/http/src/state.rs)). Test `the_metadata_advertises_support_only_when_enabled` |
 | Registration, CIMD | MUST: the `client_id` in the document equals the URL | Met | `interpret` ends with `ClientIdMismatch` ([document.rs](../../crates/application/src/client_metadata/document.rs)). See the CIMD checklist §4 |
-| Registration, CIMD | SHOULD: respect HTTP cache headers when caching the document | Partially met | `Cache-Control` `max-age` sets the time, clamped to 5 minutes to 24 hours; the default is 1 hour. The minimum is intentional: `no-store`, `no-cache` and a `max-age` under 5 minutes are still cached for 5 minutes ([mod.rs](../../crates/application/src/client_metadata/mod.rs), `clamp(MIN_TTL, MAX_TTL)`). CIMD checklist §6.2 |
+| Registration, CIMD | SHOULD: respect HTTP cache headers when caching the document | Partially met | `Cache-Control` `max-age` sets the time, clamped to 5 minutes to 24 hours; the default is 1 hour. The minimum is intentional: `no-store`, `no-cache` and a `max-age` under 5 minutes are still cached for 5 minutes ([mod.rs](../../crates/application/src/client_metadata/mod.rs), `clamp(MIN_TTL, MAX_TTL)`). CIMD checklist §6.2. The rest is tracked by #127. |
 | Registration, CIMD | MUST: the document is valid JSON and has the required fields | Met | `NotJson` for the `Content-Type` check ([metadata_document.rs](../../crates/adapter-reqwest/src/metadata_document.rs)); `InvalidDocument` when the body is not a JSON object or a required member is missing ([document.rs](../../crates/application/src/client_metadata/document.rs), lines 60 to 70). CIMD checklist §4 |
 | Registration, CIMD | SHOULD: fetch the document when the `client_id` is a URL | Met | `ClientMetadataDocumentResolver::prepare` on the first `/authorize`. CIMD checklist §6 |
 | Registration, CIMD | MUST: validate `redirect_uris` in the document | Met | `Client::check_redirect_uris` ([client.rs](../../crates/domain/src/client/client.rs)) and an exact match at `/authorize`. CIMD checklist §4.2 |
