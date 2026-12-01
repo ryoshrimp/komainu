@@ -364,9 +364,28 @@ a breaking change bumps the minor version.
   whose `code_challenge` was already used for an issued code of the same client, and writes the
   audit event `authorization.pkce_challenge_reused` (`AuditKind::AuthorizationPkceChallengeReused`).
   `AuthorizationCodeRepository::exists_with_challenge`.
+- `[clients] allow_private_use_redirect_schemes` (default `false`) and
+  `ApplicationConfig::allow_private_use_redirect_schemes` with the builder
+  `with_allow_private_use_redirect_schemes` ([#103](https://github.com/ryoshrimp/komainu/issues/103)).
+  `komainu_http::ErrorKind::RedirectUriSchemeNotAllowed` is the new error screen for a private-use
+  scheme at `/authorize` (the enum is `#[non_exhaustive]`).
 
 ### Changed
 
+- Breaking (default behavior): redirect URIs with a private-use scheme (`com.example.app:/cb`) are
+  now rejected by default, both at registration (administrator, DCR and CIMD) and at `/authorize`,
+  because MCP allows only `localhost` and HTTPS. Set
+  `[clients] allow_private_use_redirect_schemes = true` to get the old behavior back. Clients that
+  are already stored are affected: a CIMD client whose document has a private-use redirect URI is
+  treated as an invalid document the next time the document is fetched again (at `/authorize` or
+  `/token`), and all its grants, refresh tokens included, are revoked; a DCR client with such a URI
+  can no longer be updated with `PUT /register/{client_id}` (even to change only its name), because
+  the update sends all fields again and `redirect_uris` is validated; `/authorize` refuses the
+  stored URI. An administrator update that does not change `redirect_uris` still works.
+- Breaking (arguments, new values): `Client::check_redirect_uris` has the new argument
+  `allow_private_use`, and `NonRedirectableError` has the new variant `RedirectUriSchemeNotAllowed`.
+  A call must pass the argument, and an exhaustive `match` on `NonRedirectableError` no longer
+  compiles.
 - Breaking (new values): `ApplicationConfigError::JwtAccessTokenWithoutAudience`,
   `JwtAccessTokenWithoutSigning` and `JwtAccessTokenAlgorithmDisabled`. An exhaustive `match` on
   `ApplicationConfigError` no longer compiles.
