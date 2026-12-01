@@ -1204,3 +1204,61 @@ fn put_switches_the_format_and_keeps_the_grant() {
     let header = jws_part(next.access_token.expose(), 0);
     assert_eq!(header["typ"], "at+jwt");
 }
+
+#[test]
+fn private_use_redirect_uri_is_rejected_by_default() {
+    const MESSAGE: &str =
+        "client invariant violated: private-use redirect_uri schemes are not allowed";
+    let description = |error: RegistrationError| match error {
+        RegistrationError::Invalid {
+            code, description, ..
+        } => {
+            assert_eq!(code, RegistrationErrorCode::InvalidRedirectUri);
+            description
+        }
+        other => panic!("not an Invalid error: {other:?}"),
+    };
+    let (_fx, service) = fixture_with(
+        RegistrationPolicy::new(RegistrationMode::Open),
+        config().with_allow_public_clients(true),
+    );
+    let err = register(
+        &service,
+        json!({ "redirect_uris": ["com.example.app:/cb"], "token_endpoint_auth_method": "none" }),
+    )
+    .unwrap_err();
+    assert_eq!(description(err), MESSAGE);
+
+    let info = register(
+        &service,
+        json!({ "redirect_uris": ["https://app.example/cb"], "token_endpoint_auth_method": "none" }),
+    )
+    .unwrap();
+    let err = update(
+        &service,
+        &client_id(&info),
+        &token(&info),
+        json!({
+            "client_id": client_id(&info),
+            "redirect_uris": ["com.example.app:/cb"],
+            "token_endpoint_auth_method": "none"
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(description(err), MESSAGE);
+}
+
+#[test]
+fn private_use_redirect_uri_is_accepted_when_allowed() {
+    let (_fx, service) = fixture_with(
+        RegistrationPolicy::new(RegistrationMode::Open),
+        config()
+            .with_allow_public_clients(true)
+            .with_allow_private_use_redirect_schemes(true),
+    );
+    register(
+        &service,
+        json!({ "redirect_uris": ["com.example.app:/cb"], "token_endpoint_auth_method": "none" }),
+    )
+    .unwrap();
+}

@@ -283,6 +283,11 @@ impl AuthorizationService {
                         non_redirectable(NonRedirectableError::MissingRedirectUri)
                     }
                 })?;
+        if redirect_uri.is_private_use() && !deps.config.allow_private_use_redirect_schemes {
+            return Err(non_redirectable(
+                NonRedirectableError::RedirectUriSchemeNotAllowed,
+            ));
+        }
 
         // 4: state must be valid before it can be echoed.
         let fail = |code, description: &str| Rejection {

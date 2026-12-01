@@ -8,9 +8,9 @@ use komainu_application::{
     UnitOfWorkFactory,
 };
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientType, ClientUpdate, GrantType, NewPassword, Origin,
-    ResourceUri, ScopeSet, Secret, SigningAlgorithm, SigningPolicy, TokenEndpointAuthMethod,
-    Username,
+    AccessTokenFormat, Client, ClientName, ClientType, ClientUpdate, DomainError, GrantType,
+    NewPassword, Origin, RedirectUri, ResourceUri, ScopeSet, Secret, SigningAlgorithm,
+    SigningPolicy, TokenEndpointAuthMethod, Username,
 };
 use komainu_testkit::TestEnv;
 
@@ -975,4 +975,71 @@ fn disabled_algorithm_listing_returns_only_jwt_clients_with_a_disabled_algorithm
         .map(|(id, alg)| (id.as_inner().to_string(), alg))
         .collect();
     assert_eq!(found, vec![("c-es".to_owned(), SigningAlgorithm::Es256)]);
+}
+
+fn private_use() -> RedirectUri {
+    RedirectUri::try_new("com.example.app:/cb".to_owned()).unwrap()
+}
+
+fn is_invalid(err: &AdminError, message: &str) -> bool {
+    matches!(err, AdminError::Invalid(DomainError::ClientInvariant(m)) if *m == message)
+}
+
+#[test]
+fn private_use_redirect_uri_requires_the_flag() {
+    const MESSAGE: &str = "private-use redirect_uri schemes are not allowed";
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let mut input = public(&[GrantType::AuthorizationCode]);
+    input.redirect_uris = vec![private_use()];
+    let err = block_on(fx.admin.register_client(&ctx(), input)).unwrap_err();
+    assert!(is_invalid(&err, MESSAGE), "{err:?}");
+
+    let id = block_on(
+        fx.admin
+            .register_client(&ctx(), public(&[GrantType::AuthorizationCode])),
+    )
+    .unwrap()
+    .client
+    .id;
+    let update = ClientUpdate {
+        redirect_uris: Some(vec![private_use()]),
+        ..ClientUpdate::default()
+    };
+    let err = block_on(fx.admin.update_client(&ctx(), &id, update)).unwrap_err();
+    assert!(is_invalid(&err, MESSAGE), "{err:?}");
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(
+        view.redirect_uris,
+        vec![RedirectUri::try_new(REDIRECT.to_owned()).unwrap()]
+    );
+}
+
+#[test]
+fn update_without_redirect_uris_keeps_private_use_clients_editable() {
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let id = insert_dynamic_client(&fx, "dyn", "com.example.app:/cb");
+    let update = ClientUpdate {
+        name: Some(ClientName::try_new("Renamed".to_owned()).unwrap()),
+        ..ClientUpdate::default()
+    };
+    let view = block_on(fx.admin.update_client(&ctx(), &id, update)).unwrap();
+    assert_eq!(view.name.as_inner(), "Renamed");
+}
+
+#[test]
+fn confidential_private_use_redirect_uri_keeps_its_error() {
+    for allow in [false, true] {
+        let fx = Fixture::with_config(
+            config()
+                .with_allow_public_clients(true)
+                .with_allow_private_use_redirect_schemes(allow),
+        );
+        let mut input = confidential(&[GrantType::AuthorizationCode]);
+        input.redirect_uris = vec![private_use()];
+        let err = block_on(fx.admin.register_client(&ctx(), input)).unwrap_err();
+        assert!(
+            is_invalid(&err, "redirect_uri scheme or host is not allowed"),
+            "{err:?}"
+        );
+    }
 }
