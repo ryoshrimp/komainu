@@ -466,6 +466,8 @@ cargo test --workspace --features pg-tests   # needs Docker (PostgreSQL via test
 
 If you have [cargo-nextest](https://nexte.st) installed, `cargo nextest run --workspace` runs the same tests faster; nextest skips doctests, so also run `cargo test --doc --workspace`.
 
+Branches, the pull request flow and releases are described in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
