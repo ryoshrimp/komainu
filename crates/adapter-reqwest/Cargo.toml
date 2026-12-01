@@ -1,12 +1,12 @@
 [package]
-name = "komainu-adapter-http"
-description = "SSRF-safe JWKS fetcher adapter for komainu"
+name = "komainu-adapter-reqwest"
+description = "SSRF-safe fetchers of JWK Sets and OAuth client ID metadata documents for komainu, built on reqwest"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["oauth2", "jwks", "ssrf", "authentication"]
+keywords = ["oauth2", "jwks", "ssrf", "client-metadata", "reqwest"]
 categories = ["authentication", "web-programming::http-client"]
 
 [dependencies]

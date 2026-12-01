@@ -324,7 +324,7 @@ To turn it on:
 2. Set `allowed_hosts` to the hosts you trust (`app.example.com` or `*.example.com`). Empty
    accepts every host, so any site on the Internet can make a client; use a list in production.
 3. The server binary fetches documents by itself. A program that embeds the `komainu` crate needs
-   its `jwks-uri` feature (on by default), or its own fetcher passed with
+   its `reqwest` feature (on by default), or its own fetcher passed with
    `KomainuBuilder::with_metadata_document_fetcher`. Without either, `KomainuBuilder::build`
    returns `BuildError::MissingMetadataDocumentFetcher`.
 
@@ -463,12 +463,12 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-application` | use cases and the ports (traits) they need |
 | `komainu-adapter-postgres` | PostgreSQL implementation of the ports, with migrations |
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
+| `komainu-adapter-reqwest` | `ReqwestJwksFetcher` and `ReqwestMetadataDocumentFetcher`, which fetch client `jwks_uri` and client ID metadata documents |
 | `komainu-bearer` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer |
 | `komainu-bearer-jwt` | `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process |
 | `komainu-bearer-introspection` | `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
-| `komainu-adapter-http` | `ReqwestJwksFetcher`, which fetches client `jwks_uri` documents |
 | `komainu-jose` | JWS, JWK and JWT with RS256 and ES256 |
 
 ## Development

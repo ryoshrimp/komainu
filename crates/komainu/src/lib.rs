@@ -11,6 +11,7 @@
 //! | `std` (default) | [`adapter_std`]: system clock, OS randomness, Argon2id hasher; builder defaults |
 //! | `postgres` (default) | [`adapter_postgres`]: the PostgreSQL store |
 //! | `http` (default) | [`http`]: the axum router and the screens; [`Komainu::router`]; [`bearer`]: Bearer token helpers and protected resource metadata |
+//! | `reqwest` (default) | [`adapter_reqwest`]: SSRF-safe fetchers of `jwks_uri` and client ID metadata documents; the builder's default fetchers |
 //!
 //! The router is built for axum 0.8; add `axum = "0.8"` to your own dependencies to merge or
 //! nest it. komainu does not re-export axum.
@@ -71,8 +72,8 @@ pub use komainu_adapter_std as adapter_std;
 #[cfg(feature = "postgres")]
 pub use komainu_adapter_postgres as adapter_postgres;
 
-#[cfg(feature = "jwks-uri")]
-pub use komainu_adapter_http as adapter_http;
+#[cfg(feature = "reqwest")]
+pub use komainu_adapter_reqwest as adapter_reqwest;
 
 #[cfg(feature = "http")]
 pub use komainu_http as http;

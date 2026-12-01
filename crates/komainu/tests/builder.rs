@@ -563,7 +563,7 @@ mod signing {
     }
 }
 
-#[cfg(all(feature = "http", feature = "jwks-uri"))]
+#[cfg(all(feature = "http", feature = "reqwest"))]
 mod metadata_document {
     use std::sync::Arc;
 
@@ -652,8 +652,8 @@ mod metadata_document {
     }
 }
 
-#[cfg(not(feature = "jwks-uri"))]
-mod metadata_document_without_jwks_uri {
+#[cfg(not(feature = "reqwest"))]
+mod metadata_document_without_reqwest {
     use std::sync::Arc;
 
     use komainu::application::{ApplicationConfig, ClientMetadataDocumentPolicy};
@@ -684,7 +684,7 @@ mod metadata_document_without_jwks_uri {
         assert_eq!(
             error.to_string(),
             "a metadata document fetcher is required when client ID metadata documents are enabled; \
-             enable the `jwks-uri` feature or call KomainuBuilder::with_metadata_document_fetcher"
+             enable the `reqwest` feature or call KomainuBuilder::with_metadata_document_fetcher"
         );
     }
 

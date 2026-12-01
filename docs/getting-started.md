@@ -109,7 +109,7 @@ unused_client_ttl_secs = 86400      # 0 turns the deletion off, otherwise 3600 t
 
 The first `/authorize` for `https://app.example.com/oauth/client.json` fetches that document. The
 server binary has a fetcher; a program that embeds komainu with `default-features = false` and
-without the `jwks-uri` feature must call
+without the `reqwest` feature must call
 `KomainuBuilder::with_metadata_document_fetcher`, or `KomainuBuilder::build` fails with
 `BuildError::MissingMetadataDocumentFetcher`.
 

@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::{StatusCode, header};
 use axum::routing::get;
-use komainu_adapter_http::{JwksFetcherConfig, ReqwestJwksFetcher};
+use komainu_adapter_reqwest::{JwksFetcherConfig, ReqwestJwksFetcher};
 use komainu_application::{JwksFetchError, JwksFetcher};
 use komainu_domain::JwksUri;
 

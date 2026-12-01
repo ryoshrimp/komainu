@@ -6,7 +6,7 @@ members = [
     "crates/application",
     "crates/adapter-postgres",
     "crates/adapter-std",
-    "crates/adapter-http",
+    "crates/adapter-reqwest",
     "crates/testkit",
     "crates/http",
     "crates/bearer",
@@ -30,7 +30,7 @@ komainu-domain = { path = "crates/domain", version = "0.1.0-alpha.3" }
 komainu-application = { path = "crates/application", version = "0.1.0-alpha.3" }
 komainu-adapter-postgres = { path = "crates/adapter-postgres", version = "0.1.0-alpha.3" }
 komainu-adapter-std = { path = "crates/adapter-std", version = "0.1.0-alpha.3" }
-komainu-adapter-http = { path = "crates/adapter-http", version = "0.1.0-alpha.3" }
+komainu-adapter-reqwest = { path = "crates/adapter-reqwest", version = "0.1.0-alpha.3" }
 komainu-testkit = { path = "crates/testkit", version = "0.1.0-alpha.3" }
 komainu-http = { path = "crates/http", version = "0.1.0-alpha.3" }
 komainu-bearer = { path = "crates/bearer", version = "0.1.0-alpha.3" }

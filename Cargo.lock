@@ -2124,8 +2124,8 @@ version = "0.1.0-alpha.3"
 dependencies = [
  "axum",
  "http-body-util",
- "komainu-adapter-http",
  "komainu-adapter-postgres",
+ "komainu-adapter-reqwest",
  "komainu-adapter-std",
  "komainu-application",
  "komainu-bearer",
@@ -2137,19 +2137,6 @@ dependencies = [
  "time",
  "tokio",
  "tower",
-]
-
-[[package]]
-name = "komainu-adapter-http"
-version = "0.1.0-alpha.3"
-dependencies = [
- "axum",
- "komainu-application",
- "komainu-domain",
- "reqwest",
- "thiserror",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -2167,6 +2154,19 @@ dependencies = [
  "time",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "komainu-adapter-reqwest"
+version = "0.1.0-alpha.3"
+dependencies = [
+ "axum",
+ "komainu-application",
+ "komainu-domain",
+ "reqwest",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

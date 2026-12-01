@@ -5,8 +5,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use komainu::adapter_http::{MetadataDocumentFetcherConfig, ReqwestMetadataDocumentFetcher};
 use komainu::adapter_postgres::{PgStoreConfig, PgUnitOfWorkFactory};
+use komainu::adapter_reqwest::{MetadataDocumentFetcherConfig, ReqwestMetadataDocumentFetcher};
 use komainu::adapter_std::{OsSecureRandom, SystemClock};
 use komainu::application::{
     ApplicationConfig, ClientMetadataDocumentPolicy, MetadataDocumentFetcher, RegistrationPolicy,
