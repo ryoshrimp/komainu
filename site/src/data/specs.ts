@@ -89,7 +89,7 @@ export const specGroups: SpecGroup[] = [
         },
         plain: {
           en: [
-            'An app that works with several authorization servers can be tricked. An attacker runs one of the servers and makes the app send a code meant for an honest server to the attacker, or the other way around. This is called a mix-up attack. The fix is small: every answer carries an iss value that names the server it came from, and the app checks it.',
+            'An app that works with several authorization servers can be tricked. An attacker runs one of the servers and makes the app send a code meant for an honest server to the attacker, or the other way around. This is called a mix-up attack. The fix is small: every authorization response carries an iss value that names the server it came from, and the app checks it.',
             'komainu always supports it. Every authorization response that goes back to a client by redirect carries iss, and the server metadata says so. There is no option to turn it off.',
           ],
           ja: [
@@ -106,13 +106,13 @@ export const specGroups: SpecGroup[] = [
         urls: [rfc(9700)],
         title: { en: 'Best Current Practice for OAuth 2.0 Security', ja: 'Best Current Practice for OAuth 2.0 Security' },
         summary: {
-          en: 'The current security advice for OAuth 2.0. komainu follows it by default.',
+          en: 'The current security best practice for OAuth 2.0. komainu follows it by default.',
           ja: 'OAuth 2.0 のセキュリティに関する現行のベストプラクティスです。komainu はデフォルトでこれに従います。',
         },
         plain: {
           en: [
-            'OAuth 2.0 has been around for a long time, and people have learned which ways of using it get attacked. This document collects that experience as advice for authorization servers, clients and resource servers: match redirect URIs exactly, use PKCE, drop the implicit grant, keep tokens short-lived, and so on. It is a list of good habits, and each one answers a real attack.',
-            'komainu follows this advice by default, so most of the safe choices need no setting. The checklist goes through the advice that concerns an authorization server, and any item komainu does not yet meet is tracked in an issue.',
+            'OAuth 2.0 has been around for a long time, and people have learned which ways of using it get attacked. This document collects that experience as recommendations for authorization servers, clients and resource servers: match redirect URIs exactly, use PKCE, drop the implicit grant, keep tokens short-lived, and so on. Each recommendation answers a real attack.',
+            'komainu follows these recommendations by default, so most of the safe choices need no setting. The checklist goes through the recommendations that concern an authorization server, and any item komainu does not yet meet is tracked in an issue.',
           ],
           ja: [
             'OAuth 2.0 は長く使われる中で、どのような使い方が攻撃されやすいかが明らかになってきました。この文書は、その知見を認可サーバー、クライアント、リソースサーバー向けの推奨事項としてまとめたものです。リダイレクト URI を完全一致で照合する、PKCE を使う、インプリシットグラントを使わない、トークンの有効期間を短くする、などです。いずれも実際に起きた攻撃への対策です。',
@@ -139,7 +139,7 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'A bearer token works like a key card: whoever holds it can use it. This spec says how a client sends the token to an API (in the Authorization header, as "Bearer" followed by the token), and how the API answers when it refuses: a 401 or 403 status and a WWW-Authenticate header that says what went wrong.',
-            'komainu issues bearer tokens, and the komainu-resource-server crate does the API side: an axum layer and a few functions that read the token, check it and build the refusal. The checklist covers a resource server that uses that crate.',
+            'komainu issues bearer tokens, and the komainu-resource-server crate does the API side: an axum layer and a few functions that read the token, validate it and build the error response. The checklist covers a resource server that uses that crate.',
           ],
           ja: [
             'Bearer トークンは社員証のようなもので、持っていれば誰でも使えます。この仕様は、クライアントが API にトークンを送る方法（Authorization ヘッダーに「Bearer」とトークンを指定する）と、API がリクエストを拒否するときのレスポンス（401 または 403 のステータスコードと、エラーの内容を示す WWW-Authenticate ヘッダー）を定義しています。',
@@ -200,7 +200,7 @@ export const specGroups: SpecGroup[] = [
         urls: [rfc(9068)],
         title: { en: 'JWT Profile for OAuth 2.0 Access Tokens', ja: 'JWT Profile for OAuth 2.0 Access Tokens' },
         summary: {
-          en: 'A standard shape for access tokens that an API can check by itself.',
+          en: 'A standard format for access tokens that an API can verify on its own.',
           ja: 'API が単独で検証できる、アクセストークンの標準フォーマットです。',
         },
         plain: {
@@ -222,13 +222,13 @@ export const specGroups: SpecGroup[] = [
         urls: [rfc(9701)],
         title: { en: 'JWT Response for OAuth Token Introspection', ja: 'JWT Response for OAuth Token Introspection' },
         summary: {
-          en: 'The introspection answer as a signed JWT, so it can be kept as proof.',
+          en: 'The introspection response as a signed JWT, so it can be kept as proof.',
           ja: 'イントロスペクションのレスポンスを署名付き JWT で返し、証跡として保存できるようにします。',
         },
         plain: {
           en: [
-            'A normal introspection answer is plain JSON, so the API has to trust the connection it came through. With this spec the authorization server can sign the answer as a JWT. The API can then check who issued it and who it is for, and can keep it as proof of what the server said at that moment.',
-            'komainu can answer introspection in JSON or as a signed JWT, as the resource server asks. The signed answer needs signing keys to be set up, like JWT access tokens do.',
+            'A normal introspection response is plain JSON, so the API has to trust the connection it came through. With this spec the authorization server can sign the response as a JWT. The API can then check who issued it and who it is for, and can keep it as proof of what the server said at that moment.',
+            'komainu can answer introspection in JSON or as a signed JWT, as the resource server asks. The signed response needs signing keys to be set up, like JWT access tokens do.',
           ],
           ja: [
             '通常のイントロスペクションのレスポンスは単なる JSON なので、API は通信経路を信頼するしかありません。この仕様を使うと、認可サーバーがレスポンスを JWT として署名できます。API は発行者と宛先を検証でき、その時点で認可サーバーが何と応答したかの証跡として保存できます。',
@@ -316,12 +316,12 @@ export const specGroups: SpecGroup[] = [
         urls: [rfc(8252)],
         title: { en: 'OAuth 2.0 for Native Apps', ja: 'OAuth 2.0 for Native Apps' },
         summary: {
-          en: 'Rules for apps on phones and desktops.',
+          en: 'Best practices for apps on phones and desktops.',
           ja: 'モバイルアプリやデスクトップアプリ向けのベストプラクティスです。',
         },
         plain: {
           en: [
-            'A command-line tool or a phone app cannot keep a secret, because anyone can take the app apart. This spec says how such apps should sign users in: open the system browser rather than an embedded view, use PKCE, and receive the answer through a redirect to the app itself, such as a loopback address on the local machine or a link the operating system hands to the app.',
+            'A command-line tool or a phone app cannot keep a secret, because anyone can take the app apart. This spec says how such apps should sign users in: open the system browser rather than an embedded view, use PKCE, and receive the response through a redirect to the app itself, such as a loopback address on the local machine or a link the operating system hands to the app.',
             'komainu treats a native app as a public client, with no secret. It accepts loopback redirect URIs with any port and claimed https redirect URIs, and accepts private-use URI schemes only when the operator turns them on. Public clients are off by default, and work only when the operator sets clients.allow_public = true.',
           ],
           ja: [
@@ -338,7 +338,7 @@ export const specGroups: SpecGroup[] = [
         urls: [rfc(10017)],
         title: { en: 'OAuth 2.0 for Browser-Based Applications', ja: 'OAuth 2.0 for Browser-Based Applications' },
         summary: {
-          en: 'Rules for apps that run in the browser.',
+          en: 'Best practices for apps that run in the browser.',
           ja: 'ブラウザー上で動作するアプリ向けのベストプラクティスです。',
         },
         plain: {
@@ -365,7 +365,7 @@ export const specGroups: SpecGroup[] = [
         },
         plain: {
           en: [
-            'Registering every client in advance does not scale, and registering them on the fly fills the server with records. This draft takes a different route: a client uses an https URL as its client ID, and the authorization server fetches the JSON document at that URL to learn the client\'s redirect URIs, how it signs in, and its keys. The client needs no registration at all.',
+            'Registering every client in advance does not scale, and registering them on the fly fills the server with records. This draft takes a different route: a client uses an https URL as its client ID, and the authorization server fetches the JSON document at that URL to learn the client\'s redirect URIs, how it authenticates, and its keys. The client needs no registration at all.',
             'komainu supports this as an opt-in feature that is off by default. The operator can limit which hosts the server will fetch from with allowed_hosts. The draft is not an RFC yet and may change, so the checklist is for draft-03 only.',
           ],
           ja: [
