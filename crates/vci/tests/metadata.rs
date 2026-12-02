@@ -5,7 +5,7 @@ use http_body_util::BodyExt;
 use komainu_vci::{
     ClaimDescription, ClaimDisplay, ClaimPathElement, ConfigurationError, CredentialConfiguration,
     CredentialDisplay, CredentialIssuerMetadata, CredentialSigningAlg, DisplayError, IssuerDisplay,
-    Logo, MetadataError, Url,
+    Logo, MetadataError, NonceIssuer, NonceKey, Url,
 };
 use tower::ServiceExt;
 
@@ -13,6 +13,7 @@ const EXPECTED: &str = r##"{
   "credential_issuer": "https://issuer.example",
   "authorization_servers": ["https://auth.example"],
   "credential_endpoint": "https://issuer.example/credential",
+  "nonce_endpoint": "https://issuer.example/nonce",
   "display": [{"name": "Example Issuer", "locale": "en-US", "logo": {"uri": "https://issuer.example/logo.png", "alt_text": "Example logo"}}],
   "credential_configurations_supported": {
     "identity_sd_jwt": {
@@ -511,4 +512,110 @@ async fn into_response_has_the_same_headers_and_body() {
     assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=3600");
     assert_eq!(r.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
     assert_eq!(body(r).await, expected);
+}
+
+#[test]
+fn f8_nonce_endpoint() {
+    let bound = |issuer: &str| {
+        CredentialIssuerMetadata::builder(issuer)
+            .credential_configuration("a", sd_jwt())
+            .credential_configuration("b", sd_jwt().key_binding(["ES256"]))
+            .build()
+            .unwrap()
+    };
+    for (issuer, endpoint) in [
+        ("https://issuer.example", "https://issuer.example/nonce"),
+        ("https://issuer.example/", "https://issuer.example/nonce"),
+        (
+            "https://issuer.example/tenant",
+            "https://issuer.example/tenant/nonce",
+        ),
+    ] {
+        let m = bound(issuer);
+        assert_eq!(m.nonce_endpoint().map(Url::as_str), Some(endpoint));
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(json.contains(&format!(
+            r#""credential_endpoint":"{}","nonce_endpoint":"{endpoint}","#,
+            m.credential_endpoint()
+        )));
+    }
+    let none = minimal("https://issuer.example").unwrap();
+    assert_eq!(none.nonce_endpoint(), None);
+    assert!(
+        serde_json::to_value(&none)
+            .unwrap()
+            .get("nonce_endpoint")
+            .is_none()
+    );
+}
+
+#[test]
+fn f9_key_binding_algorithms() {
+    let build = |algs: &[&str]| {
+        CredentialIssuerMetadata::builder("https://issuer.example")
+            .credential_configuration("c", sd_jwt().key_binding(algs.iter().copied()))
+            .build()
+    };
+    assert!(build(&["ES256", "RS256"]).is_ok());
+    for bad in ["EdDSA", "ES384", "es256"] {
+        assert!(
+            matches!(
+                build(&[bad]),
+                Err(MetadataError::InvalidConfiguration {
+                    source: ConfigurationError::InvalidProofSigningAlgorithm,
+                    ..
+                })
+            ),
+            "{bad}"
+        );
+    }
+}
+
+fn nonce_app(metadata: &CredentialIssuerMetadata) -> axum::Router {
+    NonceIssuer::new(NonceKey::generate().unwrap()).router(metadata)
+}
+
+#[tokio::test]
+async fn f7_nonce_endpoint_serves() {
+    let metadata = CredentialIssuerMetadata::builder("https://issuer.example/tenant")
+        .credential_configuration("c", sd_jwt().key_binding(["ES256"]))
+        .build()
+        .unwrap();
+    let app = nonce_app(&metadata);
+    let request = |method: Method, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let response = app
+        .clone()
+        .oneshot(request(Method::POST, "/tenant/nonce"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let h = response.headers().clone();
+    assert_eq!(h[header::CONTENT_TYPE], "application/json;charset=UTF-8");
+    assert_eq!(h[header::CACHE_CONTROL], "no-store");
+    assert_eq!(h[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v.as_object().unwrap().len(), 1);
+    assert_eq!(v["c_nonce"].as_str().unwrap().len(), 76);
+
+    let response = app
+        .clone()
+        .oneshot(request(Method::GET, "/tenant/nonce"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+    // Without key binding nothing is served.
+    let plain = minimal("https://issuer.example").unwrap();
+    let response = nonce_app(&plain)
+        .oneshot(request(Method::POST, "/nonce"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }

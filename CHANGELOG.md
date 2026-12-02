@@ -27,9 +27,11 @@ a breaking change bumps the minor version.
   builder that checks the identifier, the authorization servers, the display and the Credential
   configurations for `dc+sd-jwt` and `mso_mdoc` (`CredentialConfiguration`, `ClaimDescription`,
   `IssuerDisplay`, `CredentialDisplay`). It serializes to the JSON document, and its `router()`
-  serves it at `/.well-known/openid-credential-issuer`. The crate depends on no other komainu crate. There is no
-  Credential endpoint yet, so komainu cannot issue credentials, and the metadata must not be
-  published in production until it exists. The checklist is
+  serves it at `/.well-known/openid-credential-issuer`. It also has a Nonce Endpoint (§7:
+  `NonceKey`, `NonceIssuer`, whose `router` answers `POST` with a stateless `c_nonce`) and publishes
+  `nonce_endpoint` when a configuration has `key_binding`. The crate depends on no komainu crate
+  other than `komainu-jose`. There is no Credential endpoint yet, so komainu cannot issue
+  credentials, and the metadata must not be published in production until it exists. The checklist is
   [docs/security/oid4vci.md](docs/security/oid4vci.md).
 - The `cnf` claim (RFC 7800) and JWK Thumbprint URI (RFC 9278), as parts for DPoP
   ([#32](https://github.com/ryoshrimp/komainu/issues/32)). `komainu-jose` has `JwkThumbprint`,
@@ -76,6 +78,10 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- Breaking: `CredentialConfiguration::key_binding` takes only `ES256` and `RS256`, the algorithms
+  `komainu-jose` can verify. `build()` rejects other names, such as `EdDSA`, with
+  `ConfigurationError::InvalidProofSigningAlgorithm`
+  ([#36](https://github.com/ryoshrimp/komainu/issues/36)).
 - `BearerLayer` answers `401 invalid_token` to a token that has a `cnf` claim, whether it
   is a JWT or comes from an introspection response, because it does not check the proof of possession. A token with a
   `cnf` that cannot be read is also `401 invalid_token`

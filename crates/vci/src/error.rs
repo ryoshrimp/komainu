@@ -61,8 +61,10 @@ pub enum ConfigurationError {
     /// A signing algorithm is listed twice.
     #[error("credential signing algorithm is listed twice")]
     DuplicateSigningAlgorithm,
-    /// The proof signing algorithm list is empty, or has an invalid JOSE name.
-    #[error("proof signing algorithms must be a non-empty list of asymmetric JOSE algorithm names")]
+    /// The proof signing algorithm list is empty, or has a name that komainu cannot verify.
+    #[error(
+        "proof signing algorithms must be a non-empty list of JOSE algorithms that komainu can verify (ES256, RS256)"
+    )]
     InvalidProofSigningAlgorithm,
     /// A proof signing algorithm is listed twice.
     #[error("proof signing algorithm is listed twice")]
@@ -100,4 +102,16 @@ pub enum DisplayError {
     /// A color is empty or has a control character.
     #[error("color must be non-empty and have no control characters")]
     InvalidColor,
+}
+
+/// Why a [`NonceKey`](crate::NonceKey) or a nonce could not be made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum NonceError {
+    /// The secret of a `NonceKey` is shorter than 32 bytes.
+    #[error("nonce key must be at least 32 bytes")]
+    KeyTooShort,
+    /// The random number generator of the OS failed.
+    #[error("the OS random number generator failed")]
+    Random,
 }
