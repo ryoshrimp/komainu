@@ -16,6 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 jwt = ["dep:komainu-jose", "dep:reqwest"]
 introspection = ["dep:reqwest"]
+dpop = ["dep:komainu-jose"]
 
 [dependencies]
 # Required by the root (the former bearer crate)
@@ -39,6 +40,8 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "tim
 axum.workspace = true
 rmcp = { workspace = true, features = ["server", "macros", "transport-streamable-http-server"] }
 url.workspace = true
+p256.workspace = true
+base64.workspace = true
 
 [[example]]
 name = "mcp_server"
@@ -53,6 +56,10 @@ name = "layer"
 
 [[test]]
 name = "metadata"
+
+[[test]]
+name = "dpop"
+required-features = ["dpop"]
 
 [[test]]
 name = "jwt_fetch"

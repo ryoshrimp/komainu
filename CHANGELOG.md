@@ -57,8 +57,8 @@ a breaking change bumps the minor version.
   `X5tS256` and `Unsupported`), `VerifiedToken::confirmation` and `VerifiedToken::with_confirmation`.
   `JwtVerifier` and `IntrospectionVerifier` read `cnf` into it. The checklists are
   [docs/security/rfc7800.md](docs/security/rfc7800.md) and
-  [docs/security/rfc9278.md](docs/security/rfc9278.md). The authorization server does not issue
-  tokens with `cnf` yet.
+  [docs/security/rfc9278.md](docs/security/rfc9278.md). The authorization server issues `cnf` with
+  `jkt` for a DPoP-bound token (see DPoP below).
 - Rich Authorization Requests ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396),
   [#31](https://github.com/ryoshrimp/komainu/issues/31); PAR is not part of it). `/authorize` and
   `/token` accept `authorization_details`, a JSON array of at most 10 elements and 2048 bytes. A
@@ -91,6 +91,46 @@ a breaking change bumps the minor version.
   `ClientMetadataDocumentPolicy`).
 - The migration `0016_rich_authorization_requests` stores the elements with the authorization
   request, the code, the grant and the access token, and the types with the client (`jsonb`).
+- DPoP ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449),
+  [#32](https://github.com/ryoshrimp/komainu/issues/32); PAR is not part of it). `POST /token`
+  accepts a DPoP proof in the `DPoP` header, for every grant (ES256 and RS256). With a proof, the
+  access token is bound to the proof's key (`token_type` `DPoP`, `cnf.jkt` in a JWT access token
+  and in the introspection response), and so is the refresh token of a public client. A proof can
+  be used once; a bad or repeated one is `invalid_dpop_proof`. With a nonce secret configured
+  (`DpopPolicy::with_nonce`), the endpoint answers `use_dpop_nonce` and sends `DPoP-Nonce`; the
+  nonce is stateless. The CORS preflight of `/token` and `/revoke` allows the `DPoP` header. The
+  authorization server metadata has `dpop_signing_alg_values_supported` (`["ES256", "RS256"]`), and
+  `ServerCapabilities` has the field `dpop_signing_algs`. The server reads the `[dpop]` section
+  (`iat_leeway_secs`, `nonce_secret`, `nonce_lifetime_secs`; `KOMAINU_DPOP__NONCE_SECRET`).
+  The checklist is [docs/security/rfc9449.md](docs/security/rfc9449.md).
+- `GET /authorize` accepts `dpop_jkt` (RFC 9449 §10). The authorization code is then bound to that
+  key: the token request needs a proof of the same key, or it fails with `invalid_grant`. A
+  malformed or repeated `dpop_jkt` is `invalid_request`.
+- `dpop_bound_access_tokens` (RFC 9449 §5.2) can be set in dynamic client registration (create,
+  update and read; a non-boolean value is `invalid_client_metadata`), in a client ID metadata
+  document, and with `client create` / `client update --dpop-bound-access-tokens <true|false>`.
+  `client show` prints it. A client with it must send a proof.
+- `komainu-resource-server` with the feature `dpop` accepts DPoP-bound tokens
+  ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §7). `BearerConfig::with_dpop` takes a
+  `DpopConfig` (a `DpopMode` of `Disabled`, `Allowed` or `Required`, the public origin, and a
+  `DpopReplayCache`; `InMemoryDpopReplayCache` is provided). In `Allowed` and `Required` mode,
+  `BearerLayer` checks `Authorization: DPoP` with the `DPoP` proof (method, URI, `ath`, `jkt`
+  against `cnf.jkt`, and replay of the `jti`) and puts `Authenticated` in the request.
+  `Authenticated::scheme()` tells `AuthScheme::Bearer` from `AuthScheme::Dpop`. `Required` refuses
+  Bearer tokens with `401`. A `DPoP` request that fails answers `401` with
+  `WWW-Authenticate: DPoP error="invalid_dpop_proof"` or `error="invalid_token"`; a replay cache
+  that is full or fails answers `503`. `Allowed` sends a `Bearer` and a `DPoP algs="ES256 RS256"`
+  challenge (`Challenge::header_values`, `Challenge::response_for`), and the 403 of
+  `require_scopes` names the scheme of the request. The protected resource metadata has
+  `dpop_signing_alg_values_supported` and, in `Required` mode, `dpop_bound_access_tokens_required`.
+  `IntrospectionVerifier` accepts `token_type` `DPoP` when `cnf.jkt` is present.
+- `komainu-application` exports `DpopPolicy`, `DpopPolicyError`, `DpopNonceConfig`, `DpopNonceSecret`
+  and `InvalidNonceSecret`, and `ApplicationConfig` has the field `dpop` and `with_dpop`.
+- `komainu-jose` has the module `dpop` (`verify_proof`, `normalize_htu`, `access_token_hash`) and
+  `komainu-domain` has `Jkt`.
+- The migration `0017_dpop` adds `dpop_jkt` to the authorization request, the code, the access
+  token and the refresh token, `dpop_bound_access_tokens` to the client, and the kind `dpop_proof`
+  to the used assertions.
 
 ### Changed
 
@@ -98,6 +138,20 @@ a breaking change bumps the minor version.
   `komainu-jose` can verify. `build()` rejects other names, such as `EdDSA`, with
   `ConfigurationError::InvalidProofSigningAlgorithm`
   ([#36](https://github.com/ryoshrimp/komainu/issues/36)).
+- Breaking (new values): `TokenError::InvalidDpopProof` and `TokenError::UseDpopNonce`
+  (`invalid_dpop_proof` and `use_dpop_nonce`, both `400`) and `BearerError::InvalidDpopProof`
+  (`401`, in `komainu-resource-server`); `TokenResponse::token_type` can be `"DPoP"`. Add the new
+  arm where you match them.
+- Breaking (new fields): `TokenRequest::dpop_proof`, `AuthorizeParams::dpop_jkt` (use
+  `..Default::default()` where you build it), `AccessTokenInfo::dpop_jkt`,
+  `IntrospectedToken::dpop_jkt`, `NewClient::dpop_bound_access_tokens`,
+  `RegisterClient::dpop_bound_access_tokens` and `ClientView::dpop_bound_access_tokens`
+  (`ClientUpdate` has an `Option<bool>` of the same name). For a store implementer, the records
+  `AuthorizationRequestRecord`, `AuthorizationCodeRecord`, `AccessTokenRecord` and
+  `RefreshTokenRecord` (and `NewAuthorizationRequest`) have the new field `dpop_jkt: Option<Jkt>`,
+  `ClientRecord` has `dpop_bound_access_tokens`, `AssertionKind` has the new value `DpopProof`,
+  and `AccessToken::issue` and `RefreshToken::issue` take the thumbprint. The conformance suite of
+  `komainu-testkit` checks them.
 - `BearerLayer` answers `401 invalid_token` to a token that has a `cnf` claim, whether it
   is a JWT or comes from an introspection response, because it does not check the proof of possession. A token with a
   `cnf` that cannot be read is also `401 invalid_token`

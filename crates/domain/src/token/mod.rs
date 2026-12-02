@@ -47,6 +47,7 @@ mod test_support {
                 redirect_uri: RedirectUri::try_new("https://a.example/cb".to_owned()).unwrap(),
                 redirect_uri_provided: true,
                 scope: scopes("read write"),
+                dpop_jkt: None,
                 resources: vec![res("https://a.example"), res("https://b.example")],
                 authorization_details: AuthorizationDetails::none(),
                 state: None,

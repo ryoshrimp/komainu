@@ -12,7 +12,7 @@ use komainu_domain::{
 use serde_json::Value;
 
 use super::error::RegistrationError;
-use super::metadata::{Members, localized, string, string_array};
+use super::metadata::{Members, boolean, localized, string, string_array};
 use crate::deps::Dependencies;
 
 /// Maps a `DomainError` that is not a redirect URI problem.
@@ -184,6 +184,7 @@ pub(super) fn validate(
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
         introspection_resources: Vec::new(),
+        dpop_bound_access_tokens: boolean(members, "dpop_bound_access_tokens")?.unwrap_or(false),
     };
     Ok((new, metadata))
 }

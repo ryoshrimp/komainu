@@ -117,6 +117,9 @@ pub struct CreateArgs {
     /// Algorithm for signing JWT introspection responses (RFC 9701).
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "RS256")]
     introspection_signed_response_alg: String,
+    /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`).
+    #[arg(long, value_name = "true|false")]
+    dpop_bound_access_tokens: Option<bool>,
     /// JWK Set file with the public keys (private_key_jwt).
     #[arg(long, value_name = "PATH", conflicts_with = "jwks_uri")]
     jwks_file: Option<PathBuf>,
@@ -204,6 +207,9 @@ pub struct UpdateArgs {
     /// Algorithm for signing JWT introspection responses (RFC 9701).
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
     introspection_signed_response_alg: Option<String>,
+    /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`).
+    #[arg(long, value_name = "true|false")]
+    dpop_bound_access_tokens: Option<bool>,
     #[arg(long, value_parser = AUTH_METHODS)]
     auth_method: Option<String>,
     /// JWK Set file with the public keys (private_key_jwt).
@@ -334,6 +340,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     &args.introspection_signed_response_alg,
                 )?,
                 introspection_resources: resource_uris(&args.introspection_resources)?,
+                dpop_bound_access_tokens: args.dpop_bound_access_tokens.unwrap_or(false),
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -436,6 +443,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 } else {
                     Some(resource_uris(&args.introspection_resources)?)
                 },
+                dpop_bound_access_tokens: args.dpop_bound_access_tokens,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

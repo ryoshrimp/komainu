@@ -624,3 +624,29 @@ fn access_token_ttl_that_overflows_does_not_panic_for_jwt() {
     )
     .unwrap();
 }
+
+#[test]
+fn a_dpop_bound_jwt_has_cnf_jkt() {
+    let fx = rs_fixture();
+    let client = register(&fx, jwt_client(&[API], SigningAlgorithm::Rs256));
+    let key = DpopKey::new();
+    let proof = key.proof("j1", fx.env.clock.now().unix_timestamp(), None);
+    let tokens = exchange(
+        &fx,
+        client.basic(),
+        with_dpop(grant_request("client_credentials", Some("read")), proof),
+    )
+    .unwrap();
+    assert_eq!(tokens.token_type, "DPoP");
+    let decoded = verify(&fx, &access_of(&tokens), API);
+    assert_eq!(decoded.claims.custom["cnf"]["jkt"], key.jkt);
+    // A Bearer token has no cnf.
+    let tokens = exchange(
+        &fx,
+        client.basic(),
+        grant_request("client_credentials", Some("read")),
+    )
+    .unwrap();
+    let decoded = verify(&fx, &access_of(&tokens), API);
+    assert!(decoded.claims.custom.get("cnf").is_none());
+}

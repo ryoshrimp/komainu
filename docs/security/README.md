@@ -21,9 +21,10 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | RFC 9207, Issuer Identification | [rfc9207.md](rfc9207.md) | Authorization server | — |
 | RFC 9278, JWK Thumbprint URI | [rfc9278.md](rfc9278.md) | Library (`komainu-jose`) | — |
 | RFC 9396, Rich Authorization Requests | [rfc9396.md](rfc9396.md) | Authorization server | #171, #172 |
-| RFC 9700, Security Best Current Practice | [rfc9700.md](rfc9700.md) | Authorization server | #2, #32, #40 |
+| RFC 9449, DPoP | [rfc9449.md](rfc9449.md) | Authorization server and resource server | — |
+| RFC 9700, Security Best Current Practice | [rfc9700.md](rfc9700.md) | Authorization server | #2, #40 |
 | RFC 9701, JWT Response for Token Introspection | [rfc9701.md](rfc9701.md) | Authorization server | #67 |
-| RFC 9728, Protected Resource Metadata | [rfc9728.md](rfc9728.md) | Resource server | #32 |
+| RFC 9728, Protected Resource Metadata | [rfc9728.md](rfc9728.md) | Resource server | — |
 | RFC 9901, SD-JWT | [rfc9901.md](rfc9901.md) | Issuer | — |
 | SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) | [sd-jwt-vc.md](sd-jwt-vc.md) | Issuer | — |
 | RFC 10017, OAuth 2.0 for Browser-Based Applications | [rfc10017.md](rfc10017.md) | Authorization server | #2 |

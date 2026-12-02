@@ -52,6 +52,8 @@ pub struct RegisterClient {
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
     pub introspection_resources: Vec<ResourceUri>,
+    /// RFC 9449 `dpop_bound_access_tokens`.
+    pub dpop_bound_access_tokens: bool,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -78,6 +80,7 @@ pub struct ClientView {
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
     pub introspection_resources: Vec<ResourceUri>,
+    pub dpop_bound_access_tokens: bool,
     pub active: bool,
     pub origin: ClientOrigin,
     /// Set once the client is logically deleted.
@@ -116,6 +119,7 @@ impl ClientView {
             introspection_allowed: client.introspection_allowed(),
             introspection_signed_response_alg: client.introspection_signed_response_alg(),
             introspection_resources: client.introspection_resources().to_vec(),
+            dpop_bound_access_tokens: client.dpop_bound_access_tokens(),
             active: client.is_active(),
             origin: client.origin(),
             deleted_at: client.deleted_at(),
@@ -355,6 +359,7 @@ impl AdminService {
                 introspection_allowed: input.introspection_allowed,
                 introspection_signed_response_alg: input.introspection_signed_response_alg,
                 introspection_resources: input.introspection_resources,
+                dpop_bound_access_tokens: input.dpop_bound_access_tokens,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

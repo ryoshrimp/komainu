@@ -27,6 +27,14 @@ pub enum TokenError {
     /// The client's metadata document could not be fetched now (503); retry later.
     #[error("temporarily_unavailable")]
     TemporarilyUnavailable,
+    /// The DPoP proof (RFC 9449) is invalid or was used before, or the client must send one and
+    /// did not.
+    #[error("invalid_dpop_proof")]
+    InvalidDpopProof,
+    /// The server wants its `DPoP-Nonce` in the proof (RFC 9449 §8). The HTTP layer adds the
+    /// header; see `TokenService::dpop_nonce`.
+    #[error("use_dpop_nonce")]
+    UseDpopNonce,
     #[error("store error: {0}")]
     Server(StoreError),
 }
@@ -60,6 +68,8 @@ impl TokenError {
             Self::InvalidTarget(_) => "invalid_target",
             Self::InvalidAuthorizationDetails(_) => "invalid_authorization_details",
             Self::TemporarilyUnavailable => "temporarily_unavailable",
+            Self::InvalidDpopProof => "invalid_dpop_proof",
+            Self::UseDpopNonce => "use_dpop_nonce",
             Self::Server(_) => "server_error",
         }
     }

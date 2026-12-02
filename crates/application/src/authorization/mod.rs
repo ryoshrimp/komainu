@@ -6,7 +6,7 @@ mod params;
 use komainu_domain::{
     AuthorizationCode, AuthorizationDetails, AuthorizationRequest, AuthorizationRequestId,
     AuthorizationRequestStatus, Client, ClientId, ClientOrigin, CodeChallenge, CodeChallengeMethod,
-    Consent, DeferredAuthorizationError, GrantType, LoginSession, NewAuthorizationRequest,
+    Consent, DeferredAuthorizationError, GrantType, Jkt, LoginSession, NewAuthorizationRequest,
     NewDeferredAuthorizationError, OpaqueToken, Origin, PkceChallenge, RedirectUri, ResourceUri,
     ScopeSet, State, Subject,
 };
@@ -422,6 +422,14 @@ impl AuthorizationService {
                 None => AuthorizationDetails::none(),
             };
 
+            // dpop_jkt (RFC 9449 §10).
+            let dpop_jkt = match params.dpop_jkt.as_deref() {
+                Some(raw) => Some(Jkt::parse(raw).map_err(|_| {
+                    fail(AuthorizeErrorCode::InvalidRequest, "dpop_jkt is malformed")
+                })?),
+                None => None,
+            };
+
             // 10: PKCE (RFC 7636); S256 only.
             let Some(challenge) = params.code_challenge.as_deref() else {
                 return Err(fail(
@@ -446,9 +454,17 @@ impl AuthorizationService {
                     "code_challenge is malformed",
                 )
             })?;
-            Ok((scope, resources, authorization_details, challenge, method))
+            Ok((
+                scope,
+                resources,
+                authorization_details,
+                dpop_jkt,
+                challenge,
+                method,
+            ))
         })();
-        let (scope, resources, authorization_details, challenge, method) = match validated {
+        let (scope, resources, authorization_details, dpop_jkt, challenge, method) = match validated
+        {
             Ok(validated) => validated,
             Err(rejection) => {
                 return self
@@ -495,6 +511,7 @@ impl AuthorizationService {
                 scope,
                 resources,
                 authorization_details,
+                dpop_jkt,
                 state,
                 csrf_token_hash: csrf.hash(),
                 pkce: PkceChallenge::new(challenge, method),

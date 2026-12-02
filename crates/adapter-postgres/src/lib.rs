@@ -186,6 +186,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0016_rich_authorization_requests.sql").into_sql_str(),
         false,
     );
+    let dpop = Migration::new(
+        17,
+        Cow::Borrowed("dpop"),
+        MigrationType::Simple,
+        include_str!("../migrations/0017_dpop.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -203,6 +210,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         authorization_codes_challenge_index,
         client_frame_ancestors,
         rich_authorization_requests,
+        dpop,
     ])
     .run(pool)
     .await

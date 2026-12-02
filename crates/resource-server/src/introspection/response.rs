@@ -1,8 +1,8 @@
 //! Reading the introspection response (RFC 7662 §2.2) and mapping it to a `VerifiedToken`.
 
-use crate::VerifiedToken;
 use crate::confirmation::parse_cnf;
 use crate::scope::parse_scope;
+use crate::{Confirmation, VerifiedToken};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
@@ -58,9 +58,11 @@ pub(crate) fn to_verified(
     now: OffsetDateTime,
     leeway: time::Duration,
 ) -> Option<VerifiedToken> {
+    let mut dpop = false;
     if let Some(token_type) = members.get("token_type") {
         match token_type {
             Value::String(t) if t.eq_ignore_ascii_case("Bearer") => {}
+            Value::String(t) if t.eq_ignore_ascii_case("DPoP") => dpop = true,
             _ => return None,
         }
     }
@@ -81,6 +83,10 @@ pub(crate) fn to_verified(
         None => None,
         Some(value) => Some(parse_cnf(value, None).ok()?),
     };
+    // A DPoP token is bound to a key, so it must say which one.
+    if dpop && !matches!(confirmation, Some(Confirmation::Jkt(_))) {
+        return None;
+    }
     let mut token = VerifiedToken::new(client_id, scopes, audiences, expires_at);
     if let Some(sub) = subject {
         token = token.with_subject(sub);

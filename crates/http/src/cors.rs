@@ -67,7 +67,7 @@ pub(crate) async fn preflight(headers: HeaderMap) -> Response {
         let out = response.headers_mut();
         for (name, value) in [
             (header::ACCESS_CONTROL_ALLOW_METHODS, "POST"),
-            (header::ACCESS_CONTROL_ALLOW_HEADERS, "Content-Type"),
+            (header::ACCESS_CONTROL_ALLOW_HEADERS, "Content-Type, DPoP"),
             (header::ACCESS_CONTROL_MAX_AGE, "600"),
         ] {
             out.insert(name, HeaderValue::from_static(value));

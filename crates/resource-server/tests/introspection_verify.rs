@@ -15,6 +15,8 @@ use komainu_resource_server::introspection::{
 use komainu_resource_server::{Confirmation, TokenVerifier, VerifiedToken};
 use serde_json::{Value, json};
 
+const THUMBPRINT: &str = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs";
+
 fn builder(a: &FakeAs, clock: &Arc<TestClock>) -> IntrospectionVerifierBuilder {
     IntrospectionVerifier::builder(
         IntrospectionEndpoint::Url(a.url()),
@@ -112,6 +114,22 @@ async fn optional_members() {
     assert!(verify(&v).await.is_some());
 }
 
+#[tokio::test]
+async fn dpop_token_type_needs_a_jkt() {
+    for token_type in ["DPoP", "dpop"] {
+        let (_a, v, _) = setup(with(|v| {
+            v["token_type"] = json!(token_type);
+            v["cnf"] = json!({"jkt": THUMBPRINT});
+        }))
+        .await;
+        let token = verify(&v).await.unwrap();
+        assert_eq!(
+            token.confirmation,
+            Some(Confirmation::Jkt(THUMBPRINT.to_owned()))
+        );
+    }
+}
+
 // ---- F-2 ----
 
 #[tokio::test]
@@ -142,7 +160,17 @@ async fn unusable_answers_are_none() {
         with(|v| v["scope"] = json!(1)),
         with(|v| v["sub"] = json!("")),
         with(|v| v["sub"] = json!(null)),
+        // A DPoP answer needs a `cnf.jkt`.
         with(|v| v["token_type"] = json!("DPoP")),
+        with(|v| {
+            v["token_type"] = json!("DPoP");
+            v["cnf"] = json!({"x5t#S256": THUMBPRINT});
+        }),
+        with(|v| {
+            v["token_type"] = json!("DPoP");
+            v["cnf"] = json!({"jkt": "short"});
+        }),
+        with(|v| v["token_type"] = json!("MAC")),
         with(|v| v["token_type"] = json!(1)),
         with(|v| v["token_type"] = json!(null)),
     ]);
@@ -419,8 +447,6 @@ async fn answers_are_not_cached() {
 }
 
 // ---- cnf ----
-
-const THUMBPRINT: &str = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs";
 
 #[tokio::test]
 async fn cnf_is_read() {

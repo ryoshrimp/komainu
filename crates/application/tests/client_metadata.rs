@@ -235,6 +235,34 @@ fn valid_document_registers_the_client_once() {
 }
 
 #[test]
+fn dpop_bound_access_tokens_defaults_off_and_must_be_a_boolean() {
+    let s = setup();
+    s.set(ok(doc(json!({}))));
+    s.authorize().unwrap();
+    assert!(!s.client(URL).unwrap().dpop_bound_access_tokens());
+
+    let s = setup();
+    s.set(ok(doc(json!({"dpop_bound_access_tokens": true}))));
+    s.authorize().unwrap();
+    assert!(s.client(URL).unwrap().dpop_bound_access_tokens());
+
+    for value in [json!("true"), json!(1), json!(null), json!([])] {
+        let s = setup();
+        // `null` removes the member in `doc_for`; build it by hand.
+        let body = if value.is_null() {
+            let mut d: Value = serde_json::from_str(&doc(json!({}))).unwrap();
+            d["dpop_bound_access_tokens"] = Value::Null;
+            d.to_string()
+        } else {
+            doc(json!({"dpop_bound_access_tokens": value}))
+        };
+        s.set(ok(body));
+        assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+        assert!(s.client(URL).is_none());
+    }
+}
+
+#[test]
 fn name_defaults_to_the_host() {
     let s = setup();
     s.set(ok(doc(json!({"client_name": null}))));
@@ -837,6 +865,18 @@ fn changed_metadata_is_audited_as_updated() {
     assert_eq!(s.client(URL).unwrap().name().as_inner(), "Renamed");
     assert_eq!(s.events(AuditKind::ClientUpdated).len(), 1);
     assert!(s.grant_active(grant));
+}
+
+#[test]
+fn dpop_bound_access_tokens_follows_a_refetched_document() {
+    let s = setup();
+    s.set(ok(doc(json!({"dpop_bound_access_tokens": false}))));
+    s.authorize().unwrap();
+    assert!(!s.client(URL).unwrap().dpop_bound_access_tokens());
+    s.expire();
+    s.set(ok(doc(json!({"dpop_bound_access_tokens": true}))));
+    s.authorize().unwrap();
+    assert!(s.client(URL).unwrap().dpop_bound_access_tokens());
 }
 
 #[test]

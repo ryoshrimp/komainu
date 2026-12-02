@@ -34,6 +34,14 @@ fn string(members: &Members, key: &str) -> Result<Option<String>, TerminalReason
     }
 }
 
+fn boolean(members: &Members, key: &str) -> Result<Option<bool>, TerminalReason> {
+    match members.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(TerminalReason::InvalidDocument),
+    }
+}
+
 fn string_array(members: &Members, key: &str) -> Result<Option<Vec<String>>, TerminalReason> {
     match members.get(key) {
         None => Ok(None),
@@ -221,6 +229,7 @@ pub(crate) fn interpret(
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
         introspection_resources: Vec::new(),
+        dpop_bound_access_tokens: boolean(&members, "dpop_bound_access_tokens")?.unwrap_or(false),
     };
     Ok((new, metadata))
 }

@@ -704,3 +704,23 @@ fn no_credentials_is_invalid_request_without_audit() {
     assert!(matches!(err, IntrospectionError::InvalidRequest), "{err:?}");
     assert_eq!(audit_count(&fx), before);
 }
+
+#[test]
+fn jwt_response_for_a_dpop_bound_token_has_token_type_and_cnf() {
+    let (fx, rs, client, _) = response_setup(SigningAlgorithm::Rs256);
+    let key = DpopKey::new();
+    let proof = key.proof("j1", fx.env.deps.clock.now().unix_timestamp(), None);
+    let tokens = exchange(
+        &fx,
+        client.basic(),
+        with_dpop(grant_request("client_credentials", Some("read")), proof),
+    )
+    .unwrap();
+    let access = access_of(&tokens);
+    let signed = introspect_jwt(&fx, rs.basic(), request(&access, None)).unwrap();
+    let (_, payload) = verify_response(&fx, &signed.jwt);
+    let inner = &payload["token_introspection"];
+    assert_eq!(inner["active"], true);
+    assert_eq!(inner["token_type"], "DPoP");
+    assert_eq!(inner["cnf"]["jkt"], key.jkt);
+}

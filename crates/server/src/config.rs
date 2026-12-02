@@ -6,11 +6,13 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use figment::Figment;
 use figment::providers::{Env, Format, Toml};
 use komainu::AesGcmKeySealer;
 use komainu::adapter_std::OsSecureRandom;
-use komainu::application::{HostPattern, RegistrationMode};
+use komainu::application::{DpopNonceSecret, DpopPolicy, HostPattern, RegistrationMode};
 use komainu::domain::{
     AccessTokenFormat, AuthorizationDetailType, GrantType, ResourceUri, ScopeToken, Secret,
     SigningAlgorithm, TokenEndpointAuthMethod,
@@ -56,6 +58,13 @@ active_days = 90
 prepublish_days = 7
 retire_overlap_days = 7
 rotation_interval_secs = 3600
+
+[dpop]
+# Empty disables server-provided nonces. Same format as signing.encryption_key (standard base64,
+# 32 bytes or more); `komainu key generate-encryption-key` makes one.
+nonce_secret = ""
+iat_leeway_secs = 60
+nonce_lifetime_secs = 300
 
 [clients]
 allow_public = false
@@ -123,6 +132,7 @@ pub struct Config {
     pub session: SessionConfig,
     pub oauth: OauthConfig,
     pub signing: SigningSection,
+    pub dpop: DpopSection,
     pub clients: ClientsConfig,
     pub registration: RegistrationConfig,
     pub client_metadata_document: ClientMetadataDocumentConfig,
@@ -193,6 +203,21 @@ impl SigningSection {
     /// Whether signing is turned on.
     pub fn enabled(&self) -> bool {
         !self.encryption_key.expose_secret_ref().trim().is_empty()
+    }
+}
+
+/// `[dpop]` (RFC 9449). An empty `nonce_secret` turns server-provided nonces off.
+#[derive(Debug, Deserialize)]
+pub struct DpopSection {
+    pub iat_leeway_secs: u64,
+    pub nonce_secret: Secret<String>,
+    pub nonce_lifetime_secs: u64,
+}
+
+impl DpopSection {
+    /// Whether server-provided nonces are turned on.
+    pub fn nonce_enabled(&self) -> bool {
+        !self.nonce_secret.expose_secret_ref().trim().is_empty()
     }
 }
 
@@ -506,6 +531,7 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
 
     validate_extension_points(&config.oauth)?;
     validate_signing(&config.signing)?;
+    dpop_policy(&config.dpop)?;
     metadata_config(&config.metadata)?;
     if config.metadata.signed_metadata && !config.signing.enabled() {
         return Err(invalid(
@@ -800,6 +826,38 @@ fn validate_extension_points(oauth: &OauthConfig) -> Result<(), ConfigError> {
 const MAX_DURATION_DAYS: u64 = 36_500;
 /// Largest value of a `*_secs` duration setting: 100 years, as `ApplicationConfig::MAX_DURATION`.
 const MAX_DURATION_SECS: u64 = MAX_DURATION_DAYS * 86_400; // 3_153_600_000
+
+/// Builds the `DpopPolicy` of `[dpop]`. Never puts `dpop.nonce_secret` into a message.
+pub fn dpop_policy(dpop: &DpopSection) -> Result<DpopPolicy, ConfigError> {
+    let policy = DpopPolicy::new()
+        .with_iat_leeway(std::time::Duration::from_secs(dpop.iat_leeway_secs))
+        .map_err(|_| invalid("dpop.iat_leeway_secs must be between 1 and 600"))?;
+    if !(10..=3600).contains(&dpop.nonce_lifetime_secs) {
+        return Err(invalid(
+            "dpop.nonce_lifetime_secs must be between 10 and 3600",
+        ));
+    }
+    if !dpop.nonce_enabled() {
+        return Ok(policy);
+    }
+    let bytes = Secret::new(
+        STANDARD
+            .decode(dpop.nonce_secret.expose_secret_ref().trim())
+            .map_err(|_| {
+                invalid(
+                    "dpop.nonce_secret must be in standard base64 (see `komainu key generate-encryption-key`)",
+                )
+            })?,
+    );
+    let secret = DpopNonceSecret::new(bytes.expose_secret_ref().clone())
+        .map_err(|_| invalid("dpop.nonce_secret must be at least 32 bytes"))?;
+    policy
+        .with_nonce(
+            secret,
+            std::time::Duration::from_secs(dpop.nonce_lifetime_secs),
+        )
+        .map_err(|_| invalid("dpop.nonce_lifetime_secs must be between 10 and 3600"))
+}
 
 /// Never puts `signing.encryption_key` into a message.
 fn validate_signing(signing: &SigningSection) -> Result<(), ConfigError> {
@@ -1119,6 +1177,8 @@ mod tests {
         if section == "[signing]" {
             let base = EXAMPLE.replace("[signing]\n", "");
             format!("{base}\n[signing]\n{extra}\n")
+        } else if section == "[dpop]" {
+            format!("{EXAMPLE}\n[dpop]\n{extra}\n")
         } else {
             EXAMPLE.replace(section, &format!("{section}\n{extra}"))
         }
@@ -1164,6 +1224,88 @@ mod tests {
                     .expect_err(line)
                     .to_string();
                 assert!(error.contains("signing."), "{line}: {error}");
+                assert!(!error.contains("hunter2"), "{error}");
+            }
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn dpop_defaults() {
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", EXAMPLE)?;
+            let config = load_validated(jail).expect("valid");
+            assert_eq!(config.dpop.iat_leeway_secs, 60);
+            assert_eq!(config.dpop.nonce_lifetime_secs, 300);
+            assert!(!config.dpop.nonce_enabled());
+            let policy = dpop_policy(&config.dpop).expect("policy");
+            assert_eq!(policy.iat_leeway(), std::time::Duration::from_secs(60));
+            assert!(policy.nonce().is_none());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn dpop_settings_are_validated() {
+        Jail::expect_with(|jail| {
+            let long = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU=";
+            let ok = with_extra(
+                jail,
+                "[dpop]",
+                &format!(
+                    "nonce_secret = \"{long}\"\niat_leeway_secs = 600\nnonce_lifetime_secs = 10"
+                ),
+            )
+            .expect("valid");
+            assert!(ok.dpop.nonce_enabled());
+            let policy = dpop_policy(&ok.dpop).expect("policy");
+            assert_eq!(policy.iat_leeway(), std::time::Duration::from_secs(600));
+            assert_eq!(
+                policy.nonce().expect("nonce").lifetime(),
+                std::time::Duration::from_secs(10)
+            );
+            assert!(!format!("{ok:?}").contains(long));
+            // 31 bytes are rejected and 32 bytes accepted.
+            let b31 = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNA==";
+            let b32 = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU=";
+            with_extra(jail, "[dpop]", &format!("nonce_secret = \"{b32}\"")).expect("32 bytes");
+            let bad: [(String, &str); 9] = [
+                (
+                    "iat_leeway_secs = 0".into(),
+                    "iat_leeway_secs must be between 1 and 600",
+                ),
+                (
+                    "iat_leeway_secs = 601".into(),
+                    "iat_leeway_secs must be between 1 and 600",
+                ),
+                (
+                    "nonce_lifetime_secs = 9".into(),
+                    "nonce_lifetime_secs must be between 10 and 3600",
+                ),
+                (
+                    "nonce_lifetime_secs = 3601".into(),
+                    "nonce_lifetime_secs must be between 10 and 3600",
+                ),
+                (
+                    format!("nonce_secret = \"{long}\"\nnonce_lifetime_secs = 3601"),
+                    "nonce_lifetime_secs must be between 10 and 3600",
+                ),
+                (
+                    "nonce_secret = \"hunter2-not-base64\"".into(),
+                    "standard base64",
+                ),
+                ("nonce_secret = \"AAAA\"".into(), "at least 32 bytes"),
+                (format!("nonce_secret = \"{b31}\""), "at least 32 bytes"),
+                (
+                    "nonce_secret = \"AAAA\"\nnonce_lifetime_secs = 0".into(),
+                    "nonce_lifetime_secs must be",
+                ),
+            ];
+            for (line, expected) in bad {
+                let error = with_extra(jail, "[dpop]", &line)
+                    .expect_err(&line)
+                    .to_string();
+                assert!(error.contains(expected), "{line}: {error}");
                 assert!(!error.contains("hunter2"), "{error}");
             }
             Ok(())

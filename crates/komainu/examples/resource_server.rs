@@ -74,6 +74,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
                 introspection_resources: Vec::new(),
+                dpop_bound_access_tokens: false,
             },
         )
         .await?;

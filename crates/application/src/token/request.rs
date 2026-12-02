@@ -1,7 +1,8 @@
 use std::fmt;
 
 use komainu_domain::{
-    AuthorizationDetails, ClientId, GrantId, OpaqueToken, ResourceUri, ScopeSet, Secret, Subject,
+    AuthorizationDetails, ClientId, GrantId, Jkt, OpaqueToken, ResourceUri, ScopeSet, Secret,
+    Subject,
 };
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
@@ -52,9 +53,18 @@ pub struct TokenRequest {
     pub resources: Vec<String>,
     /// Names of the above parameters that appeared more than once.
     pub duplicated: Vec<&'static str>,
+    /// The value of the `DPoP` header (RFC 9449), if the HTTP layer found exactly one.
+    pub dpop_proof: Option<String>,
 }
 
 impl TokenRequest {
+    /// Sets the value of the `DPoP` header. The form (`from_pairs`) never sets it.
+    #[must_use]
+    pub fn with_dpop_proof(mut self, proof: String) -> Self {
+        self.dpop_proof = Some(proof);
+        self
+    }
+
     /// `client_id` and `client_secret` are not read here (the HTTP layer extracts them).
     pub fn from_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Self {
         let pairs: Vec<(String, String)> = pairs.into_iter().collect();
@@ -95,6 +105,7 @@ impl TokenRequest {
             authorization_details,
             resources,
             duplicated,
+            dpop_proof: None,
         }
     }
 }
@@ -127,6 +138,7 @@ impl fmt::Debug for TokenRequest {
             )
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
+            .field("dpop_proof", &Redacted(&self.dpop_proof))
             .finish()
     }
 }
@@ -135,7 +147,7 @@ impl fmt::Debug for TokenRequest {
 #[derive(Debug)]
 pub struct TokenResponse {
     pub access_token: OpaqueToken,
-    /// Always "Bearer".
+    /// "Bearer", or "DPoP" when the request carried a DPoP proof (RFC 9449).
     pub token_type: &'static str,
     pub expires_in: u64,
     pub refresh_token: Option<OpaqueToken>,
@@ -161,6 +173,8 @@ pub struct AccessTokenInfo {
     pub authorization_details: AuthorizationDetails,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
+    /// The thumbprint of the key the token is bound to (RFC 9449). `None` for a Bearer token.
+    pub dpop_jkt: Option<Jkt>,
 }
 
 /// The `token_type_hint` values (RFC 7009 §2.1).
@@ -251,6 +265,10 @@ impl fmt::Debug for IntrospectionRequest {
 
 /// The answer of `TokenService::introspect` (RFC 7662 §2.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "boxing the public variant would be a breaking change"
+)]
 pub enum Introspection {
     /// `{"active": false}`.
     Inactive,
@@ -285,7 +303,10 @@ impl Serialize for Introspection {
             map.serialize_entry("scope", &scope)?;
         }
         map.serialize_entry("client_id", token.client_id.as_inner())?;
-        map.serialize_entry("token_type", "Bearer")?;
+        match &token.dpop_jkt {
+            Some(_) => map.serialize_entry("token_type", "DPoP")?,
+            None => map.serialize_entry("token_type", "Bearer")?,
+        }
         map.serialize_entry("exp", &token.expires_at.unix_timestamp())?;
         map.serialize_entry("iat", &token.issued_at.unix_timestamp())?;
         map.serialize_entry("sub", &token.subject)?;
@@ -303,6 +324,9 @@ impl Serialize for Introspection {
                 "authorization_details",
                 &token.authorization_details.to_json(),
             )?;
+        }
+        if let Some(jkt) = &token.dpop_jkt {
+            map.serialize_entry("cnf", &serde_json::json!({ "jkt": jkt.as_str() }))?;
         }
         map.end()
     }
@@ -326,6 +350,8 @@ pub struct IntrospectedToken {
     pub authorization_details: AuthorizationDetails,
     /// The presented JWT's `jti`. `None` for an opaque token.
     pub jti: Option<String>,
+    /// The thumbprint of the key the token is bound to (RFC 9449). `None` for a Bearer token.
+    pub dpop_jkt: Option<Jkt>,
 }
 
 #[cfg(test)]
@@ -347,6 +373,7 @@ mod tests {
             audiences: audiences.iter().map(|a| (*a).to_owned()).collect(),
             authorization_details: AuthorizationDetails::none(),
             jti: jti.map(str::to_owned),
+            dpop_jkt: None,
         })
     }
 
