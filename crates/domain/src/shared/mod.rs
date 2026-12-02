@@ -2,6 +2,7 @@
 
 mod authorization_details;
 mod client_id;
+mod jkt;
 mod jwks;
 mod origin;
 mod pkce;
@@ -16,6 +17,7 @@ pub use authorization_details::{
     AuthorizationDetail, AuthorizationDetailType, AuthorizationDetails, InvalidAuthorizationDetails,
 };
 pub use client_id::{ClientId, ClientName};
+pub use jkt::{InvalidJkt, Jkt};
 pub use jwks::{ClientKeys, JwksDocument, JwksUri};
 pub use origin::Origin;
 pub use pkce::{CodeChallenge, CodeChallengeMethod, CodeVerifier, PkceChallenge};

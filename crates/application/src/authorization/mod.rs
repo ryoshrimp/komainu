@@ -495,6 +495,7 @@ impl AuthorizationService {
                 scope,
                 resources,
                 authorization_details,
+                dpop_jkt: None,
                 state,
                 csrf_token_hash: csrf.hash(),
                 pkce: PkceChallenge::new(challenge, method),

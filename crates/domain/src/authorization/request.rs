@@ -6,7 +6,7 @@ use time::{Duration, OffsetDateTime};
 use super::event::AuthorizationRequestEvent;
 use crate::error::DomainError;
 use crate::{
-    AuthorizationDetails, AuthorizationRequestId, ClientId, OpaqueToken, PkceChallenge,
+    AuthorizationDetails, AuthorizationRequestId, ClientId, Jkt, OpaqueToken, PkceChallenge,
     RedirectUri, ResourceUri, ScopeSet, State, Subject, TokenHash,
 };
 
@@ -58,6 +58,8 @@ pub struct NewAuthorizationRequest {
     pub resources: Vec<ResourceUri>,
     /// RFC 9396; empty when the request carried none.
     pub authorization_details: AuthorizationDetails,
+    /// RFC 9449 `dpop_jkt`: the key the authorization code is bound to.
+    pub dpop_jkt: Option<Jkt>,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -80,6 +82,7 @@ pub struct AuthorizationRequest {
     scope: ScopeSet,
     resources: Vec<ResourceUri>,
     authorization_details: AuthorizationDetails,
+    dpop_jkt: Option<Jkt>,
     state: Option<State>,
     csrf_token_hash: TokenHash,
     pkce: PkceChallenge,
@@ -102,6 +105,7 @@ pub struct AuthorizationRequestRecord {
     pub scope: ScopeSet,
     pub resources: Vec<ResourceUri>,
     pub authorization_details: AuthorizationDetails,
+    pub dpop_jkt: Option<Jkt>,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -126,6 +130,7 @@ impl AuthorizationRequest {
             scope: new.scope,
             resources: new.resources,
             authorization_details: new.authorization_details,
+            dpop_jkt: new.dpop_jkt,
             state: new.state,
             csrf_token_hash: new.csrf_token_hash,
             pkce: new.pkce,
@@ -168,6 +173,10 @@ impl AuthorizationRequest {
             }
         }
         out
+    }
+
+    pub fn dpop_jkt(&self) -> Option<&Jkt> {
+        self.dpop_jkt.as_ref()
     }
 
     pub fn state(&self) -> Option<&State> {
@@ -263,6 +272,7 @@ impl AuthorizationRequest {
             scope: self.scope.clone(),
             resources: self.resources.clone(),
             authorization_details: self.authorization_details.clone(),
+            dpop_jkt: self.dpop_jkt.clone(),
             state: self.state.clone(),
             csrf_token_hash: self.csrf_token_hash,
             pkce: self.pkce.clone(),
@@ -284,6 +294,7 @@ impl AuthorizationRequest {
             scope: record.scope,
             resources: record.resources,
             authorization_details: record.authorization_details,
+            dpop_jkt: record.dpop_jkt,
             state: record.state,
             csrf_token_hash: record.csrf_token_hash,
             pkce: record.pkce,
@@ -328,6 +339,7 @@ pub(super) mod tests {
                 scope: ScopeSet::parse("read").unwrap(),
                 resources: Vec::new(),
                 authorization_details: AuthorizationDetails::none(),
+                dpop_jkt: None,
                 state: Some(State::try_new("xyz".to_owned()).unwrap()),
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),
@@ -445,6 +457,7 @@ pub(super) mod tests {
                 scope: ScopeSet::parse("read").unwrap(),
                 resources: Vec::new(),
                 authorization_details: AuthorizationDetails::none(),
+                dpop_jkt: None,
                 state: None,
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),

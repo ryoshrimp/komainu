@@ -1282,6 +1282,7 @@ mod tests {
                 ScopeSet::empty(),
                 Vec::new(),
                 AuthorizationDetails::none(),
+                None,
                 cutoff + Duration::days(1),
                 Duration::hours(1),
             )

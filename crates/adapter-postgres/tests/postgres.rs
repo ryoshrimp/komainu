@@ -220,6 +220,7 @@ async fn seed_code_and_client(db: &TestDb) {
     client.secret_hash = Some(opaque("client-secret").hash());
     let now = time::OffsetDateTime::now_utc();
     let code = AuthorizationCodeRecord {
+        dpop_jkt: None,
         id: opaque("the-code").hash(),
         client_id: cid("c1"),
         subject: subject("alice"),

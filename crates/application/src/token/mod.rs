@@ -1276,6 +1276,7 @@ impl TokenService {
             scope.clone(),
             audiences.clone(),
             details.clone(),
+            None,
             now,
             deps.config.access_token_ttl,
         )
@@ -1293,6 +1294,7 @@ impl TokenService {
                 now,
                 deps.config.refresh_token_ttl,
                 deps.config.refresh_token_max_lifetime,
+                None,
             )
             .map_err(domain_failure)?;
             uow.refresh_tokens().insert(&record).await?;

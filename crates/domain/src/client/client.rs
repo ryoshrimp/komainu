@@ -450,6 +450,7 @@ pub struct Client {
     introspection_allowed: bool,
     introspection_signed_response_alg: SigningAlgorithm,
     introspection_resources: Vec<ResourceUri>,
+    dpop_bound_access_tokens: bool,
     status: ClientStatus,
     origin: ClientOrigin,
     registration_metadata: Option<RegistrationMetadata>,
@@ -487,6 +488,8 @@ pub struct ClientRecord {
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
     pub introspection_resources: Vec<ResourceUri>,
+    /// RFC 9449 §5.2: every access token issued to the client is DPoP-bound.
+    pub dpop_bound_access_tokens: bool,
     pub status: ClientStatus,
     pub origin: ClientOrigin,
     /// `Some` exactly when `origin` is `Dynamic` (enforced by storage, not by `from_record`).
@@ -588,6 +591,7 @@ impl Client {
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
             introspection_resources: new.introspection_resources,
+            dpop_bound_access_tokens: false,
             status: ClientStatus::Active,
             origin,
             registration_metadata,
@@ -661,6 +665,7 @@ impl Client {
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
             introspection_resources: new.introspection_resources,
+            dpop_bound_access_tokens: false,
             status: self.status,
             origin: self.origin,
             registration_metadata: Some(registration.metadata),
@@ -723,6 +728,7 @@ impl Client {
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
             introspection_resources: new.introspection_resources,
+            dpop_bound_access_tokens: false,
             status: self.status,
             origin: self.origin,
             registration_metadata: None,
@@ -852,6 +858,7 @@ impl Client {
             introspection_resources: update
                 .introspection_resources
                 .unwrap_or_else(|| self.introspection_resources.clone()),
+            dpop_bound_access_tokens: self.dpop_bound_access_tokens,
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1037,6 +1044,10 @@ impl Client {
         self.introspection_signed_response_alg
     }
 
+    pub fn dpop_bound_access_tokens(&self) -> bool {
+        self.dpop_bound_access_tokens
+    }
+
     pub fn introspection_resources(&self) -> &[ResourceUri] {
         &self.introspection_resources
     }
@@ -1130,6 +1141,7 @@ impl Client {
             introspection_allowed: self.introspection_allowed,
             introspection_signed_response_alg: self.introspection_signed_response_alg,
             introspection_resources: self.introspection_resources.clone(),
+            dpop_bound_access_tokens: self.dpop_bound_access_tokens,
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1165,6 +1177,7 @@ impl Client {
             introspection_allowed: record.introspection_allowed,
             introspection_signed_response_alg: record.introspection_signed_response_alg,
             introspection_resources: record.introspection_resources,
+            dpop_bound_access_tokens: record.dpop_bound_access_tokens,
             status: record.status,
             origin: record.origin,
             registration_metadata: record.registration_metadata,
@@ -2032,6 +2045,17 @@ mod tests {
         let client = confidential();
         let restored = Client::from_record(client.to_record());
         assert_eq!(restored.to_record(), client.to_record());
+    }
+
+    #[test]
+    fn dpop_bound_access_tokens_defaults_off_and_round_trips() {
+        let client = confidential();
+        assert!(!client.dpop_bound_access_tokens());
+        let mut record = client.to_record();
+        record.dpop_bound_access_tokens = true;
+        let restored = Client::from_record(record);
+        assert!(restored.dpop_bound_access_tokens());
+        assert!(restored.to_record().dpop_bound_access_tokens);
     }
 
     fn origin(s: &str) -> Origin {
