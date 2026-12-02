@@ -23,6 +23,7 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | RFC 9700, Security Best Current Practice | [rfc9700.md](rfc9700.md) | Authorization server | #2, #32, #40 |
 | RFC 9701, JWT Response for Token Introspection | [rfc9701.md](rfc9701.md) | Authorization server | #67 |
 | RFC 9728, Protected Resource Metadata | [rfc9728.md](rfc9728.md) | Resource server | #32 |
+| RFC 9901, SD-JWT | [rfc9901.md](rfc9901.md) | Issuer | — |
 | RFC 10017, OAuth 2.0 for Browser-Based Applications | [rfc10017.md](rfc10017.md) | Authorization server | #2 |
 | OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document-03) | [client-id-metadata-document.md](client-id-metadata-document.md) | Authorization server | #80, #89, #90, #126, #127, #128, #129 |
 | MCP authorization (version 2026-07-28) | [mcp-authorization.md](mcp-authorization.md) | Authorization server and resource server | #104, #105, #127 |
@@ -43,8 +44,8 @@ introduction says it covers both. Other specifications take a descriptive name, 
 1. The heading.
 2. An introduction: a link to the specification with its full name in italics, one sentence on what
    it defines, and a sentence saying that the page lists the requirements that concern an
-   **authorization server** (or a resource server, for a checklist on that side) and whether komainu
-   meets them.
+   **authorization server** (or a resource server, or an **Issuer**, for a checklist on that side)
+   and whether komainu meets them.
 3. A bulleted list: `Checked on` (the date, and "against the code at the commit that adds this
    file"), `Keep it current` (a pull request that adds or changes a security feature updates the
    matching row in the same pull request), `Design notes` (paths such as
@@ -77,11 +78,14 @@ introduction says it covers both. Other specifications take a descriptive name, 
 
 **Which requirements are listed.**
 
-- Every requirement on the side the checklist covers (the authorization server, or the resource
-  server) that uses a BCP 14 keyword (MUST, SHOULD, MAY and their variants).
+- Every requirement on the side the checklist covers (the authorization server, the resource
+  server, or the Issuer) that uses a BCP 14 keyword (MUST, SHOULD, MAY and their variants).
 - A requirement on a side the checklist does not cover (a client, or the other server) is listed as
   `Not applicable` only when komainu enforces it or it bears on komainu's behavior. The others share
   one row at the end of the table: `Client and resource server requirements not listed above`.
+- A checklist for the Issuer side of a specification that has other sides (SD-JWT has a Holder and a
+  Verifier) puts the requirements of the other sides in one row at the end of the table:
+  `Holder and Verifier requirements not listed above`.
 - The requirements of a feature that komainu does not have (the implicit grant, the password
   grant) share one `Not applicable` row for each feature.
 
@@ -94,7 +98,7 @@ introduction says it covers both. Other specifications take a descriptive name, 
 | `Partially met` | komainu does part of it. `Notes` says which part. For a MUST or SHOULD, it ends with `The rest is tracked by #n.` |
 | `Gap (#n)` | komainu does not do it. Issue #n tracks it. |
 | `Not implemented` | komainu does not do it, and no issue tracks it. The requirement is optional (MAY or OPTIONAL). A MUST or SHOULD that komainu leaves out on purpose also has this value, and `Notes` starts with `Not followed on purpose: <reason> (#n, closed).` |
-| `Not applicable` | The requirement is for a client, a resource server or an operator, or for a feature komainu does not have. |
+| `Not applicable` | The requirement is for a client, a resource server, an operator or the application that calls a library crate, or for a feature komainu does not have. |
 
 **Gaps and issues.**
 

@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- The `komainu-sd-jwt` crate issues SD-JWTs ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)):
+  Disclosures, decoy digests, `cnf`, and signing with `komainu-jose` or an external signer
+  ([#37](https://github.com/ryoshrimp/komainu/issues/37)). It is a library only: the authorization
+  server does not use it yet, and it has no Holder or Verifier side.
 - The `komainu-vci` crate, for a Credential Issuer (OpenID for Verifiable Credential Issuance 1.0,
   [#36](https://github.com/ryoshrimp/komainu/issues/36)): `CredentialIssuerMetadata` (§12.2), built with a
   builder that checks the identifier, the authorization servers, the display and the Credential
