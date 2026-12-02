@@ -6,6 +6,7 @@ pub mod jwt;
 
 mod algorithm;
 mod b64;
+mod confirmation;
 mod error;
 mod json;
 mod jwk;
@@ -14,6 +15,7 @@ mod kid;
 mod thumbprint;
 
 pub use algorithm::Algorithm;
+pub use confirmation::Confirmation;
 pub use ddd_toolkit::secret::Secret;
 pub use error::JoseError;
 pub use jwk::JwkSet;
