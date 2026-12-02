@@ -36,7 +36,8 @@ pub(crate) const DEFAULT_TTL: Duration = Duration::from_secs(60 * 60);
 /// How long a failed fetch of a URL is remembered; requests in between get the same failure.
 pub(crate) const FAILURE_BACKOFF: Duration = Duration::from_secs(10);
 
-/// The endpoint that asks for the client; the token endpoint never registers a new client.
+/// The endpoint that asks for the client. `/authorize` and `/par` register a new client;
+/// `/token`, `/revoke` and `/introspect` never do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveEndpoint {
     Authorize,

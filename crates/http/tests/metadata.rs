@@ -44,6 +44,8 @@ async fn serves_the_document_with_headers() {
         "token_endpoint": "https://auth.example.com/token",
         "revocation_endpoint": "https://auth.example.com/revoke",
         "introspection_endpoint": "https://auth.example.com/introspect",
+        "pushed_authorization_request_endpoint": "https://auth.example.com/par",
+        "require_pushed_authorization_requests": false,
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
         "grant_types_supported": [
@@ -552,4 +554,18 @@ mod config {
         };
         assert_eq!(strip(a), strip(b));
     }
+}
+
+#[tokio::test]
+async fn par_requirement_is_published_from_the_configuration() {
+    let harness = Harness::from_config(
+        TestEnv::new(app_config().with_require_pushed_authorization_requests(true)),
+        HttpConfig::new(common::BASE).unwrap(),
+    );
+    let body = json_body(&harness.send(get(PATH, "")).await.body);
+    assert_eq!(body["require_pushed_authorization_requests"], true);
+    assert_eq!(
+        body["pushed_authorization_request_endpoint"],
+        "https://auth.example.com/par"
+    );
 }

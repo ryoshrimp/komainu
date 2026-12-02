@@ -38,7 +38,8 @@ pub use authentication::BuiltinAuthenticator;
 pub use authorization::{
     AuthorizationDetailView, AuthorizationService, AuthorizeError, AuthorizeErrorCode,
     AuthorizeOutcome, AuthorizeParams, ConsentPrompt, ErrorRedirectPrompt, LoggedIn, LoginError,
-    LoginFormView, NonRedirectableError, ScopeView, StartResult,
+    LoginFormView, NonRedirectableError, PushedAuthorizationError, PushedAuthorizationResponse,
+    PushedAuthorizationService, ScopeView, StartResult,
 };
 pub use authorization_details::InvalidDetailsReason;
 pub use capabilities::{ResponseMode, ResponseType, ServerCapabilities};

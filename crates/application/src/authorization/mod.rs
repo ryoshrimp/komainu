@@ -2,6 +2,7 @@
 
 mod error;
 mod params;
+mod pushed;
 mod validate;
 
 use komainu_domain::{
@@ -14,6 +15,9 @@ use time::OffsetDateTime;
 
 pub use error::{AuthorizeError, AuthorizeErrorCode, LoginError, NonRedirectableError};
 pub use params::AuthorizeParams;
+pub use pushed::{
+    PushedAuthorizationError, PushedAuthorizationResponse, PushedAuthorizationService,
+};
 use validate::{Rejection, RequestEntry, RequestInvalid, ValidatedRequest, validate_request};
 
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};

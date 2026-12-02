@@ -31,6 +31,10 @@ pub struct AuthorizationServerMetadata {
     pub token_endpoint: String,
     pub revocation_endpoint: String,
     pub introspection_endpoint: String,
+    /// RFC 9126 §5. Always set.
+    pub pushed_authorization_request_endpoint: String,
+    /// RFC 9126 §5: `ApplicationConfig::require_pushed_authorization_requests`.
+    pub require_pushed_authorization_requests: bool,
     pub response_types_supported: Vec<&'static str>,
     pub response_modes_supported: Vec<&'static str>,
     pub grant_types_supported: Vec<&'static str>,
@@ -75,7 +79,7 @@ pub struct AuthorizationServerMetadata {
 
 impl AuthorizationServerMetadata {
     /// Builds the metadata. The issuer is `config.public_base_url()` and the endpoints are
-    /// that URL followed by `/authorize`, `/token`, `/revoke` and `/introspect`.
+    /// that URL followed by `/authorize`, `/token`, `/revoke`, `/introspect` and `/par`.
     pub fn new(config: &HttpConfig, capabilities: &ServerCapabilities) -> Self {
         let issuer = config.public_base_url().to_owned();
         Self {
@@ -83,6 +87,9 @@ impl AuthorizationServerMetadata {
             token_endpoint: format!("{issuer}/token"),
             revocation_endpoint: format!("{issuer}/revoke"),
             introspection_endpoint: format!("{issuer}/introspect"),
+            pushed_authorization_request_endpoint: format!("{issuer}/par"),
+            require_pushed_authorization_requests: capabilities
+                .require_pushed_authorization_requests,
             issuer,
             jwks_uri: None,
             registration_endpoint: None,

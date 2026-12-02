@@ -26,7 +26,6 @@ pub(crate) enum RequestEntry {
     /// `/authorize` without `request_uri`.
     Front,
     /// `POST /par`.
-    #[expect(dead_code)] // Used by `PushedAuthorizationService` (T3).
     Pushed,
     /// `/authorize` with `request_uri`: the stored parameters.
     FromPushed,
