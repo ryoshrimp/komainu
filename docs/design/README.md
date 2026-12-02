@@ -44,7 +44,7 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | 済 | Credential Issuer の crate `komainu-vci` と Credential Issuer メタデータ（OpenID4VCI 1.0 §12.2）。設計は [changes/credential-issuer-metadata](changes/credential-issuer-metadata/README.md)、[#36](https://github.com/ryoshrimp/komainu/issues/36) | 次のリリースで実装済み（Unreleased） |
 | 済 | OpenID4VCI の Nonce エンドポイントと `jwt` proof の検証（`komainu-vci`、`komainu-jose` の `verify_embedded_jwk`）。設計は [changes/nonce-endpoint-jwt-proof](changes/nonce-endpoint-jwt-proof/README.md)、[#36](https://github.com/ryoshrimp/komainu/issues/36) | 次のリリースで実装済み（Unreleased） |
 | 済 | Rich Authorization Requests（RFC 9396）。認可要求・トークン要求の `authorization_details`、`AuthorizationDetailsPolicy`、クライアントごとの許可 `type`、同意画面・トークン応答・JWT・Introspection への反映、AS メタデータの `authorization_details_types_supported`。PAR は含まない。設計は [changes/rfc9396-rar](changes/rfc9396-rar/README.md)、[チェックリスト](../security/rfc9396.md)、[#31](https://github.com/ryoshrimp/komainu/issues/31) | 次のリリースで実装済み（Unreleased） |
-| 次 | M2: VC 発行基盤（PAR、DPoP、OpenID4VCI など）。割り当ては [#35](https://github.com/ryoshrimp/komainu/issues/35) | 着手。SD-JWT の発行（RFC 9901、[#37](https://github.com/ryoshrimp/komainu/issues/37) の一部）を実装済み（Unreleased）。設計は [changes/sd-jwt](changes/sd-jwt/README.md)、[チェックリスト](../security/rfc9901.md) |
+| 次 | M2: VC 発行基盤（PAR、DPoP、OpenID4VCI など）。割り当ては [#35](https://github.com/ryoshrimp/komainu/issues/35) | 着手。SD-JWT の発行（RFC 9901）と SD-JWT VC の発行（draft-28、[#37](https://github.com/ryoshrimp/komainu/issues/37) の一部）を実装済み（Unreleased）。設計は [changes/sd-jwt](changes/sd-jwt/README.md)、[changes/sd-jwt-vc](changes/sd-jwt-vc/README.md)、チェックリストは [RFC 9901](../security/rfc9901.md)、[SD-JWT VC](../security/sd-jwt-vc.md) |
 | 未定 | OIDC | 順番は未定 |
 | 保留 | SAML 2.0 アサーション（RFC 7522） | 保留。XML 署名の検証が要るため。需要が出たら RFC 7521 の共通部分に足す |
 

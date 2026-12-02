@@ -143,6 +143,12 @@ Grants and endpoints:
 - SD-JWT issuance ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) in the `komainu-sd-jwt` crate.
   It is a library to use on its own; the authorization server does not use it yet. It has no
   Holder or Verifier side
+- SD-JWT VC issuance ([draft-ietf-oauth-sd-jwt-vc-28](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-sd-jwt-vc-28)) in `komainu_sd_jwt::vc`: `vct` and the
+  SD-JWT VC claims through typed setters, claims that must not be selectively disclosable
+  refused, `typ: dc+sd-jwt`, and an `x5c` certificate chain in the header (`komainu-jose`). JWT VC
+  Issuer Metadata (`/.well-known/jwt-vc-issuer`) is in `komainu-vci`. Libraries only; the
+  authorization server does not use them yet, and Type Metadata and Token Status Lists are not
+  made
 
 Operations:
 
@@ -500,11 +506,11 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-adapter-reqwest` | `ReqwestJwksFetcher` and `ReqwestMetadataDocumentFetcher`, which fetch client `jwks_uri` and client ID metadata documents |
 | `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
-| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; depends on no other komainu crate; no Credential endpoint yet |
+| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`) with its own `Router`; depends only on `komainu-jose`; no Credential endpoint yet |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
 | `komainu-jose` | JWS, JWK and JWT with RS256 and ES256; JWK Thumbprint types, JWK Thumbprint URI (RFC 9278) and the `cnf` claim (RFC 7800) |
-| `komainu-sd-jwt` | SD-JWT ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) issuance: Disclosures, decoy digests, `cnf`, signing with `komainu-jose` or an external signer |
+| `komainu-sd-jwt` | SD-JWT ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) issuance: Disclosures, decoy digests, `cnf`, signing with `komainu-jose` or an external signer; SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) in the `vc` module |
 
 ## Development
 

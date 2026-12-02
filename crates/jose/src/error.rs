@@ -38,6 +38,12 @@ pub enum JoseError {
     /// A key could not be loaded, or is not supported.
     #[error("invalid key: {0}")]
     InvalidKey(&'static str),
+    /// A certificate or certificate chain could not be read.
+    #[error("invalid certificate: {0}")]
+    InvalidCertificate(&'static str),
+    /// The first certificate of `x5c` does not hold the signing key's public key.
+    #[error("the x5c certificate does not match the signing key")]
+    CertificateKeyMismatch,
     /// Key generation failed (for example the OS random number generator failed).
     #[error("key generation failed")]
     KeyGeneration,
@@ -101,6 +107,14 @@ mod tests {
         assert_eq!(JoseError::InvalidSignature.to_string(), "invalid signature");
         assert_eq!(JoseError::InvalidTyp.to_string(), "invalid typ");
         assert_eq!(JoseError::InvalidKey("der").to_string(), "invalid key: der");
+        assert_eq!(
+            JoseError::InvalidCertificate("der").to_string(),
+            "invalid certificate: der"
+        );
+        assert_eq!(
+            JoseError::CertificateKeyMismatch.to_string(),
+            "the x5c certificate does not match the signing key"
+        );
         assert_eq!(
             JoseError::KeyGeneration.to_string(),
             "key generation failed"

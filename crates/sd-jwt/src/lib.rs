@@ -7,6 +7,7 @@ mod error;
 mod pointer;
 mod random;
 mod sd_jwt;
+pub mod vc;
 
 pub use builder::{Decoys, SdJwtBuilder};
 pub use disclosure::Disclosure;
