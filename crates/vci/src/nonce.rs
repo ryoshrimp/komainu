@@ -79,7 +79,6 @@ impl NonceKey {
 }
 
 /// Why a nonce was not accepted. The strings of [`reason`](Self::reason) are for logs.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by ProofVerifier"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NonceRejection {
     Malformed,
@@ -90,7 +89,6 @@ pub(crate) enum NonceRejection {
 }
 
 impl NonceRejection {
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by ProofVerifier"))]
     pub(crate) fn reason(self) -> &'static str {
         match self {
             Self::Malformed => "malformed",
@@ -167,7 +165,6 @@ impl NonceIssuer {
 
     /// Checks `nonce` at `now`. On success, returns the issue time as UNIX seconds. Comparisons
     /// use whole seconds.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by ProofVerifier"))]
     pub(crate) fn check(
         &self,
         nonce: &str,

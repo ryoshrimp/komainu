@@ -171,6 +171,13 @@ impl CredentialIssuerMetadata {
             .map(|(id, _)| id.as_str())
     }
 
+    pub(crate) fn configurations(&self) -> impl Iterator<Item = (&str, &CredentialConfiguration)> {
+        self.credential_configurations_supported
+            .0
+            .iter()
+            .map(|(id, c)| (id.as_str(), c))
+    }
+
     /// `/.well-known/openid-credential-issuer` followed by the identifier's path (OID4VCI
     /// §12.2.2). The path `/` of an identifier such as `https://issuer.example/` adds nothing, and
     /// any other path is kept as it is, including a trailing `/`.

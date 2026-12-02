@@ -29,8 +29,10 @@ a breaking change bumps the minor version.
   `IssuerDisplay`, `CredentialDisplay`). It serializes to the JSON document, and its `router()`
   serves it at `/.well-known/openid-credential-issuer`. It also has a Nonce Endpoint (§7:
   `NonceKey`, `NonceIssuer`, whose `router` answers `POST` with a stateless `c_nonce`) and publishes
-  `nonce_endpoint` when a configuration has `key_binding`. The crate depends on no komainu crate
-  other than `komainu-jose`. There is no Credential endpoint yet, so komainu cannot issue
+  `nonce_endpoint` when a configuration has `key_binding`. `ProofVerifier` checks the `jwt` proof of a
+  Credential Request (Appendix F.1: `typ`, algorithm, the `jwk` header, `aud`, `iss`, `iat`, and the
+  `c_nonce`) and returns the key to bind the credential to; it always requires a nonce. The crate
+  depends on no komainu crate other than `komainu-jose`. There is no Credential endpoint yet, so komainu cannot issue
   credentials, and the metadata must not be published in production until it exists. The checklist is
   [docs/security/oid4vci.md](docs/security/oid4vci.md).
 - The `cnf` claim (RFC 7800) and JWK Thumbprint URI (RFC 9278), as parts for DPoP
