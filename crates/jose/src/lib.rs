@@ -13,6 +13,7 @@ mod jwk;
 mod key;
 mod kid;
 mod thumbprint;
+mod x5c;
 
 pub use algorithm::Algorithm;
 pub use confirmation::Confirmation;
@@ -22,3 +23,4 @@ pub use jwk::JwkSet;
 pub use key::{RsaKeySize, SigningKey, VerifyingKey};
 pub use kid::Kid;
 pub use thumbprint::{CertificateThumbprint, JwkThumbprint, JwkThumbprintUri};
+pub use x5c::CertificateChain;

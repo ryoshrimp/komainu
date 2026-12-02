@@ -1,5 +1,7 @@
 //! JWS Compact Serialization (RFC 7515).
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde_json::Value;
 
@@ -9,6 +11,7 @@ use crate::error::JoseError;
 use crate::json::{self, Kind};
 use crate::key::{SigningKey, VerifyingKey};
 use crate::kid::Kid;
+use crate::x5c::CertificateChain;
 
 /// The default limit on the length of a token, in bytes.
 pub const DEFAULT_MAX_TOKEN_LEN: usize = 8192;
@@ -17,6 +20,7 @@ pub const DEFAULT_MAX_TOKEN_LEN: usize = 8192;
 #[derive(Debug, Clone, Default)]
 pub struct SignOptions {
     typ: Option<String>,
+    x5c: Option<CertificateChain>,
 }
 
 impl SignOptions {
@@ -28,6 +32,18 @@ impl SignOptions {
     /// Sets the header `typ`. It is checked when signing.
     pub fn typ(mut self, typ: impl Into<String>) -> Self {
         self.typ = Some(typ.into());
+        self
+    }
+
+    /// Adds the `x5c` header (RFC 7515 §4.1.6). Signing fails with
+    /// [`JoseError::CertificateKeyMismatch`] unless the first certificate holds the public key
+    /// of the signing key.
+    ///
+    /// The chain is only written, not validated, and [`verify`] ignores `x5c`. The header makes
+    /// the token larger, so a verifier may need a bigger [`VerifyOptions::max_token_len`] than
+    /// the default [`DEFAULT_MAX_TOKEN_LEN`].
+    pub fn x5c(mut self, chain: CertificateChain) -> Self {
+        self.x5c = Some(chain);
         self
     }
 }
@@ -140,6 +156,7 @@ struct HeaderOut<'a> {
     alg: Algorithm,
     kid: Option<&'a Kid>,
     typ: Option<&'a str>,
+    x5c: Option<&'a [Vec<u8>]>,
 }
 
 impl Serialize for HeaderOut<'_> {
@@ -152,21 +169,32 @@ impl Serialize for HeaderOut<'_> {
         if let Some(typ) = self.typ {
             map.serialize_entry("typ", typ)?;
         }
+        if let Some(chain) = self.x5c {
+            let chain: Vec<String> = chain.iter().map(|der| STANDARD.encode(der)).collect();
+            map.serialize_entry("x5c", &chain)?;
+        }
         map.end()
     }
 }
 
 /// Signs `payload` and returns a JWS Compact string.
 ///
-/// The header has `alg` (from the key), `kid` (if the key has one) and `typ` (if set).
+/// The header has `alg` (from the key), `kid` (if the key has one), `typ` (if set) and `x5c` (if
+/// set, see [`SignOptions::x5c`]), in this order.
 pub fn sign(payload: &[u8], key: &SigningKey, options: &SignOptions) -> Result<String, JoseError> {
     if let Some(typ) = &options.typ {
         check_typ(typ)?;
+    }
+    if let Some(chain) = &options.x5c
+        && chain.leaf_key().to_spki_der()? != key.verifying_key().to_spki_der()?
+    {
+        return Err(JoseError::CertificateKeyMismatch);
     }
     let header = serde_json::to_vec(&HeaderOut {
         alg: key.algorithm(),
         kid: key.kid(),
         typ: options.typ.as_deref(),
+        x5c: options.x5c.as_ref().map(CertificateChain::certificates),
     })
     .map_err(|_| JoseError::Encoding("header"))?;
     let signing_input = format!("{}.{}", b64::encode(header), b64::encode(payload));
