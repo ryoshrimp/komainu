@@ -39,7 +39,6 @@
 
 - 登録エンドポイントへのレート制限。リバースプロキシに任せる。`open` モードで作られたクライアントは、未使用の自動削除で溜まり続けない
 - クライアントによる `client_id` の指定、`client_secret` の有効期限（`client_secret_expires_at` は常に `0`）
-- PAR（RFC 9126）。komainu にないので、CIMD のドラフトの PAR の規定は該当しない
 - 動的登録での `jwt-bearer` グラント。信頼する発行者との紐付けは管理者の仕事である
 - 自己発行アサーションのグラント（`iss` がクライアント自身）、JAR（request オブジェクト）
 - SAML アサーション（RFC 7522）、`client_secret_jwt`（アサーションの署名は `RS256` と `ES256` だけ）、`jwt-bearer` でのリフレッシュトークン、公開クライアントの `jwt-bearer`、信頼する発行者の `jwks_uri`（#51）
@@ -265,7 +264,7 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
 #### クライアント認証（private_key_jwt）
 
 - アサーションのクレームは `iss` と `sub` がともに `client_id`、`aud`、`exp`、`jti` である。署名の algorithm は `RS256` と `ES256` だけで、`none` と HMAC は拒否する。`typ` ヘッダーは見ない（#89）。
-- `aud` は、発行者の識別子か、エンドポイントの URL である。URL を受け付けるエンドポイントは、トークンが `{issuer}/token`、失効が `{issuer}/token` と `{issuer}/revoke`、Introspection が `{issuer}/token` と `{issuer}/introspect` である。発行者の末尾の `/` は取り除いて比べる。
+- `aud` は、発行者の識別子か、エンドポイントの URL である。URL を受け付けるエンドポイントは、トークンが `{issuer}/token`、失効が `{issuer}/token` と `{issuer}/revoke`、Introspection が `{issuer}/token` と `{issuer}/introspect`、PAR が `{issuer}/token` と `{issuer}/par` である。発行者の末尾の `/` は取り除いて比べる。
 - 時刻と大きさ: `exp` と `nbf` には 60 秒の leeway を許す。`exp` が現在から 300 秒より先なら拒否する（ちょうど 300 秒は通す）。`jti` は必須で、空と 255 バイト超を拒否する。アサーション全体は 8192 バイト以下である。
 - リクエストの形は、`komainu-http` の `client_auth.rs` が次の順で決める。
   1. `client_assertion_type` も `client_assertion` もなければ、ほかの方式の処理へ進む。

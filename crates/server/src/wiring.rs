@@ -182,6 +182,10 @@ impl Settings {
             .with_access_token_ttl(secs(oauth.access_token_ttl_secs))
             .with_refresh_token_ttl(secs(oauth.refresh_token_ttl_secs))
             .with_authorization_request_ttl(secs(oauth.authorization_request_ttl_secs))
+            .with_pushed_authorization_request_ttl(secs(
+                oauth.pushed_authorization_request_ttl_secs,
+            ))
+            .with_require_pushed_authorization_requests(oauth.require_pushed_authorization_requests)
             .with_login_session_ttl(secs(session.ttl_secs))
             .with_require_state(oauth.require_state)
             .with_allow_public_clients(clients.allow_public)
@@ -379,6 +383,26 @@ mod tests {
             some.application.refresh_token_max_lifetime,
             Some(time::Duration::seconds(3_888_000))
         );
+    }
+
+    #[test]
+    fn pushed_authorization_request_settings_reach_the_application() {
+        let default = settings("", "").expect("ok");
+        assert_eq!(
+            default.application.pushed_authorization_request_ttl,
+            time::Duration::seconds(60)
+        );
+        assert!(!default.application.require_pushed_authorization_requests);
+        let set = settings(
+            "pushed_authorization_request_ttl_secs = 120\nrequire_pushed_authorization_requests = true",
+            "",
+        )
+        .expect("ok");
+        assert_eq!(
+            set.application.pushed_authorization_request_ttl,
+            time::Duration::seconds(120)
+        );
+        assert!(set.application.require_pushed_authorization_requests);
     }
 
     #[test]

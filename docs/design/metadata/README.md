@@ -67,6 +67,8 @@
 | `token_endpoint` | `{issuer}/token` | 常にある |
 | `revocation_endpoint` | `{issuer}/revoke` | 常にある |
 | `introspection_endpoint` | `{issuer}/introspect` | 常にある |
+| `pushed_authorization_request_endpoint` | `{issuer}/par`（RFC 9126） | 常にある |
+| `require_pushed_authorization_requests` | `oauth.require_pushed_authorization_requests` | 常にある |
 | `response_types_supported` | `["code"]` | 常にある |
 | `response_modes_supported` | `["query"]` | 常にある |
 | `grant_types_supported` | レジストリの有効なグラント種別 | 常にある |

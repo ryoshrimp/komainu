@@ -412,12 +412,12 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 
 #### ブラウザベースのアプリ（CORS）
 
-`POST /token` と `POST /revoke` に CORS を返す。返すのは、クライアントごとの `allowed_origins`（公開クライアントだけが最大 10 件持つ）に含まれる Origin からの要求に限る。
+`POST /token`、`POST /revoke`、`POST /par` に CORS を返す。返すのは、クライアントごとの `allowed_origins`（公開クライアントだけが最大 10 件持つ）に含まれる Origin からの要求に限る。
 
 - Origin は `scheme://host[:port]` で、パス、クエリ、フラグメント、末尾の `/`、ユーザー情報を含まない。スキームとホストは小文字に正規化する。既定ポート（`https` の 443 など）の明示、ゼロ始まりやポート 0、`null`、`*`、空文字、ループバック以外の `http` は登録できない。件数は 0〜10、正規化後の重複は不可で、機密クライアントに 1 つでも登録するとエラーになる。
 - 要求に `Origin` があり、`client_id` がその Origin を登録した有効な公開クライアントを指すときだけ、`Access-Control-Allow-Origin: <Origin>` を成功とエラーの両方の応答に付ける。そうでない要求（未登録の Origin、`client_id` のない要求、機密クライアント、存在しない・無効なクライアント、解析できない `Origin`）は処理を変えず、ヘッダーを付けない。
-- `Origin` が有効なら、許可の有無によらず `Vary: Origin` を付ける。`*` は `/token` と `/revoke` で返さず、`Access-Control-Allow-Credentials` も返さない（Cookie を使わない）。
-- `OPTIONS /token` と `OPTIONS /revoke` は、解析できる `Origin` があれば、DB を引かずに `204` と `Access-Control-Allow-Origin`、`Access-Control-Allow-Methods: POST`、`Access-Control-Allow-Headers: Content-Type`、`Access-Control-Max-Age: 600`、`Vary: Origin` を返す。`Origin` がない、または解析できなければ、CORS ヘッダーなしの `204` である。
+- `Origin` が有効なら、許可の有無によらず `Vary: Origin` を付ける。`*` は `/token`、`/revoke`、`/par` で返さず、`Access-Control-Allow-Credentials` も返さない（Cookie を使わない）。
+- `OPTIONS /token`、`OPTIONS /revoke`、`OPTIONS /par` は、解析できる `Origin` があれば、DB を引かずに `204` と `Access-Control-Allow-Origin`、`Access-Control-Allow-Methods: POST`、`Access-Control-Allow-Headers: Content-Type`、`Access-Control-Max-Age: 600`、`Vary: Origin` を返す。`Origin` がない、または解析できなければ、CORS ヘッダーなしの `204` である。
 - メタデータと JWKS の CORS は `Access-Control-Allow-Origin: *` である。`/authorize`、ログイン、同意の画面には付けない（ブラウザの遷移で使い、`fetch` では呼ばない）。
 - CLI は `--allowed-origin`（繰り返し可。`update` では全件を置き換える）と `--clear-allowed-origins` を持つ。
 
@@ -583,7 +583,7 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 - 決めたこと: クライアントごとの `allowed_origins` で許可 Origin を決め、CORS は自前の小さな関数（`cors.rs`）で付ける。許可しない要求は、処理を変えずに CORS ヘッダーだけを付けない。プリフライトは、解析できる Origin なら何でも許す。
 - 理由: 運用者が明示した Origin だけに絞れ、リダイレクト URI と Origin が違う構成（別ドメインのコールバック）にも対応できる。静的な設定の `tower-http` の `CorsLayer` は、要求本文の `client_id` を見て判定できないので使えない。プリフライトには本文がなく `client_id` が分からないので、実際の要求で判定する。許可しない Origin のページは応答を読めないので、それで足りる（RFC 10017 §6.3.3.4 の方式）。CORS はブラウザが応答を読めるかどうかを決めるだけで、非ブラウザの要求の拒否にはならない。拒否しないので、`Origin` を送る非ブラウザのクライアント（Electron など）を壊さない。
 - 却下した案: リダイレクト URI の Origin から導く（暗黙で、`http://localhost` のネイティブアプリ用 URI まで許してしまう）。プリフライトで全クライアントの許可 Origin を引く（DB を毎回引き、粒度が粗い）。許可しない要求を 403 で拒否する。
-- やらないこと: 機密クライアントの CORS（BFF はサーバーから呼ぶので要らない）。CORS を付けるのは `POST /token`、`POST /revoke` とそのプリフライトだけで（`crates/http/src/lib.rs` のルート）、動的クライアント登録（`/register`）と Introspection（`/introspect`）には付けない。
+- やらないこと: 機密クライアントの CORS（BFF はサーバーから呼ぶので要らない）。CORS を付けるのは `POST /token`、`POST /revoke`、`POST /par` とそのプリフライトだけで（`crates/http/src/lib.rs` のルート）、動的クライアント登録（`/register`）と Introspection（`/introspect`）には付けない。
 - 出どころ: #28（RFC 10017）、PR #60
 
 ### リフレッシュトークンは、ローテーションに最大寿命を足す

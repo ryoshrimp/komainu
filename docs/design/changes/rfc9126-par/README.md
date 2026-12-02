@@ -1,6 +1,6 @@
 # Pushed Authorization Requests（RFC 9126） 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-02
 - 関連: [#31](https://github.com/ryoshrimp/komainu/issues/31)（PAR と RAR。RAR は [changes/rfc9396-rar](../rfc9396-rar/README.md) で実装済み。本書は PAR だけ）、[#35](https://github.com/ryoshrimp/komainu/issues/35)（M2）、[#41](https://github.com/ryoshrimp/komainu/issues/41)（JAR）、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)、[core](../../core/README.md)、[clients](../../clients/README.md)
 
@@ -70,7 +70,7 @@
 - Rust（ワークスペースの MSRV と edition に従う）、axum、sqlx 0.9。新しいクレートは足さない。
 - 層の規則に従う: 型と不変条件は `komainu-domain`、ユースケースと port は `komainu-application`、HTTP は `komainu-http`、設定と CLI は `komainu-server`、保存は `komainu-adapter-postgres`、インメモリの実装と適合テストは `komainu-testkit`。
 - 発行する値は core §4.10 に従う（32 バイトの乱数、保存はハッシュ）。
-- `AuthorizeParams`、`NewClient`、`ClientUpdate`、`ClientRecord`、`PurgeCounts`、`ServerCapabilities`、`ApplicationConfigError`、`RegisterClient`、`ClientView`、`UnitOfWork`、`NonRedirectableError`（`#[non_exhaustive]` ではない。`komainu-http` の `From<NonRedirectableError> for ErrorKind` も網羅的な `match` なので同じタスクで直す）へのフィールド・メソッド・列挙子の追加は破壊的変更になる（0.x のため可。CHANGELOG に書く）。`ApplicationConfig`、`ErrorKind` は `#[non_exhaustive]` なので追加は破壊的変更ではない。
+- `AuthorizeParams`、`NewClient`、`ClientUpdate`、`ClientRecord`、`PurgeCounts`、`AuditKind`、`ApplicationConfigError`、`RegisterClient`、`ClientView`、`UnitOfWork`、`NonRedirectableError`（`#[non_exhaustive]` ではない。`komainu-http` の `From<NonRedirectableError> for ErrorKind` も網羅的な `match` なので同じタスクで直す）へのフィールド・メソッド・列挙子の追加は破壊的変更になる（0.x のため可。CHANGELOG に書く）。`ApplicationConfig`、`ServerCapabilities`、`ErrorKind` は `#[non_exhaustive]` なので追加は破壊的変更ではない。
 - `issuer` と `HttpConfig::public_base_url` は等しい（`AppState::new` が確かめている）ので、`/par` の URL は `{issuer}/par` と書く。
 - RFC 9126 より厳しくしている点（チェックリストに書く）: `request_uri` は一回限り、未登録の `redirect_uri` は許さない、期限は最大 600 秒。
 - 利用者に見える変更は `CHANGELOG.md` の `[Unreleased]` に英語で書く。
@@ -257,6 +257,7 @@ pub(crate) enum RequestInvalid {
 /// for that reason; the caller commits.
 pub(crate) async fn validate_request(
     deps: &Dependencies,
+    ctx: &RequestContext,
     uow: &mut dyn UnitOfWork,
     client: &Client,
     params: &AuthorizeParams,
@@ -445,6 +446,12 @@ impl AuthorizeParams {
 - `start` の切り出し（§4.4）は振る舞いを変えないリファクタリングとして先に行い、既存のテストがそのまま通ることを確かめてから `request_uri` を足す。
 - `/authorize` で取り出した後に CIMD の文書が一時的に取れない（`ClientMetadataUnavailable`）などで失敗しても、`request_uri` は戻らない。クライアントは `/par` からやり直す（文書に書く）。
 - `validate_request` は `uow` を借りるだけで、コミットとロールバックは呼び出し側が決める。
+
+実装で確かめた事実（利用者に見える振る舞いは `docs/security/rfc9126.md` にも書いた）。
+
+- PAR を使わない `/authorize` でも、`request` の重複は `invalid_request`（`a parameter appears more than once`）のリダイレクトで、`request_uri` の重複はエラー画面（`NonRedirectableError::DuplicateParameter`）で拒否する。
+- 管理者が CLI で DCR・CIMD のクライアントの `require_pushed_authorization_requests` を `true` にしても、クライアント自身の RFC 7592 の更新（省略すると `false`）や CIMD の文書の再取得で書き戻される。強制するならサーバー全体の `oauth.require_pushed_authorization_requests` を使う。
+- `request_uri` を取り出した後に失敗しても、`request_uri` は戻らない。クライアントは `/par` からやり直す。
 
 ## 6. タスク計画
 

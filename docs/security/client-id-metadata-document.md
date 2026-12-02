@@ -100,7 +100,7 @@ token endpoints), [client_metadata_admin.rs](../../crates/application/tests/clie
 | §12 | IANA registration of `client_id_metadata_document_supported` | Not applicable | Done by the draft |
 | App. A | RECOMMENDED: an AS that restricts domains provides at least one CIMD service outside the restriction | Gap (#80) | komainu offers no such service |
 | App. A | CIMD services for development | Not applicable | komainu is not a CIMD service |
-| - | Pushed Authorization Requests (PAR) | Not applicable | komainu does not support PAR (RFC 9126), so the draft's PAR text does not apply |
+| - | Pushed Authorization Requests (PAR) | Met | komainu supports PAR ([RFC 9126 checklist](rfc9126.md)). A CIMD client that is not yet stored has its document fetched by its first `POST /par`, as at `/authorize` |
 
 ## Notes
 
