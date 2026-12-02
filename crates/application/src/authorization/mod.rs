@@ -16,11 +16,14 @@ pub use error::{AuthorizeError, AuthorizeErrorCode, LoginError, NonRedirectableE
 pub use params::AuthorizeParams;
 
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
+use crate::authorization_details::validate_new;
 use crate::client_metadata::{ResolveEndpoint, ResolveError};
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
-use crate::port::{AuthenticationOutcome, LoginCredentials, StoreError, UnitOfWork};
+use crate::port::{
+    AuthenticationOutcome, AuthorizationDetailStage, LoginCredentials, StoreError, UnitOfWork,
+};
 use crate::support::{
     AuditEventExt, append_all, audit_event, code_events, consent_events, request_events,
     truncate_chars,
@@ -32,6 +35,16 @@ use komainu_domain::ClientType;
 pub struct ScopeView {
     pub name: String,
     pub description: String,
+}
+
+/// An `authorization_details` element (RFC 9396) shown on the consent screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorizationDetailView {
+    pub detail_type: String,
+    /// From `AuthorizationDetailsPolicy::describe`.
+    pub description: Option<String>,
+    /// The element, formatted with `serde_json::to_string_pretty`.
+    pub json: String,
 }
 
 #[derive(Debug, Clone)]
@@ -52,7 +65,12 @@ pub struct ConsentPrompt {
     pub scopes: Vec<ScopeView>,
     /// Target resources (RFC 8707) in this order: the request order, or the
     /// allow list order when omitted. Empty when there are none.
+    ///
+    /// With `authorization_details`, the `locations` of the elements follow
+    /// (`AuthorizationRequest::target_resources`).
     pub resources: Vec<String>,
+    /// The requested `authorization_details` elements, in order. Empty when there are none.
+    pub authorization_details: Vec<AuthorizationDetailView>,
     /// Origins that may frame this screen; see `Client::frame_ancestors`. Empty: the screen
     /// cannot be framed.
     pub frame_ancestors: Vec<Origin>,
@@ -387,6 +405,23 @@ impl AuthorizationService {
                 resources
             };
 
+            // authorization_details (RFC 9396). Empty values count as absent.
+            let authorization_details = match params.authorization_details.as_deref() {
+                Some(raw) => validate_new(
+                    raw,
+                    &client,
+                    deps.authorization_details.as_ref(),
+                    AuthorizationDetailStage::AuthorizationRequest,
+                )
+                .map_err(|reason| {
+                    fail(
+                        AuthorizeErrorCode::InvalidAuthorizationDetails,
+                        reason.description(),
+                    )
+                })?,
+                None => AuthorizationDetails::none(),
+            };
+
             // 10: PKCE (RFC 7636); S256 only.
             let Some(challenge) = params.code_challenge.as_deref() else {
                 return Err(fail(
@@ -411,9 +446,9 @@ impl AuthorizationService {
                     "code_challenge is malformed",
                 )
             })?;
-            Ok((scope, resources, challenge, method))
+            Ok((scope, resources, authorization_details, challenge, method))
         })();
-        let (scope, resources, challenge, method) = match validated {
+        let (scope, resources, authorization_details, challenge, method) = match validated {
             Ok(validated) => validated,
             Err(rejection) => {
                 return self
@@ -459,7 +494,7 @@ impl AuthorizationService {
                 redirect_uri_provided: presented.is_some(),
                 scope,
                 resources,
-                authorization_details: AuthorizationDetails::none(),
+                authorization_details,
                 state,
                 csrf_token_hash: csrf.hash(),
                 pkce: PkceChallenge::new(challenge, method),
@@ -983,6 +1018,8 @@ impl AuthorizationService {
             },
             ClientType::Public => false,
         };
+        // A request with `authorization_details` always asks, unless the client skips consent.
+        let covered = covered && request.authorization_details().is_empty();
         if client.skip_consent() || covered {
             request
                 .approve(subject, now)
@@ -1029,9 +1066,19 @@ impl AuthorizationService {
                 loopback_redirect: is_loopback_redirect(client, request.redirect_uri()),
                 scopes,
                 resources: request
-                    .resources()
+                    .target_resources()
                     .iter()
                     .map(|r| r.as_str().to_owned())
+                    .collect(),
+                authorization_details: request
+                    .authorization_details()
+                    .iter()
+                    .map(|detail| AuthorizationDetailView {
+                        detail_type: detail.detail_type().as_str().to_owned(),
+                        description: deps.authorization_details.describe(detail),
+                        json: serde_json::to_string_pretty(detail.as_object())
+                            .expect("a JSON object always serializes"),
+                    })
                     .collect(),
                 frame_ancestors: client.frame_ancestors().to_vec(),
             },

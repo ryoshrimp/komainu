@@ -125,6 +125,7 @@ fn outcome_response(
                 loopback_redirect: prompt.loopback_redirect,
                 scopes: &prompt.scopes,
                 resources: &prompt.resources,
+                authorization_details: &prompt.authorization_details,
             };
             (
                 with_csrf_cookie(screens.render_framed(

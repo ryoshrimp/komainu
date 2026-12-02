@@ -10,6 +10,7 @@ pub mod assertion;
 pub mod audit;
 pub mod authentication;
 pub mod authorization;
+mod authorization_details;
 pub mod capabilities;
 pub mod client_metadata;
 pub mod config;
@@ -35,10 +36,11 @@ pub use assertion::{
 pub use audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 pub use authentication::BuiltinAuthenticator;
 pub use authorization::{
-    AuthorizationService, AuthorizeError, AuthorizeErrorCode, AuthorizeOutcome, AuthorizeParams,
-    ConsentPrompt, ErrorRedirectPrompt, LoggedIn, LoginError, LoginFormView, NonRedirectableError,
-    ScopeView, StartResult,
+    AuthorizationDetailView, AuthorizationService, AuthorizeError, AuthorizeErrorCode,
+    AuthorizeOutcome, AuthorizeParams, ConsentPrompt, ErrorRedirectPrompt, LoggedIn, LoginError,
+    LoginFormView, NonRedirectableError, ScopeView, StartResult,
 };
+pub use authorization_details::InvalidDetailsReason;
 pub use capabilities::{ResponseMode, ResponseType, ServerCapabilities};
 pub use config::{
     ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, HostPattern,

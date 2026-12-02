@@ -211,6 +211,13 @@ pub(crate) fn request_events(
     ctx: &RequestContext,
     request: &mut AuthorizationRequest,
 ) -> Vec<AuditEvent> {
+    let types = request
+        .authorization_details()
+        .types()
+        .iter()
+        .map(|t| t.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
     request
         .pull_events()
         .into_iter()
@@ -241,10 +248,15 @@ pub(crate) fn request_events(
                     scope,
                 ),
             };
-            audit_event(deps, ctx, kind, outcome, AuditActor::User)
+            let event = audit_event(deps, ctx, kind, outcome, AuditActor::User)
                 .client(&client_id)
                 .subject(&subject)
-                .detail("scope", scope.to_string())
+                .detail("scope", scope.to_string());
+            if kind == AuditKind::AuthorizationApproved && !types.is_empty() {
+                event.detail("authorization_details_types", types.clone())
+            } else {
+                event
+            }
         })
         .collect()
 }

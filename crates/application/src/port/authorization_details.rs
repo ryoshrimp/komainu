@@ -32,12 +32,17 @@ impl<'a> AuthorizationDetailContext<'a> {
 
 /// A rejection of an element.
 ///
-/// `reason` is for the operator and is only logged at `debug`. It is never sent to the client
-/// (the error description is a fixed text), and it must not contain values of the element.
-#[derive(Debug, Clone)]
-pub struct AuthorizationDetailRejection {
-    /// Why the element was rejected.
-    pub reason: String,
+/// It carries no reason: the client only gets a fixed error description. An implementation
+/// that wants to keep the reason logs it itself, and must not put values of the element in it.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct AuthorizationDetailRejection;
+
+impl AuthorizationDetailRejection {
+    /// Creates a rejection.
+    pub fn new() -> Self {
+        Self
+    }
 }
 
 /// Validates and describes `authorization_details` elements (RFC 9396) per `type`.

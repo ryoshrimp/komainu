@@ -231,10 +231,11 @@ pub enum AuthorizationDetailStage {
     TokenRequest { grant_type: GrantType },
 }
 
-/// 拒否。`reason` は運用者向けで、`tracing` の debug に出すだけ。クライアントへの
-/// error_description には使わない（固定の英文を返す。§4.4）。要素の値を入れてはならない。
-#[derive(Debug, Clone)]
-pub struct AuthorizationDetailRejection { pub reason: String }
+/// 拒否。理由は持たない。クライアントには固定の error_description を返す（§4.4）。
+/// 理由を残したい実装は、自分でログに出す（application は tracing に依存しない）。
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct AuthorizationDetailRejection;
 
 pub trait AuthorizationDetailsPolicy: Send + Sync + 'static {
     /// 対応する type。AS メタデータと、要求・登録の type の検査に使う。
@@ -304,7 +305,7 @@ pub(crate) fn narrow(
 2. 各要素の `type` が `policy.supported_types()` にある
 3. 各要素の `type` がクライアントの `authorization_details_types` にある（空ならどの要素も不可）
 4. 各要素の `locations` の各値が、クライアントの `access_token_audiences`（`resource` と同じ許可リスト）にある
-5. 各要素について `policy.validate(要素, 文脈)`。拒否されたら `reason` を `tracing::debug!` に出す
+5. 各要素について `policy.validate(要素, 文脈)`
 
 どの手順で失敗しても結果は `invalid_authorization_details`。`error_description` は理由ごとの固定の英文で、http の `ErrorBody.error_description`（`&'static str`）にそのまま載せる。
 
