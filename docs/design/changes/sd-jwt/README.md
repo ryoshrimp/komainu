@@ -132,7 +132,8 @@ pub const SD_ALG: &str = "sha-256";
 ```rust
 /// Builds an SD-JWT (RFC 9901) from a JSON object and JSON Pointers to the
 /// values that are to be selectively disclosable.
-#[derive(Debug, Clone)]
+/// `Debug` は手書きで、Pointer、`Decoys`、Holder の鍵の有無だけを出す（クレームの値は出さない。N-3）。
+#[derive(Clone)]
 pub struct SdJwtBuilder { /* claims, pointers, decoys, holder_key */ }
 
 impl SdJwtBuilder {
