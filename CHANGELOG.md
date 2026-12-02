@@ -11,6 +11,13 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu-jose` can sign a JWS with its public key in the `jwk` header (`SignOptions::embed_jwk`)
+  and verify one with that key (`jws::verify_embedded_jwk`, which returns `EmbeddedKeyVerified`).
+  It rejects `x5c`, `x5u` and `jku`, private key parameters in `jwk`, and a key that does not
+  match `alg`. It does not decide whether the embedded key is trusted. These are parts for
+  OpenID for Verifiable Credential Issuance
+  ([#36](https://github.com/ryoshrimp/komainu/issues/36)) and DPoP
+  ([#32](https://github.com/ryoshrimp/komainu/issues/32)).
 - The `komainu-sd-jwt` crate issues SD-JWTs ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)):
   Disclosures, decoy digests, `cnf`, and signing with `komainu-jose` or an external signer
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)). It is a library only: the authorization
