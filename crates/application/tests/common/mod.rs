@@ -587,3 +587,83 @@ pub fn jws_part(token: &str, index: usize) -> serde_json::Map<String, serde_json
         other => panic!("not an object: {other}"),
     }
 }
+
+// ---- DPoP (RFC 9449) ----
+
+/// A DPoP proof key. The jose crate has no public way to sign a proof, so the tests sign with
+/// p256 directly.
+pub struct DpopKey {
+    key: p256::ecdsa::SigningKey,
+    jwk: serde_json::Value,
+    pub jkt: String,
+}
+
+impl DpopKey {
+    pub fn new() -> Self {
+        use p256::pkcs8::DecodePrivateKey;
+        let jose_key = SigningKey::generate_es256().unwrap();
+        let pem = jose_key.to_pkcs8_pem().unwrap();
+        let key = p256::ecdsa::SigningKey::from_pkcs8_pem(pem.expose_secret_ref()).unwrap();
+        Self {
+            key,
+            jwk: serde_json::from_str(&jose_key.verifying_key().to_jwk()).unwrap(),
+            jkt: jose_key.verifying_key().jwk_thumbprint().to_string(),
+        }
+    }
+
+    /// A proof for `POST {ISSUER}/token` made at `iat`.
+    pub fn proof(&self, jti: &str, iat: i64, nonce: Option<&str>) -> String {
+        self.proof_for("POST", &format!("{ISSUER}/token"), jti, iat, nonce)
+    }
+
+    pub fn proof_for(
+        &self,
+        htm: &str,
+        htu: &str,
+        jti: &str,
+        iat: i64,
+        nonce: Option<&str>,
+    ) -> String {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+        use p256::ecdsa::signature::Signer;
+        let header = serde_json::json!({"typ": "dpop+jwt", "alg": "ES256", "jwk": self.jwk});
+        let mut claims = serde_json::json!({"jti": jti, "htm": htm, "htu": htu, "iat": iat});
+        if let Some(nonce) = nonce {
+            claims["nonce"] = nonce.into();
+        }
+        let input = format!(
+            "{}.{}",
+            B64.encode(header.to_string()),
+            B64.encode(claims.to_string())
+        );
+        let sig: p256::ecdsa::Signature = self.key.sign(input.as_bytes());
+        format!("{input}.{}", B64.encode(sig.to_bytes()))
+    }
+}
+
+/// The request with a proof attached.
+pub fn with_dpop(mut request: TokenRequest, proof: String) -> TokenRequest {
+    request.dpop_proof = Some(proof);
+    request
+}
+
+/// Makes `client` require DPoP-bound tokens.
+pub fn require_dpop(fx: &Fixture, client: &ClientId) {
+    block_on(async {
+        let mut uow = fx.env.deps.store.begin().await.unwrap();
+        let found = uow
+            .clients()
+            .find_for_update(client)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut record = found.to_record();
+        record.dpop_bound_access_tokens = true;
+        uow.clients()
+            .update(&Client::from_record(record))
+            .await
+            .unwrap();
+        uow.commit().await.unwrap();
+    });
+}

@@ -20,6 +20,9 @@ pub(crate) struct AccessTokenClaims {
     /// RFC 9396 §9. Omitted when there is no element.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authorization_details: Option<serde_json::Value>,
+    /// RFC 9449 §6.1: `{"jkt": ...}` for a DPoP-bound token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cnf: Option<serde_json::Value>,
 }
 
 /// The `typ` header value (RFC 9068 §2.1).
@@ -72,6 +75,10 @@ impl AccessTokenSigners {
 pub(crate) struct IssueAt<'a> {
     pub now: OffsetDateTime,
     pub signers: &'a AccessTokenSigners,
+    /// The key the access token is bound to (DPoP).
+    pub access_jkt: Option<&'a komainu_domain::Jkt>,
+    /// The key the refresh token is bound to (DPoP, public clients only).
+    pub refresh_jkt: Option<&'a komainu_domain::Jkt>,
 }
 
 #[cfg(test)]
@@ -84,6 +91,7 @@ mod tests {
             client_id: "c".to_owned(),
             scope,
             authorization_details: None,
+            cnf: None,
         };
         let json = |c: &AccessTokenClaims| serde_json::to_string(c).unwrap();
         assert_eq!(json(&claims(None)), r#"{"client_id":"c"}"#);

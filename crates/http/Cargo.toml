@@ -35,6 +35,7 @@ komainu-jose.workspace = true
 komainu-resource-server = { workspace = true, features = ["jwt", "introspection"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 http-body-util.workspace = true
+p256.workspace = true
 
 [lints]
 workspace = true

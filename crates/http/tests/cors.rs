@@ -66,7 +66,7 @@ async fn preflight_answers_any_origin() {
         assert_eq!(reply.header("access-control-allow-methods"), Some("POST"));
         assert_eq!(
             reply.header("access-control-allow-headers"),
-            Some("Content-Type")
+            Some("Content-Type, DPoP")
         );
         assert_eq!(reply.header("access-control-max-age"), Some("600"));
         assert!(vary_has_origin(&reply));

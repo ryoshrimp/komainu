@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use komainu_application::{GRANT_TYPE_JWT_BEARER, RequestContext, TokenError, TokenRequest};
 use serde::Serialize;
@@ -53,6 +53,17 @@ pub(crate) async fn token(
 ) -> Response {
     let origin = cors::request_origin(&headers);
     let (mut response, client_id) = token_inner(&state, &ctx, &headers, &body).await;
+    // Browser clients must be able to read the nonce to retry with it (RFC 9449 section 8).
+    let map = response.headers_mut();
+    map.insert(
+        HeaderName::from_static("access-control-expose-headers"),
+        HeaderValue::from_static("DPoP-Nonce"),
+    );
+    if let Some(nonce) = state.token.dpop_nonce()
+        && let Ok(value) = HeaderValue::from_str(&nonce)
+    {
+        map.insert(HeaderName::from_static("dpop-nonce"), value);
+    }
     cors::apply(&state.token, origin, client_id, &mut response).await;
     response
 }
@@ -68,7 +79,7 @@ async fn token_inner(
         return (failure("other", &TokenError::InvalidRequest), None);
     }
     let (credentials, rest) = split_client_credentials(body);
-    let request = TokenRequest::from_pairs(rest);
+    let mut request = TokenRequest::from_pairs(rest);
     let label = grant_type_label(request.grant_type.as_deref());
     let Some(credentials) = credentials else {
         return (failure(label, &TokenError::InvalidRequest), None);
@@ -78,6 +89,16 @@ async fn token_inner(
         Err(error) => return (failure(label, &error), None),
     };
     let client_id = cors::public_client_id(&authentication);
+    // At most one `DPoP` header, and it must be text (RFC 9449 section 4.3).
+    let mut proofs = headers.get_all("dpop").iter();
+    if let Some(first) = proofs.next() {
+        match first.to_str() {
+            Ok(proof) if proofs.next().is_none() => {
+                request = request.with_dpop_proof(proof.to_owned());
+            }
+            _ => return (failure(label, &TokenError::InvalidDpopProof), client_id),
+        }
+    }
     let response = match state.token.exchange(ctx, authentication, request).await {
         Ok(response) => {
             count_token_request(label, "success");

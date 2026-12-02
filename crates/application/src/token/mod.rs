@@ -9,10 +9,11 @@ mod target;
 
 use komainu_domain::{
     AccessToken, AccessTokenFormat, AuthorizationDetails, Client, ClientId, ClientKeys,
-    ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantType, IssuerId, OpaqueToken,
-    Origin, RedeemCodeError, RedirectUri, RefreshToken, ResourceUri, RevocationReason,
+    ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantType, IssuerId, Jkt,
+    OpaqueToken, Origin, RedeemCodeError, RedirectUri, RefreshToken, ResourceUri, RevocationReason,
     RotateRefreshTokenError, ScopeSet, Secret, Subject, TokenEndpointAuthMethod, UserId,
 };
+use komainu_jose::dpop::{DpopValidation, normalize_htu, verify_proof};
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
 use komainu_jose::{JwkSet, jwt};
 
@@ -181,6 +182,58 @@ impl TokenService {
         crate::ServerCapabilities::new(&self.deps.config, self.deps.authorization_details.as_ref())
     }
 
+    /// The server-provided nonce to send as `DPoP-Nonce`, or `None` when nonces are not used.
+    pub fn dpop_nonce(&self) -> Option<String> {
+        let cfg = self.deps.config.dpop.nonce()?;
+        Some(crate::dpop::issue_nonce(cfg, self.deps.clock.now()))
+    }
+
+    /// Verifies the `DPoP` proof of a token request and records its `jti` (own unit of work,
+    /// committed before client authentication: a replayed proof stays rejected even if the
+    /// request fails later). `Ok(None)` when the request has no proof.
+    async fn check_dpop_proof(&self, request: &TokenRequest) -> Result<Option<Jkt>, TokenError> {
+        let Some(raw) = request.dpop_proof.as_deref() else {
+            return Ok(None);
+        };
+        let deps = &self.deps;
+        let now = deps.clock.now();
+        let uri = normalize_htu(&format!("{}/token", self.own_issuer()))
+            .ok_or(TokenError::InvalidDpopProof)?;
+        let proof = verify_proof(
+            raw,
+            &DpopValidation {
+                method: "POST",
+                uri: &uri,
+                now,
+                iat_leeway: deps.config.dpop.iat_leeway(),
+                access_token: None,
+            },
+        )
+        .map_err(|_| TokenError::InvalidDpopProof)?;
+        if let Some(cfg) = deps.config.dpop.nonce() {
+            match proof.nonce() {
+                Some(nonce) if crate::dpop::verify_nonce(cfg, nonce, now) => {}
+                _ => return Err(TokenError::UseDpopNonce),
+            }
+        }
+        if proof.jti().len() > 255 {
+            return Err(TokenError::InvalidDpopProof);
+        }
+        let jkt = Jkt::parse(proof.jkt().as_inner()).map_err(|_| TokenError::InvalidDpopProof)?;
+        let used = UsedAssertion {
+            kind: AssertionKind::DpopProof,
+            issuer: jkt.as_str().to_owned(),
+            jti: proof.jti().to_owned(),
+            expires_at: proof.issued_at() + deps.config.dpop.iat_leeway(),
+        };
+        let mut uow = deps.store.begin().await?;
+        if uow.used_assertions().record(&used).await? == RecordOutcome::Replayed {
+            return Err(TokenError::InvalidDpopProof);
+        }
+        uow.commit().await?;
+        Ok(Some(jkt))
+    }
+
     /// Handles `POST /token`.
     pub async fn exchange(
         &self,
@@ -198,6 +251,7 @@ impl TokenService {
             return Err(TokenError::UnsupportedGrantType);
         };
         let grant_type = handler.grant_type();
+        let dpop = self.check_dpop_proof(&request).await?;
         // Keys are taken out before the unit of work opens: `SigningKeyService` may need its own
         // connection to reload them.
         let signers = AccessTokenSigners::prepare(self.deps.signing_keys.as_deref()).await;
@@ -207,8 +261,19 @@ impl TokenService {
         if !client.supports_grant(grant_type) {
             return Err(TokenError::UnauthorizedClient);
         }
+        if client.dpop_bound_access_tokens() && dpop.is_none() {
+            return Err(TokenError::InvalidDpopProof);
+        }
         let step = handler
-            .handle(self, ctx, uow.as_mut(), &client, &request, &signers)
+            .handle(
+                self,
+                ctx,
+                uow.as_mut(),
+                &client,
+                &request,
+                &signers,
+                dpop.as_ref(),
+            )
             .await?;
         let (response, grant_id, audit) = match step {
             Step::Issued {
@@ -234,6 +299,9 @@ impl TokenService {
                 "refresh_token_issued",
                 response.refresh_token.is_some().to_string(),
             );
+        if let Some(jkt) = &dpop {
+            event = event.detail("dpop_jkt", jkt.as_str());
+        }
         if !response.authorization_details.is_empty() {
             event = event.detail(
                 "authorization_details_types",
@@ -470,6 +538,7 @@ impl TokenService {
             jti = claims.jti;
         }
         let introspection = Introspection::Active(IntrospectedToken {
+            dpop_jkt: access.dpop_jkt().cloned(),
             scope: access.scope().clone(),
             client_id: access.client_id().clone(),
             subject,
@@ -511,6 +580,7 @@ impl TokenService {
             return Ok(None);
         };
         Ok(Some(AccessTokenInfo {
+            dpop_jkt: access.dpop_jkt().cloned(),
             grant_id: access.grant_id(),
             client_id: access.client_id().clone(),
             subject: access.subject().cloned(),
@@ -895,6 +965,7 @@ impl TokenService {
         client: &Client,
         request: &TokenRequest,
         signers: &AccessTokenSigners,
+        dpop: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
         let now = deps.clock.now();
@@ -917,6 +988,10 @@ impl TokenService {
             }
             None => None,
         };
+        // Checked before redeem: a wrong key must not consume the code (design 5.4, code key binding).
+        if !dpop_matches(code.dpop_jkt(), dpop) {
+            return Err(TokenError::InvalidGrant);
+        }
         let grant_id = GrantId::new(new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()));
         match code.redeem(
             client.id(),
@@ -962,7 +1037,12 @@ impl TokenService {
                 &grant,
                 (grant.scope().clone(), audiences, details),
                 true,
-                IssueAt { now, signers },
+                IssueAt {
+                    now,
+                    signers,
+                    access_jkt: dpop,
+                    refresh_jkt: dpop.filter(|_| is_public(client)),
+                },
             )
             .await?;
         Ok(self.issued(ctx, client, &grant, response))
@@ -975,6 +1055,7 @@ impl TokenService {
         client: &Client,
         request: &TokenRequest,
         signers: &AccessTokenSigners,
+        dpop: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
         let now = deps.clock.now();
@@ -1005,7 +1086,12 @@ impl TokenService {
                 &grant,
                 (scope, audiences, details),
                 false,
-                IssueAt { now, signers },
+                IssueAt {
+                    now,
+                    signers,
+                    access_jkt: dpop,
+                    refresh_jkt: None,
+                },
             )
             .await?;
         Ok(self.issued(ctx, client, &grant, response))
@@ -1019,6 +1105,7 @@ impl TokenService {
         client: &Client,
         request: &TokenRequest,
         signers: &AccessTokenSigners,
+        dpop: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
         let own_issuer = self.own_issuer();
@@ -1085,7 +1172,12 @@ impl TokenService {
                 &grant,
                 (scope, audiences, details),
                 false,
-                IssueAt { now, signers },
+                IssueAt {
+                    now,
+                    signers,
+                    access_jkt: dpop,
+                    refresh_jkt: None,
+                },
             )
             .await?;
         let audit = self
@@ -1173,6 +1265,7 @@ impl TokenService {
         client: &Client,
         request: &TokenRequest,
         signers: &AccessTokenSigners,
+        dpop: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
         let now = deps.clock.now();
@@ -1186,6 +1279,9 @@ impl TokenService {
             .find_for_update(&presented.hash())
             .await?
             .ok_or(TokenError::InvalidGrant)?;
+        if !dpop_matches(old.dpop_jkt(), dpop) {
+            return Err(TokenError::InvalidGrant);
+        }
         match old.rotate(client.id(), now) {
             Ok(()) => {}
             Err(RotateRefreshTokenError::Replayed { grant_id }) => {
@@ -1244,7 +1340,14 @@ impl TokenService {
                 &grant,
                 (scope, audiences, details),
                 true,
-                IssueAt { now, signers },
+                IssueAt {
+                    now,
+                    signers,
+                    access_jkt: dpop,
+                    refresh_jkt: old
+                        .dpop_jkt()
+                        .or_else(|| dpop.filter(|_| is_public(client))),
+                },
             )
             .await?;
         uow.refresh_tokens().update(&old).await?;
@@ -1276,7 +1379,7 @@ impl TokenService {
             scope.clone(),
             audiences.clone(),
             details.clone(),
-            None,
+            at.access_jkt.cloned(),
             now,
             deps.config.access_token_ttl,
         )
@@ -1294,7 +1397,7 @@ impl TokenService {
                 now,
                 deps.config.refresh_token_ttl,
                 deps.config.refresh_token_max_lifetime,
-                None,
+                at.refresh_jkt.cloned(),
             )
             .map_err(domain_failure)?;
             uow.refresh_tokens().insert(&record).await?;
@@ -1302,7 +1405,11 @@ impl TokenService {
         }
         Ok(TokenResponse {
             access_token: access,
-            token_type: "Bearer",
+            token_type: if at.access_jkt.is_some() {
+                "DPoP"
+            } else {
+                "Bearer"
+            },
             expires_in: self.expires_in(),
             refresh_token,
             scope,
@@ -1391,6 +1498,9 @@ impl TokenService {
                 client_id: client.id().as_inner().clone(),
                 scope: (!scope.is_empty()).then_some(scope),
                 authorization_details: (!details.is_empty()).then(|| details.to_json()),
+                cnf: at
+                    .access_jkt
+                    .map(|jkt| serde_json::json!({ "jkt": jkt.as_str() })),
             },
         };
         let key = at
@@ -1467,4 +1577,14 @@ async fn find_access_token(
         .find(hash)
         .await?
         .map(|t| ("access_token", t.client_id().clone(), t.grant_id())))
+}
+
+/// Whether the key a token is bound to (if any) is the one that signed the proof.
+fn dpop_matches(bound: Option<&Jkt>, presented: Option<&Jkt>) -> bool {
+    bound.is_none_or(|bound| presented == Some(bound))
+}
+
+/// A public client has no secret to protect its refresh token, so the token is bound to the key.
+fn is_public(client: &Client) -> bool {
+    client.auth_method() == TokenEndpointAuthMethod::None
 }

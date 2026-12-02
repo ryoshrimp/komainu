@@ -84,6 +84,17 @@ a breaking change bumps the minor version.
   `komainu-jose` can verify. `build()` rejects other names, such as `EdDSA`, with
   `ConfigurationError::InvalidProofSigningAlgorithm`
   ([#36](https://github.com/ryoshrimp/komainu/issues/36)).
+- `POST /token` accepts a DPoP proof ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)) in the
+  `DPoP` header. With a proof, the access token is bound to the proof's key (`token_type` `DPoP`,
+  `cnf.jkt` in a JWT access token and in the introspection response), and so is the refresh token
+  of a public client. A client with `dpop_bound_access_tokens` must send a proof. With a nonce
+  secret configured (`DpopPolicy::with_nonce`), the endpoint answers `use_dpop_nonce` and sends
+  `DPoP-Nonce`. The CORS preflight of `/token` and `/revoke` allows the `DPoP` header.
+- Breaking (new values): `TokenError::InvalidDpopProof` and `TokenError::UseDpopNonce`
+  (`invalid_dpop_proof` and `use_dpop_nonce`, both `400`); `TokenRequest` has the field
+  `dpop_proof`, `TokenResponse::token_type` can be `"DPoP"`, and `AccessTokenInfo` and
+  `IntrospectedToken` have the field `dpop_jkt`. Add a `..` or the new arm where you build or
+  match them.
 - `BearerLayer` answers `401 invalid_token` to a token that has a `cnf` claim, whether it
   is a JWT or comes from an introspection response, because it does not check the proof of possession. A token with a
   `cnf` that cannot be read is also `401 invalid_token`

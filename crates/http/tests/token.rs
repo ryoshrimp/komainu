@@ -448,3 +448,95 @@ async fn invalid_authorization_details_is_a_400_with_a_fixed_description() {
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);
     assert!(reply.body.contains("\"error\":\"invalid_request\""));
 }
+
+// ---- DPoP (RFC 9449; design F-1, F-6, F-8) ----
+
+fn dpop_request(auth: &str, proofs: &[String], body: &str) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri("/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::AUTHORIZATION, auth);
+    for proof in proofs {
+        builder = builder.header("dpop", proof);
+    }
+    builder.body(Body::from(body.to_owned())).unwrap()
+}
+
+#[tokio::test]
+async fn dpop_header_makes_a_dpop_token() {
+    let h = Harness::new();
+    let c = cc_client(&h).await;
+    let key = DpopKey::new();
+    let reply = h
+        .send(dpop_request(
+            &basic(&c.id(), &c.secret()),
+            &[key.proof(&h, "j1", None)],
+            "grant_type=client_credentials",
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains("\"token_type\":\"DPoP\""));
+    // Nonces are off, so no DPoP-Nonce header.
+    assert_eq!(reply.header("dpop-nonce"), None);
+}
+
+#[tokio::test]
+async fn invalid_or_repeated_dpop_header_is_invalid_dpop_proof() {
+    let h = Harness::new();
+    let c = cc_client(&h).await;
+    let key = DpopKey::new();
+    let auth = basic(&c.id(), &c.secret());
+    let body = "grant_type=client_credentials";
+    let proof = key.proof(&h, "j1", None);
+    for proofs in [
+        vec!["garbage".to_owned()],
+        vec![proof.clone(), key.proof(&h, "j2", None)],
+    ] {
+        let reply = h.send(dpop_request(&auth, &proofs, body)).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+        assert!(reply.body.contains("\"error\":\"invalid_dpop_proof\""));
+    }
+    // The rejected double header did not use up the jti.
+    let reply = h
+        .send(dpop_request(&auth, std::slice::from_ref(&proof), body))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    // A replay is rejected.
+    let reply = h.send(dpop_request(&auth, &[proof], body)).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"error\":\"invalid_dpop_proof\""));
+}
+
+#[tokio::test]
+async fn use_dpop_nonce_carries_a_nonce_that_works_on_retry() {
+    let h = nonce_harness();
+    let c = cc_client(&h).await;
+    let key = DpopKey::new();
+    let auth = basic(&c.id(), &c.secret());
+    let body = "grant_type=client_credentials";
+    let reply = h
+        .send(dpop_request(&auth, &[key.proof(&h, "j1", None)], body))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"error\":\"use_dpop_nonce\""));
+    assert_eq!(
+        reply.header("access-control-expose-headers"),
+        Some("DPoP-Nonce")
+    );
+    let nonce = reply.header("dpop-nonce").expect("DPoP-Nonce").to_owned();
+    let reply = h
+        .send(dpop_request(
+            &auth,
+            &[key.proof(&h, "j1", Some(&nonce))],
+            body,
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains("\"token_type\":\"DPoP\""));
+    assert!(reply.header("dpop-nonce").is_some());
+    // Other errors carry a fresh nonce too, and so do requests without a proof.
+    let reply = h.send(token_request(Some(&auth), "grant_type=bogus")).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.header("dpop-nonce").is_some());
+}
