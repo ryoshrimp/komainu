@@ -1,6 +1,6 @@
 # Releasing to crates.io
 
-komainu is published as eleven crates. They depend on each other, so they are published in this
+komainu is published as twelve crates. They depend on each other, so they are published in this
 order (the order is encoded in `scripts/release.py`):
 
 1. `komainu-jose`
@@ -11,9 +11,10 @@ order (the order is encoded in `scripts/release.py`):
 6. `komainu-testkit`
 7. `komainu-adapter-postgres`
 8. `komainu-resource-server`
-9. `komainu-http`
-10. `komainu`
-11. `komainu-server`
+9. `komainu-vci`
+10. `komainu-http`
+11. `komainu`
+12. `komainu-server`
 
 `komainu-jose` does not depend on the other crates, so it goes first.
 
@@ -50,7 +51,7 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
 
 1. Create the GitHub `crates-io` deployment environment. Restrict deployment branches to `main`;
    enable required reviewers if your plan supports it.
-2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the eleven
+2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the twelve
    crates above and add the same GitHub publisher:
 
    | Field | Value |
@@ -64,6 +65,9 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
    be configured for it. If a crate has no version on crates.io yet, do the first release locally
    with `python3 scripts/release.py --publish` and your local cargo credentials, then set up
    Trusted Publishing.
+
+   As described above, `komainu-vci` is a new crate, so publish it manually with a token at the
+   next release, before you set up Trusted Publishing for it.
 3. Do not add a `CARGO_REGISTRY_TOKEN` secret; there is intentionally no fallback to a long-lived
    token.
 

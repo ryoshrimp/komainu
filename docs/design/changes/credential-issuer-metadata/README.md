@@ -83,6 +83,7 @@ N-1 の `lint` ジョブのステップ（1 行目は crate 自身なので除�
 ```yaml
       - name: komainu-vci depends on no other komainu crate and not on reqwest
         run: |
+          set -o pipefail
           deps=$(cargo tree -p komainu-vci -e normal --prefix none | tail -n +2)
           if grep -E '^(komainu-[a-z-]+|reqwest) ' <<<"$deps"; then exit 1; fi
 ```

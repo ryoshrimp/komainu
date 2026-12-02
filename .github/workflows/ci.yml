@@ -69,6 +69,11 @@ jobs:
         run: |
           deps=$(cargo tree -p komainu-resource-server -e normal --prefix none --features introspection)
           if grep -E '^komainu-jose ' <<<"$deps"; then exit 1; fi
+      - name: komainu-vci depends on no other komainu crate and not on reqwest
+        run: |
+          set -o pipefail
+          deps=$(cargo tree -p komainu-vci -e normal --prefix none | tail -n +2)
+          if grep -E '^(komainu-[a-z-]+|reqwest) ' <<<"$deps"; then exit 1; fi
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
   test:
@@ -101,6 +106,7 @@ jobs:
       - run: cargo test -p komainu --no-default-features --features http,std --test builder
       - run: cargo test -p komainu-resource-server
       - run: cargo test -p komainu-resource-server --all-features
+      - run: cargo test -p komainu-vci
 
   check:
     needs: [base-branch, lint, test, features, site]
