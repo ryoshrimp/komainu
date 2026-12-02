@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, Client, GrantType, ResourceUri, ScopeToken, SigningAlgorithm, SigningPolicy,
-    TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, Client, GrantType, ResourceUri, ScopeToken,
+    SigningAlgorithm, SigningPolicy, TokenEndpointAuthMethod,
 };
 use time::Duration;
 
+use crate::port::AuthorizationDetailTypeDefinition;
 use crate::signing::SigningConfig;
 use crate::token::AuthMethodRegistry;
 
@@ -40,6 +41,10 @@ pub struct RegistrationPolicy {
     pub mode: RegistrationMode,
     /// Scopes a dynamic client may request. `None` means every configured scope.
     pub allowed_scopes: Option<Vec<ScopeToken>>,
+    /// `authorization_details` types a dynamic client may register. `None` means every type the
+    /// server supports. They must be among the types of the `AuthorizationDetailsPolicy`
+    /// (checked by `KomainuBuilder::build`).
+    pub allowed_authorization_details_types: Option<Vec<AuthorizationDetailType>>,
     /// `access_token_audiences` given to every dynamic client.
     /// At most [`Client::MAX_ACCESS_TOKEN_AUDIENCES`] values, without duplicates; checked by
     /// [`ApplicationConfig::validate`] when the policy is used.
@@ -63,6 +68,7 @@ impl RegistrationPolicy {
         Self {
             mode,
             allowed_scopes: None,
+            allowed_authorization_details_types: None,
             access_token_audiences: Vec::new(),
             access_token_format: AccessTokenFormat::Opaque,
             access_token_signing_alg: SigningAlgorithm::Es256,
@@ -75,6 +81,16 @@ impl RegistrationPolicy {
     #[must_use]
     pub fn with_allowed_scopes(mut self, value: Vec<ScopeToken>) -> Self {
         self.allowed_scopes = Some(value);
+        self
+    }
+
+    /// Sets `allowed_authorization_details_types`.
+    #[must_use]
+    pub fn with_allowed_authorization_details_types(
+        mut self,
+        value: Vec<AuthorizationDetailType>,
+    ) -> Self {
+        self.allowed_authorization_details_types = Some(value);
         self
     }
 
@@ -134,6 +150,9 @@ pub struct ClientMetadataDocumentPolicy {
     pub allowed_hosts: Vec<HostPattern>,
     /// `None`: every scope the server defines.
     pub allowed_scopes: Option<Vec<ScopeToken>>,
+    /// `None`: every `authorization_details` type the server supports. They must be among the
+    /// types of the `AuthorizationDetailsPolicy` (checked by `KomainuBuilder::build`).
+    pub allowed_authorization_details_types: Option<Vec<AuthorizationDetailType>>,
     /// `access_token_audiences` given to every metadata document client.
     /// At most [`Client::MAX_ACCESS_TOKEN_AUDIENCES`] values, without duplicates; checked by
     /// [`ApplicationConfig::validate`] when the policy is used.
@@ -158,6 +177,7 @@ impl ClientMetadataDocumentPolicy {
             enabled,
             allowed_hosts: Vec::new(),
             allowed_scopes: None,
+            allowed_authorization_details_types: None,
             access_token_audiences: Vec::new(),
             access_token_format: AccessTokenFormat::Opaque,
             access_token_signing_alg: SigningAlgorithm::Es256,
@@ -176,6 +196,16 @@ impl ClientMetadataDocumentPolicy {
     #[must_use]
     pub fn with_allowed_scopes(mut self, value: Vec<ScopeToken>) -> Self {
         self.allowed_scopes = Some(value);
+        self
+    }
+
+    /// Sets `allowed_authorization_details_types`.
+    #[must_use]
+    pub fn with_allowed_authorization_details_types(
+        mut self,
+        value: Vec<AuthorizationDetailType>,
+    ) -> Self {
+        self.allowed_authorization_details_types = Some(value);
         self
     }
 
@@ -300,6 +330,11 @@ pub struct ApplicationConfig {
     pub allow_private_use_redirect_schemes: bool,
     /// Scopes the server knows. Client allowed_scopes must be a subset.
     pub scopes: Vec<ScopeDefinition>,
+    /// `authorization_details` types the server supports, with their consent-screen
+    /// descriptions. Only used to build the default `ConfiguredAuthorizationDetailsPolicy`; a
+    /// policy given to `KomainuBuilder::authorization_details_policy` takes precedence.
+    /// [`Self::validate`] rejects a repeated `type`.
+    pub authorization_details_types: Vec<AuthorizationDetailTypeDefinition>,
     /// Expired rows are deleted this long after expiry (F-13).
     pub purge_grace: Duration,
     pub audit_retention: Duration,
@@ -395,6 +430,16 @@ impl ApplicationConfig {
         self
     }
 
+    /// Sets `authorization_details_types`.
+    #[must_use]
+    pub fn with_authorization_details_types(
+        mut self,
+        value: Vec<AuthorizationDetailTypeDefinition>,
+    ) -> Self {
+        self.authorization_details_types = value;
+        self
+    }
+
     /// Sets `purge_grace`.
     #[must_use]
     pub fn with_purge_grace(mut self, value: Duration) -> Self {
@@ -471,6 +516,14 @@ impl ApplicationConfig {
             && signing.policy().retire_overlap() < self.access_token_ttl
         {
             return Err(ApplicationConfigError::RetireOverlapTooShort);
+        }
+        let mut seen_types = BTreeSet::new();
+        for definition in &self.authorization_details_types {
+            if !seen_types.insert(definition.detail_type.as_str()) {
+                return Err(ApplicationConfigError::AuthorizationDetailsTypeDuplicated(
+                    definition.detail_type.as_str().to_owned(),
+                ));
+            }
         }
         let registration = &self.registration;
         if registration
@@ -610,6 +663,7 @@ impl ApplicationConfig {
             allow_public_clients: false,
             allow_private_use_redirect_schemes: false,
             scopes: Vec::new(),
+            authorization_details_types: Vec::new(),
             purge_grace: Duration::hours(24),
             audit_retention: Duration::days(90),
             issuer: issuer.into(),
@@ -643,6 +697,9 @@ pub enum ApplicationConfigError {
     /// `registration.allowed_scopes` names a scope that is not in `scopes`.
     #[error("registration allowed_scopes must be defined in scopes")]
     RegistrationScopeUndefined,
+    /// `authorization_details_types` defines the same `type` twice. Holds the `type`.
+    #[error("authorization_details_types must not contain duplicates: {0}")]
+    AuthorizationDetailsTypeDuplicated(String),
     /// `registration.unused_client_ttl` is shorter than one hour.
     #[error("registration unused_client_ttl must be at least one hour")]
     UnusedClientTtlTooShort,
@@ -767,6 +824,25 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn validate_rejects_a_duplicated_authorization_details_type() {
+        let definition = |description: &str| AuthorizationDetailTypeDefinition {
+            detail_type: AuthorizationDetailType::try_new("payment").unwrap(),
+            description: description.to_owned(),
+        };
+        let config = ApplicationConfig::new("https://as.example.com")
+            .with_authorization_details_types(vec![definition("a")]);
+        config.validate().unwrap();
+        let config =
+            config.with_authorization_details_types(vec![definition("a"), definition("b")]);
+        assert_eq!(
+            config.validate(),
+            Err(ApplicationConfigError::AuthorizationDetailsTypeDuplicated(
+                "payment".to_owned()
+            ))
+        );
     }
 
     #[test]

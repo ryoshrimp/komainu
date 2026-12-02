@@ -2,13 +2,13 @@
 
 mod common;
 
-use common::{Fixture, config};
+use common::{Fixture, caps_of, config};
 use komainu_application::{ApplicationConfig, ResponseMode, ResponseType, ServerCapabilities};
 use komainu_domain::{CodeChallengeMethod, GrantType, TokenEndpointAuthMethod};
 
 #[test]
 fn private_clients_only_by_default() {
-    let caps = ServerCapabilities::from_config(&config());
+    let caps = caps_of(&config());
     let expected = vec![
         TokenEndpointAuthMethod::ClientSecretBasic,
         TokenEndpointAuthMethod::ClientSecretPost,
@@ -20,7 +20,7 @@ fn private_clients_only_by_default() {
 
 #[test]
 fn public_clients_add_none_last() {
-    let caps = ServerCapabilities::from_config(&config().with_allow_public_clients(true));
+    let caps = caps_of(&config().with_allow_public_clients(true));
     let expected = vec![
         TokenEndpointAuthMethod::ClientSecretBasic,
         TokenEndpointAuthMethod::ClientSecretPost,
@@ -33,11 +33,11 @@ fn public_clients_add_none_last() {
 
 #[test]
 fn scopes_follow_configuration_order() {
-    let caps = ServerCapabilities::from_config(&config());
+    let caps = caps_of(&config());
     let names: Vec<&str> = caps.scopes.iter().map(|s| s.as_str()).collect();
     assert_eq!(names, ["read", "write"]);
     assert!(
-        ServerCapabilities::from_config(&ApplicationConfig::new("https://as.example.com"))
+        caps_of(&ApplicationConfig::new("https://as.example.com"))
             .scopes
             .is_empty()
     );
@@ -45,7 +45,7 @@ fn scopes_follow_configuration_order() {
 
 #[test]
 fn fixed_lists() {
-    let caps = ServerCapabilities::from_config(&config());
+    let caps = caps_of(&config());
     assert_eq!(caps.response_types, [ResponseType::Code]);
     assert_eq!(caps.response_modes, [ResponseMode::Query]);
     assert_eq!(
@@ -66,16 +66,13 @@ fn fixed_lists() {
 fn token_service_reports_the_same_capabilities() {
     let cfg = config().with_allow_public_clients(true);
     let fx = Fixture::with_config(cfg.clone());
-    assert_eq!(
-        fx.token.server_capabilities(),
-        ServerCapabilities::from_config(&cfg)
-    );
+    assert_eq!(fx.token.server_capabilities(), caps_of(&cfg));
 }
 
 #[test]
 fn private_key_jwt_and_algs_are_advertised_unless_disabled() {
     use komainu_jose::Algorithm;
-    let caps = ServerCapabilities::from_config(&config());
+    let caps = caps_of(&config());
     let expected = vec![
         TokenEndpointAuthMethod::ClientSecretBasic,
         TokenEndpointAuthMethod::ClientSecretPost,
@@ -100,13 +97,13 @@ fn private_key_jwt_and_algs_are_advertised_unless_disabled() {
             GrantType::JwtBearer
         ]
     );
-    let with_public = ServerCapabilities::from_config(&config().with_allow_public_clients(true));
+    let with_public = caps_of(&config().with_allow_public_clients(true));
     assert_eq!(
         with_public.token_endpoint_auth_methods.last(),
         Some(&TokenEndpointAuthMethod::None)
     );
     // Disabled, nothing about assertions is advertised.
-    let plain = ServerCapabilities::from_config(
+    let plain = caps_of(
         &config()
             .with_disabled_auth_methods([TokenEndpointAuthMethod::PrivateKeyJwt].into())
             .with_disabled_grant_types([GrantType::JwtBearer].into()),
@@ -117,7 +114,7 @@ fn private_key_jwt_and_algs_are_advertised_unless_disabled() {
 
 #[test]
 fn introspection_lists_follow_revocation_without_none() {
-    let caps = ServerCapabilities::from_config(&config().with_allow_public_clients(true));
+    let caps = caps_of(&config().with_allow_public_clients(true));
     assert_eq!(
         caps.introspection_endpoint_auth_methods,
         [
@@ -135,4 +132,24 @@ fn introspection_lists_follow_revocation_without_none() {
         caps.revocation_endpoint_auth_signing_algs
     );
     assert!(!caps.introspection_endpoint_auth_signing_algs.is_empty());
+}
+
+#[test]
+fn authorization_details_types_are_the_ones_of_the_policy() {
+    use komainu_application::{
+        AuthorizationDetailTypeDefinition, ConfiguredAuthorizationDetailsPolicy,
+    };
+    use komainu_domain::AuthorizationDetailType;
+
+    assert!(caps_of(&config()).authorization_details_types.is_empty());
+    let definition = |value: &str| AuthorizationDetailTypeDefinition {
+        detail_type: AuthorizationDetailType::try_new(value).unwrap(),
+        description: "described".to_owned(),
+    };
+    let cfg = config().with_authorization_details_types(vec![definition("b"), definition("a")]);
+    assert_eq!(caps_of(&cfg).authorization_details_types, ["b", "a"]);
+    // A custom policy decides, not the configuration.
+    let policy = ConfiguredAuthorizationDetailsPolicy::new(vec![definition("c")]);
+    let caps = ServerCapabilities::new(&cfg, &policy);
+    assert_eq!(caps.authorization_details_types, ["c"]);
 }

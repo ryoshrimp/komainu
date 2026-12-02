@@ -192,6 +192,9 @@ fn service(db: &TestDb) -> komainu_application::TokenService {
         ),
         jwks: Arc::new(komainu_application::JwksResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
+        authorization_details: Arc::new(
+            komainu_application::ConfiguredAuthorizationDetailsPolicy::default(),
+        ),
         signing_keys: None,
         random: Arc::new(komainu_adapter_std::OsSecureRandom),
         password_hasher: hasher.clone(),
@@ -344,6 +347,9 @@ async fn tokens_are_stored_hashed_only() {
         ),
         jwks: Arc::new(komainu_application::JwksResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
+        authorization_details: Arc::new(
+            komainu_application::ConfiguredAuthorizationDetailsPolicy::default(),
+        ),
         signing_keys: None,
         random: Arc::new(komainu_adapter_std::OsSecureRandom),
         password_hasher: hasher.clone(),

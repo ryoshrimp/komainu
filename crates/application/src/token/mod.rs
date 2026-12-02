@@ -170,10 +170,10 @@ impl TokenService {
         }
     }
 
-    /// What this server supports. Equivalent to `ServerCapabilities::from_config` of the
-    /// configuration this service was built with.
+    /// What this server supports. Equivalent to `ServerCapabilities::new` of the configuration
+    /// and the `authorization_details` policy this service was built with.
     pub fn server_capabilities(&self) -> crate::ServerCapabilities {
-        crate::ServerCapabilities::from_config(&self.deps.config)
+        crate::ServerCapabilities::new(&self.deps.config, self.deps.authorization_details.as_ref())
     }
 
     /// Handles `POST /token`.

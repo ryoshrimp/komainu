@@ -555,6 +555,16 @@ pub fn rotated_signing_env(config: ApplicationConfig) -> TestEnv {
     env
 }
 
+/// `ServerCapabilities::new` with the default `authorization_details` policy of `config`.
+pub fn caps_of(config: &ApplicationConfig) -> komainu_application::ServerCapabilities {
+    komainu_application::ServerCapabilities::new(
+        config,
+        &komainu_application::ConfiguredAuthorizationDetailsPolicy::new(
+            config.authorization_details_types.clone(),
+        ),
+    )
+}
+
 /// The dependencies of `fx` (same store and signing keys) with `config`.
 pub fn reconfigured(fx: &Fixture, config: ApplicationConfig) -> komainu_application::Dependencies {
     let mut deps = fx.env.deps.clone();

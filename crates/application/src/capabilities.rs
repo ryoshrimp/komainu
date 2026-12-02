@@ -4,6 +4,7 @@ use komainu_domain::{CodeChallengeMethod, GrantType, ScopeToken, TokenEndpointAu
 use komainu_jose::Algorithm;
 
 use crate::config::ApplicationConfig;
+use crate::port::AuthorizationDetailsPolicy;
 use crate::token::{AuthMethodRegistry, GrantRegistry};
 
 /// What this authorization server supports, independent of URLs.
@@ -38,11 +39,16 @@ pub struct ServerCapabilities {
     pub introspection_endpoint_auth_signing_algs: Vec<Algorithm>,
     /// `ApplicationConfig::scopes` names, in configuration order. May be empty.
     pub scopes: Vec<ScopeToken>,
+    /// The `supported_types()` of the `AuthorizationDetailsPolicy`, in its order. May be empty.
+    pub authorization_details_types: Vec<String>,
 }
 
 impl ServerCapabilities {
-    /// Derives the capabilities from the configuration.
-    pub fn from_config(config: &ApplicationConfig) -> Self {
+    /// Derives the capabilities from the configuration and the `authorization_details` policy.
+    pub fn new(
+        config: &ApplicationConfig,
+        authorization_details: &dyn AuthorizationDetailsPolicy,
+    ) -> Self {
         let grants = GrantRegistry::builtin(config);
         let auth_methods = AuthMethodRegistry::builtin(config);
         let methods = auth_methods.available(config);
@@ -63,6 +69,11 @@ impl ServerCapabilities {
             introspection_endpoint_auth_signing_algs: algs.clone(),
             revocation_endpoint_auth_signing_algs: algs,
             scopes: config.scopes.iter().map(|s| s.name.clone()).collect(),
+            authorization_details_types: authorization_details
+                .supported_types()
+                .iter()
+                .map(|t| t.as_str().to_owned())
+                .collect(),
         }
     }
 }

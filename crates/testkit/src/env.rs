@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use komainu_application::client_metadata::ClientMetadataDocumentResolver;
 use komainu_application::{
-    ApplicationConfig, AssertionSubjectResolver, BuiltinAuthenticator, Dependencies, JwksFetcher,
-    JwksResolver, MappingTableSubjectResolver, MetadataDocumentFetcher, SigningConfig,
-    SigningKeyService,
+    ApplicationConfig, AssertionSubjectResolver, BuiltinAuthenticator,
+    ConfiguredAuthorizationDetailsPolicy, Dependencies, JwksFetcher, JwksResolver,
+    MappingTableSubjectResolver, MetadataDocumentFetcher, SigningConfig, SigningKeyService,
 };
 use time::{Date, Month};
 
@@ -29,6 +29,9 @@ impl TestEnv {
             .assume_utc();
         let clock = FixedClock::new(start);
         let hasher = Arc::new(PlainPasswordHasher);
+        let authorization_details = Arc::new(ConfiguredAuthorizationDetailsPolicy::new(
+            config.authorization_details_types.clone(),
+        ));
         let deps = Dependencies {
             store: Arc::new(store.clone()),
             clock: Arc::new(clock.clone()),
@@ -42,6 +45,7 @@ impl TestEnv {
                 Arc::new(clock.clone()),
             )),
             subject_resolver: Arc::new(MappingTableSubjectResolver),
+            authorization_details,
             signing_keys: None,
         };
         Self { deps, store, clock }

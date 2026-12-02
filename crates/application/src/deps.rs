@@ -4,8 +4,8 @@ use crate::assertion::JwksResolver;
 use crate::client_metadata::ClientMetadataDocumentResolver;
 use crate::config::ApplicationConfig;
 use crate::port::{
-    AssertionSubjectResolver, Clock, PasswordHasher, ResourceOwnerAuthenticator, SecureRandom,
-    UnitOfWorkFactory,
+    AssertionSubjectResolver, AuthorizationDetailsPolicy, Clock, PasswordHasher,
+    ResourceOwnerAuthenticator, SecureRandom, UnitOfWorkFactory,
 };
 use crate::signing::SigningKeyService;
 
@@ -23,6 +23,8 @@ pub struct Dependencies {
     /// Shared by every clone of `Dependencies`, so single-flight and the failure throttle are one.
     pub client_metadata_documents: Arc<ClientMetadataDocumentResolver>,
     pub subject_resolver: Arc<dyn AssertionSubjectResolver>,
+    /// Validates and describes `authorization_details` elements per `type`.
+    pub authorization_details: Arc<dyn AuthorizationDetailsPolicy>,
     /// `None` when signing keys are not configured.
     pub signing_keys: Option<Arc<SigningKeyService>>,
 }

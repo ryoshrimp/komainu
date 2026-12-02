@@ -734,3 +734,101 @@ mod metadata_document_without_reqwest {
         assert!(matches!(error, BuildError::MissingMetadataDocumentFetcher));
     }
 }
+
+mod authorization_details {
+    use std::sync::Arc;
+
+    use komainu::application::{
+        ApplicationConfig, AuthorizationDetailTypeDefinition, ClientMetadataDocumentPolicy,
+        ConfiguredAuthorizationDetailsPolicy, RegistrationMode, RegistrationPolicy,
+    };
+    use komainu::domain::AuthorizationDetailType;
+    use komainu::{BuildError, Komainu, KomainuBuilder};
+    use komainu_testkit::InMemoryUnitOfWorkFactory;
+
+    fn kind(value: &str) -> AuthorizationDetailType {
+        AuthorizationDetailType::try_new(value).unwrap()
+    }
+
+    fn definition(value: &str) -> AuthorizationDetailTypeDefinition {
+        AuthorizationDetailTypeDefinition {
+            detail_type: kind(value),
+            description: "described".to_owned(),
+        }
+    }
+
+    fn builder() -> KomainuBuilder {
+        let builder = Komainu::builder().store(InMemoryUnitOfWorkFactory::new());
+        #[cfg(not(feature = "std"))]
+        let builder = super::no_std_parts(builder);
+        #[cfg(feature = "http")]
+        let builder = builder
+            .http_config(komainu::http::HttpConfig::new("https://auth.example.com").unwrap());
+        builder
+    }
+
+    fn config() -> ApplicationConfig {
+        ApplicationConfig::new("https://auth.example.com")
+            .with_authorization_details_types(vec![definition("payment")])
+    }
+
+    fn unsupported(error: Option<BuildError>) -> String {
+        match error {
+            Some(BuildError::UnsupportedAuthorizationDetailsType(value)) => value,
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn allowed_types_within_the_configured_types_build() {
+        let config = config()
+            .with_registration(
+                RegistrationPolicy::new(RegistrationMode::Open)
+                    .with_allowed_authorization_details_types(vec![kind("payment")]),
+            )
+            .with_client_metadata_document(
+                ClientMetadataDocumentPolicy::new(false)
+                    .with_allowed_authorization_details_types(Vec::new()),
+            );
+        builder().application_config(config).build().unwrap();
+    }
+
+    #[test]
+    fn unsupported_registration_type_is_rejected() {
+        let config = config().with_registration(
+            RegistrationPolicy::new(RegistrationMode::Open)
+                .with_allowed_authorization_details_types(vec![kind("payment"), kind("other")]),
+        );
+        let error = builder().application_config(config).build().err();
+        assert_eq!(unsupported(error), "other");
+    }
+
+    #[test]
+    fn unsupported_client_metadata_document_type_is_rejected() {
+        let config = config().with_client_metadata_document(
+            ClientMetadataDocumentPolicy::new(false)
+                .with_allowed_authorization_details_types(vec![kind("other")]),
+        );
+        let error = builder().application_config(config).build().err();
+        assert_eq!(unsupported(error), "other");
+    }
+
+    #[test]
+    fn a_given_policy_replaces_the_configured_types() {
+        let policy = Arc::new(ConfiguredAuthorizationDetailsPolicy::new(vec![definition(
+            "other",
+        )]));
+        let config = config().with_registration(
+            RegistrationPolicy::new(RegistrationMode::Open)
+                .with_allowed_authorization_details_types(vec![kind("other")]),
+        );
+        builder()
+            .application_config(config.clone())
+            .authorization_details_policy(policy)
+            .build()
+            .unwrap();
+        // Without it, "other" is not among the configured types.
+        let error = builder().application_config(config).build().err();
+        assert_eq!(unsupported(error), "other");
+    }
+}
