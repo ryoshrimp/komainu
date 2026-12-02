@@ -1,6 +1,6 @@
 # SD-JWT VC の発行 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-02
 - 関連: Issue [#37](https://github.com/ryoshrimp/komainu/issues/37)（SD-JWT VC）、[#36](https://github.com/ryoshrimp/komainu/issues/36)（OpenID4VCI）、[#35](https://github.com/ryoshrimp/komainu/issues/35)（ロードマップ M2）、[draft-ietf-oauth-sd-jwt-vc-28](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-sd-jwt-vc-28)（以下 SD-JWT VC。2026-11-30、RFC Editor 待ち）、[RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)、[RFC 7515 §4.1.6](https://www.rfc-editor.org/rfc/rfc7515#section-4.1.6)（`x5c`）、設計書 [changes/sd-jwt](../sd-jwt/README.md)、[changes/credential-issuer-metadata](../credential-issuer-metadata/README.md)、[keys](../../keys/README.md)
 
@@ -332,11 +332,11 @@ pub enum IssuerMetadataError {
 
 ### 4.5 チェックリスト（`docs/security/sd-jwt-vc.md`）
 
-- 見出しは `# SD-JWT VC checklist`。書き方は `docs/security/README.md` の「How a checklist is written」と、既存の `docs/security/rfc9901.md` に合わせる（`Status` は `Met`、`Not implemented`、`Not applicable`）。
+- 見出しは `# SD-JWT VC checklist`。書き方は `docs/security/README.md` の「How a checklist is written」と、既存の `docs/security/rfc9901.md` に合わせる（`Status` は `Met` と `Not applicable`。使う値だけを定義する）。
 - 冒頭に、対象が draft-ietf-oauth-sd-jwt-vc-28 の Issuer の側であること、RFC になったら点検し直すことを書く。
-- 行にする要件: §2.1（メディア型）、§2.2.1（`typ` が MUST）、§2.2.2.1（`vct` が MUST、大文字小文字を区別する文字列）、§2.2.2.2（`aka_vcts` の形と `vct` を含まないこと）、§2.2.2.3（各クレームと、選択的開示にしてはいけないクレーム）、§2.2.2.3 の `cnf`（`jwk` が RECOMMENDED。`jwk` だけにしたことを書く）、§2.2.2.3.1（`iss` と `sub` がなくても `cnf` を出せる）、§2.2.2.5（開示の対象がないときに `_sd` と Disclosure を出さない）、§4（JWT VC Issuer Metadata の場所、`issuer`、`jwks_uri` と `jwks` のどちらか一方、`kid` が RECOMMENDED）、§2.5 の `x5c`（鍵と証明書の一致、チェーンの検証は運用者、`iss` と証明書の結び付けは呼び出し側）。§4 の `iss` が HTTPS であることの行には、ループバックの http も拒むことを書く。Type Metadata（§5〜§6）は `Not implemented`、`status` の中身は `Not applicable`（呼び出し側が作る）。Holder と Verifier の要件は最後の 1 行で `Not applicable`。
+- 行にする要件: §2.1（メディア型）、§2.2.1（`typ` が MUST）、§2.2.2.1（`vct` が MUST、大文字小文字を区別する文字列）、§2.2.2.2（`aka_vcts` の形と `vct` を含まないこと）、§2.2.2.3（各クレームと、選択的開示にしてはいけないクレーム）、§2.2.2.3 の `cnf`（`jwk` が RECOMMENDED。`jwk` だけにしたことを書く）、§2.2.2.3.1（`iss` と `sub` がなくても `cnf` を出せる）、§2.2.2.5（開示の対象がないときに `_sd` と Disclosure を出さない）、§4（JWT VC Issuer Metadata の場所、`issuer`、`jwks_uri` と `jwks` のどちらか一方、`kid` が RECOMMENDED）、§2.5 の `x5c`（鍵と証明書の一致、チェーンの検証は運用者、`iss` と証明書の結び付けは呼び出し側）。§4 の `iss` が HTTPS であることの行には、ループバックの http も拒むことを書く。Type Metadata（§5〜§6）は Issuer 向けのキーワードがないので行にせず、冒頭の文で作らないことを書く。`status` の中身は `Not applicable`（呼び出し側が作る）。Holder と Verifier の要件は最後の 1 行で `Not applicable`。
 - `docs/security/rfc9901.md` の §4.1 の「SHOULD: explicitly type the SD-JWT」の行と §9.11 の行の `Notes` を書き直す: 「`SdJwtBuilder` は `typ` を付けない（呼び出し側が選ぶ）。`komainu_sd_jwt::vc` は `dc+sd-jwt` を固定で付ける」。今の「The crate sets none」「has no default」の文は消す。
-- `docs/security/README.md` のチェックリストの一覧表に `SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) | sd-jwt-vc.md | Issuer | #37` の形の行を足す（既存の行の列に合わせる）。
+- `docs/security/README.md` のチェックリストの一覧表に `SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) | sd-jwt-vc.md | Issuer | —` の形の行（Open gaps は、`Gap (#n)` の行がないので `—`）を足す（既存の行の列に合わせる）。
 
 ### 4.6 サイト（`site/src/data/specs.ts`、`site/src/i18n/doc-headings.ts`）
 
