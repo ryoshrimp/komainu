@@ -11,6 +11,7 @@ mod json;
 mod jwk;
 mod key;
 mod kid;
+mod thumbprint;
 
 pub use algorithm::Algorithm;
 pub use ddd_toolkit::secret::Secret;
@@ -18,3 +19,4 @@ pub use error::JoseError;
 pub use jwk::JwkSet;
 pub use key::{RsaKeySize, SigningKey, VerifyingKey};
 pub use kid::Kid;
+pub use thumbprint::{CertificateThumbprint, JwkThumbprint, JwkThumbprintUri};

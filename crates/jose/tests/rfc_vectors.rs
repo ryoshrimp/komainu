@@ -1,7 +1,7 @@
-//! RFC 7515, 7520 and 7638 test vectors.
+//! RFC 7515, 7520, 7638 and 9278 test vectors.
 
 use komainu_jose::jws::{self, SignOptions, VerifyOptions};
-use komainu_jose::{JoseError, Secret, SigningKey, VerifyingKey};
+use komainu_jose::{JoseError, JwkThumbprintUri, Secret, SigningKey, VerifyingKey};
 use rsa::BoxedUint;
 use rsa::pkcs8::EncodePrivateKey;
 
@@ -163,6 +163,19 @@ fn rfc7520_3_3_public_key_jwk_is_read() {
 fn rfc7638_3_1_thumbprint() {
     let key = VerifyingKey::from_jwk(THUMBPRINT_JWK).unwrap();
     assert_eq!(key.thumbprint(), THUMBPRINT);
+}
+
+/// RFC 9278 section 6 (the URI is unwrapped to one line).
+#[test]
+fn rfc9278_6_thumbprint_uri() {
+    let uri = format!("urn:ietf:params:oauth:jwk-thumbprint:sha-256:{THUMBPRINT}");
+    let key = VerifyingKey::from_jwk(THUMBPRINT_JWK).unwrap();
+    assert_eq!(key.jwk_thumbprint().as_inner(), THUMBPRINT);
+    assert_eq!(key.jwk_thumbprint_uri().to_string(), uri);
+    let parsed = JwkThumbprintUri::parse(&uri).unwrap();
+    assert_eq!(parsed.to_string(), uri);
+    assert!(parsed.matches(&key));
+    assert!(!parsed.matches(&VerifyingKey::from_jwk(A3_JWK).unwrap()));
 }
 
 #[test]

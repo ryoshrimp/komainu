@@ -6,7 +6,7 @@
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JoseError {
-    /// A `Kid` or `typ` value violates its rules.
+    /// A `Kid`, `typ`, thumbprint or JWK Thumbprint URI value violates its rules.
     #[error("invalid {field}: {reason}")]
     InvalidValue {
         /// The name of the rejected value.
