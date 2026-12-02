@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use komainu::application::{AdminService, ListPage, RegisterClient};
 use komainu::domain::{
-    AccessTokenFormat, ClientId, ClientKeys, ClientName, ClientType, ClientUpdate, GrantType,
-    JwksDocument, JwksUri, Origin, RedirectUri, ResourceUri, ScopeSet, SigningAlgorithm,
-    TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientName, ClientType,
+    ClientUpdate, GrantType, JwksDocument, JwksUri, Origin, RedirectUri, ResourceUri, ScopeSet,
+    SigningAlgorithm, TokenEndpointAuthMethod,
 };
 
 use super::admin_exit;
@@ -90,6 +90,10 @@ pub struct CreateArgs {
     /// Resource servers this client may request (RFC 8707); also the aud of JWT access tokens.
     #[arg(long = "access-token-audience", value_name = "URI")]
     access_token_audiences: Vec<String>,
+    /// `authorization_details` types (RFC 9396) the client may use, space separated. Each must
+    /// be a type the server supports.
+    #[arg(long, value_name = "TYPES")]
+    authorization_details_types: Option<String>,
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "RS256")]
     access_token_signing_alg: String,
     /// Default: authorization_code.
@@ -171,6 +175,10 @@ pub struct UpdateArgs {
     /// Remove all access token audiences.
     #[arg(long)]
     clear_access_token_audiences: bool,
+    /// Replaces the `authorization_details` types (RFC 9396) the client may use, space separated.
+    /// An empty string removes them all.
+    #[arg(long, value_name = "TYPES")]
+    authorization_details_types: Option<String>,
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
     access_token_signing_alg: Option<String>,
     #[arg(long = "grant-type", value_parser = GRANT_TYPES)]
@@ -244,6 +252,13 @@ fn scopes(value: &str) -> Result<ScopeSet, Exit> {
     }
 }
 
+fn detail_types(value: &str) -> Result<Vec<AuthorizationDetailType>, Exit> {
+    value
+        .split_whitespace()
+        .map(|t| AuthorizationDetailType::try_new(t).map_err(Exit::usage))
+        .collect()
+}
+
 fn redirect_uris(values: &[String]) -> Result<Vec<RedirectUri>, Exit> {
     values
         .iter()
@@ -308,6 +323,9 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 frame_ancestors: origins(&args.frame_ancestors)?,
                 access_token_format: parse::<AccessTokenFormat>(&args.access_token_format)?,
                 access_token_audiences: resource_uris(&args.access_token_audiences)?,
+                authorization_details_types: detail_types(
+                    args.authorization_details_types.as_deref().unwrap_or(""),
+                )?,
                 access_token_signing_alg: parse::<SigningAlgorithm>(
                     &args.access_token_signing_alg,
                 )?,
@@ -395,7 +413,11 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 } else {
                     Some(resource_uris(&args.access_token_audiences)?)
                 },
-                authorization_details_types: None,
+                authorization_details_types: args
+                    .authorization_details_types
+                    .as_deref()
+                    .map(detail_types)
+                    .transpose()?,
                 access_token_signing_alg: args
                     .access_token_signing_alg
                     .as_deref()

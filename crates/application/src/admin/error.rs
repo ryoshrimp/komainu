@@ -11,6 +11,9 @@ pub enum AdminError {
     /// `allowed_scopes` contains a scope not defined in `ApplicationConfig::scopes`.
     #[error("scope is not defined in the configuration: {0}")]
     UnknownScope(String),
+    /// `authorization_details_types` contains a type the server does not support.
+    #[error("authorization_details type is not supported: {0}")]
+    UnsupportedAuthorizationDetailsType(String),
     /// `client_type=public` while `allow_public_clients=false`.
     #[error("public clients are disabled")]
     PublicClientsDisabled,

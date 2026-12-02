@@ -93,6 +93,7 @@ struct ClientJson<'a> {
     frame_ancestors: Vec<&'a str>,
     access_token_format: &'static str,
     access_token_audiences: Vec<&'a str>,
+    authorization_details_types: Vec<&'a str>,
     access_token_signing_alg: &'static str,
     grant_types: Vec<&'static str>,
     allowed_scopes: Vec<&'a str>,
@@ -125,6 +126,11 @@ impl<'a> ClientJson<'a> {
                 .access_token_audiences
                 .iter()
                 .map(|u| u.as_str())
+                .collect(),
+            authorization_details_types: view
+                .authorization_details_types
+                .iter()
+                .map(|t| t.as_str())
                 .collect(),
             access_token_signing_alg: view.access_token_signing_alg.as_str(),
             grant_types: view.grant_types.iter().map(|g| g.as_str()).collect(),
@@ -282,6 +288,15 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
                     view.access_token_audiences
                         .iter()
                         .map(|u| u.as_str())
+                        .collect()
+                )
+            );
+            println!(
+                "authorization_details_types: {}",
+                join(
+                    view.authorization_details_types
+                        .iter()
+                        .map(|t| t.as_str())
                         .collect()
                 )
             );

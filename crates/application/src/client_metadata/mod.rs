@@ -266,11 +266,16 @@ impl ClientMetadataDocumentResolver {
                     .await;
             }
         };
-        let (new, metadata) =
-            match document::interpret(client_id, &fetched.body, policy, &deps.config) {
-                Ok(parsed) => parsed,
-                Err(reason) => return self.reject(deps, ctx, client_id, reason).await,
-            };
+        let (new, metadata) = match document::interpret(
+            client_id,
+            &fetched.body,
+            policy,
+            &deps.config,
+            &deps.authorization_details.supported_types(),
+        ) {
+            Ok(parsed) => parsed,
+            Err(reason) => return self.reject(deps, ctx, client_id, reason).await,
+        };
         let ttl = fetched
             .max_age
             .unwrap_or(DEFAULT_TTL)

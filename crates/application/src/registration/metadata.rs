@@ -140,6 +140,15 @@ pub(super) fn client_information(
         "scope".to_owned(),
         json!(client.allowed_scopes().to_string()),
     );
+    let detail_types: Vec<&str> = client
+        .authorization_details_types()
+        .iter()
+        .map(|t| t.as_str())
+        .collect();
+    body.insert(
+        "authorization_details_types".to_owned(),
+        json!(detail_types),
+    );
     match client.keys() {
         Some(ClientKeys::Jwks(doc)) => {
             if let Ok(jwks) = serde_json::from_str::<Value>(doc.as_str()) {

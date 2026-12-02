@@ -47,6 +47,7 @@ fn resource(value: &str) -> ResourceUri {
 
 fn jwt_client(audiences: &[&str], alg: SigningAlgorithm) -> RegisterClient {
     RegisterClient {
+        authorization_details_types: Vec::new(),
         access_token_format: AccessTokenFormat::Jwt,
         access_token_audiences: audiences.iter().map(|a| resource(a)).collect(),
         access_token_signing_alg: alg,
@@ -221,6 +222,7 @@ fn jwt_bearer_subject_is_the_mapped_user() {
     let client = register(
         &fx,
         RegisterClient {
+            authorization_details_types: Vec::new(),
             redirect_uris: vec![],
             ..jwt_client(&[API], SigningAlgorithm::Rs256)
         }

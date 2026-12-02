@@ -95,6 +95,7 @@ pub fn grants(list: &[GrantType]) -> BTreeSet<GrantType> {
 /// Registration input of a confidential client using `client_secret_basic`.
 pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
     RegisterClient {
+        authorization_details_types: Vec::new(),
         name: ClientName::try_new("Example App".to_owned()).unwrap(),
         client_type: ClientType::Confidential,
         auth_method: TokenEndpointAuthMethod::ClientSecretBasic,
@@ -118,6 +119,7 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
 /// Registration input of a public client (no secret, `none` authentication).
 pub fn public(grant_types: &[GrantType]) -> RegisterClient {
     RegisterClient {
+        authorization_details_types: Vec::new(),
         client_type: ClientType::Public,
         auth_method: TokenEndpointAuthMethod::None,
         ..confidential(grant_types)
@@ -467,6 +469,7 @@ pub fn jwks_uri() -> JwksUri {
 
 pub fn private_key_jwt(keys: ClientKeys) -> RegisterClient {
     RegisterClient {
+        authorization_details_types: Vec::new(),
         auth_method: TokenEndpointAuthMethod::PrivateKeyJwt,
         keys: Some(keys),
         ..confidential(&ALL_GRANTS)

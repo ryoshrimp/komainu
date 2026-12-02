@@ -37,6 +37,62 @@ fn register_confidential_client_returns_a_working_secret() {
     assert_eq!(event.details["client_type"], "confidential");
 }
 
+fn payment_config() -> komainu_application::ApplicationConfig {
+    config().with_authorization_details_types(vec![
+        komainu_application::AuthorizationDetailTypeDefinition {
+            detail_type: komainu_domain::AuthorizationDetailType::try_new("payment").unwrap(),
+            description: "Pay".to_owned(),
+        },
+    ])
+}
+
+#[test]
+fn unsupported_authorization_details_type_is_rejected_on_register_and_update() {
+    let fx = Fixture::with_config(payment_config());
+    let kind = |t: &str| komainu_domain::AuthorizationDetailType::try_new(t).unwrap();
+
+    let mut input = confidential(&ALL_GRANTS);
+    input.authorization_details_types = vec![kind("other")];
+    let err = block_on(fx.admin.register_client(&ctx(), input)).unwrap_err();
+    assert!(matches!(
+        err,
+        AdminError::UnsupportedAuthorizationDetailsType(t) if t == "other"
+    ));
+    assert!(fx.env.store.state().clients.is_empty());
+
+    let mut input = confidential(&ALL_GRANTS);
+    input.authorization_details_types = vec![kind("payment")];
+    let registered = block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client;
+    let view = block_on(fx.admin.get_client(&ctx(), &registered.id)).unwrap();
+    assert_eq!(view.authorization_details_types, vec![kind("payment")]);
+
+    let err = block_on(fx.admin.update_client(
+        &ctx(),
+        &registered.id,
+        ClientUpdate {
+            authorization_details_types: Some(vec![kind("other")]),
+            ..ClientUpdate::default()
+        },
+    ))
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        AdminError::UnsupportedAuthorizationDetailsType(_)
+    ));
+    let cleared = block_on(fx.admin.update_client(
+        &ctx(),
+        &registered.id,
+        ClientUpdate {
+            authorization_details_types: Some(Vec::new()),
+            ..ClientUpdate::default()
+        },
+    ))
+    .unwrap();
+    assert!(cleared.authorization_details_types.is_empty());
+}
+
 #[test]
 fn unknown_scope_is_rejected() {
     let mut cfg = config();

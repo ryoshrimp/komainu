@@ -1153,3 +1153,120 @@ async fn cli_issuer_software_statements_option() {
     );
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_authorization_details_types_are_created_replaced_cleared_and_shown() {
+    use std::io::Write;
+    let env = env().await;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&env.config)
+        .unwrap()
+        .write_all(
+            b"\n[[authorization_details_types]]\ntype = \"payment\"\ndescription = \"Pay\"\n\n\
+              [[authorization_details_types]]\ntype = \"account\"\ndescription = \"Accounts\"\n",
+        )
+        .unwrap();
+    let create = |types: &str| {
+        env.run(&[
+            "client",
+            "create",
+            "--name",
+            "rar",
+            "--redirect-uri",
+            "https://app.example/cb",
+            "--authorization-details-types",
+            types,
+        ])
+    };
+
+    // A type the server does not support is a usage error.
+    let unknown = create("payment other");
+    assert_eq!(unknown.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&unknown.stderr);
+    assert!(
+        stderr.contains("authorization_details type is not supported: other"),
+        "{stderr}"
+    );
+
+    let created = create("payment account");
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    let id = field(&common::stdout(&created), "client_id").to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "authorization_details_types"),
+        "payment account"
+    );
+    let json = env.run(&["client", "show", &id, "--output", "json"]);
+    let json: serde_json::Value = serde_json::from_str(&common::stdout(&json)).unwrap();
+    assert_eq!(
+        json["authorization_details_types"],
+        serde_json::json!(["payment", "account"])
+    );
+
+    // An omitted option keeps the list; an unsupported type changes nothing.
+    let renamed = env.run(&["client", "update", &id, "--name", "rar2"]);
+    assert_eq!(renamed.status.code(), Some(0), "{renamed:?}");
+    let bad = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--authorization-details-types",
+        "nope",
+    ]);
+    assert_eq!(bad.status.code(), Some(2));
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "authorization_details_types"),
+        "payment account"
+    );
+
+    let replaced = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--authorization-details-types",
+        "account",
+    ]);
+    assert_eq!(replaced.status.code(), Some(0), "{replaced:?}");
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&shown, "authorization_details_types"), "account");
+
+    let cleared = env.run(&["client", "update", &id, "--authorization-details-types", ""]);
+    assert_eq!(cleared.status.code(), Some(0), "{cleared:?}");
+    let json = env.run(&["client", "show", &id, "--output", "json"]);
+    let json: serde_json::Value = serde_json::from_str(&common::stdout(&json)).unwrap();
+    assert_eq!(json["authorization_details_types"], serde_json::json!([]));
+
+    // Without the option a new client has none.
+    let plain = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "plain",
+        "--redirect-uri",
+        "https://app.example/cb",
+    ]));
+    let shown = common::stdout(&env.run(&["client", "show", field(&plain, "client_id")]));
+    assert_eq!(field(&shown, "authorization_details_types"), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_unsupported_allowed_authorization_details_type_fails_at_startup() {
+    use std::io::Write;
+    let env = env().await;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&env.config)
+        .unwrap()
+        .write_all(
+            b"\n[[authorization_details_types]]\ntype = \"payment\"\n\
+              description = \"Pay\"\n\n[registration]\n\
+              allowed_authorization_details_types = [\"payment\", \"other\"]\n",
+        )
+        .unwrap();
+    let out = env.run(&["client", "list"]);
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("other"), "{stderr}");
+}

@@ -160,6 +160,7 @@ pub fn ctx() -> RequestContext {
 
 pub fn confidential(grants: &[GrantType]) -> RegisterClient {
     RegisterClient {
+        authorization_details_types: Vec::new(),
         name: ClientName::try_new("Example App".to_owned()).unwrap(),
         client_type: ClientType::Confidential,
         auth_method: TokenEndpointAuthMethod::ClientSecretBasic,
@@ -183,6 +184,7 @@ pub fn confidential(grants: &[GrantType]) -> RegisterClient {
 /// A public client that has `redirect_uri` registered.
 pub fn public(grants: &[GrantType], redirect_uri: &str) -> RegisterClient {
     RegisterClient {
+        authorization_details_types: Vec::new(),
         client_type: ClientType::Public,
         auth_method: TokenEndpointAuthMethod::None,
         redirect_uris: vec![RedirectUri::try_new(redirect_uri.to_owned()).unwrap()],
