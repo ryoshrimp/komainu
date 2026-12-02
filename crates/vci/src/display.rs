@@ -201,10 +201,6 @@ impl ClaimDisplay {
 }
 
 /// Checks the display objects of the issuer in order (OID4VCI §12.2.4 `display`).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "called by build() of the metadata")
-)]
 pub(crate) fn check_issuer_displays(displays: &[IssuerDisplay]) -> Result<(), DisplayError> {
     check_list(displays, IssuerDisplay::check, |d| d.locale.as_deref())
 }

@@ -1,0 +1,514 @@
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use axum::response::IntoResponse;
+use http_body_util::BodyExt;
+use komainu_vci::{
+    ClaimDescription, ClaimDisplay, ClaimPathElement, ConfigurationError, CredentialConfiguration,
+    CredentialDisplay, CredentialIssuerMetadata, CredentialSigningAlg, DisplayError, IssuerDisplay,
+    Logo, MetadataError, Url,
+};
+use tower::ServiceExt;
+
+const EXPECTED: &str = r##"{
+  "credential_issuer": "https://issuer.example",
+  "authorization_servers": ["https://auth.example"],
+  "credential_endpoint": "https://issuer.example/credential",
+  "display": [{"name": "Example Issuer", "locale": "en-US", "logo": {"uri": "https://issuer.example/logo.png", "alt_text": "Example logo"}}],
+  "credential_configurations_supported": {
+    "identity_sd_jwt": {
+      "format": "dc+sd-jwt",
+      "vct": "https://credentials.example/identity",
+      "scope": "identity",
+      "credential_signing_alg_values_supported": ["ES256"],
+      "cryptographic_binding_methods_supported": ["jwk"],
+      "proof_types_supported": {"jwt": {"proof_signing_alg_values_supported": ["ES256"]}},
+      "credential_metadata": {
+        "display": [{"name": "Identity", "locale": "en-US", "background_color": "#12107c", "text_color": "#ffffff"}],
+        "claims": [{"path": ["given_name"], "mandatory": true, "display": [{"name": "Given name", "locale": "en-US"}]}]
+      }
+    },
+    "mdl": {
+      "format": "mso_mdoc",
+      "doctype": "org.iso.18013.5.1.mDL",
+      "credential_signing_alg_values_supported": [-7, -9],
+      "cryptographic_binding_methods_supported": ["cose_key"],
+      "proof_types_supported": {"jwt": {"proof_signing_alg_values_supported": ["ES256"]}},
+      "credential_metadata": {
+        "claims": [{"path": ["org.iso.18013.5.1", "family_name"]}]
+      }
+    }
+  }
+}"##;
+
+fn sd_jwt() -> CredentialConfiguration {
+    CredentialConfiguration::sd_jwt_vc("https://credentials.example/identity")
+}
+
+fn minimal(issuer: &str) -> Result<CredentialIssuerMetadata, MetadataError> {
+    CredentialIssuerMetadata::builder(issuer)
+        .credential_configuration("c", sd_jwt())
+        .build()
+}
+
+fn example() -> CredentialIssuerMetadata {
+    let logo =
+        Logo::new(Url::parse("https://issuer.example/logo.png").unwrap()).alt_text("Example logo");
+    CredentialIssuerMetadata::builder("https://issuer.example")
+        .authorization_server("https://auth.example")
+        .display(
+            IssuerDisplay::new("Example Issuer")
+                .locale("en-US")
+                .logo(logo),
+        )
+        .credential_configuration(
+            "identity_sd_jwt",
+            sd_jwt()
+                .scope("identity")
+                .credential_signing_algs([CredentialSigningAlg::jose("ES256")])
+                .key_binding(["ES256"])
+                .display(
+                    CredentialDisplay::new("Identity")
+                        .locale("en-US")
+                        .background_color("#12107c")
+                        .text_color("#ffffff"),
+                )
+                .claim(
+                    ClaimDescription::new([ClaimPathElement::name("given_name")])
+                        .mandatory(true)
+                        .display(ClaimDisplay::new("Given name").locale("en-US")),
+                ),
+        )
+        .credential_configuration(
+            "mdl",
+            CredentialConfiguration::mso_mdoc("org.iso.18013.5.1.mDL")
+                .credential_signing_algs([
+                    CredentialSigningAlg::cose(-7),
+                    CredentialSigningAlg::cose(-9),
+                ])
+                .key_binding(["ES256"])
+                .claim(ClaimDescription::new([
+                    ClaimPathElement::name("org.iso.18013.5.1"),
+                    ClaimPathElement::name("family_name"),
+                ])),
+        )
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn full_json_matches_the_design() {
+    let metadata = example();
+    let expected: serde_json::Value = serde_json::from_str(EXPECTED).unwrap();
+    assert_eq!(serde_json::to_value(&metadata).unwrap(), expected);
+    // Member order, compared as a string straight from the type.
+    let compact: String = {
+        // Whitespace outside strings only: the example has spaces inside string values.
+        let mut out = String::new();
+        let mut in_string = false;
+        for c in EXPECTED.chars() {
+            if c == '"' {
+                in_string = !in_string;
+            }
+            if in_string || !c.is_whitespace() {
+                out.push(c);
+            }
+        }
+        out
+    };
+    assert_eq!(serde_json::to_string(&metadata).unwrap(), compact);
+}
+
+#[test]
+fn accessors() {
+    let m = example();
+    assert_eq!(m.credential_issuer(), "https://issuer.example");
+    assert_eq!(m.authorization_servers(), ["https://auth.example"]);
+    assert_eq!(
+        m.credential_endpoint().as_str(),
+        "https://issuer.example/credential"
+    );
+    assert_eq!(
+        m.credential_configuration_ids().collect::<Vec<_>>(),
+        ["identity_sd_jwt", "mdl"]
+    );
+}
+
+#[test]
+fn f1_identifier() {
+    for ok in [
+        "https://issuer.example",
+        "https://issuer.example/",
+        "https://issuer.example/tenant",
+        "http://localhost:8080",
+        "http://127.0.0.1/x",
+        "http://[::1]",
+    ] {
+        let m = minimal(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
+        assert_eq!(m.credential_issuer(), ok);
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v["credential_issuer"], ok);
+    }
+    for bad in [
+        "http://issuer.example",
+        "https://issuer.example?x=1",
+        "https://issuer.example#f",
+        "https://u@issuer.example",
+        "https://issuer.example/a/../b",
+        "https://issuer.example/:id",
+        "ftp://issuer.example",
+        "not a url",
+    ] {
+        assert_eq!(
+            minimal(bad),
+            Err(MetadataError::InvalidCredentialIssuer),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn f2_credential_endpoint() {
+    for (issuer, endpoint) in [
+        (
+            "https://issuer.example",
+            "https://issuer.example/credential",
+        ),
+        (
+            "https://issuer.example/",
+            "https://issuer.example/credential",
+        ),
+        (
+            "https://issuer.example/tenant",
+            "https://issuer.example/tenant/credential",
+        ),
+        (
+            "https://issuer.example/tenant/",
+            "https://issuer.example/tenant/credential",
+        ),
+    ] {
+        let m = minimal(issuer).unwrap();
+        assert_eq!(m.credential_endpoint().as_str(), endpoint, "{issuer}");
+        assert_eq!(
+            serde_json::to_value(&m).unwrap()["credential_endpoint"],
+            endpoint
+        );
+    }
+}
+
+#[test]
+fn f3_authorization_servers() {
+    let build = |servers: &[&str]| {
+        let mut b = CredentialIssuerMetadata::builder("https://issuer.example")
+            .credential_configuration("c", sd_jwt());
+        for s in servers {
+            b = b.authorization_server(*s);
+        }
+        b.build()
+    };
+    let m = build(&["https://b.example", "https://a.example"]).unwrap();
+    assert_eq!(
+        serde_json::to_value(&m).unwrap()["authorization_servers"],
+        serde_json::json!(["https://b.example", "https://a.example"])
+    );
+    let none = serde_json::to_value(build(&[]).unwrap()).unwrap();
+    assert!(none.get("authorization_servers").is_none());
+    assert_eq!(
+        build(&["http://a.example"]),
+        Err(MetadataError::InvalidAuthorizationServer)
+    );
+    assert_eq!(
+        build(&["https://a.example", "https://a.example"]),
+        Err(MetadataError::DuplicateAuthorizationServer)
+    );
+    // Different spellings are different strings.
+    assert!(build(&["https://a.example", "https://a.example/"]).is_ok());
+}
+
+#[test]
+fn f4_configurations() {
+    let b = || CredentialIssuerMetadata::builder("https://issuer.example");
+    assert_eq!(b().build(), Err(MetadataError::NoCredentialConfiguration));
+    for bad in ["", "a\nb"] {
+        assert_eq!(
+            b().credential_configuration(bad, sd_jwt()).build(),
+            Err(MetadataError::InvalidConfigurationId)
+        );
+    }
+    assert_eq!(
+        b().credential_configuration("a", sd_jwt())
+            .credential_configuration("a", sd_jwt())
+            .build(),
+        Err(MetadataError::DuplicateConfigurationId("a".into()))
+    );
+    let m = b()
+        .credential_configuration("z", sd_jwt())
+        .credential_configuration("a", sd_jwt())
+        .build()
+        .unwrap();
+    let json = serde_json::to_string(&m).unwrap();
+    assert!(
+        json.find(r#""z":{"#).unwrap() < json.find(r#""a":{"#).unwrap(),
+        "{json}"
+    );
+    assert_eq!(
+        b().credential_configuration("c", CredentialConfiguration::sd_jwt_vc(""))
+            .build(),
+        Err(MetadataError::InvalidConfiguration {
+            id: "c".into(),
+            source: ConfigurationError::InvalidVct
+        })
+    );
+}
+
+#[test]
+fn f12_issuer_display() {
+    let m = example();
+    assert_eq!(
+        serde_json::to_value(&m).unwrap()["display"],
+        serde_json::json!([{"name":"Example Issuer","locale":"en-US","logo":{"uri":"https://issuer.example/logo.png","alt_text":"Example logo"}}])
+    );
+    let m = minimal("https://issuer.example").unwrap();
+    assert!(serde_json::to_value(&m).unwrap().get("display").is_none());
+    let bad = CredentialIssuerMetadata::builder("https://issuer.example")
+        .display(IssuerDisplay::new(""))
+        .credential_configuration("c", sd_jwt())
+        .build();
+    assert_eq!(
+        bad,
+        Err(MetadataError::InvalidDisplay(DisplayError::InvalidText))
+    );
+}
+
+#[test]
+fn build_checks_in_the_documented_order() {
+    // Everything is wrong at once; each step fixes the first remaining problem.
+    let b = |issuer: &str,
+             server: &str,
+             display: IssuerDisplay,
+             id: &str,
+             conf: CredentialConfiguration| {
+        CredentialIssuerMetadata::builder(issuer)
+            .authorization_server(server)
+            .display(display)
+            .credential_configuration(id, conf)
+            .build()
+    };
+    let bad_conf = CredentialConfiguration::sd_jwt_vc("");
+    assert_eq!(
+        b(
+            "http://x.example",
+            "http://a.example",
+            IssuerDisplay::new(""),
+            "",
+            bad_conf.clone()
+        ),
+        Err(MetadataError::InvalidCredentialIssuer)
+    );
+    assert_eq!(
+        b(
+            "https://x.example",
+            "http://a.example",
+            IssuerDisplay::new(""),
+            "",
+            bad_conf.clone()
+        ),
+        Err(MetadataError::InvalidAuthorizationServer)
+    );
+    assert_eq!(
+        b(
+            "https://x.example",
+            "https://a.example",
+            IssuerDisplay::new(""),
+            "",
+            bad_conf.clone()
+        ),
+        Err(MetadataError::InvalidDisplay(DisplayError::InvalidText))
+    );
+    assert_eq!(
+        b(
+            "https://x.example",
+            "https://a.example",
+            IssuerDisplay::new("n"),
+            "",
+            bad_conf.clone()
+        ),
+        Err(MetadataError::InvalidConfigurationId)
+    );
+    assert_eq!(
+        b(
+            "https://x.example",
+            "https://a.example",
+            IssuerDisplay::new("n"),
+            "c",
+            bad_conf
+        ),
+        Err(MetadataError::InvalidConfiguration {
+            id: "c".into(),
+            source: ConfigurationError::InvalidVct
+        })
+    );
+    // Within the authorization servers: each is checked before the next, so a duplicate at the
+    // second comes before an invalid third.
+    let servers = CredentialIssuerMetadata::builder("https://x.example")
+        .authorization_server("https://a.example")
+        .authorization_server("https://a.example")
+        .authorization_server("http://bad")
+        .credential_configuration("c", sd_jwt())
+        .build();
+    assert_eq!(servers, Err(MetadataError::DuplicateAuthorizationServer));
+    // Configurations in order: an id problem of the second comes after a body problem of the first.
+    let two = CredentialIssuerMetadata::builder("https://x.example")
+        .credential_configuration("a", CredentialConfiguration::sd_jwt_vc(""))
+        .credential_configuration("", sd_jwt())
+        .build();
+    assert_eq!(
+        two,
+        Err(MetadataError::InvalidConfiguration {
+            id: "a".into(),
+            source: ConfigurationError::InvalidVct
+        })
+    );
+}
+
+#[test]
+fn f14_well_known() {
+    for (issuer, path, url) in [
+        (
+            "https://issuer.example",
+            "/.well-known/openid-credential-issuer",
+            "https://issuer.example/.well-known/openid-credential-issuer",
+        ),
+        (
+            "https://issuer.example/",
+            "/.well-known/openid-credential-issuer",
+            "https://issuer.example/.well-known/openid-credential-issuer",
+        ),
+        (
+            "https://issuer.example/tenant",
+            "/.well-known/openid-credential-issuer/tenant",
+            "https://issuer.example/.well-known/openid-credential-issuer/tenant",
+        ),
+        (
+            "http://127.0.0.1:3000/a/",
+            "/.well-known/openid-credential-issuer/a/",
+            "http://127.0.0.1:3000/.well-known/openid-credential-issuer/a/",
+        ),
+    ] {
+        let m = minimal(issuer).unwrap();
+        assert_eq!(m.well_known_path(), path);
+        assert_eq!(m.well_known_url().as_str(), url);
+    }
+}
+
+async fn call(m: &CredentialIssuerMetadata, method: Method, uri: &str) -> axum::response::Response {
+    m.router::<()>()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+async fn body(r: axum::response::Response) -> Vec<u8> {
+    r.into_body().collect().await.unwrap().to_bytes().to_vec()
+}
+
+#[tokio::test]
+async fn f15_get_head_and_others() {
+    let m = example();
+    let path = "/.well-known/openid-credential-issuer";
+    let r = call(&m, Method::GET, path).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let headers = r.headers().clone();
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "application/json;charset=UTF-8"
+    );
+    assert_eq!(headers[header::CACHE_CONTROL], "public, max-age=3600");
+    assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    let bytes = body(r).await;
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        serde_json::to_value(&m).unwrap()
+    );
+    assert_eq!(bytes, serde_json::to_vec(&m).unwrap());
+
+    let r = call(&m, Method::HEAD, path).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(
+        r.headers()[header::CONTENT_TYPE],
+        "application/json;charset=UTF-8"
+    );
+    assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=3600");
+    assert_eq!(r.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    assert!(body(r).await.is_empty());
+
+    assert_eq!(
+        call(&m, Method::POST, path).await.status(),
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    assert_eq!(
+        call(&m, Method::GET, "/other").await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&m, Method::GET, "/.well-known/openid-credential-issuer/x")
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn path_issuers_and_the_root_with_slash() {
+    let m = minimal("https://issuer.example/tenant").unwrap();
+    assert_eq!(
+        call(
+            &m,
+            Method::GET,
+            "/.well-known/openid-credential-issuer/tenant"
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&m, Method::GET, "/.well-known/openid-credential-issuer")
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let m = minimal("https://issuer.example/").unwrap();
+    assert_eq!(
+        call(&m, Method::GET, "/.well-known/openid-credential-issuer")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&m, Method::GET, "/.well-known/openid-credential-issuer/")
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn into_response_has_the_same_headers_and_body() {
+    let m = example();
+    let expected = serde_json::to_vec(&m).unwrap();
+    let r = m.into_response();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(
+        r.headers()[header::CONTENT_TYPE],
+        "application/json;charset=UTF-8"
+    );
+    assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=3600");
+    assert_eq!(r.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    assert_eq!(body(r).await, expected);
+}

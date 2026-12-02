@@ -120,10 +120,6 @@ impl CredentialConfiguration {
 
     /// Checks the configuration, returning the first error in the order of the design:
     /// `vct` or `doctype`, `scope`, signing algorithms, key binding, display, claims.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by build() of the metadata")
-    )]
     pub(crate) fn check(&self) -> Result<(), ConfigurationError> {
         let mdoc = match &self.format {
             Format::SdJwtVc { vct } => {
