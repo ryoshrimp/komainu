@@ -178,6 +178,7 @@ pub fn confidential(grants: &[GrantType]) -> RegisterClient {
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
         introspection_resources: Vec::new(),
+        dpop_bound_access_tokens: false,
     }
 }
 

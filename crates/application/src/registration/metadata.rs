@@ -24,6 +24,15 @@ pub(super) fn string(members: &Members, name: &str) -> Result<Option<String>, Re
     }
 }
 
+/// A boolean member. A member of another type is `InvalidClientMetadata`.
+pub(super) fn boolean(members: &Members, name: &str) -> Result<Option<bool>, RegistrationError> {
+    match members.get(name) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(wrong_type(name, "a boolean")),
+    }
+}
+
 /// An array of strings. `wrong` builds the error for a value of another type.
 pub(super) fn string_array(
     members: &Members,
@@ -160,6 +169,10 @@ pub(super) fn client_information(
         }
         None => {}
     }
+    body.insert(
+        "dpop_bound_access_tokens".to_owned(),
+        json!(client.dpop_bound_access_tokens()),
+    );
     body.insert("client_name".to_owned(), json!(client.name().as_inner()));
     if let Some(meta) = client.registration_metadata() {
         put_localized(&mut body, "client_name", &meta.client_name, String::as_str);

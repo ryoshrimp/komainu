@@ -380,6 +380,8 @@ pub struct NewClient {
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
     pub introspection_resources: Vec<ResourceUri>,
+    /// RFC 9449 `dpop_bound_access_tokens`.
+    pub dpop_bound_access_tokens: bool,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -412,6 +414,8 @@ pub struct ClientUpdate {
     pub introspection_signed_response_alg: Option<SigningAlgorithm>,
     /// `Some` replaces the resources an introspection client may introspect tokens for.
     pub introspection_resources: Option<Vec<ResourceUri>>,
+    /// `Some` replaces `dpop_bound_access_tokens`.
+    pub dpop_bound_access_tokens: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -591,7 +595,7 @@ impl Client {
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
             introspection_resources: new.introspection_resources,
-            dpop_bound_access_tokens: false,
+            dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             status: ClientStatus::Active,
             origin,
             registration_metadata,
@@ -665,7 +669,7 @@ impl Client {
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
             introspection_resources: new.introspection_resources,
-            dpop_bound_access_tokens: false,
+            dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             status: self.status,
             origin: self.origin,
             registration_metadata: Some(registration.metadata),
@@ -728,7 +732,7 @@ impl Client {
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
             introspection_resources: new.introspection_resources,
-            dpop_bound_access_tokens: false,
+            dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             status: self.status,
             origin: self.origin,
             registration_metadata: None,
@@ -858,7 +862,9 @@ impl Client {
             introspection_resources: update
                 .introspection_resources
                 .unwrap_or_else(|| self.introspection_resources.clone()),
-            dpop_bound_access_tokens: self.dpop_bound_access_tokens,
+            dpop_bound_access_tokens: update
+                .dpop_bound_access_tokens
+                .unwrap_or(self.dpop_bound_access_tokens),
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1471,6 +1477,7 @@ mod tests {
             introspection_allowed: false,
             introspection_signed_response_alg: SigningAlgorithm::Rs256,
             introspection_resources: Vec::new(),
+            dpop_bound_access_tokens: false,
         }
     }
 

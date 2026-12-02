@@ -113,6 +113,7 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
         introspection_resources: Vec::new(),
+        dpop_bound_access_tokens: false,
     }
 }
 
@@ -208,6 +209,7 @@ fn insert_dynamic(
             introspection_allowed: false,
             introspection_signed_response_alg: template.introspection_signed_response_alg,
             introspection_resources: Vec::new(),
+            dpop_bound_access_tokens: false,
         },
         secret,
         DynamicRegistration {
@@ -650,20 +652,13 @@ pub fn with_dpop(mut request: TokenRequest, proof: String) -> TokenRequest {
 
 /// Makes `client` require DPoP-bound tokens.
 pub fn require_dpop(fx: &Fixture, client: &ClientId) {
-    block_on(async {
-        let mut uow = fx.env.deps.store.begin().await.unwrap();
-        let found = uow
-            .clients()
-            .find_for_update(client)
-            .await
-            .unwrap()
-            .unwrap();
-        let mut record = found.to_record();
-        record.dpop_bound_access_tokens = true;
-        uow.clients()
-            .update(&Client::from_record(record))
-            .await
-            .unwrap();
-        uow.commit().await.unwrap();
-    });
+    block_on(fx.admin.update_client(
+        &ctx(),
+        client,
+        komainu_domain::ClientUpdate {
+            dpop_bound_access_tokens: Some(true),
+            ..Default::default()
+        },
+    ))
+    .unwrap();
 }

@@ -94,6 +94,11 @@ a breaking change bumps the minor version.
   key: the token request needs a proof of the same key, or it fails with `invalid_grant`. A
   malformed or repeated `dpop_jkt` is `invalid_request`. `AuthorizeParams` has the new field
   `dpop_jkt`; use `..Default::default()` where you build it.
+- `dpop_bound_access_tokens` (RFC 9449 §5.2) can be set in dynamic client registration (create,
+  update and read; a non-boolean value is `invalid_client_metadata`), in a client ID metadata
+  document, and with `client create` / `client update --dpop-bound-access-tokens <true|false>`.
+  `client show` prints it. Breaking: `NewClient`, `RegisterClient` and `ClientView` have the new
+  field `dpop_bound_access_tokens`, and `ClientUpdate` has `Option<bool>` of the same name.
 - Breaking (new values): `TokenError::InvalidDpopProof` and `TokenError::UseDpopNonce`
   (`invalid_dpop_proof` and `use_dpop_nonce`, both `400`); `TokenRequest` has the field
   `dpop_proof`, `TokenResponse::token_type` can be `"DPoP"`, and `AccessTokenInfo` and
