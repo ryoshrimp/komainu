@@ -4,9 +4,9 @@ mod error;
 mod params;
 
 use komainu_domain::{
-    AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, AuthorizationRequestStatus,
-    Client, ClientId, ClientOrigin, CodeChallenge, CodeChallengeMethod, Consent,
-    DeferredAuthorizationError, GrantType, LoginSession, NewAuthorizationRequest,
+    AuthorizationCode, AuthorizationDetails, AuthorizationRequest, AuthorizationRequestId,
+    AuthorizationRequestStatus, Client, ClientId, ClientOrigin, CodeChallenge, CodeChallengeMethod,
+    Consent, DeferredAuthorizationError, GrantType, LoginSession, NewAuthorizationRequest,
     NewDeferredAuthorizationError, OpaqueToken, Origin, PkceChallenge, RedirectUri, ResourceUri,
     ScopeSet, State, Subject,
 };
@@ -459,6 +459,7 @@ impl AuthorizationService {
                 redirect_uri_provided: presented.is_some(),
                 scope,
                 resources,
+                authorization_details: AuthorizationDetails::none(),
                 state,
                 csrf_token_hash: csrf.hash(),
                 pkce: PkceChallenge::new(challenge, method),

@@ -48,6 +48,7 @@ mod test_support {
                 redirect_uri_provided: true,
                 scope: scopes("read write"),
                 resources: vec![res("https://a.example"), res("https://b.example")],
+                authorization_details: AuthorizationDetails::none(),
                 state: None,
                 csrf_token_hash: TokenHash::from_bytes([1; 32]),
                 pkce: PkceChallenge::new(

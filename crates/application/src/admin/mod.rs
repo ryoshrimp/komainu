@@ -343,6 +343,7 @@ impl AdminService {
                 frame_ancestors: input.frame_ancestors,
                 access_token_format: input.access_token_format,
                 access_token_audiences: input.access_token_audiences,
+                authorization_details_types: Vec::new(),
                 access_token_signing_alg: input.access_token_signing_alg,
                 introspection_allowed: input.introspection_allowed,
                 introspection_signed_response_alg: input.introspection_signed_response_alg,

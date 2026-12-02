@@ -201,6 +201,7 @@ fn insert_dynamic(
             frame_ancestors: Vec::new(),
             access_token_format: template.access_token_format,
             access_token_audiences: Vec::new(),
+            authorization_details_types: Vec::new(),
             access_token_signing_alg: template.access_token_signing_alg,
             introspection_allowed: false,
             introspection_signed_response_alg: template.introspection_signed_response_alg,

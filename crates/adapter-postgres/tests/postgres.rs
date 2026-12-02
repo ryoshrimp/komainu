@@ -2,6 +2,7 @@
 
 mod common;
 
+use komainu_domain::AuthorizationDetails;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -223,6 +224,7 @@ async fn seed_code_and_client(db: &TestDb) {
         redirect_uri_provided: true,
         scope: scope("read"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
         pkce: pkce(),
         status: AuthorizationCodeStatus::Issued,
         issued_at: now,

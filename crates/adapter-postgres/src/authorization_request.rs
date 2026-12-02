@@ -1,6 +1,7 @@
 //! `authorization_requests` table.
 
 use komainu_application::{AuthorizationRequestRepository, BoxFuture, StoreError};
+use komainu_domain::AuthorizationDetails;
 use komainu_domain::*;
 use sqlx::postgres::PgRow;
 use std::str::FromStr;
@@ -36,6 +37,7 @@ fn from_row(row: &PgRow) -> Result<AuthorizationRequest, StoreError> {
                 col(row, "resources")?,
                 "authorization_requests.resources",
             )?,
+            authorization_details: AuthorizationDetails::none(),
             state,
             csrf_token_hash: hash_from_db(
                 col(row, "csrf_token_hash")?,

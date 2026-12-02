@@ -191,6 +191,7 @@ pub(crate) fn interpret(
         frame_ancestors: Vec::new(),
         access_token_format: policy.access_token_format,
         access_token_audiences: policy.access_token_audiences.clone(),
+        authorization_details_types: Vec::new(),
         access_token_signing_alg: match policy.access_token_format {
             AccessTokenFormat::Jwt => policy.access_token_signing_alg,
             AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,

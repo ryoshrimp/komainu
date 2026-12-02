@@ -107,6 +107,7 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         )?)
         .map_err(|_| corrupted("clients.access_token_format"))?,
         access_token_audiences,
+        authorization_details_types: Vec::new(),
         access_token_signing_alg: SigningAlgorithm::from_str(&col::<String>(
             row,
             "access_token_signing_alg",

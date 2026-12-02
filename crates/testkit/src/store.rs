@@ -1039,6 +1039,7 @@ impl PurgeRepository for InMemoryUnitOfWork {
 
 #[cfg(test)]
 mod tests {
+    use komainu_domain::AuthorizationDetails;
     use time::Duration;
 
     use super::*;
@@ -1076,6 +1077,7 @@ mod tests {
                 frame_ancestors: Vec::new(),
                 access_token_format: AccessTokenFormat::Opaque,
                 access_token_audiences: Vec::new(),
+                authorization_details_types: Vec::new(),
                 access_token_signing_alg: SigningAlgorithm::Rs256,
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
@@ -1261,10 +1263,17 @@ mod tests {
                 cid.clone(),
                 ScopeSet::empty(),
                 Vec::new(),
+                AuthorizationDetails::none(),
                 long_ago,
             );
-            let gone =
-                Grant::for_client_credentials(gid(2), cid, ScopeSet::empty(), Vec::new(), long_ago);
+            let gone = Grant::for_client_credentials(
+                gid(2),
+                cid,
+                ScopeSet::empty(),
+                Vec::new(),
+                AuthorizationDetails::none(),
+                long_ago,
+            );
             uow.grants().insert(&kept).await.unwrap();
             uow.grants().insert(&gone).await.unwrap();
             let token = AccessToken::issue(
@@ -1272,6 +1281,7 @@ mod tests {
                 &kept,
                 ScopeSet::empty(),
                 Vec::new(),
+                AuthorizationDetails::none(),
                 cutoff + Duration::days(1),
                 Duration::hours(1),
             )

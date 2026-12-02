@@ -1,6 +1,7 @@
 //! `access_tokens` table.
 
 use komainu_application::{AccessTokenRepository, BoxFuture, StoreError};
+use komainu_domain::AuthorizationDetails;
 use komainu_domain::*;
 
 use crate::codec::{
@@ -39,6 +40,7 @@ impl AccessTokenRepository for PgUnitOfWork {
                         col(&row, "audiences")?,
                         "access_tokens.audiences",
                     )?,
+                    authorization_details: AuthorizationDetails::none(),
                     issued_at: col(&row, "issued_at")?,
                     expires_at: col(&row, "expires_at")?,
                 }))

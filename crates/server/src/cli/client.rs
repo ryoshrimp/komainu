@@ -395,6 +395,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 } else {
                     Some(resource_uris(&args.access_token_audiences)?)
                 },
+                authorization_details_types: None,
                 access_token_signing_alg: args
                     .access_token_signing_alg
                     .as_deref()

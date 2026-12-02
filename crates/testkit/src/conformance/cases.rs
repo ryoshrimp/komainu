@@ -1,5 +1,6 @@
 //! The conformance cases, ported from the PostgreSQL adapter tests.
 
+use komainu_domain::AuthorizationDetails;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -216,6 +217,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         redirect_uri_provided: true,
         scope: scope("read write"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
         state: Some(State::try_new("xyz".to_owned()).unwrap()),
         csrf_token_hash: hash(2),
         pkce: pkce(),
@@ -234,6 +236,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         redirect_uri_provided: false,
         scope: scope("read"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
         pkce: pkce(),
         status: AuthorizationCodeStatus::Redeemed {
             grant_id: gid(1),
@@ -259,6 +262,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         subject: None,
         scope: scope("read"),
         audiences: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
         issued_at: t(0),
         expires_at: t(3600),
     };
@@ -276,6 +280,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         subject: None,
         scope: ScopeSet::empty(),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
         origin: GrantOrigin::ClientCredentials,
         status: GrantStatus::Revoked {
             revoked_at: t(4),
@@ -483,6 +488,7 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
         redirect_uri_provided: true,
         scope: scope("read"),
         resources: resources.clone(),
+        authorization_details: AuthorizationDetails::none(),
         state: None,
         csrf_token_hash: hash(2),
         pkce: pkce(),
@@ -500,6 +506,7 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
         redirect_uri_provided: true,
         scope: scope("read"),
         resources: resources.clone(),
+        authorization_details: AuthorizationDetails::none(),
         pkce: pkce(),
         status: AuthorizationCodeStatus::Issued,
         issued_at: t(0),
@@ -524,6 +531,7 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
         subject: None,
         scope: scope("read"),
         audiences: vec![res("https://a.example/")],
+        authorization_details: AuthorizationDetails::none(),
         issued_at: t(0),
         expires_at: t(3600),
     };
@@ -609,6 +617,7 @@ async fn grant_revoked_by_client_request_roundtrip(store: Store) -> CaseResult {
         subject: None,
         scope: ScopeSet::empty(),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
         origin: GrantOrigin::ClientCredentials,
         status: GrantStatus::Active,
         created_at: t(0),
@@ -915,6 +924,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             subject: None,
             scope: ScopeSet::empty(),
             audiences: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(expires),
         })
@@ -928,6 +938,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             redirect_uri_provided: true,
             scope: scope("read"),
             resources: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
             pkce: pkce(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: t(0),
@@ -952,6 +963,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             redirect_uri_provided: true,
             scope: scope("read"),
             resources: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
             state: None,
             csrf_token_hash: hash(9),
             pkce: pkce(),
@@ -1203,6 +1215,7 @@ async fn concurrent_code_redemption_has_one_winner(store: Store) -> CaseResult {
         redirect_uri_provided: true,
         scope: scope("read"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
         pkce: pkce(),
         status: AuthorizationCodeStatus::Issued,
         issued_at: t(0),
@@ -1253,6 +1266,7 @@ async fn authorization_code_exists_with_challenge(store: Store) -> CaseResult {
         redirect_uri_provided: true,
         scope: scope("read"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
         pkce: pkce(),
         status: AuthorizationCodeStatus::Issued,
         issued_at: t(0),
@@ -1879,6 +1893,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
             subject: None,
             scope: ScopeSet::empty(),
             audiences: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(5000),
         }))
@@ -1892,6 +1907,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
                 redirect_uri_provided: true,
                 scope: scope("read"),
                 resources: Vec::new(),
+                authorization_details: AuthorizationDetails::none(),
                 state: None,
                 csrf_token_hash: hash(9),
                 pkce: pkce(),
@@ -1922,6 +1938,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
             redirect_uri_provided: true,
             scope: scope("read"),
             resources: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
             pkce: pkce(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: t(0),
@@ -2206,6 +2223,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
             subject: None,
             scope: ScopeSet::empty(),
             audiences: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(5000),
         }))
@@ -2229,6 +2247,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
             redirect_uri_provided: true,
             scope: scope("read"),
             resources: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
             pkce: pkce(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: t(0),
@@ -2244,6 +2263,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 redirect_uri_provided: true,
                 scope: scope("read"),
                 resources: Vec::new(),
+                authorization_details: AuthorizationDetails::none(),
                 state: None,
                 csrf_token_hash: hash(9),
                 pkce: pkce(),
@@ -2312,6 +2332,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 redirect_uri_provided: true,
                 scope: scope("read"),
                 resources: Vec::new(),
+                authorization_details: AuthorizationDetails::none(),
                 state: None,
                 csrf_token_hash: hash(9),
                 pkce: pkce(),

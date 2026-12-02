@@ -16,8 +16,9 @@ use komainu_application::{
     MetadataDocumentFetcher, ScopeDefinition,
 };
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientId, ClientOrigin, GrantId, IssuerId, NewTrustedIssuer,
-    ResourceUri, ScopeSet, ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod, TrustedIssuer,
+    AccessTokenFormat, AuthorizationDetails, Client, ClientId, ClientOrigin, GrantId, IssuerId,
+    NewTrustedIssuer, ResourceUri, ScopeSet, ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
+    TrustedIssuer,
 };
 use komainu_testkit::{StaticMetadataDocumentFetcher, TestEnv};
 use serde_json::{Value, json};
@@ -136,6 +137,7 @@ impl Setup {
             id(URL),
             ScopeSet::parse("read").unwrap(),
             Vec::new(),
+            AuthorizationDetails::none(),
             self.env.deps.clock.now(),
         );
         block_on(async {

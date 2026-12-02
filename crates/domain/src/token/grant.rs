@@ -5,7 +5,10 @@ use time::OffsetDateTime;
 
 use super::event::GrantEvent;
 use crate::error::DomainError;
-use crate::{AuthorizationCode, ClientId, GrantId, ResourceUri, ScopeSet, Subject, TokenHash};
+use crate::{
+    AuthorizationCode, AuthorizationDetails, ClientId, GrantId, ResourceUri, ScopeSet, Subject,
+    TokenHash,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantOrigin {
@@ -76,6 +79,7 @@ pub struct Grant {
     subject: Option<Subject>,
     scope: ScopeSet,
     resources: Vec<ResourceUri>,
+    authorization_details: AuthorizationDetails,
     origin: GrantOrigin,
     status: GrantStatus,
     created_at: OffsetDateTime,
@@ -91,6 +95,7 @@ pub struct GrantRecord {
     pub subject: Option<Subject>,
     pub scope: ScopeSet,
     pub resources: Vec<ResourceUri>,
+    pub authorization_details: AuthorizationDetails,
     pub origin: GrantOrigin,
     pub status: GrantStatus,
     pub created_at: OffsetDateTime,
@@ -108,6 +113,7 @@ impl Grant {
             Some(code.subject().clone()),
             code.scope().clone(),
             code.resources().to_vec(),
+            code.authorization_details().clone(),
             GrantOrigin::AuthorizationCode {
                 code_hash: *code.id(),
             },
@@ -120,6 +126,7 @@ impl Grant {
         client_id: ClientId,
         scope: ScopeSet,
         resources: Vec<ResourceUri>,
+        authorization_details: AuthorizationDetails,
         now: OffsetDateTime,
     ) -> Grant {
         Self::create(
@@ -128,6 +135,7 @@ impl Grant {
             None,
             scope,
             resources,
+            authorization_details,
             GrantOrigin::ClientCredentials,
             now,
         )
@@ -139,6 +147,7 @@ impl Grant {
         subject: Subject,
         scope: ScopeSet,
         resources: Vec<ResourceUri>,
+        authorization_details: AuthorizationDetails,
         now: OffsetDateTime,
     ) -> Grant {
         Self::create(
@@ -147,17 +156,23 @@ impl Grant {
             Some(subject),
             scope,
             resources,
+            authorization_details,
             GrantOrigin::JwtBearer,
             now,
         )
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "private constructor shared by the three origins"
+    )]
     fn create(
         id: GrantId,
         client_id: ClientId,
         subject: Option<Subject>,
         scope: ScopeSet,
         resources: Vec<ResourceUri>,
+        authorization_details: AuthorizationDetails,
         origin: GrantOrigin,
         now: OffsetDateTime,
     ) -> Grant {
@@ -167,6 +182,7 @@ impl Grant {
             subject,
             scope,
             resources,
+            authorization_details,
             origin,
             status: GrantStatus::Active,
             created_at: now,
@@ -224,6 +240,11 @@ impl Grant {
         &self.resources
     }
 
+    /// RFC 9396 elements the grant holds; empty when none.
+    pub fn authorization_details(&self) -> &AuthorizationDetails {
+        &self.authorization_details
+    }
+
     pub fn is_active(&self) -> bool {
         self.status == GrantStatus::Active
     }
@@ -235,6 +256,7 @@ impl Grant {
             subject: self.subject.clone(),
             scope: self.scope.clone(),
             resources: self.resources.clone(),
+            authorization_details: self.authorization_details.clone(),
             origin: self.origin,
             status: self.status,
             created_at: self.created_at,
@@ -249,6 +271,7 @@ impl Grant {
             subject: record.subject,
             scope: record.scope,
             resources: record.resources,
+            authorization_details: record.authorization_details,
             origin: record.origin,
             status: record.status,
             created_at: record.created_at,
@@ -286,6 +309,7 @@ mod tests {
             cid(),
             scopes("read"),
             vec![res("https://a.example")],
+            AuthorizationDetails::none(),
             t0(),
         );
         assert_eq!(cc.resources(), [res("https://a.example")]);
@@ -308,6 +332,7 @@ mod tests {
             Subject::try_new("u1".to_owned()).unwrap(),
             scopes("read"),
             Vec::new(),
+            AuthorizationDetails::none(),
             t0(),
         );
         assert!(grant.subject().is_some());

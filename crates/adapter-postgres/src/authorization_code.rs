@@ -1,6 +1,7 @@
 //! `authorization_codes` table. `Redeemed { grant_id, redeemed_at }` is split over two columns.
 
 use komainu_application::{AuthorizationCodeRepository, BoxFuture, StoreError};
+use komainu_domain::AuthorizationDetails;
 use komainu_domain::*;
 use sqlx::postgres::PgRow;
 
@@ -60,6 +61,7 @@ fn from_row(row: &PgRow) -> Result<AuthorizationCode, StoreError> {
         redirect_uri_provided: col(row, "redirect_uri_provided")?,
         scope: scope_from_db(col(row, "scope")?, "authorization_codes.scope")?,
         resources: resources_from_db(col(row, "resources")?, "authorization_codes.resources")?,
+        authorization_details: AuthorizationDetails::none(),
         pkce: PkceChallenge::new(
             valid(
                 CodeChallenge::try_new(col(row, "code_challenge")?),

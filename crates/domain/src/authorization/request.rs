@@ -6,8 +6,8 @@ use time::{Duration, OffsetDateTime};
 use super::event::AuthorizationRequestEvent;
 use crate::error::DomainError;
 use crate::{
-    AuthorizationRequestId, ClientId, OpaqueToken, PkceChallenge, RedirectUri, ResourceUri,
-    ScopeSet, State, Subject, TokenHash,
+    AuthorizationDetails, AuthorizationRequestId, ClientId, OpaqueToken, PkceChallenge,
+    RedirectUri, ResourceUri, ScopeSet, State, Subject, TokenHash,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -56,6 +56,8 @@ pub struct NewAuthorizationRequest {
     pub scope: ScopeSet,
     /// Target resources (RFC 8707); unique, in order.
     pub resources: Vec<ResourceUri>,
+    /// RFC 9396; empty when the request carried none.
+    pub authorization_details: AuthorizationDetails,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -77,6 +79,7 @@ pub struct AuthorizationRequest {
     redirect_uri_provided: bool,
     scope: ScopeSet,
     resources: Vec<ResourceUri>,
+    authorization_details: AuthorizationDetails,
     state: Option<State>,
     csrf_token_hash: TokenHash,
     pkce: PkceChallenge,
@@ -98,6 +101,7 @@ pub struct AuthorizationRequestRecord {
     pub redirect_uri_provided: bool,
     pub scope: ScopeSet,
     pub resources: Vec<ResourceUri>,
+    pub authorization_details: AuthorizationDetails,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -121,6 +125,7 @@ impl AuthorizationRequest {
             redirect_uri_provided: new.redirect_uri_provided,
             scope: new.scope,
             resources: new.resources,
+            authorization_details: new.authorization_details,
             state: new.state,
             csrf_token_hash: new.csrf_token_hash,
             pkce: new.pkce,
@@ -147,6 +152,22 @@ impl AuthorizationRequest {
 
     pub fn resources(&self) -> &[ResourceUri] {
         &self.resources
+    }
+
+    pub fn authorization_details(&self) -> &AuthorizationDetails {
+        &self.authorization_details
+    }
+
+    /// `resources()` followed by the `locations` of the authorization details, without
+    /// duplicates. What the consent screen shows and the authorization code carries.
+    pub fn target_resources(&self) -> Vec<ResourceUri> {
+        let mut out = self.resources.clone();
+        for location in self.authorization_details.locations() {
+            if !out.contains(&location) {
+                out.push(location);
+            }
+        }
+        out
     }
 
     pub fn state(&self) -> Option<&State> {
@@ -241,6 +262,7 @@ impl AuthorizationRequest {
             redirect_uri_provided: self.redirect_uri_provided,
             scope: self.scope.clone(),
             resources: self.resources.clone(),
+            authorization_details: self.authorization_details.clone(),
             state: self.state.clone(),
             csrf_token_hash: self.csrf_token_hash,
             pkce: self.pkce.clone(),
@@ -261,6 +283,7 @@ impl AuthorizationRequest {
             redirect_uri_provided: record.redirect_uri_provided,
             scope: record.scope,
             resources: record.resources,
+            authorization_details: record.authorization_details,
             state: record.state,
             csrf_token_hash: record.csrf_token_hash,
             pkce: record.pkce,
@@ -304,6 +327,7 @@ pub(super) mod tests {
                 redirect_uri_provided: provided,
                 scope: ScopeSet::parse("read").unwrap(),
                 resources: Vec::new(),
+                authorization_details: AuthorizationDetails::none(),
                 state: Some(State::try_new("xyz".to_owned()).unwrap()),
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),
@@ -378,6 +402,39 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn target_resources_appends_locations_without_duplicates() {
+        let details = AuthorizationDetails::parse(
+            r#"[{"type":"a","locations":["https://b.example","https://c.example"]}]"#,
+        )
+        .unwrap();
+        let mut record = request(true).to_record();
+        record.resources = vec![
+            ResourceUri::try_new("https://a.example").unwrap(),
+            ResourceUri::try_new("https://b.example").unwrap(),
+        ];
+        record.authorization_details = details.clone();
+        let req = AuthorizationRequest::from_record(record);
+        assert_eq!(
+            req.target_resources()
+                .iter()
+                .map(|r| r.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            [
+                "https://a.example",
+                "https://b.example",
+                "https://c.example"
+            ]
+        );
+        assert_eq!(req.resources().len(), 2);
+        assert_eq!(req.authorization_details(), &details);
+        assert_eq!(request(true).target_resources(), Vec::<ResourceUri>::new());
+        assert_eq!(
+            AuthorizationRequest::from_record(req.to_record()).authorization_details(),
+            &details
+        );
+    }
+
+    #[test]
     fn create_with_max_ttl_saturates() {
         let req = AuthorizationRequest::create(
             NewAuthorizationRequest {
@@ -387,6 +444,7 @@ pub(super) mod tests {
                 redirect_uri_provided: true,
                 scope: ScopeSet::parse("read").unwrap(),
                 resources: Vec::new(),
+                authorization_details: AuthorizationDetails::none(),
                 state: None,
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),

@@ -1,6 +1,7 @@
 //! `grants` table. `origin` and `status` are split over several columns.
 
 use komainu_application::{BoxFuture, GrantRepository, StoreError};
+use komainu_domain::AuthorizationDetails;
 use komainu_domain::*;
 use sqlx::postgres::PgRow;
 use std::str::FromStr;
@@ -89,6 +90,7 @@ fn from_row(row: &PgRow) -> Result<Grant, StoreError> {
         subject,
         scope: scope_from_db(col(row, "scope")?, "grants.scope")?,
         resources: resources_from_db(col(row, "resources")?, "grants.resources")?,
+        authorization_details: AuthorizationDetails::none(),
         origin,
         status,
         created_at: col(row, "created_at")?,

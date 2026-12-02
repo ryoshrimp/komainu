@@ -8,10 +8,10 @@ mod request;
 mod target;
 
 use komainu_domain::{
-    AccessToken, AccessTokenFormat, Client, ClientId, ClientKeys, ClientOrigin, CodeVerifier,
-    ExternalSubject, Grant, GrantId, GrantType, IssuerId, OpaqueToken, Origin, RedeemCodeError,
-    RedirectUri, RefreshToken, ResourceUri, RevocationReason, RotateRefreshTokenError, ScopeSet,
-    Secret, Subject, TokenEndpointAuthMethod, UserId,
+    AccessToken, AccessTokenFormat, AuthorizationDetails, Client, ClientId, ClientKeys,
+    ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantType, IssuerId, OpaqueToken,
+    Origin, RedeemCodeError, RedirectUri, RefreshToken, ResourceUri, RevocationReason,
+    RotateRefreshTokenError, ScopeSet, Secret, Subject, TokenEndpointAuthMethod, UserId,
 };
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
 use komainu_jose::{JwkSet, jwt};
@@ -970,6 +970,7 @@ impl TokenService {
             client.id().clone(),
             scope.clone(),
             audiences.clone(),
+            AuthorizationDetails::none(),
             now,
         );
         uow.grants().insert(&grant).await?;
@@ -1048,6 +1049,7 @@ impl TokenService {
             Subject::from(verified.user_id),
             scope.clone(),
             audiences.clone(),
+            AuthorizationDetails::none(),
             now,
         );
         uow.grants().insert(&grant).await?;
@@ -1240,6 +1242,7 @@ impl TokenService {
             grant,
             scope.clone(),
             audiences.clone(),
+            AuthorizationDetails::none(),
             now,
             deps.config.access_token_ttl,
         )
