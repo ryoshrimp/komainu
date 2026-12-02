@@ -47,7 +47,7 @@ impl VerifyingKey {
         Self::from_jwk_map(&map)
     }
 
-    fn from_jwk_map(map: &Map<String, Value>) -> Result<Self, JoseError> {
+    pub(crate) fn from_jwk_map(map: &Map<String, Value>) -> Result<Self, JoseError> {
         let kty = optional_str(map, "kty")?;
         let crv = optional_str(map, "crv")?;
         let use_ = optional_str(map, "use")?;

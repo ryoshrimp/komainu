@@ -97,6 +97,9 @@ impl CredentialConfiguration {
     /// `proof_types_supported.jwt.proof_signing_alg_values_supported`, replacing an earlier value.
     ///
     /// The two are set together because OID4VCI §12.2.4 requires one when the other is present.
+    ///
+    /// Only `ES256` and `RS256` are accepted, because they are the algorithms komainu can verify;
+    /// `build()` rejects any other name with `ConfigurationError::InvalidProofSigningAlgorithm`.
     pub fn key_binding<I, S>(mut self, proof_signing_algs: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -116,6 +119,11 @@ impl CredentialConfiguration {
     pub fn claim(mut self, claim: ClaimDescription) -> Self {
         self.claims.push(claim);
         self
+    }
+
+    /// The algorithms given to `key_binding`, or `None` without key binding.
+    pub(crate) fn proof_signing_algs(&self) -> Option<&[String]> {
+        self.proof_signing_algs.as_deref()
     }
 
     /// Checks the configuration, returning the first error in the order of the design:
@@ -191,7 +199,7 @@ fn check_proof_signing_algs(algs: &[String]) -> Result<(), ConfigurationError> {
         return Err(ConfigurationError::InvalidProofSigningAlgorithm);
     }
     for (i, alg) in algs.iter().enumerate() {
-        if !is_jose_signature_alg(alg) {
+        if alg.parse::<komainu_jose::Algorithm>().is_err() {
             return Err(ConfigurationError::InvalidProofSigningAlgorithm);
         }
         if algs[..i].contains(alg) {
@@ -462,10 +470,12 @@ mod tests {
                 .key_binding(a.iter().copied())
                 .check()
         };
-        assert_eq!(check(&["ES256", "EdDSA"]), Ok(()));
+        assert_eq!(check(&["ES256", "RS256"]), Ok(()));
         let invalid = Err(ConfigurationError::InvalidProofSigningAlgorithm);
         assert_eq!(check(&[]), invalid);
-        for bad in ["", "none", "HS256", "HS384", "HS512", "a b", "é"] {
+        for bad in [
+            "", "none", "HS256", "HS384", "HS512", "a b", "é", "EdDSA", "ES384", "es256",
+        ] {
             assert_eq!(check(&[bad]), invalid, "{bad:?}");
         }
         assert_eq!(
@@ -481,9 +491,9 @@ mod tests {
             json(
                 &CredentialConfiguration::mso_mdoc("d")
                     .key_binding(["ES256"])
-                    .key_binding(["EdDSA"])
+                    .key_binding(["RS256"])
             ),
-            r#"{"format":"mso_mdoc","doctype":"d","cryptographic_binding_methods_supported":["cose_key"],"proof_types_supported":{"jwt":{"proof_signing_alg_values_supported":["EdDSA"]}}}"#
+            r#"{"format":"mso_mdoc","doctype":"d","cryptographic_binding_methods_supported":["cose_key"],"proof_types_supported":{"jwt":{"proof_signing_alg_values_supported":["RS256"]}}}"#
         );
     }
 
