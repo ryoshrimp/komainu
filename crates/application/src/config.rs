@@ -319,6 +319,11 @@ pub struct ApplicationConfig {
     /// Defaults to `None`.
     pub refresh_token_max_lifetime: Option<Duration>,
     pub authorization_request_ttl: Duration,
+    /// Lifetime of a `request_uri` issued by `/par` (RFC 9126). `validate` accepts 1 to 600
+    /// seconds. Defaults to 60 seconds.
+    pub pushed_authorization_request_ttl: Duration,
+    /// Every `/authorize` request must carry a `request_uri` from `/par`. Defaults to `false`.
+    pub require_pushed_authorization_requests: bool,
     pub login_session_ttl: Duration,
     pub require_state: bool,
     pub allow_public_clients: bool,
@@ -392,6 +397,20 @@ impl ApplicationConfig {
     #[must_use]
     pub fn with_authorization_request_ttl(mut self, value: Duration) -> Self {
         self.authorization_request_ttl = value;
+        self
+    }
+
+    /// Sets `pushed_authorization_request_ttl`.
+    #[must_use]
+    pub fn with_pushed_authorization_request_ttl(mut self, value: Duration) -> Self {
+        self.pushed_authorization_request_ttl = value;
+        self
+    }
+
+    /// Sets `require_pushed_authorization_requests`.
+    #[must_use]
+    pub fn with_require_pushed_authorization_requests(mut self, value: bool) -> Self {
+        self.require_pushed_authorization_requests = value;
         self
     }
 
@@ -496,6 +515,11 @@ impl ApplicationConfig {
     pub fn validate(&self) -> Result<(), ApplicationConfigError> {
         if self.issuer.is_empty() {
             return Err(ApplicationConfigError::EmptyIssuer);
+        }
+        if !(Duration::seconds(1)..=Duration::seconds(600))
+            .contains(&self.pushed_authorization_request_ttl)
+        {
+            return Err(ApplicationConfigError::PushedAuthorizationRequestTtlOutOfRange);
         }
         if self
             .refresh_token_max_lifetime
@@ -658,6 +682,8 @@ impl ApplicationConfig {
             refresh_token_ttl: Duration::days(30),
             refresh_token_max_lifetime: None,
             authorization_request_ttl: Duration::seconds(600),
+            pushed_authorization_request_ttl: Duration::seconds(60),
+            require_pushed_authorization_requests: false,
             login_session_ttl: Duration::hours(8),
             require_state: false,
             allow_public_clients: false,
@@ -682,6 +708,9 @@ pub enum ApplicationConfigError {
     /// `issuer` is empty.
     #[error("issuer must not be empty")]
     EmptyIssuer,
+    /// `pushed_authorization_request_ttl` is not between 1 and 600 seconds.
+    #[error("pushed_authorization_request_ttl must be between 1 and 600 seconds")]
+    PushedAuthorizationRequestTtlOutOfRange,
     /// `disabled_grant_types` contains `AuthorizationCode`.
     #[error("authorization_code cannot be disabled")]
     AuthorizationCodeDisabled,
@@ -873,6 +902,20 @@ mod tests {
             SigningPolicy::new(active, Duration::days(7), overlap).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn validate_limits_the_pushed_authorization_request_ttl() {
+        let with = |secs| {
+            ApplicationConfig::new("https://as.example.com")
+                .with_pushed_authorization_request_ttl(Duration::seconds(secs))
+                .validate()
+        };
+        assert_eq!(with(1), Ok(()));
+        assert_eq!(with(600), Ok(()));
+        let out_of_range = Err(ApplicationConfigError::PushedAuthorizationRequestTtlOutOfRange);
+        assert_eq!(with(0), out_of_range);
+        assert_eq!(with(601), out_of_range);
     }
 
     #[test]
