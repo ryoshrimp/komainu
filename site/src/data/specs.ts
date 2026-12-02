@@ -523,6 +523,33 @@ export const specGroups: SpecGroup[] = [
       },
     ],
   },
+  {
+    title: { en: 'Verifiable credentials', ja: 'Verifiable Credentials' },
+    specs: [
+      {
+        id: 'oid4vci',
+        numbers: ['OpenID4VCI 1.0'],
+        urls: ['https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html'],
+        title: { en: 'OpenID for Verifiable Credential Issuance', ja: 'OpenID for Verifiable Credential Issuance' },
+        summary: {
+          en: 'How a wallet finds out what a credential issuer can issue, and gets a credential from it.',
+          ja: 'ウォレットが、Credential Issuer が何を発行できるかを知り、Credential を受け取る方法です。',
+        },
+        plain: {
+          en: [
+            'A verifiable credential is a digital document, such as a driver\'s license or a diploma, that a person keeps in a wallet app. A credential issuer is the service that hands it out. Before the wallet asks for anything, it has to know which credentials the issuer offers, in which formats, and where to ask. This spec has the issuer publish a JSON document for that, then lets the wallet request the credential with an access token from an authorization server.',
+            'komainu has the first part only. The komainu-vci crate builds that metadata document, checks it against the spec, and serves it at the well-known URL that follows from the issuer identifier (a path in the identifier comes after /.well-known/openid-credential-issuer). It cannot issue a credential yet: the Credential endpoint and the rest of the flow are tracked in an issue, and the checklist lists each missing piece.',
+          ],
+          ja: [
+            'Verifiable Credential は、運転免許証や卒業証書のようなデジタル文書で、利用者がウォレットアプリに保管します。Credential Issuer は、それを発行するサービスです。ウォレットは何かをリクエストする前に、Credential Issuerがどの Credential をどの形式で提供し、どこに依頼すればよいかを知る必要があります。この仕様では、Credential Issuerがそのための JSON ドキュメントを公開し、そのあとウォレットが認可サーバーのアクセストークンで Credential をリクエストします。',
+            'komainu が対応しているのは前半だけです。komainu-vci クレートがメタデータのドキュメントを組み立てて仕様に沿っているかを検査し、Credential Issuer の識別子から決まる well-known の URL（識別子にパスがあれば、/.well-known/openid-credential-issuer のあとにパスが続きます）で配信します。Credential の発行はまだできません。Credential エンドポイントなどの残りは Issue で管理しており、チェックリストに足りない部分を 1 つずつ載せています。',
+          ],
+        },
+        related: ['rfc9728', 'rfc8414'],
+        guides: [],
+      },
+    ],
+  },
 ];
 
 export const allSpecs: Spec[] = specGroups.flatMap((group) => group.specs);

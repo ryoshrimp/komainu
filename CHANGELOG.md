@@ -11,6 +11,15 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- The `komainu-vci` crate, for a Credential Issuer (OpenID for Verifiable Credential Issuance 1.0,
+  [#36](https://github.com/ryoshrimp/komainu/issues/36)): `CredentialIssuerMetadata` (§12.2), built with a
+  builder that checks the identifier, the authorization servers, the display and the Credential
+  configurations for `dc+sd-jwt` and `mso_mdoc` (`CredentialConfiguration`, `ClaimDescription`,
+  `IssuerDisplay`, `CredentialDisplay`). It serializes to the JSON document, and its `router()`
+  serves it at `/.well-known/openid-credential-issuer`. The crate depends on no other komainu crate. There is no
+  Credential endpoint yet, so komainu cannot issue credentials, and the metadata must not be
+  published in production until it exists. The checklist is
+  [docs/security/oid4vci.md](docs/security/oid4vci.md).
 - The `cnf` claim (RFC 7800) and JWK Thumbprint URI (RFC 9278), as parts for DPoP
   ([#32](https://github.com/ryoshrimp/komainu/issues/32)). `komainu-jose` has `JwkThumbprint`,
   `CertificateThumbprint`, `JwkThumbprintUri`, `Confirmation` (`Jwk`, `Jkt` and `X5tS256`, with
