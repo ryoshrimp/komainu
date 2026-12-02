@@ -9,6 +9,13 @@ a breaking change bumps the minor version.
 
 ## [Unreleased]
 
+### Added
+
+- The `komainu-sd-jwt` crate issues SD-JWTs ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)):
+  Disclosures, decoy digests, `cnf`, and signing with `komainu-jose` or an external signer
+  ([#37](https://github.com/ryoshrimp/komainu/issues/37)). It is a library only: the authorization
+  server does not use it yet, and it has no Holder or Verifier side.
+
 ## [0.1.0-alpha.4] - 2026-12-01
 
 ### Added

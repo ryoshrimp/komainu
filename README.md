@@ -120,6 +120,9 @@ Grants and endpoints:
   `[client_metadata_document]` sets `access_token_format = "jwt"`. See
   [JWT access tokens](#jwt-access-tokens)
 - A library API to verify access tokens (`TokenService::verify_access_token`)
+- SD-JWT issuance ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) in the `komainu-sd-jwt` crate.
+  It is a library to use on its own; the authorization server does not use it yet. It has no
+  Holder or Verifier side
 
 Operations:
 
@@ -460,6 +463,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
 | `komainu-jose` | JWS, JWK and JWT with RS256 and ES256 |
+| `komainu-sd-jwt` | SD-JWT ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) issuance: Disclosures, decoy digests, `cnf`, signing with `komainu-jose` or an external signer |
 
 ## Development
 
