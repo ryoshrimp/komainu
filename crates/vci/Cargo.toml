@@ -15,6 +15,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 axum.workspace = true
+komainu-jose.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 url.workspace = true

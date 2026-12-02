@@ -21,6 +21,11 @@ a breaking change bumps the minor version.
   signs with `typ: dc+sd-jwt`, optionally with `x5c`, or attaches an external JWS
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)). Token Status List and Type Metadata
   are not included.
+- `JwtVcIssuerMetadata` in `komainu-vci`: the JWT VC Issuer Metadata of SD-JWT VC
+  (draft-ietf-oauth-sd-jwt-vc-28 §4), with either a `jwks_uri` or an inline `JwkSet`. It checks
+  that the issuer is an `https` URL, and its `router()` serves it at
+  `/.well-known/jwt-vc-issuer` ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
+  `komainu-vci` now depends on `komainu-jose`.
 - The `komainu-sd-jwt` crate issues SD-JWTs ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)):
   Disclosures, decoy digests, `cnf`, and signing with `komainu-jose` or an external signer
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)). It is a library only: the authorization
@@ -30,9 +35,9 @@ a breaking change bumps the minor version.
   builder that checks the identifier, the authorization servers, the display and the Credential
   configurations for `dc+sd-jwt` and `mso_mdoc` (`CredentialConfiguration`, `ClaimDescription`,
   `IssuerDisplay`, `CredentialDisplay`). It serializes to the JSON document, and its `router()`
-  serves it at `/.well-known/openid-credential-issuer`. The crate depends on no other komainu crate. There is no
-  Credential endpoint yet, so komainu cannot issue credentials, and the metadata must not be
-  published in production until it exists. The checklist is
+  serves it at `/.well-known/openid-credential-issuer`. The crate depends only on `komainu-jose`,
+  for `JwkSet`. There is no Credential endpoint yet, so komainu cannot issue credentials, and the
+  metadata must not be published in production until it exists. The checklist is
   [docs/security/oid4vci.md](docs/security/oid4vci.md).
 - The `cnf` claim (RFC 7800) and JWK Thumbprint URI (RFC 9278), as parts for DPoP
   ([#32](https://github.com/ryoshrimp/komainu/issues/32)). `komainu-jose` has `JwkThumbprint`,

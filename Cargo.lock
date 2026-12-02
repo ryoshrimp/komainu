@@ -2363,6 +2363,7 @@ version = "0.1.0-alpha.4"
 dependencies = [
  "axum",
  "http-body-util",
+ "komainu-jose",
  "serde",
  "serde_json",
  "thiserror",

@@ -29,9 +29,32 @@ fn main() -> Result<(), komainu_vci::MetadataError> {
 }
 ```
 
-This crate is separate from the authorization server crates and depends on none of them: the Credential Issuer and the authorization server can be in different processes. Call `authorization_server` for every authorization server that issues access tokens for the issuer. It must be called whenever the issuer of the authorization server differs from the `credential_issuer`. When you never call it, `authorization_servers` is left out of the metadata, and a wallet treats the identifier of the Credential Issuer as the issuer of the authorization server.
+This crate is separate from the authorization server crates and depends on none of the authorization server crates; it uses only `komainu-jose`, for `JwkSet`: the Credential Issuer and the authorization server can be in different processes. Call `authorization_server` for every authorization server that issues access tokens for the issuer. It must be called whenever the issuer of the authorization server differs from the `credential_issuer`. When you never call it, `authorization_servers` is left out of the metadata, and a wallet treats the identifier of the Credential Issuer as the issuer of the authorization server.
 
 There is no Credential endpoint yet. The metadata names `{credential_issuer}/credential`, but nothing answers there, so do not publish this metadata in production until the endpoint exists. An identifier with the `http` scheme is accepted only for a loopback host (`localhost`, `127.0.0.1`, `[::1]`), for development.
+
+## JWT VC Issuer Metadata
+
+`JwtVcIssuerMetadata` is the JWT VC Issuer Metadata of [draft-ietf-oauth-sd-jwt-vc-28](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-sd-jwt-vc-28) §4. A Verifier of an SD-JWT VC fetches it from `/.well-known/jwt-vc-issuer` to find the keys of the issuer. Give it either a `jwks_uri` or the JWK Set itself, never both. The issuer must be an `https` URL (loopback `http` is not accepted, unlike `credential_issuer`), and `jwks_uri` must be `https` without a fragment or userinfo.
+
+```rust
+use axum::Router;
+use komainu_vci::{JwtVcIssuerMetadata, Url};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let metadata = JwtVcIssuerMetadata::with_jwks_uri(
+        "https://issuer.example/tenant",
+        Url::parse("https://issuer.example/jwks")?,
+    )?;
+    assert_eq!(metadata.well_known_path(), "/.well-known/jwt-vc-issuer/tenant");
+
+    let app: Router = Router::new().merge(metadata.router());
+    let _ = app;
+    Ok(())
+}
+```
+
+Set the `iss` claim of the VC to the same string with `issuer(..)`, and sign with a key that has a `kid`: this crate does not check that they match.
 
 This crate is part of [komainu](https://github.com/ryoshrimp/komainu), an embeddable OAuth 2.0 authorization server.
 
