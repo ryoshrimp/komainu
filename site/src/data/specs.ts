@@ -195,6 +195,31 @@ export const specGroups: SpecGroup[] = [
         guides: ['token-introspection', 'protect-an-mcp-server'],
       },
       {
+        id: 'rfc7800',
+        numbers: ['RFC 7800'],
+        urls: [rfc(7800)],
+        title: {
+          en: 'Proof-of-Possession Key Semantics for JSON Web Tokens (JWTs)',
+          ja: 'Proof-of-Possession Key Semantics for JSON Web Tokens (JWTs)',
+        },
+        summary: {
+          en: 'The cnf claim, which ties a token to a key that only its holder has.',
+          ja: 'トークンを、保持者だけが持つ鍵に結び付ける cnf クレームを定義しています。',
+        },
+        plain: {
+          en: [
+            'A bearer token works for anyone who holds it, so a stolen token is as good as the real one. A sender-constrained token is tied to a key instead: the token carries a "cnf" (confirmation) claim that names the key, and the holder has to prove that it owns the key each time it uses the token. This spec defines the claim. It can hold the key itself, or a thumbprint of it.',
+            'In komainu, the komainu-jose crate has types for the cnf claim, and the komainu-resource-server crate reads cnf from JWT access tokens and introspection responses. A resource server that uses BearerLayer answers 401 to a token that has cnf, because it does not check the proof yet. The authorization server does not issue such tokens yet; that comes with DPoP support (issue #32).',
+          ],
+          ja: [
+            'Bearer トークンは、持っていれば誰でも使えるため、盗まれたトークンは本物と同じように使われてしまいます。送信者制約付きトークンは、代わりに鍵に結び付けられます。トークンに鍵を示す cnf（confirmation）クレームを含め、保持者はトークンを使うたびに、その鍵を持っていることを証明します。この仕様は、そのクレームを定義しています。クレームには、鍵そのものか、鍵のサムプリントを入れられます。',
+            'komainu では、komainu-jose クレートが cnf クレームの型を提供し、komainu-resource-server クレートが JWT アクセストークンとイントロスペクションのレスポンスから cnf を読み取ります。BearerLayer を使うリソースサーバーは、証明をまだ検証しないため、cnf を持つトークンに 401 を返します。認可サーバーはまだこのようなトークンを発行せず、発行は DPoP への対応（Issue #32）で行います。',
+          ],
+        },
+        related: ['rfc9278', 'rfc9068', 'rfc7662', 'rfc6750'],
+        guides: [],
+      },
+      {
         id: 'rfc9068',
         numbers: ['RFC 9068'],
         urls: [rfc(9068)],
@@ -215,6 +240,28 @@ export const specGroups: SpecGroup[] = [
         },
         related: ['rfc7662', 'rfc8707', 'rfc6750', 'rfc10017'],
         guides: ['jwt-access-tokens', 'protect-an-mcp-server'],
+      },
+      {
+        id: 'rfc9278',
+        numbers: ['RFC 9278'],
+        urls: [rfc(9278)],
+        title: { en: 'JWK Thumbprint URI', ja: 'JWK Thumbprint URI' },
+        summary: {
+          en: 'A URI that names a public key by its thumbprint.',
+          ja: '公開鍵を、そのサムプリントで指し示す URI を定義しています。',
+        },
+        plain: {
+          en: [
+            'A JWK thumbprint is a short fingerprint of a public key: a hash of the key that is the same wherever it is computed. This spec turns it into a URI of the form urn:ietf:params:oauth:jwk-thumbprint:sha-256:<thumbprint>, so that a key can be named in a place that needs a URI, such as the subject of a token or the key that a token is bound to.',
+            'In komainu, the komainu-jose crate can compute a thumbprint, build the URI of a key and read a URI back. Only SHA-256 is supported. komainu does not use the URI in a protocol yet; it is a building block for DPoP support (issue #32).',
+          ],
+          ja: [
+            'JWK サムプリントは、公開鍵の短い指紋です。鍵をハッシュにしたもので、どこで計算しても同じ値になります。この仕様は、それを urn:ietf:params:oauth:jwk-thumbprint:sha-256:<サムプリント> という形の URI にします。トークンの subject や、トークンを結び付ける鍵のように、URI が必要な場所で鍵を指し示せるようになります。',
+            'komainu では、komainu-jose クレートがサムプリントの計算、鍵の URI の生成、URI の読み取りを行えます。対応するハッシュは SHA-256 だけです。komainu はまだこの URI をプロトコルの中では使っておらず、DPoP への対応（Issue #32）に向けた部品です。',
+          ],
+        },
+        related: ['rfc7800', 'rfc9068'],
+        guides: [],
       },
       {
         id: 'rfc9701',
@@ -477,8 +524,30 @@ export const specGroups: SpecGroup[] = [
     ],
   },
   {
-    title: { en: 'Verifiable credentials', ja: '検証可能なクレデンシャル' },
+    title: { en: 'Verifiable credentials', ja: 'Verifiable Credentials' },
     specs: [
+      {
+        id: 'oid4vci',
+        numbers: ['OpenID4VCI 1.0'],
+        urls: ['https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html'],
+        title: { en: 'OpenID for Verifiable Credential Issuance', ja: 'OpenID for Verifiable Credential Issuance' },
+        summary: {
+          en: 'How a wallet finds out what a credential issuer can issue, and gets a credential from it.',
+          ja: 'ウォレットが、Credential Issuer が何を発行できるかを知り、Credential を受け取る方法です。',
+        },
+        plain: {
+          en: [
+            'A verifiable credential is a digital document, such as a driver\'s license or a diploma, that a person keeps in a wallet app. A credential issuer is the service that hands it out. Before the wallet asks for anything, it has to know which credentials the issuer offers, in which formats, and where to ask. This spec has the issuer publish a JSON document for that, then lets the wallet request the credential with an access token from an authorization server.',
+            'komainu has the first part only. The komainu-vci crate builds that metadata document, checks it against the spec, and serves it at the well-known URL that follows from the issuer identifier (a path in the identifier comes after /.well-known/openid-credential-issuer). It cannot issue a credential yet: the Credential endpoint and the rest of the flow are tracked in an issue, and the checklist lists each missing piece.',
+          ],
+          ja: [
+            'Verifiable Credential は、運転免許証や卒業証書のようなデジタル文書で、利用者がウォレットアプリに保管します。Credential Issuer は、それを発行するサービスです。ウォレットは何かをリクエストする前に、Credential Issuerがどの Credential をどの形式で提供し、どこに依頼すればよいかを知る必要があります。この仕様では、Credential Issuerがそのための JSON ドキュメントを公開し、そのあとウォレットが認可サーバーのアクセストークンで Credential をリクエストします。',
+            'komainu が対応しているのは前半だけです。komainu-vci クレートがメタデータのドキュメントを組み立てて仕様に沿っているかを検査し、Credential Issuer の識別子から決まる well-known の URL（識別子にパスがあれば、/.well-known/openid-credential-issuer のあとにパスが続きます）で配信します。Credential の発行はまだできません。Credential エンドポイントなどの残りは Issue で管理しており、チェックリストに足りない部分を 1 つずつ載せています。',
+          ],
+        },
+        related: ['rfc9728', 'rfc8414'],
+        guides: [],
+      },
       {
         id: 'rfc9901',
         numbers: ['RFC 9901'],

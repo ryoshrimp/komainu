@@ -1,0 +1,322 @@
+//! Credential Issuer metadata (OID4VCI §12.2.4) and its well-known document (§12.2.2).
+
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    http::{HeaderValue, header},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use serde::ser::SerializeMap;
+use serde::{Serialize, Serializer};
+use url::{Host, Url};
+
+use crate::configuration::CredentialConfiguration;
+use crate::display::{IssuerDisplay, check_issuer_displays, is_plain};
+use crate::error::MetadataError;
+
+const WELL_KNOWN_PREFIX: &str = "/.well-known/openid-credential-issuer";
+const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
+
+/// OID4VCI §12.2.4 Credential Issuer metadata. Built only through the builder, so every value
+/// has passed the checks of [`build`](CredentialIssuerMetadataBuilder::build).
+///
+/// ```
+/// use axum::Router;
+/// use komainu_vci::{
+///     ClaimDescription, ClaimPathElement, CredentialConfiguration, CredentialIssuerMetadata,
+///     CredentialSigningAlg, IssuerDisplay,
+/// };
+///
+/// # fn main() -> Result<(), komainu_vci::MetadataError> {
+/// let metadata = CredentialIssuerMetadata::builder("https://issuer.example")
+///     .authorization_server("https://auth.example")
+///     .display(IssuerDisplay::new("Example Issuer").locale("en-US"))
+///     .credential_configuration(
+///         "identity_sd_jwt",
+///         CredentialConfiguration::sd_jwt_vc("https://credentials.example/identity")
+///             .scope("identity")
+///             .credential_signing_algs([CredentialSigningAlg::jose("ES256")])
+///             .key_binding(["ES256"])
+///             .claim(ClaimDescription::new([ClaimPathElement::name("given_name")]).mandatory(true)),
+///     )
+///     .build()?;
+///
+/// assert_eq!(metadata.well_known_path(), "/.well-known/openid-credential-issuer");
+/// assert_eq!(metadata.credential_endpoint().as_str(), "https://issuer.example/credential");
+///
+/// let app: Router = Router::new().merge(metadata.router());
+/// # let _ = app;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CredentialIssuerMetadata {
+    credential_issuer: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    authorization_servers: Vec<String>,
+    #[serde(serialize_with = "serialize_url")]
+    credential_endpoint: Url,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    display: Vec<IssuerDisplay>,
+    credential_configurations_supported: Configurations,
+}
+
+fn serialize_url<S: Serializer>(url: &Url, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(url.as_str())
+}
+
+/// The configurations in the order they were added, serialized as a JSON object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Configurations(Vec<(String, CredentialConfiguration)>);
+
+impl Serialize for Configurations {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut map = s.serialize_map(Some(self.0.len()))?;
+        for (id, configuration) in &self.0 {
+            map.serialize_entry(id, configuration)?;
+        }
+        map.end()
+    }
+}
+
+/// Parses `s` when it is a valid identifier URL: canonical form, `https` (or loopback `http`),
+/// no query, fragment or userinfo, and no path segment axum would read as a parameter.
+fn parse_identifier(s: &str) -> Option<Url> {
+    let url = Url::parse(s).ok()?;
+    let canonical =
+        s == url.as_str() || (url.path() == "/" && s == url.as_str().trim_end_matches('/'));
+    let ok = canonical
+        && is_https_or_loopback_http(&url)
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && !s.contains(['?', '#'])
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url
+            .path_segments()
+            .is_some_and(|mut segments| !segments.any(|x| x.starts_with([':', '*'])));
+    ok.then_some(url)
+}
+
+fn is_https_or_loopback_http(url: &Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => match url.host() {
+            Some(Host::Domain(d)) => d == "localhost",
+            Some(Host::Ipv4(a)) => a.octets() == [127, 0, 0, 1],
+            Some(Host::Ipv6(a)) => a.is_loopback(),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+impl CredentialIssuerMetadata {
+    /// Starts a builder. `credential_issuer` is checked in
+    /// [`build`](CredentialIssuerMetadataBuilder::build).
+    pub fn builder(credential_issuer: impl Into<String>) -> CredentialIssuerMetadataBuilder {
+        CredentialIssuerMetadataBuilder {
+            credential_issuer: credential_issuer.into(),
+            authorization_servers: Vec::new(),
+            display: Vec::new(),
+            configurations: Vec::new(),
+        }
+    }
+
+    /// The identifier exactly as given.
+    pub fn credential_issuer(&self) -> &str {
+        &self.credential_issuer
+    }
+
+    /// The authorization server identifiers exactly as given, in order. Empty when none was added.
+    pub fn authorization_servers(&self) -> &[String] {
+        &self.authorization_servers
+    }
+
+    /// `{credential_issuer}/credential`.
+    ///
+    /// This crate does not serve the Credential endpoint yet, so a request to this URL gets no
+    /// answer from it (a 404 unless the embedding application provides one).
+    pub fn credential_endpoint(&self) -> &Url {
+        &self.credential_endpoint
+    }
+
+    /// The ids of the configurations in the order they were added.
+    pub fn credential_configuration_ids(&self) -> impl Iterator<Item = &str> {
+        self.credential_configurations_supported
+            .0
+            .iter()
+            .map(|(id, _)| id.as_str())
+    }
+
+    /// `/.well-known/openid-credential-issuer` followed by the identifier's path (OID4VCI
+    /// §12.2.2). The path `/` of an identifier such as `https://issuer.example/` adds nothing, and
+    /// any other path is kept as it is, including a trailing `/`.
+    pub fn well_known_path(&self) -> String {
+        let path = self.parsed_issuer().path().to_owned();
+        if path == "/" {
+            WELL_KNOWN_PREFIX.to_owned()
+        } else {
+            format!("{WELL_KNOWN_PREFIX}{path}")
+        }
+    }
+
+    /// The identifier's origin with [`well_known_path`](Self::well_known_path).
+    pub fn well_known_url(&self) -> Url {
+        let mut url = self.parsed_issuer();
+        url.set_path(&self.well_known_path());
+        url
+    }
+
+    /// A router that answers `GET` (and `HEAD`) at [`well_known_path`](Self::well_known_path) only.
+    ///
+    /// The answer is 200 with `Content-Type: application/json;charset=UTF-8`,
+    /// `Cache-Control: public, max-age=3600` and `Access-Control-Allow-Origin: *`. Every locale of
+    /// every display object is returned; `Accept-Language` is not used.
+    pub fn router<S>(&self) -> Router<S>
+    where
+        S: Clone + Send + Sync + 'static,
+    {
+        let metadata = Arc::new(self.clone());
+        Router::new().route(
+            &self.well_known_path(),
+            get(move || {
+                let metadata = Arc::clone(&metadata);
+                async move { metadata.response() }
+            }),
+        )
+    }
+
+    fn parsed_issuer(&self) -> Url {
+        Url::parse(&self.credential_issuer).expect("validated by `build`")
+    }
+
+    fn response(&self) -> Response {
+        let body = serde_json::to_vec(self).expect("the metadata serializes to JSON");
+        let mut response = Response::new(axum::body::Body::from(body));
+        let headers = response.headers_mut();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(JSON_CONTENT_TYPE),
+        );
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=3600"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
+        response
+    }
+}
+
+/// The 200 response of the metadata document: the JSON body, `Content-Type`, `Cache-Control` and
+/// `Access-Control-Allow-Origin`.
+impl IntoResponse for CredentialIssuerMetadata {
+    fn into_response(self) -> Response {
+        self.response()
+    }
+}
+
+/// A builder of [`CredentialIssuerMetadata`]. Nothing is checked until
+/// [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct CredentialIssuerMetadataBuilder {
+    credential_issuer: String,
+    authorization_servers: Vec<String>,
+    display: Vec<IssuerDisplay>,
+    configurations: Vec<(String, CredentialConfiguration)>,
+}
+
+impl CredentialIssuerMetadataBuilder {
+    /// Appends an authorization server identifier.
+    ///
+    /// Call it for every authorization server that issues access tokens for this issuer. When it
+    /// is never called, `authorization_servers` is left out of the metadata, and a wallet treats
+    /// the `credential_issuer` itself as the issuer of the authorization server. So it must be
+    /// called whenever the authorization server's issuer differs from the `credential_issuer`.
+    pub fn authorization_server(mut self, issuer: impl Into<String>) -> Self {
+        self.authorization_servers.push(issuer.into());
+        self
+    }
+
+    /// Appends a display object of the issuer.
+    pub fn display(mut self, display: IssuerDisplay) -> Self {
+        self.display.push(display);
+        self
+    }
+
+    /// Appends a credential configuration under `id`.
+    pub fn credential_configuration(
+        mut self,
+        id: impl Into<String>,
+        configuration: CredentialConfiguration,
+    ) -> Self {
+        self.configurations.push((id.into(), configuration));
+        self
+    }
+
+    /// Checks everything and returns the metadata, or the first error found: the issuer, the
+    /// authorization servers in order, the issuer's display, the presence of a configuration, then
+    /// each configuration in order (its id, then its own checks).
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MetadataError`] for the first value that breaks a rule.
+    pub fn build(self) -> Result<CredentialIssuerMetadata, MetadataError> {
+        let issuer = parse_identifier(&self.credential_issuer)
+            .ok_or(MetadataError::InvalidCredentialIssuer)?;
+        for (i, server) in self.authorization_servers.iter().enumerate() {
+            if parse_identifier(server).is_none() {
+                return Err(MetadataError::InvalidAuthorizationServer);
+            }
+            if self.authorization_servers[..i].contains(server) {
+                return Err(MetadataError::DuplicateAuthorizationServer);
+            }
+        }
+        check_issuer_displays(&self.display).map_err(MetadataError::InvalidDisplay)?;
+        if self.configurations.is_empty() {
+            return Err(MetadataError::NoCredentialConfiguration);
+        }
+        for (i, (id, configuration)) in self.configurations.iter().enumerate() {
+            if !is_plain(id) {
+                return Err(MetadataError::InvalidConfigurationId);
+            }
+            if self.configurations[..i]
+                .iter()
+                .any(|(other, _)| other == id)
+            {
+                return Err(MetadataError::DuplicateConfigurationId(id.clone()));
+            }
+            configuration
+                .check()
+                .map_err(|source| MetadataError::InvalidConfiguration {
+                    id: id.clone(),
+                    source,
+                })?;
+        }
+        Ok(CredentialIssuerMetadata {
+            credential_endpoint: credential_endpoint(&issuer),
+            credential_issuer: self.credential_issuer,
+            authorization_servers: self.authorization_servers,
+            display: self.display,
+            credential_configurations_supported: Configurations(self.configurations),
+        })
+    }
+}
+
+/// `credential` appended to the path of `issuer`.
+fn credential_endpoint(issuer: &Url) -> Url {
+    let mut url = issuer.clone();
+    let path = if issuer.path().ends_with('/') {
+        format!("{}credential", issuer.path())
+    } else {
+        format!("{}/credential", issuer.path())
+    };
+    url.set_path(&path);
+    url
+}

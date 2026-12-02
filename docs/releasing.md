@@ -1,6 +1,6 @@
 # Releasing to crates.io
 
-komainu is published as twelve crates. They depend on each other, so they are published in this
+komainu is published as thirteen crates. They depend on each other, so they are published in this
 order (the order is encoded in `scripts/release.py`):
 
 1. `komainu-jose`
@@ -12,9 +12,10 @@ order (the order is encoded in `scripts/release.py`):
 7. `komainu-testkit`
 8. `komainu-adapter-postgres`
 9. `komainu-resource-server`
-10. `komainu-http`
-11. `komainu`
-12. `komainu-server`
+10. `komainu-vci`
+11. `komainu-http`
+12. `komainu`
+13. `komainu-server`
 
 `komainu-jose` does not depend on the other crates, so it goes first.
 `komainu-sd-jwt` depends only on `komainu-jose`, so it follows right after.
@@ -52,7 +53,7 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
 
 1. Create the GitHub `crates-io` deployment environment. Restrict deployment branches to `main`;
    enable required reviewers if your plan supports it.
-2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the twelve
+2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the thirteen
    crates above and add the same GitHub publisher:
 
    | Field | Value |
@@ -65,8 +66,10 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
    A brand-new crate must be published once manually with a token before Trusted Publishing can
    be configured for it. If a crate has no version on crates.io yet, do the first release locally
    with `python3 scripts/release.py --publish` and your local cargo credentials, then set up
-   Trusted Publishing. `komainu-sd-jwt` is new and needs this manual first release in the next
-   release.
+   Trusted Publishing.
+
+   As described above, `komainu-sd-jwt` and `komainu-vci` are new crates, so publish them
+   manually with a token at the next release, before you set up Trusted Publishing for them.
 3. Do not add a `CARGO_REGISTRY_TOKEN` secret; there is intentionally no fallback to a long-lived
    token.
 

@@ -11,7 +11,8 @@ Cryptography is done by RustCrypto (`rsa`, `p256`, `sha2`); nothing is implement
 
 - Algorithms: RS256 and ES256
 - Keys: generation (ES256, RSA 2048/3072/4096), PKCS#8 (PEM/DER) private keys, SPKI (PEM/DER)
-  public keys, public-key JWK and JWK Set, RFC 7638 thumbprints
+  public keys, public-key JWK and JWK Set, RFC 7638 thumbprints and RFC 9278 JWK Thumbprint URIs
+- Confirmation: the RFC 7800 `cnf` claim (`jwk`, `jkt` and `x5t#S256` members) as `Confirmation`
 - JWS Compact Serialization: sign and verify
 - JWT: encode and decode with `iss`, `aud` and `exp` required, `nbf` and `iat` checked when
   present, optional `typ` requirement. The current time is passed in by the caller

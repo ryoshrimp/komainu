@@ -15,6 +15,32 @@ a breaking change bumps the minor version.
   Disclosures, decoy digests, `cnf`, and signing with `komainu-jose` or an external signer
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)). It is a library only: the authorization
   server does not use it yet, and it has no Holder or Verifier side.
+- The `komainu-vci` crate, for a Credential Issuer (OpenID for Verifiable Credential Issuance 1.0,
+  [#36](https://github.com/ryoshrimp/komainu/issues/36)): `CredentialIssuerMetadata` (§12.2), built with a
+  builder that checks the identifier, the authorization servers, the display and the Credential
+  configurations for `dc+sd-jwt` and `mso_mdoc` (`CredentialConfiguration`, `ClaimDescription`,
+  `IssuerDisplay`, `CredentialDisplay`). It serializes to the JSON document, and its `router()`
+  serves it at `/.well-known/openid-credential-issuer`. The crate depends on no other komainu crate. There is no
+  Credential endpoint yet, so komainu cannot issue credentials, and the metadata must not be
+  published in production until it exists. The checklist is
+  [docs/security/oid4vci.md](docs/security/oid4vci.md).
+- The `cnf` claim (RFC 7800) and JWK Thumbprint URI (RFC 9278), as parts for DPoP
+  ([#32](https://github.com/ryoshrimp/komainu/issues/32)). `komainu-jose` has `JwkThumbprint`,
+  `CertificateThumbprint`, `JwkThumbprintUri`, `Confirmation` (`Jwk`, `Jkt` and `X5tS256`, with
+  `from_json`, `jwk_thumbprint` and `matches_key`), `VerifyingKey::jwk_thumbprint` and
+  `VerifyingKey::jwk_thumbprint_uri`. `komainu-resource-server` has `Confirmation` (`Jkt`,
+  `X5tS256` and `Unsupported`), `VerifiedToken::confirmation` and `VerifiedToken::with_confirmation`.
+  `JwtVerifier` and `IntrospectionVerifier` read `cnf` into it. The checklists are
+  [docs/security/rfc7800.md](docs/security/rfc7800.md) and
+  [docs/security/rfc9278.md](docs/security/rfc9278.md). The authorization server does not issue
+  tokens with `cnf` yet.
+
+### Changed
+
+- `BearerLayer` answers `401 invalid_token` to a token that has a `cnf` claim, whether it
+  is a JWT or comes from an introspection response, because it does not check the proof of possession. A token with a
+  `cnf` that cannot be read is also `401 invalid_token`
+  ([#32](https://github.com/ryoshrimp/komainu/issues/32)).
 
 ## [0.1.0-alpha.4] - 2026-12-01
 

@@ -59,6 +59,16 @@ const ja: Record<string, string> = {
   'Logout and CSRF': 'ログアウトと CSRF',
   '§4.13: forwarded headers': '§4.13: Forwarded ヘッダー',
   'Audience restriction': 'audience の制限',
+
+  // docs/security/rfc7800.md、rfc9278.md
+  'What komainu reads': 'komainu が読む内容',
+  'Not read: §3.3 and §3.4': '読まない項目: §3.3 と §3.4',
+  'Audience (§4)': 'audience（§4）',
+  'A token with cnf is not a Bearer token': 'cnf を持つトークンは Bearer トークンではない',
+  'Issuing cnf': 'cnf の発行',
+  'The form of the URI (§3)': 'URI の形（§3）',
+  'SHA-256 (§5)': 'SHA-256（§5）',
+  'Several public keys per private key (§7.1)': '1 つの秘密鍵に複数の公開鍵（§7.1）',
 };
 
 /** docs の見出しを `lang` で表示する文言にする。英語はそのまま返す。 */

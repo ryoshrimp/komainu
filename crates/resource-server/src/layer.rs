@@ -153,6 +153,10 @@ async fn authenticate(layer: &BearerLayer, req: Request) -> Result<Request, Box<
         Ok(None) => return Err(reject(BearerError::InvalidToken)),
         Ok(Some(v)) => v,
     };
+    if verified.confirmation.is_some() {
+        tracing::debug!("sender-constrained token presented as a bearer token");
+        return Err(reject(BearerError::InvalidToken));
+    }
     if !verified
         .audiences
         .iter()

@@ -58,6 +58,19 @@ Grants and endpoints:
   `Router` that serves it at `/.well-known/oauth-protected-resource` plus the resource's path,
   `BearerConfig::with_metadata` puts its URL in the `resource_metadata` of the challenge, and
   `Komainu::protected_resource_metadata` fills `authorization_servers` with komainu's issuer
+- Sender-constrained token parts ([RFC 7800](https://www.rfc-editor.org/rfc/rfc7800), checklist
+  [docs/security/rfc7800.md](docs/security/rfc7800.md), and
+  [RFC 9278](https://www.rfc-editor.org/rfc/rfc9278), checklist
+  [docs/security/rfc9278.md](docs/security/rfc9278.md)): `komainu-jose` has the `cnf` claim
+  (`Confirmation`), the JWK Thumbprint types and the JWK Thumbprint URI, and
+  `komainu-resource-server` reads `cnf` into `VerifiedToken::confirmation`. `BearerLayer` answers
+  `401 invalid_token` to a token that has `cnf`, because it does not accept a sender-constrained
+  token as a Bearer token. The authorization server does not issue such tokens yet (DPoP, #32)
+- Credential Issuer metadata ([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §12.2): the `komainu-vci` crate builds and checks the
+  JSON document (Credential configurations for `dc+sd-jwt` and `mso_mdoc`, their claims and
+  display) and an axum `Router` that serves it at `/.well-known/openid-credential-issuer` plus the
+  issuer's path. There is no Credential endpoint yet, so komainu cannot issue credentials; do not
+  publish this metadata in production until it exists
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
   also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
   `private_key_jwt`, the jwt-bearer grant and the signing algorithms, and `registration_endpoint`
@@ -459,10 +472,11 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-postgres` | PostgreSQL implementation of the ports, with migrations |
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-adapter-reqwest` | `ReqwestJwksFetcher` and `ReqwestMetadataDocumentFetcher`, which fetch client `jwks_uri` and client ID metadata documents |
-| `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
+| `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
+| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; depends on no other komainu crate; no Credential endpoint yet |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
-| `komainu-jose` | JWS, JWK and JWT with RS256 and ES256 |
+| `komainu-jose` | JWS, JWK and JWT with RS256 and ES256; JWK Thumbprint types, JWK Thumbprint URI (RFC 9278) and the `cnf` claim (RFC 7800) |
 | `komainu-sd-jwt` | SD-JWT ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) issuance: Disclosures, decoy digests, `cnf`, signing with `komainu-jose` or an external signer |
 
 ## Development
