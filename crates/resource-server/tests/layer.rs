@@ -10,14 +10,14 @@ use axum::routing::{get, post};
 use http_body_util::{BodyExt, Full};
 use komainu_resource_server::{
     Authenticated, BearerConfig, BearerLayer, BearerRejection, BearerToken, BoxFuture, Challenge,
-    ProtectedResourceMetadata, TokenVerifier, VerifiedToken, VerifyError,
+    Confirmation, ProtectedResourceMetadata, TokenVerifier, VerifiedToken, VerifyError,
 };
 use time::OffsetDateTime;
 use tower::ServiceExt;
 
 const RESOURCE: &str = "https://api.example";
 
-/// Accepts the token `good`; `boom` fails the check.
+/// Accepts the token `good`; `bound` and `unsupported` have a confirmation; `boom` fails the check.
 struct Fake {
     audiences: Vec<String>,
 }
@@ -35,6 +35,22 @@ impl TokenVerifier for Fake {
                     self.audiences.clone(),
                     OffsetDateTime::now_utc(),
                 ))),
+                name @ ("bound" | "unsupported") => {
+                    let confirmation = if name == "bound" {
+                        Confirmation::Jkt("t".into())
+                    } else {
+                        Confirmation::Unsupported
+                    };
+                    Ok(Some(
+                        VerifiedToken::new(
+                            "client",
+                            BTreeSet::from(["read".to_owned()]),
+                            self.audiences.clone(),
+                            OffsetDateTime::now_utc(),
+                        )
+                        .with_confirmation(confirmation),
+                    ))
+                }
                 "boom" => Err(VerifyError::new("store down")),
                 _ => Ok(None),
             }
@@ -129,6 +145,46 @@ async fn unknown_token_is_invalid_token() {
     let res = send(app(config()), get_req(Some("Bearer nope"))).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     assert!(www(&res).unwrap().contains("error=\"invalid_token\""));
+}
+
+#[tokio::test]
+async fn sender_constrained_token_is_not_a_bearer_token() {
+    for token in ["bound", "unsupported"] {
+        let res = send(app(config()), get_req(Some(&format!("Bearer {token}")))).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{token}");
+        let value = www(&res).unwrap();
+        assert!(value.contains("error=\"invalid_token\""), "{value}");
+        // The same answer as for any other invalid token.
+        let other = send(app(config()), get_req(Some("Bearer nope"))).await;
+        assert_eq!(Some(value), www(&other));
+    }
+}
+
+#[tokio::test]
+async fn sender_constrained_token_does_not_reach_the_handler() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let verifier = Fake {
+        audiences: vec![RESOURCE.to_owned()],
+    };
+    let app = Router::new()
+        .route(
+            "/items",
+            get(move || async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                "ok"
+            }),
+        )
+        .route_layer(BearerLayer::new(config(), Arc::new(verifier)));
+    for token in ["bound", "unsupported"] {
+        let res = send(app.clone(), get_req(Some(&format!("Bearer {token}")))).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{token}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let res = send(app, get_req(Some("Bearer good"))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

@@ -20,6 +20,23 @@ a breaking change bumps the minor version.
   Credential endpoint yet, so komainu cannot issue credentials, and the metadata must not be
   published in production until it exists. The checklist is
   [docs/security/oid4vci.md](docs/security/oid4vci.md).
+- The `cnf` claim (RFC 7800) and JWK Thumbprint URI (RFC 9278), as parts for DPoP
+  ([#32](https://github.com/ryoshrimp/komainu/issues/32)). `komainu-jose` has `JwkThumbprint`,
+  `CertificateThumbprint`, `JwkThumbprintUri`, `Confirmation` (`Jwk`, `Jkt` and `X5tS256`, with
+  `from_json`, `jwk_thumbprint` and `matches_key`), `VerifyingKey::jwk_thumbprint` and
+  `VerifyingKey::jwk_thumbprint_uri`. `komainu-resource-server` has `Confirmation` (`Jkt`,
+  `X5tS256` and `Unsupported`), `VerifiedToken::confirmation` and `VerifiedToken::with_confirmation`.
+  `JwtVerifier` and `IntrospectionVerifier` read `cnf` into it. The checklists are
+  [docs/security/rfc7800.md](docs/security/rfc7800.md) and
+  [docs/security/rfc9278.md](docs/security/rfc9278.md). The authorization server does not issue
+  tokens with `cnf` yet.
+
+### Changed
+
+- `BearerLayer` answers `401 invalid_token` to a token that has a `cnf` claim, whether it
+  is a JWT or comes from an introspection response, because it does not check the proof of possession. A token with a
+  `cnf` that cannot be read is also `401 invalid_token`
+  ([#32](https://github.com/ryoshrimp/komainu/issues/32)).
 
 ## [0.1.0-alpha.4] - 2026-12-01
 

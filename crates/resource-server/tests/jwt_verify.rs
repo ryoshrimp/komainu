@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use common::*;
 use komainu_jose::SigningKey;
-use komainu_resource_server::TokenVerifier;
 use komainu_resource_server::jwt::{
     Algorithm, BuildError, JwkSet, JwtVerifier, JwtVerifierBuilder, KeySource,
 };
+use komainu_resource_server::{Confirmation, TokenVerifier, VerifiedToken};
 use serde_json::{Value, json};
 
 fn set(keys: &[&SigningKey]) -> JwkSet {
@@ -422,4 +422,79 @@ async fn errors_do_not_contain_tokens() {
     let err = remote.verify(&t).await.unwrap_err();
     assert!(!err.to_string().contains(&token));
     assert!(!format!("{err:?}").contains(&token));
+}
+
+// ---- cnf ----
+
+/// RFC 7638 section 3.1.
+const RFC7638_JWK: &str = r#"{"kty":"RSA","n":"0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw","e":"AQAB","alg":"RS256","kid":"2011-04-29"}"#;
+const RFC7638_THUMBPRINT: &str = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs";
+/// A value of 43 characters of base64url that is also a valid thumbprint.
+const THUMBPRINT: &str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFA";
+const EC_JWK: &str = r#"{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}"#;
+
+async fn with_cnf(cnf: Option<Value>) -> Option<VerifiedToken> {
+    let es = es_key("es");
+    let v = verifier(&[&es], &[Algorithm::Es256]);
+    let claims = edit(|c| {
+        if let Some(cnf) = cnf {
+            c.insert("cnf".into(), cnf);
+        }
+    });
+    v.verify(&bearer(sign(&claims, &es))).await.unwrap()
+}
+
+async fn confirmation(cnf: Value) -> Option<Option<Confirmation>> {
+    with_cnf(Some(cnf)).await.map(|t| t.confirmation)
+}
+
+#[tokio::test]
+async fn cnf_is_read() {
+    assert_eq!(with_cnf(None).await.unwrap().confirmation, None);
+    assert_eq!(
+        confirmation(json!({"jkt": THUMBPRINT})).await,
+        Some(Some(Confirmation::Jkt(THUMBPRINT.into())))
+    );
+    let jwk: Value = serde_json::from_str(RFC7638_JWK).unwrap();
+    assert_eq!(
+        confirmation(json!({"jwk": jwk})).await,
+        Some(Some(Confirmation::Jkt(RFC7638_THUMBPRINT.into())))
+    );
+    assert_eq!(
+        confirmation(json!({"x5t#S256": THUMBPRINT, "kid": "x"})).await,
+        Some(Some(Confirmation::X5tS256(THUMBPRINT.into())))
+    );
+    for cnf in [json!({"jku": "https://k.example/jwks"}), json!({})] {
+        assert_eq!(
+            confirmation(cnf).await,
+            Some(Some(Confirmation::Unsupported))
+        );
+    }
+}
+
+#[tokio::test]
+async fn bad_cnf_makes_the_token_invalid() {
+    let mut private: Value = serde_json::from_str(EC_JWK).unwrap();
+    private["d"] = json!("AQAB");
+    let mut okp: Value = serde_json::from_str(EC_JWK).unwrap();
+    okp["kty"] = json!("OKP");
+    let cases = [
+        ("short jkt", json!({"jkt": "short"})),
+        ("string", json!("x")),
+        ("null", Value::Null),
+        (
+            "jkt and x5t",
+            json!({"jkt": THUMBPRINT, "x5t#S256": THUMBPRINT}),
+        ),
+        (
+            "jwk and jku",
+            json!({"jwk": serde_json::from_str::<Value>(EC_JWK).unwrap(), "jku": "https://k.example"}),
+        ),
+        ("private key", json!({"jwk": private})),
+        ("OKP", json!({"jwk": okp})),
+        ("jwk is not an object", json!({"jwk": "x"})),
+    ];
+    for (name, cnf) in cases {
+        assert_eq!(confirmation(cnf).await, None, "{name}");
+    }
 }

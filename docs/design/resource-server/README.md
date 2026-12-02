@@ -1,7 +1,7 @@
 # リソースサーバーの設計
 
-- 最終更新: 2026-12-01
-- 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
+- 最終更新: 2026-12-02
+- 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP。`jkt` の定義元）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
 - 関連 crate: `komainu-resource-server`、`komainu-http`、`komainu-jose`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)
 
@@ -96,14 +96,15 @@ MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_s
 
 1. トークンを取り出す。なければ 401。
 2. `TokenVerifier::verify` を呼ぶ。`Ok(None)` は 401 `invalid_token`。`Err` は 500（本文なし、challenge なし）で、`tracing::error` に原因を残し、トークンは記録しない。
-3. `VerifiedToken` の `audiences` が空か、Resource URI を含まなければ 401 `invalid_token`。比較はバイト単位で完全一致である。
-4. `Authenticated` を request の extension に入れる。
+3. `VerifiedToken` の `confirmation` が `Some`（`cnf` 付きの送信者制約付きトークン）なら 401 `invalid_token`。値は問わない。proof を確かめる仕組みがまだなく、Bearer として受け付けると盗まれたトークンが使えるからである（RFC 9449 §7）。
+4. `VerifiedToken` の `audiences` が空か、Resource URI を含まなければ 401 `invalid_token`。比較はバイト単位で完全一致である。
+5. `Authenticated` を request の extension に入れる。
 
 層は `expires_at` を見ない。期限は検証器の責務である。層なしで `Authenticated` を extractor に使うと 500 になり、`tracing::error` に "Authenticated used without BearerLayer" を出す。
 
 #### VerifiedToken
 
-`#[non_exhaustive]` の構造体で、`client_id`、`subject`（`Option`）、`scopes`（`BTreeSet`）、`audiences`（AS が返した順の `Vec`）、`expires_at` を持つ。`BearerConfig::new` は Resource URI が空だとエラーにする。
+`#[non_exhaustive]` の構造体で、`client_id`、`subject`（`Option`）、`scopes`（`BTreeSet`）、`audiences`（AS が返した順の `Vec`）、`expires_at`、`confirmation`（`Option<Confirmation>`。`cnf` クレームで、Bearer トークンは `None`。`with_confirmation` で足す）を持つ。`BearerConfig::new` は Resource URI が空だとエラーにする。
 
 #### scope の確認
 
@@ -170,6 +171,7 @@ RFC 9068 §4 に沿う。`jws::peek_header` で署名を確かめずにヘッダ
 - `crit` と `cty` を持つヘッダーは拒否する。
 - 署名、`iss`（完全一致）、`aud` が resource を含むこと、`exp`（leeway、既定 60 秒、最大 3600 秒）。`nbf` と `iat` が leeway を超えて未来なら `None`。
 - `client_id` と `sub` が必須。
+- `cnf` は `parse_cnf` で読む。なければ `None`。`jkt` と `x5t#S256` は 32 バイトを表す 43 文字の base64url なら `Jkt`、`X5tS256`。`jwk` は `komainu-jose` で読めれば、そのサムプリントの `Jkt` にする。`jwe`、`jku`、鍵メンバーなしは `Unsupported`。`cnf` がオブジェクトでない値（null を含む）、鍵メンバーが 2 つ以上、値の形の誤り、読めない `jwk`（秘密鍵、未対応の鍵種）はトークンを無効にする（`Ok(None)`）。
 
 不合格はすべて `Ok(None)`（401）で、鍵の取得の失敗だけが `Err`（500）になる。
 
@@ -206,6 +208,7 @@ RFC 9068 §4 に沿う。`jws::peek_header` で署名を確かめずにヘッダ
 #### 応答の写し
 
 - `active` が false なら `None`。`active` が欠ける、bool でない、`client_id` と `exp` と `aud` のどれかがない、`token_type` が `Bearer` でない（あるときだけ、大文字小文字を区別しない）、`exp` が leeway（既定 60 秒、最大 3600 秒）を超えて過去、もまた `None`。
+- `cnf` は JWT と同じ規則で読む。ただし `introspection` の feature は `komainu-jose` に依存しないので、`jwk` は `Unsupported` にする。
 - `sub` がないか `client_id` と同じなら `subject` は `None`。scope は JWT 検証と同じ解析を使う。
 - `max_token_len`（既定 8192）を超えるトークンは AS に問い合わせず `None`。
 - 接続、timeout、200 以外（3xx、400、401 を含む）、本文が大きすぎる、JSON のオブジェクトでないときは `IntrospectionError`（`Unavailable`、`Status` など）を `VerifyError` に包み、500 にする。

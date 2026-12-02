@@ -13,11 +13,13 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | RFC 7592, Registration Management | [rfc7592.md](rfc7592.md) | Authorization server | #78 |
 | RFC 7636, PKCE | [rfc7636.md](rfc7636.md) | Authorization server | — |
 | RFC 7662, Token Introspection | [rfc7662.md](rfc7662.md) | Authorization server | #67 |
+| RFC 7800, Proof-of-Possession Key Semantics for JWTs | [rfc7800.md](rfc7800.md) | Resource server | — |
 | RFC 8252, OAuth 2.0 for Native Apps | [rfc8252.md](rfc8252.md) | Authorization server | — |
 | RFC 8414, Authorization Server Metadata | [rfc8414.md](rfc8414.md) | Authorization server | — |
 | RFC 8707, Resource Indicators | [rfc8707.md](rfc8707.md) | Authorization server | — |
 | RFC 9068, JWT Profile for Access Tokens | [rfc9068.md](rfc9068.md) | Authorization server | — |
 | RFC 9207, Issuer Identification | [rfc9207.md](rfc9207.md) | Authorization server | — |
+| RFC 9278, JWK Thumbprint URI | [rfc9278.md](rfc9278.md) | Library (`komainu-jose`) | — |
 | RFC 9700, Security Best Current Practice | [rfc9700.md](rfc9700.md) | Authorization server | #2, #32, #40 |
 | RFC 9701, JWT Response for Token Introspection | [rfc9701.md](rfc9701.md) | Authorization server | #67 |
 | RFC 9728, Protected Resource Metadata | [rfc9728.md](rfc9728.md) | Resource server | #32 |

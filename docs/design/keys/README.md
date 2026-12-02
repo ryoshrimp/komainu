@@ -1,7 +1,7 @@
 # 署名鍵と JOSE の設計
 
-- 最終更新: 2026-12-01
-- 関連仕様: [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)（JWS）、[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517)（JWK）、[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518)（JWA）、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)（JWT）、[RFC 7520](https://www.rfc-editor.org/rfc/rfc7520)（JOSE の例）、[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)（JWK Thumbprint）、[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725)（JWT BCP）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（`jwks_uri`）
+- 最終更新: 2026-12-02
+- 関連仕様: [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)（JWS）、[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517)（JWK）、[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518)（JWA）、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)（JWT）、[RFC 7520](https://www.rfc-editor.org/rfc/rfc7520)（JOSE の例）、[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)（JWK Thumbprint）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9278](https://www.rfc-editor.org/rfc/rfc9278)（JWK Thumbprint URI）、[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725)（JWT BCP）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（`jwks_uri`）
 - 関連 crate: `komainu-jose`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-postgres`、`komainu-http`、`komainu-server`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)
 
@@ -214,9 +214,16 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 - JWK の読み込みは、秘密のパラメーターがあれば `InvalidKey("private key parameters")`、`use` が `sig` 以外なら `InvalidKey("use")`、`alg` が鍵と合わなければ `InvalidKey("alg")`、`kid` が不正なら `InvalidKey("kid")`、EC の点が不正なら `InvalidKey("ec point")` である。ほかのメンバーは無視する。
 - JWK の出力は、メンバーの順が固定である。RSA は `kty`、`kid`、`use: sig`、`alg`、`n`、`e`、EC は `kty`、`kid`、`use`、`alg`、`crv: P-256`、`x`、`y` である。
 - サムプリントは RFC 7638 の SHA-256 を base64url（43 文字）にしたものである（RFC 7638 §3.1 のテストベクターで確かめる）。
+- `JwkThumbprint` と `CertificateThumbprint` は、43 文字の base64url（SHA-256 の 32 バイト。最後の文字の余りのビットは 0）だけを受ける値型である。`VerifyingKey::jwk_thumbprint` が `JwkThumbprint` を返す。`JwkThumbprintUri`（RFC 9278）は `urn:ietf:params:oauth:jwk-thumbprint:sha-256:<thumbprint>` を作り、`parse` で読む。ハッシュは `sha-256` だけで、他の名前は大文字小文字を含めて `InvalidValue { field: "jwk_thumbprint_uri" }` で拒む。
 - `JwkSet::from_json` は、`kty` が RSA と EC 以外のもの、P-256 以外の EC、`use` が `sig` 以外のもの、未知の `alg` を読み飛ばす。`kty` がなければ `InvalidKey("kty")`、既知の `alg` が鍵と合わなければ `InvalidKey("alg")`、`kid` の重複は `InvalidKey("duplicate kid")` である。`kid` のない鍵は繰り返せる。API は `JwkSet::new`、`keys()`、`find(&Kid)`、`to_json` である。
 - JSON は厳密に読み、重複キーをすべての深さで拒む。`serde_json::Value` は重複キーを黙って落とすので使わない。理由は `<kind>: utf-8`、`syntax`、`not an object`、`duplicate key`（`kind` は `header`、`claims`、`jwk`、`jwks`）と `jwks: keys` である。
 - JWK を `serde_json::Value` から読む API はなく、`from_jwk` と `from_json` が文字列を受ける。クライアントメタデータの `jwks` は、保存した文字列から `JwkSet::from_json` で読む。
+
+#### `cnf` クレーム（Confirmation）
+
+- `Confirmation`（RFC 7800）は `#[non_exhaustive]` の enum で、`Jwk(VerifyingKey)`、`Jkt(JwkThumbprint)`（RFC 9449 §6.1）、`X5tS256(CertificateThumbprint)`（RFC 8705 §3.1）を持つ。`from_json` か serde で読み書きする。
+- 鍵メンバー（`jwk`、`jkt`、`x5t#S256`、`jwe`、`jku`）はちょうど 1 つでなければならない。0 個や 2 個以上、`jwe` と `jku`（読めない）、値の形の誤り（秘密鍵を含む `jwk` を含む）は誤りである。`from_json` は `InvalidClaim("cnf")`、serde で直接読むと serde のエラー、`jwt::decode` のカスタムクレームの中では `InvalidClaim("custom claims")` になる。鍵メンバーの横の `kid` など未知のメンバーは無視する。
+- `jwk_thumbprint` は `Jwk` と `Jkt` で値を返し、`matches_key` はその値が鍵のサムプリントと等しいかを返す（`X5tS256` は常に false）。署名の検証と proof の確認は行わない（DPoP は #32、mTLS は #40）。
 
 ### 4.17 エラー
 

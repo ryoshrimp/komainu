@@ -4,7 +4,7 @@ use std::pin::Pin;
 
 use time::OffsetDateTime;
 
-use crate::BearerToken;
+use crate::{BearerToken, Confirmation};
 
 /// A boxed, sendable future, the return type of [`TokenVerifier::verify`].
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -24,8 +24,8 @@ pub trait TokenVerifier: Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<Option<VerifiedToken>, VerifyError>>;
 }
 
-/// What a valid token stands for. Build it with [`VerifiedToken::new`] and
-/// [`VerifiedToken::with_subject`].
+/// What a valid token stands for. Build it with [`VerifiedToken::new`],
+/// [`VerifiedToken::with_subject`] and [`VerifiedToken::with_confirmation`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct VerifiedToken {
@@ -40,6 +40,9 @@ pub struct VerifiedToken {
     /// When the token expires. The layer does not check it; the verifier must return `None`
     /// for an expired token.
     pub expires_at: OffsetDateTime,
+    /// The sender constraint (the `cnf` claim). `None` for a Bearer token.
+    /// [`BearerLayer`](crate::BearerLayer) answers `401 invalid_token` to a token that has one.
+    pub confirmation: Option<Confirmation>,
 }
 
 impl VerifiedToken {
@@ -56,12 +59,20 @@ impl VerifiedToken {
             scopes,
             audiences,
             expires_at,
+            confirmation: None,
         }
     }
 
     /// Sets the subject (the resource owner).
     pub fn with_subject(mut self, subject: impl Into<String>) -> Self {
         self.subject = Some(subject.into());
+        self
+    }
+
+    /// Sets the sender constraint. Put 43 characters of base64url in `Jkt` and `X5tS256`;
+    /// they are not checked here.
+    pub fn with_confirmation(mut self, confirmation: Confirmation) -> Self {
+        self.confirmation = Some(confirmation);
         self
     }
 }

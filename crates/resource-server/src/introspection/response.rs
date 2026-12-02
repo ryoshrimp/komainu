@@ -1,6 +1,7 @@
 //! Reading the introspection response (RFC 7662 §2.2) and mapping it to a `VerifiedToken`.
 
 use crate::VerifiedToken;
+use crate::confirmation::parse_cnf;
 use crate::scope::parse_scope;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -76,9 +77,16 @@ pub(crate) fn to_verified(
     if now >= expires_at.checked_add(leeway)? {
         return None;
     }
-    let token = VerifiedToken::new(client_id, scopes, audiences, expires_at);
-    Some(match subject {
-        Some(sub) => token.with_subject(sub),
-        None => token,
-    })
+    let confirmation = match members.get("cnf") {
+        None => None,
+        Some(value) => Some(parse_cnf(value, None).ok()?),
+    };
+    let mut token = VerifiedToken::new(client_id, scopes, audiences, expires_at);
+    if let Some(sub) = subject {
+        token = token.with_subject(sub);
+    }
+    if let Some(confirmation) = confirmation {
+        token = token.with_confirmation(confirmation);
+    }
+    Some(token)
 }

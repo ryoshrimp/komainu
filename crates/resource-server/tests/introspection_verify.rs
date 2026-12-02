@@ -12,7 +12,7 @@ use komainu_resource_server::introspection::{
     ClientAuthMethod, ClientCredentials, IntrospectionEndpoint, IntrospectionError,
     IntrospectionVerifier, IntrospectionVerifierBuilder,
 };
-use komainu_resource_server::{TokenVerifier, VerifiedToken};
+use komainu_resource_server::{Confirmation, TokenVerifier, VerifiedToken};
 use serde_json::{Value, json};
 
 fn builder(a: &FakeAs, clock: &Arc<TestClock>) -> IntrospectionVerifierBuilder {
@@ -416,4 +416,46 @@ async fn answers_are_not_cached() {
     a.set(Reply::json(&json!({"active": false})));
     assert!(verify(&v).await.is_none());
     assert_eq!(a.hits(), 3);
+}
+
+// ---- cnf ----
+
+const THUMBPRINT: &str = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs";
+
+#[tokio::test]
+async fn cnf_is_read() {
+    let (_a, v, _) = setup(active()).await;
+    assert_eq!(verify(&v).await.unwrap().confirmation, None);
+    let cases = [
+        (
+            json!({"jkt": THUMBPRINT}),
+            Confirmation::Jkt(THUMBPRINT.into()),
+        ),
+        (
+            json!({"x5t#S256": THUMBPRINT}),
+            Confirmation::X5tS256(THUMBPRINT.into()),
+        ),
+        (
+            json!({"jwk": {"kty": "EC", "crv": "P-256", "x": "a", "y": "b"}}),
+            Confirmation::Unsupported,
+        ),
+        (json!({"jwk": "x"}), Confirmation::Unsupported),
+    ];
+    for (cnf, want) in cases {
+        let (_a, v, _) = setup(with(|v| v["cnf"] = cnf.clone())).await;
+        assert_eq!(verify(&v).await.unwrap().confirmation, Some(want), "{cnf}");
+    }
+}
+
+#[tokio::test]
+async fn bad_cnf_makes_the_token_invalid() {
+    for cnf in [
+        json!({"x5t#S256": "bad"}),
+        json!(null),
+        json!("x"),
+        json!({"jkt": THUMBPRINT, "x5t#S256": THUMBPRINT}),
+    ] {
+        let (_a, v, _) = setup(with(|v| v["cnf"] = cnf.clone())).await;
+        assert!(verify(&v).await.is_none(), "{cnf}");
+    }
 }
