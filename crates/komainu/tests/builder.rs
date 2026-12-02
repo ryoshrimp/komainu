@@ -128,6 +128,7 @@ mod flow {
                     introspection_allowed: false,
                     introspection_signed_response_alg: SigningAlgorithm::Rs256,
                     introspection_resources: Vec::new(),
+                    require_pushed_authorization_requests: false,
                 },
             )
             .await

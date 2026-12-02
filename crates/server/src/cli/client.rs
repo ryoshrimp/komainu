@@ -117,6 +117,9 @@ pub struct CreateArgs {
     /// Algorithm for signing JWT introspection responses (RFC 9701).
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "RS256")]
     introspection_signed_response_alg: String,
+    /// Require the client to push its authorization requests to /par (RFC 9126).
+    #[arg(long)]
+    require_pushed_authorization_requests: bool,
     /// JWK Set file with the public keys (private_key_jwt).
     #[arg(long, value_name = "PATH", conflicts_with = "jwks_uri")]
     jwks_file: Option<PathBuf>,
@@ -191,6 +194,8 @@ pub struct UpdateArgs {
     skip_consent: Option<bool>,
     #[arg(long, value_name = "true|false")]
     introspection_allowed: Option<bool>,
+    #[arg(long, value_name = "true|false")]
+    require_pushed_authorization_requests: Option<bool>,
     /// Replaces the resource servers this introspection client may introspect tokens for.
     #[arg(
         long = "introspection-resource",
@@ -334,6 +339,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     &args.introspection_signed_response_alg,
                 )?,
                 introspection_resources: resource_uris(&args.introspection_resources)?,
+                require_pushed_authorization_requests: args.require_pushed_authorization_requests,
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -436,7 +442,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 } else {
                     Some(resource_uris(&args.introspection_resources)?)
                 },
-                require_pushed_authorization_requests: None,
+                require_pushed_authorization_requests: args.require_pushed_authorization_requests,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

@@ -12,7 +12,7 @@ use komainu_domain::{
 use serde_json::Value;
 
 use super::error::RegistrationError;
-use super::metadata::{Members, localized, string, string_array};
+use super::metadata::{Members, boolean, localized, string, string_array};
 use crate::deps::Dependencies;
 
 /// Maps a `DomainError` that is not a redirect URI problem.
@@ -134,6 +134,9 @@ pub(super) fn validate(
         ));
     }
 
+    let require_pushed_authorization_requests =
+        boolean(members, "require_pushed_authorization_requests")?.unwrap_or(false);
+
     let jwks = members.get("jwks");
     let jwks_uri = string(members, "jwks_uri")?;
     let keys = match (jwks, jwks_uri) {
@@ -184,7 +187,7 @@ pub(super) fn validate(
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
         introspection_resources: Vec::new(),
-        require_pushed_authorization_requests: false,
+        require_pushed_authorization_requests,
     };
     Ok((new, metadata))
 }

@@ -1270,3 +1270,76 @@ async fn cli_unsupported_allowed_authorization_details_type_fails_at_startup() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("other"), "{stderr}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_require_pushed_authorization_requests_is_created_updated_and_shown() {
+    let env = env().await;
+    let id_of = |args: &[&str]| {
+        let mut full = vec![
+            "client",
+            "create",
+            "--name",
+            "c",
+            "--redirect-uri",
+            "https://app.example/cb",
+        ];
+        full.extend_from_slice(args);
+        let text = common::stdout(&env.run(&full));
+        field(&text, "client_id").to_owned()
+    };
+    let show = |id: &str| common::stdout(&env.run(&["client", "show", id]));
+    let update = |id: &str, value: &str| {
+        let out = env.run(&[
+            "client",
+            "update",
+            id,
+            "--require-pushed-authorization-requests",
+            value,
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    };
+
+    // Off unless asked for.
+    let plain = id_of(&[]);
+    assert_eq!(
+        field(&show(&plain), "require_pushed_authorization_requests"),
+        "false"
+    );
+
+    let id = id_of(&["--require-pushed-authorization-requests"]);
+    assert_eq!(
+        field(&show(&id), "require_pushed_authorization_requests"),
+        "true"
+    );
+    let json = common::stdout(&env.run(&["client", "show", &id, "--output", "json"]));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["require_pushed_authorization_requests"], true);
+
+    // An update that does not mention it leaves it alone; true and false set it.
+    let out = env.run(&["client", "update", &id, "--skip-consent", "true"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        field(&show(&id), "require_pushed_authorization_requests"),
+        "true"
+    );
+    update(&id, "false");
+    assert_eq!(
+        field(&show(&id), "require_pushed_authorization_requests"),
+        "false"
+    );
+    update(&id, "true");
+    assert_eq!(
+        field(&show(&id), "require_pushed_authorization_requests"),
+        "true"
+    );
+
+    // Not a boolean: clap refuses.
+    let out = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--require-pushed-authorization-requests",
+        "maybe",
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}

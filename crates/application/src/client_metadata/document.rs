@@ -34,6 +34,14 @@ fn string(members: &Members, key: &str) -> Result<Option<String>, TerminalReason
     }
 }
 
+fn boolean(members: &Members, key: &str) -> Result<Option<bool>, TerminalReason> {
+    match members.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(TerminalReason::InvalidDocument),
+    }
+}
+
 fn string_array(members: &Members, key: &str) -> Result<Option<Vec<String>>, TerminalReason> {
     match members.get(key) {
         None => Ok(None),
@@ -197,6 +205,9 @@ pub(crate) fn interpret(
     )
     .map_err(invalid)?;
 
+    let require_pushed_authorization_requests =
+        boolean(&members, "require_pushed_authorization_requests")?.unwrap_or(false);
+
     // 12. Everything the document cannot say is fixed.
     let new = NewClient {
         id: url.clone(),
@@ -221,7 +232,7 @@ pub(crate) fn interpret(
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
         introspection_resources: Vec::new(),
-        require_pushed_authorization_requests: false,
+        require_pushed_authorization_requests,
     };
     Ok((new, metadata))
 }
