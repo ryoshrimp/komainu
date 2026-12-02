@@ -127,7 +127,7 @@ export const en = {
   specs: {
     title: 'Supported specs | komainu',
     description:
-      'The OAuth 2.0 specifications komainu implements, each with a one-line explanation and a requirement-by-requirement checklist.',
+      'The OAuth 2.0 and related specifications komainu implements, each with a one-line explanation and a requirement-by-requirement checklist.',
     eyebrow: 'SPECS',
     heading: 'What komainu implements',
     lead: 'Each line is one specification, with a sentence on what it is for. Each has a checklist that goes through the spec requirement by requirement.',
@@ -138,7 +138,7 @@ export const en = {
     jose: 'Under the hood: komainu-jose',
     joseText: "Signing and verifying JWTs is done by komainu's own crate, which follows these:",
     notYet: 'Not yet',
-    notYetText: 'OpenID Connect, PAR, DPoP, credential issuance (OpenID4VCI) and FAPI 2.0 are planned but not here yet.',
+    notYetText: 'OpenID Connect, PAR, DPoP, the issuing of credentials by OpenID4VCI (the Credential endpoint and the rest of the flow) and FAPI 2.0 are planned but not here yet.',
     follow: 'Follow the roadmap on GitHub →',
   },
   spec: {

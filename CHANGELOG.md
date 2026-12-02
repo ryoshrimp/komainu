@@ -18,7 +18,8 @@ a breaking change bumps the minor version.
   `IssuerDisplay`, `CredentialDisplay`). It serializes to the JSON document, and its `router()`
   serves it at `/.well-known/openid-credential-issuer`. The crate depends on no other komainu crate. There is no
   Credential endpoint yet, so komainu cannot issue credentials, and the metadata must not be
-  published in production until it exists.
+  published in production until it exists. The checklist is
+  [docs/security/oid4vci.md](docs/security/oid4vci.md).
 
 ## [0.1.0-alpha.4] - 2026-12-01
 

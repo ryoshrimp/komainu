@@ -1,6 +1,6 @@
 # Credential Issuer の役割と Credential Issuer メタデータ 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-02
 - 関連: [#36](https://github.com/ryoshrimp/komainu/issues/36)（OpenID4VCI）、[#35](https://github.com/ryoshrimp/komainu/issues/35)（M2 の割り当て）、[#37](https://github.com/ryoshrimp/komainu/issues/37)（SD-JWT VC）、[#38](https://github.com/ryoshrimp/komainu/issues/38)（mdoc）、[OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)（以下 OID4VCI）§12.2 と Appendix A、設計書 [resource-server](../../resource-server/README.md)、[metadata](../../metadata/README.md)、[library](../../library/README.md)
 
