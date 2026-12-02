@@ -9,8 +9,8 @@ use komainu_application::{
     RegistrationRequest, RegistrationService, TokenResponse,
 };
 use komainu_domain::{
-    AccessTokenFormat, ClientId, ClientKeys, ClientOrigin, ClientStatus, GrantStatus, OpaqueToken,
-    ResourceUri, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientOrigin, ClientStatus,
+    GrantStatus, OpaqueToken, ResourceUri, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::{Value, json};
 
@@ -613,6 +613,7 @@ mod software_statement {
             BTreeSet::from([common::register(
                 &fx,
                 RegisterClient {
+                    authorization_details_types: Vec::new(),
                     redirect_uris: vec![],
                     ..confidential(&[GrantType::JwtBearer])
                 },
@@ -1261,4 +1262,114 @@ fn private_use_redirect_uri_is_accepted_when_allowed() {
         json!({ "redirect_uris": ["com.example.app:/cb"], "token_endpoint_auth_method": "none" }),
     )
     .unwrap();
+}
+
+fn payment_config() -> komainu_application::ApplicationConfig {
+    let definition = |t: &str| komainu_application::AuthorizationDetailTypeDefinition {
+        detail_type: AuthorizationDetailType::try_new(t).unwrap(),
+        description: t.to_owned(),
+    };
+    config().with_authorization_details_types(vec![definition("payment"), definition("account")])
+}
+
+fn kind(t: &str) -> AuthorizationDetailType {
+    AuthorizationDetailType::try_new(t).unwrap()
+}
+
+#[test]
+fn authorization_details_types_are_registered_updated_and_returned() {
+    let (fx, service) = fixture_with(
+        RegistrationPolicy::new(RegistrationMode::Open),
+        payment_config(),
+    );
+
+    // Omitted: empty.
+    let plain = register(&service, minimal()).unwrap();
+    assert_eq!(plain.body["authorization_details_types"], json!([]));
+
+    let mut body = minimal();
+    body["authorization_details_types"] = json!(["payment", "account", "payment"]);
+    let info = register(&service, body).unwrap();
+    assert_eq!(
+        info.body["authorization_details_types"],
+        json!(["payment", "account"])
+    );
+    let id = client_id(&info);
+    let stored = fx.env.store.state().clients[&ClientId::try_new(id.clone()).unwrap()].clone();
+    assert_eq!(
+        stored.authorization_details_types,
+        [kind("payment"), kind("account")]
+    );
+    let read = read(&service, &id, &token(&info)).unwrap();
+    assert_eq!(
+        read.body["authorization_details_types"],
+        json!(["payment", "account"])
+    );
+
+    // The update replaces the whole metadata, so omitting the member clears it.
+    let updated = update(
+        &service,
+        &id,
+        &token(&info),
+        json!({
+            "client_id": id,
+            "redirect_uris": [REDIRECT],
+            "authorization_details_types": ["account"]
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        updated.body["authorization_details_types"],
+        json!(["account"])
+    );
+    let cleared = update(
+        &service,
+        &id,
+        &token(&updated),
+        json!({ "client_id": id, "redirect_uris": [REDIRECT] }),
+    )
+    .unwrap();
+    assert_eq!(cleared.body["authorization_details_types"], json!([]));
+}
+
+#[test]
+fn invalid_authorization_details_types_are_invalid_client_metadata() {
+    let (_fx, service) = fixture_with(
+        RegistrationPolicy::new(RegistrationMode::Open)
+            .with_allowed_authorization_details_types(vec![kind("payment")]),
+        payment_config(),
+    );
+    let with = |value: Value| {
+        let mut body = minimal();
+        body["authorization_details_types"] = value;
+        body
+    };
+    // Not supported by the server.
+    assert_metadata_error(register(&service, with(json!(["other"]))));
+    // Supported, but not allowed by the policy.
+    assert_metadata_error(register(&service, with(json!(["payment", "account"]))));
+    // Not an array of strings.
+    assert_metadata_error(register(&service, with(json!("payment"))));
+    assert_metadata_error(register(&service, with(json!([1]))));
+    assert_metadata_error(register(&service, with(json!([""]))));
+    register(&service, with(json!(["payment"]))).unwrap();
+
+    // More than 20 entries.
+    let (_fx, service) = open_fixture();
+    let many: Vec<String> = (0..21).map(|i| format!("t{i}")).collect();
+    assert_metadata_error(register(&service, with(json!(many))));
+
+    // The update validates the same way.
+    let (_fx, service) = fixture_with(
+        RegistrationPolicy::new(RegistrationMode::Open)
+            .with_allowed_authorization_details_types(vec![kind("payment")]),
+        payment_config(),
+    );
+    let info = register(&service, minimal()).unwrap();
+    let id = client_id(&info);
+    for value in [json!(["account"]), json!(["other"]), json!("payment")] {
+        let mut body = with(value);
+        body["client_id"] = json!(id);
+        assert_metadata_error(update(&service, &id, &token(&info), body));
+    }
 }

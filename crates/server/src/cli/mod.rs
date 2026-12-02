@@ -76,6 +76,7 @@ fn admin_exit(error: AdminError) -> Exit {
     match error {
         AdminError::Invalid(error) => Exit::usage(error),
         error @ (AdminError::UnknownScope(_)
+        | AdminError::UnsupportedAuthorizationDetailsType(_)
         | AdminError::PublicClientsDisabled
         | AdminError::AuthMethodDisabled(_)
         | AdminError::GrantTypeDisabled(_)

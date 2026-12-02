@@ -206,11 +206,23 @@ pub(crate) fn grant_events(
         .collect()
 }
 
+/// The `type`s of `details` as one audit value: sorted, without duplicates, space separated.
+/// Empty when there is no element. The elements themselves are never audited.
+pub(crate) fn details_types(details: &komainu_domain::AuthorizationDetails) -> String {
+    details
+        .types()
+        .iter()
+        .map(|t| t.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(crate) fn request_events(
     deps: &Dependencies,
     ctx: &RequestContext,
     request: &mut AuthorizationRequest,
 ) -> Vec<AuditEvent> {
+    let types = details_types(request.authorization_details());
     request
         .pull_events()
         .into_iter()
@@ -241,10 +253,15 @@ pub(crate) fn request_events(
                     scope,
                 ),
             };
-            audit_event(deps, ctx, kind, outcome, AuditActor::User)
+            let event = audit_event(deps, ctx, kind, outcome, AuditActor::User)
                 .client(&client_id)
                 .subject(&subject)
-                .detail("scope", scope.to_string())
+                .detail("scope", scope.to_string());
+            if kind == AuditKind::AuthorizationApproved && !types.is_empty() {
+                event.detail("authorization_details_types", types.clone())
+            } else {
+                event
+            }
         })
         .collect()
 }

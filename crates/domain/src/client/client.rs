@@ -8,8 +8,8 @@ use time::OffsetDateTime;
 use super::event::ClientEvent;
 use crate::error::DomainError;
 use crate::{
-    ClientId, ClientKeys, ClientName, IssuerId, OpaqueToken, Origin, RedirectUri, ResourceUri,
-    ScopeSet, SigningAlgorithm, TokenHash,
+    AuthorizationDetailType, ClientId, ClientKeys, ClientName, IssuerId, OpaqueToken, Origin,
+    RedirectUri, ResourceUri, ScopeSet, SigningAlgorithm, TokenHash,
 };
 
 /// How the token endpoint issues access tokens to a client.
@@ -374,6 +374,8 @@ pub struct NewClient {
     pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
+    /// RFC 9396 `type`s the client may request; unique, at most 20.
+    pub authorization_details_types: Vec<AuthorizationDetailType>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
@@ -400,6 +402,8 @@ pub struct ClientUpdate {
     pub access_token_format: Option<AccessTokenFormat>,
     /// `Some` replaces the access token audiences.
     pub access_token_audiences: Option<Vec<ResourceUri>>,
+    /// `Some` replaces the allowed authorization details types.
+    pub authorization_details_types: Option<Vec<AuthorizationDetailType>>,
     /// `Some` replaces the access token signing algorithm.
     pub access_token_signing_alg: Option<SigningAlgorithm>,
     /// `Some` replaces the introspection permission.
@@ -441,6 +445,7 @@ pub struct Client {
     frame_ancestors: Vec<Origin>,
     access_token_format: AccessTokenFormat,
     access_token_audiences: Vec<ResourceUri>,
+    authorization_details_types: Vec<AuthorizationDetailType>,
     access_token_signing_alg: SigningAlgorithm,
     introspection_allowed: bool,
     introspection_signed_response_alg: SigningAlgorithm,
@@ -476,6 +481,8 @@ pub struct ClientRecord {
     pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
+    /// RFC 9396 `type`s the client may request; unique, at most 20.
+    pub authorization_details_types: Vec<AuthorizationDetailType>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
@@ -497,9 +504,22 @@ pub struct ClientRecord {
     pub updated_at: OffsetDateTime,
 }
 
+/// Drops repeated types, keeping the first of each.
+fn dedup_types(types: Vec<AuthorizationDetailType>) -> Vec<AuthorizationDetailType> {
+    let mut out: Vec<AuthorizationDetailType> = Vec::with_capacity(types.len());
+    for t in types {
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
 impl Client {
     /// The largest number of `access_token_audiences` a client can have.
     pub const MAX_ACCESS_TOKEN_AUDIENCES: usize = 10;
+    /// The largest number of `authorization_details_types` a client can have.
+    pub const MAX_AUTHORIZATION_DETAILS_TYPES: usize = 20;
 
     pub fn register(
         new: NewClient,
@@ -563,6 +583,7 @@ impl Client {
             frame_ancestors: new.frame_ancestors,
             access_token_format: new.access_token_format,
             access_token_audiences: new.access_token_audiences,
+            authorization_details_types: dedup_types(new.authorization_details_types),
             access_token_signing_alg: new.access_token_signing_alg,
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
@@ -635,6 +656,7 @@ impl Client {
             frame_ancestors: new.frame_ancestors,
             access_token_format: new.access_token_format,
             access_token_audiences: new.access_token_audiences,
+            authorization_details_types: dedup_types(new.authorization_details_types),
             access_token_signing_alg: new.access_token_signing_alg,
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
@@ -696,6 +718,7 @@ impl Client {
             frame_ancestors: new.frame_ancestors,
             access_token_format: new.access_token_format,
             access_token_audiences: new.access_token_audiences,
+            authorization_details_types: dedup_types(new.authorization_details_types),
             access_token_signing_alg: new.access_token_signing_alg,
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
@@ -814,6 +837,9 @@ impl Client {
             access_token_audiences: update
                 .access_token_audiences
                 .unwrap_or_else(|| self.access_token_audiences.clone()),
+            authorization_details_types: update
+                .authorization_details_types
+                .map_or_else(|| self.authorization_details_types.clone(), dedup_types),
             access_token_signing_alg: update
                 .access_token_signing_alg
                 .unwrap_or(self.access_token_signing_alg),
@@ -994,6 +1020,11 @@ impl Client {
         &self.access_token_audiences
     }
 
+    /// RFC 9396 `type`s the client may request.
+    pub fn authorization_details_types(&self) -> &[AuthorizationDetailType] {
+        &self.authorization_details_types
+    }
+
     pub fn access_token_signing_alg(&self) -> SigningAlgorithm {
         self.access_token_signing_alg
     }
@@ -1094,6 +1125,7 @@ impl Client {
             frame_ancestors: self.frame_ancestors.clone(),
             access_token_format: self.access_token_format,
             access_token_audiences: self.access_token_audiences.clone(),
+            authorization_details_types: self.authorization_details_types.clone(),
             access_token_signing_alg: self.access_token_signing_alg,
             introspection_allowed: self.introspection_allowed,
             introspection_signed_response_alg: self.introspection_signed_response_alg,
@@ -1128,6 +1160,7 @@ impl Client {
             frame_ancestors: record.frame_ancestors,
             access_token_format: record.access_token_format,
             access_token_audiences: record.access_token_audiences,
+            authorization_details_types: record.authorization_details_types,
             access_token_signing_alg: record.access_token_signing_alg,
             introspection_allowed: record.introspection_allowed,
             introspection_signed_response_alg: record.introspection_signed_response_alg,
@@ -1341,6 +1374,11 @@ impl Client {
                 "access_token_audiences must not contain duplicates",
             ));
         }
+        if self.authorization_details_types.len() > Self::MAX_AUTHORIZATION_DETAILS_TYPES {
+            return Err(violation(
+                "authorization_details_types must contain at most 20 entries",
+            ));
+        }
         if self.introspection_allowed && self.client_type == ClientType::Public {
             return Err(violation(
                 "introspection_allowed requires a confidential client",
@@ -1415,6 +1453,7 @@ mod tests {
             frame_ancestors: Vec::new(),
             access_token_format: AccessTokenFormat::Opaque,
             access_token_audiences: Vec::new(),
+            authorization_details_types: Vec::new(),
             access_token_signing_alg: SigningAlgorithm::Rs256,
             introspection_allowed: false,
             introspection_signed_response_alg: SigningAlgorithm::Rs256,
@@ -2420,6 +2459,61 @@ mod tests {
             ..rename
         };
         client.update(with_resources, now()).unwrap();
+    }
+
+    fn detail_types(names: &[&str]) -> Vec<AuthorizationDetailType> {
+        names
+            .iter()
+            .map(|n| AuthorizationDetailType::try_new(*n).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn authorization_details_types_are_deduplicated_and_capped() {
+        let mut new = new_client(ClientType::Public);
+        new.authorization_details_types = detail_types(&["b", "a", "b"]);
+        let mut client = Client::register(new, None, now()).unwrap();
+        assert_eq!(
+            client.authorization_details_types(),
+            detail_types(&["b", "a"])
+        );
+        let restored = Client::from_record(client.to_record());
+        assert_eq!(
+            restored.authorization_details_types(),
+            detail_types(&["b", "a"])
+        );
+
+        let names: Vec<String> = (0..20).map(|i| format!("t{i}")).collect();
+        let twenty: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut new = new_client(ClientType::Public);
+        new.authorization_details_types = detail_types(&twenty);
+        assert!(Client::register(new, None, now()).is_ok());
+
+        let names: Vec<String> = (0..21).map(|i| format!("t{i}")).collect();
+        let twenty_one: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut new = new_client(ClientType::Public);
+        new.authorization_details_types = detail_types(&twenty_one);
+        assert_eq!(
+            Client::register(new, None, now()).unwrap_err(),
+            DomainError::ClientInvariant(
+                "authorization_details_types must contain at most 20 entries"
+            )
+        );
+
+        let update = ClientUpdate {
+            authorization_details_types: Some(detail_types(&["x", "x"])),
+            ..Default::default()
+        };
+        client.update(update, now()).unwrap();
+        assert_eq!(client.authorization_details_types(), detail_types(&["x"]));
+        client.update(ClientUpdate::default(), now()).unwrap();
+        assert_eq!(client.authorization_details_types(), detail_types(&["x"]));
+        let update = ClientUpdate {
+            authorization_details_types: Some(Vec::new()),
+            ..Default::default()
+        };
+        client.update(update, now()).unwrap();
+        assert!(client.authorization_details_types().is_empty());
     }
 
     #[test]

@@ -38,7 +38,7 @@ fn token_request_debug_redacts_secrets() {
         text,
         "TokenRequest { grant_type: Some(\"authorization_code\"), code: Some([REDACTED]), \
          redirect_uri: None, scope: None, refresh_token: Some([REDACTED]), code_verifier: Some([REDACTED]), \
-         assertion: None, resources: [], duplicated: [] }"
+         assertion: None, authorization_details: None, resources: [], duplicated: [] }"
     );
     assert!(
         !text.contains("abc123") && !text.contains("rt-xyz") && !text.contains(&"v".repeat(43))
@@ -1057,6 +1057,7 @@ mod jwt_bearer {
     /// A confidential client without redirect URIs (no authorization_code grant).
     fn bearer(grant_types: &[GrantType]) -> RegisterClient {
         RegisterClient {
+            authorization_details_types: Vec::new(),
             redirect_uris: vec![],
             ..confidential(grant_types)
         }
@@ -1442,6 +1443,7 @@ mod jwt_bearer {
         let client_id: ClientId = block_on(fx.admin.register_client(
             &ctx(),
             RegisterClient {
+                authorization_details_types: Vec::new(),
                 grant_types: grants(&[GrantType::JwtBearer]),
                 redirect_uris: vec![],
                 ..private_key_jwt(jwks_keys(&[&client_key]))

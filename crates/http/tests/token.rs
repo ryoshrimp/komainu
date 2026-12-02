@@ -346,3 +346,105 @@ async fn repeated_resource_parameters_are_accepted() {
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert!(!reply.body.contains("audience"));
 }
+
+// ---- authorization_details (RFC 9396) ----
+
+/// A harness whose server supports `payment`, and a client that may use it with `https://a.example`.
+async fn details_client() -> (Harness, Registered) {
+    use komainu_application::AuthorizationDetailTypeDefinition;
+    use komainu_domain::{AuthorizationDetailType, ClientUpdate, ResourceUri};
+
+    let env = komainu_testkit::TestEnv::new(app_config().with_authorization_details_types(vec![
+        AuthorizationDetailTypeDefinition {
+            detail_type: AuthorizationDetailType::try_new("payment").unwrap(),
+            description: "Make a payment".to_owned(),
+        },
+    ]));
+    let config = komainu_http::HttpConfig::new(BASE).unwrap();
+    let h = Harness::from_config(env, config);
+    let mut input = confidential(&[GrantType::ClientCredentials]);
+    input.redirect_uris.clear();
+    input.access_token_audiences = vec![ResourceUri::try_new("https://a.example").unwrap()];
+    let c = h.register(input).await;
+    h.admin
+        .update_client(
+            &ctx(),
+            &komainu_domain::ClientId::try_new(c.id()).unwrap(),
+            ClientUpdate {
+                authorization_details_types: Some(vec![
+                    AuthorizationDetailType::try_new("payment").unwrap(),
+                ]),
+                ..ClientUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
+    (h, c)
+}
+
+fn encoded(value: &str) -> String {
+    form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+#[tokio::test]
+async fn the_response_has_authorization_details() {
+    let (h, c) = details_client().await;
+    let details =
+        r#"[{"type":"payment","actions":["initiate"],"locations":["https://a.example"]}]"#;
+    let reply = h
+        .send(token_request(
+            Some(&basic(&c.id(), &c.secret())),
+            &format!(
+                "grant_type=client_credentials&scope=read&authorization_details={}",
+                encoded(details)
+            ),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let json: serde_json::Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(
+        json["authorization_details"],
+        serde_json::from_str::<serde_json::Value>(details).unwrap()
+    );
+    // Without the parameter the member is absent (N-3).
+    let reply = h
+        .send(token_request(
+            Some(&basic(&c.id(), &c.secret())),
+            "grant_type=client_credentials&scope=read&resource=https%3A%2F%2Fa.example",
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert!(!reply.body.contains("authorization_details"));
+}
+
+#[tokio::test]
+async fn invalid_authorization_details_is_a_400_with_a_fixed_description() {
+    let (h, c) = details_client().await;
+    let reply = h
+        .send(token_request(
+            Some(&basic(&c.id(), &c.secret())),
+            &format!(
+                "grant_type=client_credentials&authorization_details={}",
+                encoded(r#"[{"type":"unknown","secret-marker":"x"}]"#)
+            ),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(
+        reply
+            .body
+            .contains("\"error\":\"invalid_authorization_details\""),
+        "{}",
+        reply.body
+    );
+    assert!(!reply.body.contains("secret-marker"));
+    // A duplicated parameter is an invalid_request.
+    let reply = h
+        .send(token_request(
+            Some(&basic(&c.id(), &c.secret())),
+            "grant_type=client_credentials&authorization_details=%5B%5D&authorization_details=%5B%5D",
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"error\":\"invalid_request\""));
+}

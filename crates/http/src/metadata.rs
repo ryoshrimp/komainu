@@ -13,7 +13,7 @@ use crate::state::{AppState, HttpConfig};
 
 /// RFC 8414 authorization server metadata, serialized as the response body.
 ///
-/// Field names are the RFC 8414 / RFC 7009 / RFC 7636 / RFC 7662 / RFC 9701 member names. It
+/// Field names are the RFC 8414 / RFC 7009 / RFC 7636 / RFC 7662 / RFC 9396 / RFC 9701 member names. It
 /// implements [`IntoResponse`], so an embedder can return it from its own route (for example when
 /// the issuer has a path, see `komainu::Komainu::metadata`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,6 +51,10 @@ pub struct AuthorizationServerMetadata {
     pub authorization_response_iss_parameter_supported: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scopes_supported: Vec<String>,
+    /// RFC 9396 §10. The types the `AuthorizationDetailsPolicy` supports; omitted when it
+    /// supports none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub authorization_details_types_supported: Vec<String>,
     /// draft-ietf-oauth-client-id-metadata-document-03 §5. `true` when client ID metadata
     /// documents are enabled (see `AppState::with_client_metadata_document`); omitted otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -139,6 +143,7 @@ impl AuthorizationServerMetadata {
                 .iter()
                 .map(|v| v.as_str().to_owned())
                 .collect(),
+            authorization_details_types_supported: capabilities.authorization_details_types.clone(),
             client_id_metadata_document_supported: false,
             service_documentation: None,
             ui_locales_supported: Vec::new(),

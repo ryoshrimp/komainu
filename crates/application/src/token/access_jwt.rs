@@ -17,6 +17,9 @@ pub(crate) struct AccessTokenClaims {
     /// Space-separated, in `ScopeSet` order. Omitted when the scope is empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
+    /// RFC 9396 §9. Omitted when there is no element.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorization_details: Option<serde_json::Value>,
 }
 
 /// The `typ` header value (RFC 9068 §2.1).
@@ -80,6 +83,7 @@ mod tests {
         let claims = |scope| AccessTokenClaims {
             client_id: "c".to_owned(),
             scope,
+            authorization_details: None,
         };
         let json = |c: &AccessTokenClaims| serde_json::to_string(c).unwrap();
         assert_eq!(json(&claims(None)), r#"{"client_id":"c"}"#);

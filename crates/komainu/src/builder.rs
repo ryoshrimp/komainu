@@ -5,10 +5,11 @@ use std::sync::Arc;
 use komainu_application::client_metadata::ClientMetadataDocumentResolver;
 use komainu_application::{
     AdminService, ApplicationConfig, ApplicationConfigError, AssertionSubjectResolver,
-    AuthorizationService, BuiltinAuthenticator, Clock, Dependencies, JwksFetcher, JwksResolver,
-    KeySealer, MaintenanceService, MappingTableSubjectResolver, MetadataDocumentFetcher,
-    PasswordHasher, RegistrationService, ResourceOwnerAuthenticator, SecureRandom,
-    SigningKeyService, TokenService, UnitOfWorkFactory,
+    AuthorizationDetailsPolicy, AuthorizationService, BuiltinAuthenticator, Clock,
+    ConfiguredAuthorizationDetailsPolicy, Dependencies, JwksFetcher, JwksResolver, KeySealer,
+    MaintenanceService, MappingTableSubjectResolver, MetadataDocumentFetcher, PasswordHasher,
+    RegistrationService, ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService,
+    UnitOfWorkFactory,
 };
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
@@ -137,6 +138,7 @@ pub struct KomainuBuilder {
     jwks_fetcher: Option<Arc<dyn JwksFetcher>>,
     metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
     subject_resolver: Option<Arc<dyn AssertionSubjectResolver>>,
+    authorization_details: Option<Arc<dyn AuthorizationDetailsPolicy>>,
     key_sealer: Option<Arc<dyn KeySealer>>,
     #[cfg(feature = "http")]
     http_config: Option<HttpConfig>,
@@ -216,6 +218,21 @@ impl KomainuBuilder {
     /// `MappingTableSubjectResolver`.
     pub fn subject_resolver(mut self, resolver: Arc<dyn AssertionSubjectResolver>) -> Self {
         self.subject_resolver = Some(resolver);
+        self
+    }
+
+    /// Validates and describes `authorization_details` elements (RFC 9396) per `type`. Default:
+    /// `ConfiguredAuthorizationDetailsPolicy` built from
+    /// `ApplicationConfig::authorization_details_types`, which is ignored when this is called.
+    ///
+    /// Its `supported_types()` must contain every type of the `allowed_authorization_details_types`
+    /// of the registration and client metadata document policies (otherwise
+    /// [`BuildError::UnsupportedAuthorizationDetailsType`]).
+    pub fn authorization_details_policy(
+        mut self,
+        policy: Arc<dyn AuthorizationDetailsPolicy>,
+    ) -> Self {
+        self.authorization_details = Some(policy);
         self
     }
 
@@ -318,6 +335,31 @@ impl KomainuBuilder {
             return Err(BuildError::SignedMetadataRequiresSigning);
         }
 
+        let authorization_details = self.authorization_details.unwrap_or_else(|| {
+            Arc::new(ConfiguredAuthorizationDetailsPolicy::new(
+                application_config.authorization_details_types.clone(),
+            ))
+        });
+        let supported_types = authorization_details.supported_types();
+        let allowed_types = [
+            &application_config
+                .registration
+                .allowed_authorization_details_types,
+            &application_config
+                .client_metadata_document
+                .allowed_authorization_details_types,
+        ];
+        if let Some(unsupported) = allowed_types
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find(|allowed| !supported_types.contains(allowed))
+        {
+            return Err(BuildError::UnsupportedAuthorizationDetailsType(
+                unsupported.as_str().to_owned(),
+            ));
+        }
+
         let jwks_fetcher = self.jwks_fetcher;
         #[cfg(feature = "reqwest")]
         let jwks_fetcher = match jwks_fetcher {
@@ -374,6 +416,7 @@ impl KomainuBuilder {
             subject_resolver: self
                 .subject_resolver
                 .unwrap_or_else(|| Arc::new(MappingTableSubjectResolver)),
+            authorization_details,
             clock,
             random,
             password_hasher,
@@ -447,6 +490,11 @@ pub enum BuildError {
     /// `ApplicationConfig::validate` failed.
     #[error("invalid application configuration: {0}")]
     InvalidConfig(#[source] ApplicationConfigError),
+    /// `registration.allowed_authorization_details_types` or
+    /// `client_metadata_document.allowed_authorization_details_types` names a `type` that the
+    /// `AuthorizationDetailsPolicy` does not support. Holds the `type`.
+    #[error("allowed_authorization_details_types names an unsupported type: {0}")]
+    UnsupportedAuthorizationDetailsType(String),
     /// `MetadataConfig::signed_metadata` is on but `ApplicationConfig::signing` is `None`.
     #[cfg(feature = "http")]
     #[error("signed metadata requires signing; set ApplicationConfig::signing")]

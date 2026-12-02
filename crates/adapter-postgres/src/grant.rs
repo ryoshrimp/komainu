@@ -7,8 +7,8 @@ use std::str::FromStr;
 use time::OffsetDateTime;
 
 use crate::codec::{
-    col, hash_from_db, hash_to_db, resources_from_db, resources_to_db, scope_from_db, scope_to_db,
-    valid,
+    col, details_from_db, details_to_db, hash_from_db, hash_to_db, resources_from_db,
+    resources_to_db, scope_from_db, scope_to_db, valid,
 };
 use crate::error::{corrupted, map_sqlx, not_found};
 use crate::uow::PgUnitOfWork;
@@ -16,7 +16,7 @@ use crate::uow::PgUnitOfWork;
 macro_rules! columns {
     () => {
         "id, client_id, subject, scope, origin, origin_code_hash, status, revoked_at, \
-         revocation_reason, created_at, resources"
+         revocation_reason, created_at, resources, authorization_details"
     };
 }
 
@@ -89,6 +89,10 @@ fn from_row(row: &PgRow) -> Result<Grant, StoreError> {
         subject,
         scope: scope_from_db(col(row, "scope")?, "grants.scope")?,
         resources: resources_from_db(col(row, "resources")?, "grants.resources")?,
+        authorization_details: details_from_db(
+            col(row, "authorization_details")?,
+            "grants.authorization_details",
+        )?,
         origin,
         status,
         created_at: col(row, "created_at")?,
@@ -134,8 +138,8 @@ impl GrantRepository for PgUnitOfWork {
             let s = split(&r);
             sqlx::query(
                 "INSERT INTO grants (id, client_id, subject, scope, origin, origin_code_hash, \
-                 status, revoked_at, revocation_reason, created_at, resources) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                 status, revoked_at, revocation_reason, created_at, resources, authorization_details) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             )
             .bind(r.id.as_inner())
             .bind(r.client_id.as_inner())
@@ -148,6 +152,7 @@ impl GrantRepository for PgUnitOfWork {
             .bind(s.reason)
             .bind(r.created_at)
             .bind(resources_to_db(&r.resources))
+            .bind(details_to_db(&r.authorization_details))
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -162,7 +167,8 @@ impl GrantRepository for PgUnitOfWork {
             let done = sqlx::query(
                 "UPDATE grants SET client_id = $2, subject = $3, scope = $4, origin = $5, \
                  origin_code_hash = $6, status = $7, revoked_at = $8, revocation_reason = $9, \
-                 created_at = $10, resources = $11 WHERE id = $1",
+                 created_at = $10, resources = $11, \
+                 authorization_details = $12 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.client_id.as_inner())
@@ -175,6 +181,7 @@ impl GrantRepository for PgUnitOfWork {
             .bind(s.reason)
             .bind(r.created_at)
             .bind(resources_to_db(&r.resources))
+            .bind(details_to_db(&r.authorization_details))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;

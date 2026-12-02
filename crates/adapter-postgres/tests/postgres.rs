@@ -2,6 +2,7 @@
 
 mod common;
 
+use komainu_domain::AuthorizationDetails;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -191,6 +192,9 @@ fn service(db: &TestDb) -> komainu_application::TokenService {
         ),
         jwks: Arc::new(komainu_application::JwksResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
+        authorization_details: Arc::new(
+            komainu_application::ConfiguredAuthorizationDetailsPolicy::default(),
+        ),
         signing_keys: None,
         random: Arc::new(komainu_adapter_std::OsSecureRandom),
         password_hasher: hasher.clone(),
@@ -223,6 +227,7 @@ async fn seed_code_and_client(db: &TestDb) {
         redirect_uri_provided: true,
         scope: scope("read"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
         pkce: pkce(),
         status: AuthorizationCodeStatus::Issued,
         issued_at: now,
@@ -342,6 +347,9 @@ async fn tokens_are_stored_hashed_only() {
         ),
         jwks: Arc::new(komainu_application::JwksResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
+        authorization_details: Arc::new(
+            komainu_application::ConfiguredAuthorizationDetailsPolicy::default(),
+        ),
         signing_keys: None,
         random: Arc::new(komainu_adapter_std::OsSecureRandom),
         password_hasher: hasher.clone(),
@@ -353,6 +361,7 @@ async fn tokens_are_stored_hashed_only() {
         .register_client(
             &ctx(),
             RegisterClient {
+                authorization_details_types: Vec::new(),
                 name: ClientName::try_new("App".to_owned()).unwrap(),
                 client_type: ClientType::Confidential,
                 auth_method: TokenEndpointAuthMethod::ClientSecretBasic,

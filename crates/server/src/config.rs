@@ -12,8 +12,8 @@ use komainu::AesGcmKeySealer;
 use komainu::adapter_std::OsSecureRandom;
 use komainu::application::{HostPattern, RegistrationMode};
 use komainu::domain::{
-    AccessTokenFormat, GrantType, ResourceUri, ScopeToken, Secret, SigningAlgorithm,
-    TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, GrantType, ResourceUri, ScopeToken, Secret,
+    SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use komainu::http::{
     ContentSecurityPolicy, HttpConfig, HttpConfigError, MetadataConfig, MetadataConfigError, Url,
@@ -129,6 +129,8 @@ pub struct Config {
     pub metadata: MetadataSection,
     #[serde(default)]
     pub scopes: Vec<ScopeConfig>,
+    #[serde(default)]
+    pub authorization_details_types: Vec<AuthorizationDetailsTypeConfig>,
     pub cleanup: CleanupConfig,
     pub log: LogConfig,
 }
@@ -207,6 +209,9 @@ pub struct RegistrationConfig {
     pub mode: String,
     /// Scopes a dynamic client may request. Omitted: every defined scope.
     pub allowed_scopes: Option<Vec<String>>,
+    /// `authorization_details` types a dynamic client may register. Omitted: every supported
+    /// type.
+    pub allowed_authorization_details_types: Option<Vec<String>>,
     pub access_token_audiences: Vec<String>,
     /// `opaque` or `jwt`.
     pub access_token_format: String,
@@ -225,6 +230,8 @@ pub struct ClientMetadataDocumentConfig {
     pub allowed_hosts: Vec<String>,
     /// Scopes such a client may request. Empty: every defined scope.
     pub allowed_scopes: Vec<String>,
+    /// `authorization_details` types such a client may register. Omitted: every supported type.
+    pub allowed_authorization_details_types: Option<Vec<String>>,
     pub access_token_audiences: Vec<String>,
     /// `opaque` or `jwt`.
     pub access_token_format: String,
@@ -257,6 +264,15 @@ pub struct MetadataSection {
 #[derive(Debug, Deserialize)]
 pub struct ScopeConfig {
     pub name: String,
+    pub description: String,
+}
+
+/// A `[[authorization_details_types]]` entry.
+#[derive(Debug, Deserialize)]
+pub struct AuthorizationDetailsTypeConfig {
+    /// The `type` value, 1 to 255 bytes.
+    #[serde(rename = "type")]
+    pub detail_type: String,
     pub description: String,
 }
 
@@ -300,7 +316,11 @@ pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
         }
         None => figment = figment.merge(Toml::file(DEFAULT_FILE)),
     }
-    figment = figment.merge(Env::prefixed("KOMAINU_").split("__").ignore(&["scopes"]));
+    figment = figment.merge(
+        Env::prefixed("KOMAINU_")
+            .split("__")
+            .ignore(&["scopes", "authorization_details_types"]),
+    );
     figment
         .extract()
         .map_err(|e| invalid(format!("invalid configuration: {e}")))
@@ -458,6 +478,25 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
         }
     }
 
+    let mut seen_types = BTreeSet::new();
+    for definition in &config.authorization_details_types {
+        AuthorizationDetailType::try_new(definition.detail_type.clone())
+            .map_err(|e| invalid(format!("authorization_details_types: {e}")))?;
+        if !seen_types.insert(definition.detail_type.as_str()) {
+            return Err(invalid(format!(
+                "authorization_details_types: duplicate type: {}",
+                definition.detail_type
+            )));
+        }
+        let length = definition.description.chars().count();
+        if !(1..=200).contains(&length) {
+            return Err(invalid(format!(
+                "authorization_details_types: description of {} must be 1 to 200 characters",
+                definition.detail_type
+            )));
+        }
+    }
+
     validate_registration(&config.registration)?;
     client_metadata_document_parts(&config.client_metadata_document)?;
 
@@ -505,11 +544,31 @@ fn access_token_parts(
     Ok((format, alg))
 }
 
+/// Parses an optional list of `authorization_details` types. `key` is the setting's name.
+fn detail_types(
+    key: &str,
+    values: Option<&[String]>,
+) -> Result<Option<Vec<AuthorizationDetailType>>, ConfigError> {
+    values
+        .map(|values| {
+            values
+                .iter()
+                .map(|value| {
+                    AuthorizationDetailType::try_new(value.clone())
+                        .map_err(|e| invalid(format!("{key}: {e}")))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()
+}
+
 /// The typed values of [`registration_parts`].
 pub struct RegistrationParts {
     pub mode: RegistrationMode,
     pub audiences: Vec<ResourceUri>,
     pub scopes: Option<Vec<ScopeToken>>,
+    /// `None`: every supported `authorization_details` type.
+    pub authorization_details_types: Option<Vec<AuthorizationDetailType>>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_signing_alg: SigningAlgorithm,
 }
@@ -544,6 +603,10 @@ pub fn registration_parts(
                 .collect::<Result<Vec<_>, _>>()
         })
         .transpose()?;
+    let authorization_details_types = detail_types(
+        "registration.allowed_authorization_details_types",
+        registration.allowed_authorization_details_types.as_deref(),
+    )?;
     let (access_token_format, access_token_signing_alg) = access_token_parts(
         "registration",
         &registration.access_token_format,
@@ -553,6 +616,7 @@ pub fn registration_parts(
         mode,
         audiences,
         scopes,
+        authorization_details_types,
         access_token_format,
         access_token_signing_alg,
     })
@@ -564,6 +628,8 @@ pub struct ClientMetadataDocumentParts {
     pub audiences: Vec<ResourceUri>,
     /// `None`: every defined scope.
     pub scopes: Option<Vec<ScopeToken>>,
+    /// `None`: every supported `authorization_details` type.
+    pub authorization_details_types: Option<Vec<AuthorizationDetailType>>,
     /// `None`: never delete.
     pub unused_client_ttl_secs: Option<u64>,
     pub access_token_format: AccessTokenFormat,
@@ -632,6 +698,10 @@ pub fn client_metadata_document_parts(
             )));
         }
     };
+    let authorization_details_types = detail_types(
+        "client_metadata_document.allowed_authorization_details_types",
+        config.allowed_authorization_details_types.as_deref(),
+    )?;
     let (access_token_format, access_token_signing_alg) = access_token_parts(
         "client_metadata_document",
         &config.access_token_format,
@@ -641,6 +711,7 @@ pub fn client_metadata_document_parts(
         hosts,
         audiences,
         scopes,
+        authorization_details_types,
         unused_client_ttl_secs,
         access_token_format,
         access_token_signing_alg,
@@ -938,6 +1009,80 @@ mod tests {
             assert!(error.contains("duplicate"), "{error}");
             Ok(())
         });
+    }
+
+    fn types_file(entries: &str) -> String {
+        format!("{EXAMPLE}\n{entries}")
+    }
+
+    #[test]
+    fn authorization_details_types_are_loaded() {
+        Jail::expect_with(|jail| {
+            let file = types_file(
+                "[[authorization_details_types]]\ntype = \"payment\"\ndescription = \"Pay\"\n",
+            );
+            jail.create_file("komainu.toml", &file)?;
+            let config = load_validated(jail).expect("valid");
+            assert_eq!(config.authorization_details_types.len(), 1);
+            assert_eq!(config.authorization_details_types[0].detail_type, "payment");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn invalid_authorization_details_types_are_rejected() {
+        let entry = |detail_type: &str, description: &str| {
+            format!(
+                "[[authorization_details_types]]\ntype = \"{detail_type}\"\n\
+                 description = \"{description}\"\n"
+            )
+        };
+        let long = "x".repeat(201);
+        let duplicate = format!("{}{}", entry("payment", "a"), entry("payment", "b"));
+        let cases = [
+            (duplicate, "duplicate"),
+            (entry("", "a"), "authorization_details_types"),
+            (entry(&"t".repeat(256), "a"), "authorization_details_types"),
+            (entry("payment", ""), "1 to 200"),
+            (entry("payment", &long), "1 to 200"),
+        ];
+        for (entries, expected) in cases {
+            Jail::expect_with(|jail| {
+                jail.create_file("komainu.toml", &types_file(&entries))?;
+                let error = load_validated(jail).expect_err("rejected").to_string();
+                assert!(error.contains(expected), "{error}");
+                Ok(())
+            });
+        }
+    }
+
+    #[test]
+    fn authorization_details_types_cannot_come_from_the_environment() {
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", EXAMPLE)?;
+            jail.set_env("KOMAINU_AUTHORIZATION_DETAILS_TYPES", "x");
+            let config = load_validated(jail).expect("ignored");
+            assert!(config.authorization_details_types.is_empty());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn invalid_allowed_authorization_details_types_are_rejected() {
+        for section in ["[registration]", "[client_metadata_document]"] {
+            Jail::expect_with(|jail| {
+                jail.create_file(
+                    "komainu.toml",
+                    &appended(section, "allowed_authorization_details_types = [\"\"]"),
+                )?;
+                let error = load_validated(jail).expect_err("rejected").to_string();
+                assert!(
+                    error.contains("allowed_authorization_details_types"),
+                    "{error}"
+                );
+                Ok(())
+            });
+        }
     }
 
     #[test]

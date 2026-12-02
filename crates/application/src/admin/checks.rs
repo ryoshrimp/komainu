@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    ClientKeys, ClientType, GrantType, JwksDocument, ScopeSet, TokenEndpointAuthMethod,
+    AuthorizationDetailType, ClientKeys, ClientType, GrantType, JwksDocument, ScopeSet,
+    TokenEndpointAuthMethod,
 };
 use komainu_jose::JwkSet;
 
@@ -40,6 +41,20 @@ pub(crate) fn check_scopes(deps: &Dependencies, scopes: &ScopeSet) -> Result<(),
         }
     }
     Ok(())
+}
+
+/// Every `authorization_details` type must be one the server supports.
+pub(crate) fn check_authorization_details_types(
+    deps: &Dependencies,
+    types: &[AuthorizationDetailType],
+) -> Result<(), AdminError> {
+    let supported = deps.authorization_details.supported_types();
+    match types.iter().find(|t| !supported.contains(t)) {
+        Some(t) => Err(AdminError::UnsupportedAuthorizationDetailsType(
+            t.as_str().to_owned(),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// A `jwks` document must hold 1 to 10 usable public keys. `jwks_uri` is not fetched here.

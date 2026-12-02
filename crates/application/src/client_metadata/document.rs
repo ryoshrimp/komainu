@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientId, ClientKeys, ClientType, GrantType, JwksDocument, JwksUri,
-    NewClient, RedirectUri, RegistrationMetadata, ScopeSet, ScopeToken, SigningAlgorithm,
-    TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientType,
+    GrantType, JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata, ScopeSet,
+    ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::{Map, Value};
 
@@ -55,6 +55,7 @@ pub(crate) fn interpret(
     body: &str,
     policy: &ClientMetadataDocumentPolicy,
     config: &ApplicationConfig,
+    supported_types: &[AuthorizationDetailType],
 ) -> Result<(NewClient, RegistrationMetadata), TerminalReason> {
     // 1. A JSON object.
     let members = match serde_json::from_str::<Value>(body) {
@@ -155,6 +156,27 @@ pub(crate) fn interpret(
         return Err(TerminalReason::InvalidDocument);
     }
 
+    // 8b. `authorization_details` types: the requested ones that the server supports and allows
+    // to documents. Others are dropped, not rejected.
+    let detail_types: Vec<AuthorizationDetailType> =
+        string_array(&members, "authorization_details_types")?
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|t| AuthorizationDetailType::try_new(t).ok())
+            .filter(|t| {
+                supported_types.contains(t)
+                    && policy
+                        .allowed_authorization_details_types
+                        .as_ref()
+                        .is_none_or(|allowed| allowed.contains(t))
+            })
+            .fold(Vec::new(), |mut out, t| {
+                if !out.contains(&t) && out.len() < Client::MAX_AUTHORIZATION_DETAILS_TYPES {
+                    out.push(t);
+                }
+                out
+            });
+
     // 9. and 10. Display metadata; the name defaults to the host of the URL.
     let host = url.metadata_document_host().unwrap_or_default();
     let default_name: String = host.chars().take(MAX_HOST_NAME_CHARS).collect();
@@ -191,6 +213,7 @@ pub(crate) fn interpret(
         frame_ancestors: Vec::new(),
         access_token_format: policy.access_token_format,
         access_token_audiences: policy.access_token_audiences.clone(),
+        authorization_details_types: detail_types,
         access_token_signing_alg: match policy.access_token_format {
             AccessTokenFormat::Jwt => policy.access_token_signing_alg,
             AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,

@@ -4,6 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 mod authenticator;
+mod authorization_details;
 mod clock;
 mod jwks;
 mod metadata_document;
@@ -15,6 +16,11 @@ mod store;
 mod subject;
 
 pub use authenticator::{AuthenticationOutcome, LoginCredentials, ResourceOwnerAuthenticator};
+pub use authorization_details::{
+    AuthorizationDetailContext, AuthorizationDetailRejection, AuthorizationDetailStage,
+    AuthorizationDetailTypeDefinition, AuthorizationDetailsPolicy,
+    ConfiguredAuthorizationDetailsPolicy,
+};
 pub use clock::Clock;
 pub use jwks::{JwksFetchError, JwksFetcher};
 pub use metadata_document::{

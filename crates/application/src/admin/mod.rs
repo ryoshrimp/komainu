@@ -8,9 +8,10 @@ mod issuer;
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientId, ClientKeys, ClientName, ClientOrigin, ClientType,
-    ClientUpdate, GrantType, NewClient, NewPassword, OpaqueToken, Origin, RedirectUri, ResourceUri,
-    RevocationReason, ScopeSet, SigningAlgorithm, TokenEndpointAuthMethod, User, UserId, Username,
+    AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
+    ClientOrigin, ClientType, ClientUpdate, GrantType, NewClient, NewPassword, OpaqueToken, Origin,
+    RedirectUri, ResourceUri, RevocationReason, ScopeSet, SigningAlgorithm,
+    TokenEndpointAuthMethod, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -45,6 +46,8 @@ pub struct RegisterClient {
     pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
+    /// `authorization_details` types the client may use. Each must be supported by the server.
+    pub authorization_details_types: Vec<AuthorizationDetailType>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
@@ -69,6 +72,8 @@ pub struct ClientView {
     pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
+    /// `authorization_details` types the client may use. Each must be supported by the server.
+    pub authorization_details_types: Vec<AuthorizationDetailType>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
@@ -106,6 +111,7 @@ impl ClientView {
             frame_ancestors: client.frame_ancestors().to_vec(),
             access_token_format: client.access_token_format(),
             access_token_audiences: client.access_token_audiences().to_vec(),
+            authorization_details_types: client.authorization_details_types().to_vec(),
             access_token_signing_alg: client.access_token_signing_alg(),
             introspection_allowed: client.introspection_allowed(),
             introspection_signed_response_alg: client.introspection_signed_response_alg(),
@@ -319,6 +325,7 @@ impl AdminService {
         )
         .map_err(AdminError::Invalid)?;
         checks::check_scopes(deps, &input.allowed_scopes)?;
+        checks::check_authorization_details_types(deps, &input.authorization_details_types)?;
         checks::check_keys(deps, input.keys.as_ref())?;
         let secret = matches!(
             input.auth_method,
@@ -343,6 +350,7 @@ impl AdminService {
                 frame_ancestors: input.frame_ancestors,
                 access_token_format: input.access_token_format,
                 access_token_audiences: input.access_token_audiences,
+                authorization_details_types: input.authorization_details_types,
                 access_token_signing_alg: input.access_token_signing_alg,
                 introspection_allowed: input.introspection_allowed,
                 introspection_signed_response_alg: input.introspection_signed_response_alg,
@@ -376,6 +384,9 @@ impl AdminService {
         checks::check_enabled(deps, update.auth_method, update.grant_types.as_ref())?;
         if let Some(scopes) = &update.allowed_scopes {
             checks::check_scopes(deps, scopes)?;
+        }
+        if let Some(types) = &update.authorization_details_types {
+            checks::check_authorization_details_types(deps, types)?;
         }
         checks::check_keys(deps, update.keys.as_ref())?;
         let mut uow = deps.store.begin().await?;

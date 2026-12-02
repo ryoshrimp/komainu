@@ -31,6 +31,7 @@ fn setup_with(allowed: &[&str]) -> (Fixture, Registered) {
     let client = register(
         &fx,
         RegisterClient {
+            authorization_details_types: Vec::new(),
             access_token_audiences: uris(allowed),
             ..confidential(&ALL_GRANTS)
         },
@@ -311,6 +312,7 @@ fn jwt_bearer_takes_the_audience_from_the_allow_list() {
     let client = register(
         &fx,
         RegisterClient {
+            authorization_details_types: Vec::new(),
             redirect_uris: vec![],
             access_token_audiences: uris(&[A, B]),
             ..confidential(&[GrantType::JwtBearer])

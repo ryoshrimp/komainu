@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientId, ClientKeys, ClientName, ClientType, DomainError,
-    GrantType, HttpsUrl, JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata,
-    ScopeSet, ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
+    ClientType, DomainError, GrantType, HttpsUrl, JwksDocument, JwksUri, NewClient, RedirectUri,
+    RegistrationMetadata, ScopeSet, ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::Value;
 
@@ -104,6 +104,36 @@ pub(super) fn validate(
         }
     };
 
+    let authorization_details_types = string_array(
+        members,
+        "authorization_details_types",
+        RegistrationError::metadata,
+    )?
+    .unwrap_or_default()
+    .into_iter()
+    .map(|t| {
+        AuthorizationDetailType::try_new(t)
+            .map_err(|e| RegistrationError::metadata(format!("authorization_details_types: {e}")))
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+    if authorization_details_types.len() > Client::MAX_AUTHORIZATION_DETAILS_TYPES {
+        return Err(RegistrationError::metadata(
+            "authorization_details_types must contain at most 20 entries",
+        ));
+    }
+    let supported = deps.authorization_details.supported_types();
+    if authorization_details_types.iter().any(|t| {
+        !supported.contains(t)
+            || policy
+                .allowed_authorization_details_types
+                .as_ref()
+                .is_some_and(|allowed| !allowed.contains(t))
+    }) {
+        return Err(RegistrationError::metadata(
+            "authorization_details_types contains a type that is not allowed",
+        ));
+    }
+
     let jwks = members.get("jwks");
     let jwks_uri = string(members, "jwks_uri")?;
     let keys = match (jwks, jwks_uri) {
@@ -146,6 +176,7 @@ pub(super) fn validate(
         frame_ancestors: Vec::new(),
         access_token_format: policy.access_token_format,
         access_token_audiences: policy.access_token_audiences.clone(),
+        authorization_details_types,
         access_token_signing_alg: match policy.access_token_format {
             AccessTokenFormat::Jwt => policy.access_token_signing_alg,
             AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,

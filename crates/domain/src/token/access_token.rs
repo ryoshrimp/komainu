@@ -3,7 +3,9 @@ use time::{Duration, OffsetDateTime};
 
 use super::event::AccessTokenEvent;
 use crate::error::DomainError;
-use crate::{ClientId, Grant, GrantId, ResourceUri, ScopeSet, Subject, TokenHash};
+use crate::{
+    AuthorizationDetails, ClientId, Grant, GrantId, ResourceUri, ScopeSet, Subject, TokenHash,
+};
 
 /// An access token. Its id is the SHA-256 of the token.
 #[derive(Debug, Entity, AggregateRoot)]
@@ -15,6 +17,7 @@ pub struct AccessToken {
     subject: Option<Subject>,
     scope: ScopeSet,
     audiences: Vec<ResourceUri>,
+    authorization_details: AuthorizationDetails,
     issued_at: OffsetDateTime,
     expires_at: OffsetDateTime,
     #[aggregate(events)]
@@ -30,6 +33,7 @@ pub struct AccessTokenRecord {
     pub subject: Option<Subject>,
     pub scope: ScopeSet,
     pub audiences: Vec<ResourceUri>,
+    pub authorization_details: AuthorizationDetails,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -42,6 +46,7 @@ impl AccessToken {
         grant: &Grant,
         scope: ScopeSet,
         audiences: Vec<ResourceUri>,
+        authorization_details: AuthorizationDetails,
         now: OffsetDateTime,
         ttl: Duration,
     ) -> Result<AccessToken, DomainError> {
@@ -61,6 +66,7 @@ impl AccessToken {
             subject: grant.subject().cloned(),
             scope,
             audiences,
+            authorization_details,
             issued_at: now,
             expires_at: now.saturating_add(ttl),
             events: Vec::new(),
@@ -95,6 +101,10 @@ impl AccessToken {
         &self.audiences
     }
 
+    pub fn authorization_details(&self) -> &AuthorizationDetails {
+        &self.authorization_details
+    }
+
     pub fn issued_at(&self) -> OffsetDateTime {
         self.issued_at
     }
@@ -116,6 +126,7 @@ impl AccessToken {
             subject: self.subject.clone(),
             scope: self.scope.clone(),
             audiences: self.audiences.clone(),
+            authorization_details: self.authorization_details.clone(),
             issued_at: self.issued_at,
             expires_at: self.expires_at,
         }
@@ -130,6 +141,7 @@ impl AccessToken {
             subject: record.subject,
             scope: record.scope,
             audiences: record.audiences,
+            authorization_details: record.authorization_details,
             issued_at: record.issued_at,
             expires_at: record.expires_at,
             events: Vec::new(),
@@ -153,6 +165,7 @@ mod tests {
             &grant,
             scopes("read"),
             vec![res("https://b.example")],
+            AuthorizationDetails::none(),
             t0(),
             Duration::seconds(3600),
         )
@@ -181,6 +194,7 @@ mod tests {
             &grant,
             scopes("read"),
             Vec::new(),
+            AuthorizationDetails::none(),
             t0(),
             Duration::seconds(60),
         );
@@ -195,6 +209,7 @@ mod tests {
             &grant,
             scopes("admin"),
             Vec::new(),
+            AuthorizationDetails::none(),
             t0(),
             Duration::seconds(60),
         );
@@ -209,6 +224,7 @@ mod tests {
             &grant,
             scopes("read"),
             vec![res("https://a.example"), res("https://c.example")],
+            AuthorizationDetails::none(),
             t0(),
             Duration::seconds(60),
         );
@@ -221,6 +237,7 @@ mod tests {
             &grant,
             scopes("read"),
             vec![res("https://b.example"), res("https://a.example")],
+            AuthorizationDetails::none(),
             t0(),
             Duration::seconds(60),
         )
@@ -238,6 +255,7 @@ mod tests {
             &code_grant(),
             scopes("read"),
             Vec::new(),
+            AuthorizationDetails::none(),
             t0(),
             Duration::MAX,
         )

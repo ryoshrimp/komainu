@@ -5,8 +5,8 @@ use super::event::AuthorizationCodeEvent;
 use super::request::{AuthorizationRequest, AuthorizationRequestStatus};
 use crate::error::DomainError;
 use crate::{
-    ClientId, CodeVerifier, GrantId, PkceChallenge, RedirectUri, ResourceUri, ScopeSet, Subject,
-    TokenHash,
+    AuthorizationDetails, ClientId, CodeVerifier, GrantId, PkceChallenge, RedirectUri, ResourceUri,
+    ScopeSet, Subject, TokenHash,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +42,7 @@ pub struct AuthorizationCode {
     redirect_uri_provided: bool,
     scope: ScopeSet,
     resources: Vec<ResourceUri>,
+    authorization_details: AuthorizationDetails,
     pkce: PkceChallenge,
     status: AuthorizationCodeStatus,
     issued_at: OffsetDateTime,
@@ -60,6 +61,7 @@ pub struct AuthorizationCodeRecord {
     pub redirect_uri_provided: bool,
     pub scope: ScopeSet,
     pub resources: Vec<ResourceUri>,
+    pub authorization_details: AuthorizationDetails,
     pub pkce: PkceChallenge,
     pub status: AuthorizationCodeStatus,
     pub issued_at: OffsetDateTime,
@@ -88,7 +90,8 @@ impl AuthorizationCode {
             redirect_uri: request.redirect_uri().clone(),
             redirect_uri_provided: request.redirect_uri_provided(),
             scope: request.scope().clone(),
-            resources: request.resources().to_vec(),
+            resources: request.target_resources(),
+            authorization_details: request.authorization_details().clone(),
             pkce: request.pkce().clone(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: now,
@@ -118,6 +121,10 @@ impl AuthorizationCode {
 
     pub fn resources(&self) -> &[ResourceUri] {
         &self.resources
+    }
+
+    pub fn authorization_details(&self) -> &AuthorizationDetails {
+        &self.authorization_details
     }
 
     pub fn pkce(&self) -> &PkceChallenge {
@@ -191,6 +198,7 @@ impl AuthorizationCode {
             redirect_uri_provided: self.redirect_uri_provided,
             scope: self.scope.clone(),
             resources: self.resources.clone(),
+            authorization_details: self.authorization_details.clone(),
             pkce: self.pkce.clone(),
             status: self.status,
             issued_at: self.issued_at,
@@ -208,6 +216,7 @@ impl AuthorizationCode {
             redirect_uri_provided: record.redirect_uri_provided,
             scope: record.scope,
             resources: record.resources,
+            authorization_details: record.authorization_details,
             pkce: record.pkce,
             status: record.status,
             issued_at: record.issued_at,
@@ -249,6 +258,53 @@ pub(crate) mod tests {
 
     fn cb() -> RedirectUri {
         RedirectUri::try_new("https://a.example/cb".to_owned()).unwrap()
+    }
+
+    #[test]
+    fn details_and_target_resources_carry_to_code_grant_and_token() {
+        use crate::{AccessToken, Grant};
+        let details =
+            AuthorizationDetails::parse(r#"[{"type":"a","locations":["https://rs.example"]}]"#)
+                .unwrap();
+        let mut record = request(true).to_record();
+        record.authorization_details = details.clone();
+        let mut req = AuthorizationRequest::from_record(record);
+        req.approve(subject(), t0()).unwrap();
+        let code = AuthorizationCode::issue(
+            TokenHash::from_bytes([7; 32]),
+            &req,
+            t0(),
+            Duration::seconds(60),
+        )
+        .unwrap();
+        assert_eq!(code.authorization_details(), &details);
+        assert_eq!(
+            code.resources(),
+            [ResourceUri::try_new("https://rs.example").unwrap()]
+        );
+        let restored = AuthorizationCode::from_record(code.to_record());
+        assert_eq!(restored.authorization_details(), &details);
+
+        let grant = Grant::from_authorization_code(gid(1), &code, t0());
+        assert_eq!(grant.authorization_details(), &details);
+        let grant = Grant::from_record(grant.to_record());
+        assert_eq!(grant.authorization_details(), &details);
+
+        let token = AccessToken::issue(
+            TokenHash::from_bytes([9; 32]),
+            &grant,
+            ScopeSet::parse("read").unwrap(),
+            code.resources().to_vec(),
+            details.clone(),
+            t0(),
+            Duration::seconds(60),
+        )
+        .unwrap();
+        assert_eq!(token.authorization_details(), &details);
+        assert_eq!(
+            AccessToken::from_record(token.to_record()).authorization_details(),
+            &details
+        );
     }
 
     #[test]

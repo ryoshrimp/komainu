@@ -109,6 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .register_client(
             &ctx,
             RegisterClient {
+                authorization_details_types: Vec::new(),
                 name: ClientName::try_new("Example".to_owned())?,
                 client_type: ClientType::Confidential,
                 auth_method: TokenEndpointAuthMethod::ClientSecretBasic,

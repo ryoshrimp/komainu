@@ -47,6 +47,7 @@ fn description(error: &TokenError) -> &'static str {
             InvalidTargetReason::NoLongerAllowed => "resource is no longer allowed for this client",
             InvalidTargetReason::JwtRequiresResource => "a jwt access token requires a resource",
         },
+        TokenError::InvalidAuthorizationDetails(reason) => reason.description(),
         TokenError::TemporarilyUnavailable => "The client metadata is temporarily unavailable.",
         TokenError::Server(_) => "Temporarily unavailable.",
     }

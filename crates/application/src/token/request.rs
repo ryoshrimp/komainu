@@ -1,6 +1,8 @@
 use std::fmt;
 
-use komainu_domain::{ClientId, GrantId, OpaqueToken, ResourceUri, ScopeSet, Secret, Subject};
+use komainu_domain::{
+    AuthorizationDetails, ClientId, GrantId, OpaqueToken, ResourceUri, ScopeSet, Secret, Subject,
+};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 use time::OffsetDateTime;
@@ -43,6 +45,8 @@ pub struct TokenRequest {
     pub code_verifier: Option<String>,
     /// `assertion` of the jwt-bearer grant.
     pub assertion: Option<String>,
+    /// `authorization_details` (RFC 9396), the raw JSON. Not shown by `Debug`.
+    pub authorization_details: Option<String>,
     /// Every `resource` (RFC 8707), in order. Unlike the others, empty values are kept and
     /// repetition is allowed.
     pub resources: Vec<String>,
@@ -64,6 +68,7 @@ impl TokenRequest {
                 refresh_token,
                 code_verifier,
                 assertion,
+                authorization_details,
             ],
             duplicated,
         ) = collect_params(
@@ -76,6 +81,7 @@ impl TokenRequest {
                 "refresh_token",
                 "code_verifier",
                 "assertion",
+                "authorization_details",
             ],
         );
         Self {
@@ -86,6 +92,7 @@ impl TokenRequest {
             refresh_token,
             code_verifier,
             assertion,
+            authorization_details,
             resources,
             duplicated,
         }
@@ -114,6 +121,10 @@ impl fmt::Debug for TokenRequest {
             .field("refresh_token", &Redacted(&self.refresh_token))
             .field("code_verifier", &Redacted(&self.code_verifier))
             .field("assertion", &Redacted(&self.assertion))
+            .field(
+                "authorization_details",
+                &Redacted(&self.authorization_details),
+            )
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
             .finish()
@@ -132,6 +143,8 @@ pub struct TokenResponse {
     pub scope: ScopeSet,
     /// The audience of the access token (not part of the JSON response).
     pub audiences: Vec<ResourceUri>,
+    /// The elements of the access token (RFC 9396). Empty when there is none.
+    pub authorization_details: AuthorizationDetails,
 }
 
 /// What a valid access token stands for.
@@ -144,6 +157,8 @@ pub struct AccessTokenInfo {
     pub scope: ScopeSet,
     /// The token's audience (RFC 8707), in issue order. Empty when none was given.
     pub audiences: Vec<ResourceUri>,
+    /// The token's `authorization_details` (RFC 9396). Empty when there is none.
+    pub authorization_details: AuthorizationDetails,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -283,6 +298,12 @@ impl Serialize for Introspection {
         if let Some(jti) = &token.jti {
             map.serialize_entry("jti", jti)?;
         }
+        if !token.authorization_details.is_empty() {
+            map.serialize_entry(
+                "authorization_details",
+                &token.authorization_details.to_json(),
+            )?;
+        }
         map.end()
     }
 }
@@ -301,6 +322,8 @@ pub struct IntrospectedToken {
     /// The stored audiences of the token, in their stored order. A token with no audience is
     /// inactive, so this is never empty in an active answer.
     pub audiences: Vec<String>,
+    /// The token's `authorization_details` (RFC 9396). Empty when there is none.
+    pub authorization_details: AuthorizationDetails,
     /// The presented JWT's `jti`. `None` for an opaque token.
     pub jti: Option<String>,
 }
@@ -322,6 +345,7 @@ mod tests {
             expires_at: OffsetDateTime::from_unix_timestamp(2_000).unwrap(),
             issuer: "https://as.example.com".to_owned(),
             audiences: audiences.iter().map(|a| (*a).to_owned()).collect(),
+            authorization_details: AuthorizationDetails::none(),
             jti: jti.map(str::to_owned),
         })
     }

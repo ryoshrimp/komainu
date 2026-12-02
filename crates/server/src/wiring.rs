@@ -9,10 +9,10 @@ use komainu::adapter_postgres::{PgStoreConfig, PgUnitOfWorkFactory};
 use komainu::adapter_reqwest::{MetadataDocumentFetcherConfig, ReqwestMetadataDocumentFetcher};
 use komainu::adapter_std::{OsSecureRandom, SystemClock};
 use komainu::application::{
-    ApplicationConfig, ClientMetadataDocumentPolicy, MetadataDocumentFetcher, RegistrationPolicy,
-    RequestContext, ScopeDefinition, new_uuid_v7,
+    ApplicationConfig, AuthorizationDetailTypeDefinition, ClientMetadataDocumentPolicy,
+    MetadataDocumentFetcher, RegistrationPolicy, RequestContext, ScopeDefinition, new_uuid_v7,
 };
-use komainu::domain::{GrantType, ScopeToken, TokenEndpointAuthMethod};
+use komainu::domain::{AuthorizationDetailType, GrantType, ScopeToken, TokenEndpointAuthMethod};
 use komainu::http::{ContentSecurityPolicy, HttpConfig, MetadataConfig};
 use komainu::{
     AesGcmKeySealer, KeySealer, Komainu, SigningAlgorithm, SigningConfig, SigningPolicy,
@@ -55,6 +55,7 @@ fn registration_policy(config: RegistrationConfig) -> anyhow::Result<Registratio
         mode,
         audiences,
         scopes,
+        authorization_details_types,
         access_token_format,
         access_token_signing_alg,
     } = registration_parts(&config)?;
@@ -69,6 +70,9 @@ fn registration_policy(config: RegistrationConfig) -> anyhow::Result<Registratio
         .with_require_software_statement(config.require_software_statement);
     if let Some(scopes) = scopes {
         policy = policy.with_allowed_scopes(scopes);
+    }
+    if let Some(types) = authorization_details_types {
+        policy = policy.with_allowed_authorization_details_types(types);
     }
     Ok(policy)
 }
@@ -86,6 +90,7 @@ fn client_metadata_document_policy(
         hosts,
         audiences,
         scopes,
+        authorization_details_types,
         unused_client_ttl_secs,
         access_token_format,
         access_token_signing_alg,
@@ -98,6 +103,9 @@ fn client_metadata_document_policy(
         .with_unused_client_ttl(unused_client_ttl_secs.map(secs));
     if let Some(scopes) = scopes {
         policy = policy.with_allowed_scopes(scopes);
+    }
+    if let Some(types) = authorization_details_types {
+        policy = policy.with_allowed_authorization_details_types(types);
     }
     let fetcher = if config.enabled {
         let mut fetcher_config = MetadataDocumentFetcherConfig::default();
@@ -131,6 +139,7 @@ impl Settings {
             client_metadata_document,
             metadata,
             scopes,
+            authorization_details_types,
             cleanup,
             log,
         } = config;
@@ -143,6 +152,15 @@ impl Settings {
                 })
             })
             .collect::<Result<Vec<_>, komainu::domain::DomainError>>()?;
+        let authorization_details_types = authorization_details_types
+            .into_iter()
+            .map(|definition| {
+                Ok(AuthorizationDetailTypeDefinition {
+                    detail_type: AuthorizationDetailType::try_new(definition.detail_type)?,
+                    description: definition.description,
+                })
+            })
+            .collect::<Result<Vec<_>, komainu::domain::InvalidAuthorizationDetails>>()?;
         let http = if server.allow_insecure_http {
             HttpConfig::new_insecure(&server.public_base_url)
         } else {
@@ -169,6 +187,7 @@ impl Settings {
             .with_allow_public_clients(clients.allow_public)
             .with_allow_private_use_redirect_schemes(clients.allow_private_use_redirect_schemes)
             .with_scopes(scopes)
+            .with_authorization_details_types(authorization_details_types)
             .with_purge_grace(secs(cleanup.grace_secs))
             .with_audit_retention(time::Duration::days(
                 i64::try_from(cleanup.audit_retention_days).unwrap_or(i64::MAX),
@@ -431,6 +450,41 @@ mod tests {
             Ok(())
         });
         result.expect("ran")
+    }
+
+    #[test]
+    fn authorization_details_settings_reach_the_application_config() {
+        let sections = "[[authorization_details_types]]\ntype = \"payment\"\n\
+                        description = \"Pay\"\n\
+                        [registration]\nallowed_authorization_details_types = [\"payment\"]\n\
+                        [client_metadata_document]\nallowed_authorization_details_types = []";
+        let settings = settings_with("", "", sections).expect("ok");
+        let application = &settings.application;
+        assert_eq!(application.authorization_details_types.len(), 1);
+        assert_eq!(
+            application.authorization_details_types[0].description,
+            "Pay"
+        );
+        let registration = application
+            .registration
+            .allowed_authorization_details_types
+            .as_ref()
+            .expect("registration types");
+        assert_eq!(registration[0].as_str(), "payment");
+        assert_eq!(
+            application
+                .client_metadata_document
+                .allowed_authorization_details_types,
+            Some(Vec::new())
+        );
+        let defaults = settings_with("", "", "").expect("ok").application;
+        assert!(defaults.authorization_details_types.is_empty());
+        assert!(
+            defaults
+                .registration
+                .allowed_authorization_details_types
+                .is_none()
+        );
     }
 
     #[test]

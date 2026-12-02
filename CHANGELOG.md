@@ -34,6 +34,38 @@ a breaking change bumps the minor version.
   [docs/security/rfc7800.md](docs/security/rfc7800.md) and
   [docs/security/rfc9278.md](docs/security/rfc9278.md). The authorization server does not issue
   tokens with `cnf` yet.
+- Rich Authorization Requests ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396),
+  [#31](https://github.com/ryoshrimp/komainu/issues/31); PAR is not part of it). `/authorize` and
+  `/token` accept `authorization_details`, a JSON array of at most 10 elements and 2048 bytes. A
+  request that is not valid is `invalid_authorization_details` (a redirect on `/authorize`, `400`
+  on `/token`). The consent screen shows every element (`ConsentScreen::authorization_details`,
+  `AuthorizationDetailView`), and a remembered consent never skips it. The granted elements are in
+  the token response, in the `authorization_details` claim of a JWT access token, and in the
+  introspection answer (JSON and JWT). A token request for an authorization code or a refresh token
+  can narrow them with its own `authorization_details`; the `client_credentials` and `jwt-bearer`
+  grants accept the parameter too. The `locations` of an element must be in the client's
+  `access_token_audiences` and become the audience of a token request without `resource`. A number
+  does not keep its notation and the order of the keys is not kept, so an amount should be a string.
+  The checklist is [docs/security/rfc9396.md](docs/security/rfc9396.md).
+- The server defines the supported types in `[[authorization_details_types]]` (`type`,
+  `description`) of the configuration, and the metadata advertises them as
+  `authorization_details_types_supported` (absent when there is none). A library user passes the
+  port `AuthorizationDetailsPolicy` (`supported_types`, `validate`, `contains`, `describe`) to
+  `KomainuBuilder::authorization_details_policy`; the default is
+  `ConfiguredAuthorizationDetailsPolicy`, built from `ApplicationConfig::authorization_details_types`
+  (`AuthorizationDetailTypeDefinition`, `with_authorization_details_types`). `BuildError` has the
+  new variant `UnsupportedAuthorizationDetailsType`.
+- Each client has the list `authorization_details_types` (at most 20) of the types it may use. A
+  client without types cannot send `authorization_details`. `komainu client create` and
+  `komainu client update` have `--authorization-details-types "a b"`; `update` replaces the list,
+  `""` empties it, and leaving the option out keeps it. A dynamic client sets it with the
+  registration metadata `authorization_details_types`, and a client ID metadata document with the
+  member of the same name (a type that is not supported or not allowed is dropped). The
+  `[registration]` and `[client_metadata_document]` sections have `allowed_authorization_details_types`
+  (`with_allowed_authorization_details_types` on `RegistrationPolicy` and
+  `ClientMetadataDocumentPolicy`).
+- The migration `0016_rich_authorization_requests` stores the elements with the authorization
+  request, the code, the grant and the access token, and the types with the client (`jsonb`).
 
 ### Changed
 
@@ -41,6 +73,30 @@ a breaking change bumps the minor version.
   is a JWT or comes from an introspection response, because it does not check the proof of possession. A token with a
   `cnf` that cannot be read is also `401 invalid_token`
   ([#32](https://github.com/ryoshrimp/komainu/issues/32)).
+- The response of dynamic client registration (and of `GET` and `PUT /register/{client_id}`) always
+  has `authorization_details_types`, `[]` when the client has none.
+- Breaking (new values): `AdminError::UnsupportedAuthorizationDetailsType` (a type that the server
+  does not support; the CLI reports a usage error), `AuthorizeErrorCode::InvalidAuthorizationDetails`,
+  `TokenError::InvalidAuthorizationDetails` and
+  `ApplicationConfigError::AuthorizationDetailsTypeDuplicated`. An exhaustive `match` on them no
+  longer compiles.
+- Breaking (new fields): `RegisterClient::authorization_details_types` and
+  `ClientView::authorization_details_types` in `komainu-application`; `AuthorizeParams::authorization_details`,
+  `ConsentPrompt::authorization_details`, `TokenRequest::authorization_details`,
+  `TokenResponse::authorization_details`, `AccessTokenInfo::authorization_details` and
+  `IntrospectedToken::authorization_details`; `Dependencies::authorization_details`. A struct
+  literal must set them. In `komainu-domain`, `NewClient`, `ClientUpdate`, `ClientRecord`,
+  `NewAuthorizationRequest` and the records of the authorization request, the authorization code,
+  the grant and the access token have `authorization_details_types` or `authorization_details`.
+- Breaking (arguments): `AccessToken::issue`, `Grant::for_client_credentials` and
+  `Grant::for_jwt_bearer` have the new argument `authorization_details`, and
+  `ServerCapabilities::from_config` is now `ServerCapabilities::new(config, policy)`.
+- `AuthorizationServerMetadata`, `ServerCapabilities`, `ConsentScreen`, `ApplicationConfig`,
+  `RegistrationPolicy` and `ClientMetadataDocumentPolicy` are `#[non_exhaustive]`, so the new
+  fields (`authorization_details_types_supported`, `authorization_details_types`,
+  `authorization_details`, `allowed_authorization_details_types`) do not break a caller. A
+  custom `ScreenRenderer` that does not show `ConsentScreen::authorization_details` hides the
+  elements from the user, so it should show them.
 
 ## [0.1.0-alpha.4] - 2026-12-01
 

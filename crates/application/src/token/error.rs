@@ -1,3 +1,4 @@
+pub use crate::authorization_details::InvalidDetailsReason;
 use crate::port::StoreError;
 
 /// Errors of the token endpoint (RFC 6749 §5.2).
@@ -20,6 +21,9 @@ pub enum TokenError {
     /// A `resource` (RFC 8707) was invalid, not allowed, missing or no longer allowed.
     #[error("invalid_target")]
     InvalidTarget(InvalidTargetReason),
+    /// `authorization_details` (RFC 9396) was invalid or exceeds what was granted.
+    #[error("invalid_authorization_details")]
+    InvalidAuthorizationDetails(InvalidDetailsReason),
     /// The client's metadata document could not be fetched now (503); retry later.
     #[error("temporarily_unavailable")]
     TemporarilyUnavailable,
@@ -54,6 +58,7 @@ impl TokenError {
             Self::UnsupportedGrantType => "unsupported_grant_type",
             Self::InvalidScope => "invalid_scope",
             Self::InvalidTarget(_) => "invalid_target",
+            Self::InvalidAuthorizationDetails(_) => "invalid_authorization_details",
             Self::TemporarilyUnavailable => "temporarily_unavailable",
             Self::Server(_) => "server_error",
         }

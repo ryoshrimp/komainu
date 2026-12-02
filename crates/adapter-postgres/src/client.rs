@@ -8,7 +8,10 @@ use sqlx::postgres::PgRow;
 use sqlx::types::Json;
 use time::OffsetDateTime;
 
-use crate::codec::{col, hash_from_db, hash_to_db, scope_from_db, scope_to_db, valid};
+use crate::codec::{
+    col, detail_types_from_db, detail_types_to_db, hash_from_db, hash_to_db, scope_from_db,
+    scope_to_db, valid,
+};
 use crate::error::{corrupted, map_sqlx, not_found};
 use crate::uow::PgUnitOfWork;
 
@@ -19,7 +22,8 @@ macro_rules! columns {
          updated_at, allowed_origins, access_token_format, access_token_audiences, \
          access_token_signing_alg, introspection_allowed, introspection_signed_response_alg, \
          introspection_resources, origin, registration_metadata, registration_token_hash, \
-         first_used_at, deleted_at, metadata_fetched_at, metadata_expires_at, frame_ancestors"
+         first_used_at, deleted_at, metadata_fetched_at, metadata_expires_at, frame_ancestors, \
+         authorization_details_types"
     };
 }
 
@@ -107,6 +111,10 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         )?)
         .map_err(|_| corrupted("clients.access_token_format"))?,
         access_token_audiences,
+        authorization_details_types: detail_types_from_db(
+            col(row, "authorization_details_types")?,
+            "clients.authorization_details_types",
+        )?,
         access_token_signing_alg: SigningAlgorithm::from_str(&col::<String>(
             row,
             "access_token_signing_alg",
@@ -182,9 +190,10 @@ impl ClientRepository for PgUnitOfWork {
                  access_token_audiences, access_token_signing_alg, introspection_allowed, \
                  introspection_signed_response_alg, introspection_resources, origin, \
                  registration_metadata, registration_token_hash, first_used_at, deleted_at, \
-                 metadata_fetched_at, metadata_expires_at, frame_ancestors) \
+                 metadata_fetched_at, metadata_expires_at, frame_ancestors, \
+                 authorization_details_types) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)",
+                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -216,6 +225,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.metadata_document.as_ref().map(|m| m.fetched_at))
             .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
             .bind(origins_to_db(&r.frame_ancestors))
+            .bind(detail_types_to_db(&r.authorization_details_types))
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -236,7 +246,8 @@ impl ClientRepository for PgUnitOfWork {
                  introspection_allowed = $20, introspection_signed_response_alg = $21, \
                  introspection_resources = $22, origin = $23, registration_metadata = $24, \
                  registration_token_hash = $25, deleted_at = $26, metadata_fetched_at = $27, \
-                 metadata_expires_at = $28, frame_ancestors = $29 WHERE id = $1",
+                 metadata_expires_at = $28, frame_ancestors = $29, \
+                 authorization_details_types = $30 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -267,6 +278,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.metadata_document.as_ref().map(|m| m.fetched_at))
             .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
             .bind(origins_to_db(&r.frame_ancestors))
+            .bind(detail_types_to_db(&r.authorization_details_types))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;

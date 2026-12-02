@@ -47,6 +47,7 @@ fn resource(value: &str) -> ResourceUri {
 
 fn jwt_client(audiences: &[&str], alg: SigningAlgorithm) -> RegisterClient {
     RegisterClient {
+        authorization_details_types: Vec::new(),
         access_token_format: AccessTokenFormat::Jwt,
         access_token_audiences: audiences.iter().map(|a| resource(a)).collect(),
         access_token_signing_alg: alg,
@@ -221,6 +222,7 @@ fn jwt_bearer_subject_is_the_mapped_user() {
     let client = register(
         &fx,
         RegisterClient {
+            authorization_details_types: Vec::new(),
             redirect_uris: vec![],
             ..jwt_client(&[API], SigningAlgorithm::Rs256)
         }
@@ -512,6 +514,59 @@ fn the_documented_maximal_configuration_fits_in_8192_bytes() {
     let len = access_of(&tokens).len();
     assert!(len <= 8192, "{len}");
     assert!(alive(&fx, &access_of(&tokens)));
+}
+
+/// N-4: 10 audiences of 255 bytes and a 2048-byte `authorization_details` still fit.
+#[test]
+fn the_maximal_configuration_with_authorization_details_fits_in_8192_bytes() {
+    let fx = signing_env(
+        config().with_authorization_details_types(vec![
+            komainu_application::AuthorizationDetailTypeDefinition {
+                detail_type: komainu_domain::AuthorizationDetailType::try_new("payment").unwrap(),
+                description: "Make a payment".to_owned(),
+            },
+        ]),
+        &[SigningAlgorithm::Rs256],
+    );
+    rotate(&fx);
+    let audiences: Vec<String> = (0..10)
+        .map(|i| {
+            let prefix = format!("https://api.example/{i}/");
+            format!("{prefix}{}", "a".repeat(255 - prefix.len()))
+        })
+        .collect();
+    let refs: Vec<&str> = audiences.iter().map(String::as_str).collect();
+    let client = register(&fx, jwt_client(&refs, SigningAlgorithm::Rs256));
+    block_on(fx.admin.update_client(
+        &ctx(),
+        &client.id,
+        komainu_domain::ClientUpdate {
+            authorization_details_types: Some(vec![
+                komainu_domain::AuthorizationDetailType::try_new("payment").unwrap(),
+            ]),
+            ..komainu_domain::ClientUpdate::default()
+        },
+    ))
+    .unwrap();
+    let head = r#"[{"type":"payment","x":""#;
+    let tail = r#""}]"#;
+    let details = format!("{head}{}{tail}", "x".repeat(2048 - head.len() - tail.len()));
+    assert_eq!(details.len(), 2048);
+    let tokens = exchange(
+        &fx,
+        client.basic(),
+        TokenRequest {
+            authorization_details: Some(details),
+            ..with_resources(grant_request("client_credentials", Some("read")), &refs)
+        },
+    )
+    .unwrap();
+    let token = access_of(&tokens);
+    let len = token.len();
+    assert!(len <= 8192, "{len}");
+    assert!(alive(&fx, &token));
+    let decoded = verify(&fx, &token, refs[0]);
+    assert!(decoded.claims.custom["authorization_details"].is_array());
 }
 
 #[test]
