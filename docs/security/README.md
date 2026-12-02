@@ -26,6 +26,7 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | RFC 9701, JWT Response for Token Introspection | [rfc9701.md](rfc9701.md) | Authorization server | #67 |
 | RFC 9728, Protected Resource Metadata | [rfc9728.md](rfc9728.md) | Resource server | — |
 | RFC 9901, SD-JWT | [rfc9901.md](rfc9901.md) | Issuer | — |
+| SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) | [sd-jwt-vc.md](sd-jwt-vc.md) | Issuer | — |
 | RFC 10017, OAuth 2.0 for Browser-Based Applications | [rfc10017.md](rfc10017.md) | Authorization server | #2 |
 | OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document-03) | [client-id-metadata-document.md](client-id-metadata-document.md) | Authorization server | #80, #89, #90, #126, #127, #128, #129 |
 | MCP authorization (version 2026-07-28) | [mcp-authorization.md](mcp-authorization.md) | Authorization server and resource server | #104, #105, #127 |

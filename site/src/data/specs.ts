@@ -570,7 +570,29 @@ export const specGroups: SpecGroup[] = [
             'komainu が対応するのは発行者の側だけで、komainu-sd-jwt crate として提供しています。クレームと、選択的に開示できるようにする箇所を渡すと、Disclosure を作り、デコイのハッシュ値を足し、komainu-jose または外部で作った署名で署名します。Disclosure の選択と検証はホルダーと検証者の仕事なので、komainu は行いません。この crate は、まだ認可サーバーには組み込んでいません。',
           ],
         },
-        related: ['rfc9068', 'rfc7523'],
+        related: ['rfc9068', 'rfc7523', 'sd-jwt-vc'],
+        guides: [],
+      },
+      {
+        id: 'sd-jwt-vc',
+        numbers: ['SD-JWT VC draft-28'],
+        urls: ['https://datatracker.ietf.org/doc/html/draft-ietf-oauth-sd-jwt-vc-28'],
+        title: { en: 'SD-JWT-based Verifiable Credentials (SD-JWT VC)', ja: 'SD-JWT-based Verifiable Credentials (SD-JWT VC)' },
+        summary: {
+          en: 'A credential format built on SD-JWT, with a type (vct) and a way to find the issuer\'s key. komainu issues it as a library. An Internet-Draft.',
+          ja: 'SD-JWT を土台にしたクレデンシャルの形式で、種類（vct）と、発行者の鍵を見つける方法を定めています。komainu は発行側をライブラリーとして提供しています。現時点では Internet-Draft です。',
+        },
+        plain: {
+          en: [
+            'SD-JWT says how to hide claims one by one, but not what a credential looks like. SD-JWT VC adds that: a type name (vct) that tells a verifier what kind of credential it holds, a fixed JOSE type (dc+sd-jwt), a list of claims that must never be hidden, and two ways for a verifier to find the issuer\'s key: an x5c certificate chain in the header, or a JWT VC Issuer Metadata document at /.well-known/jwt-vc-issuer.',
+            'komainu covers the issuer side as libraries: komainu-sd-jwt builds and signs the credential and refuses to hide the claims that must stay visible, komainu-jose writes the x5c header, and komainu-vci publishes the issuer metadata. They are not part of the authorization server yet, and Type Metadata and status lists are not made. The draft is with the RFC Editor and may still change, so the checklist is for draft-28 only.',
+          ],
+          ja: [
+            'SD-JWT はクレームを 1 つずつ隠す方法を定めていますが、クレデンシャルがどんな形かは定めていません。SD-JWT VC がそれを補います。検証者がクレデンシャルの種類を知るための型名（vct）、固定の JOSE の型（dc+sd-jwt）、隠してはいけないクレームの一覧、そして検証者が発行者の鍵を見つける 2 つの方法（ヘッダーの x5c 証明書チェーン、または /.well-known/jwt-vc-issuer の JWT VC Issuer Metadata）です。',
+            'komainu は発行側をライブラリーとして提供しています。komainu-sd-jwt がクレデンシャルを作って署名し、隠してはいけないクレームを隠そうとすると拒否します。komainu-jose が x5c ヘッダーを書き、komainu-vci が発行者のメタデータを公開します。いずれもまだ認可サーバーには組み込んでおらず、Type Metadata とステータスリストは作りません。このドラフトは RFC Editor 待ちの段階で、内容が変わる可能性があるため、チェックリストは draft-28 のみを対象にしています。',
+          ],
+        },
+        related: ['rfc9901', 'oid4vci', 'rfc7800'],
         guides: [],
       },
     ],

@@ -38,12 +38,29 @@ pub enum SdJwtError {
         /// The pointer that appeared later.
         pointer: String,
     },
-    /// A claim needed for validation was made selectively disclosable.
+    /// A claim needed for validation was made selectively disclosable. In the `vc` module the
+    /// names of draft-ietf-oauth-sd-jwt-vc-28 section 2.2.2.3 (`vct`, `vct#integrity`,
+    /// `aka_vcts`, `status`) count too.
     #[error("{name:?} must not be selectively disclosable (RFC 9901 section 9.7)")]
     CriticalClaim {
         /// The top-level claim name.
         name: String,
     },
+    /// A claim that an `SdJwtVcBuilder` setter writes is also in the claims.
+    #[error("{name:?} is set by the SD-JWT VC builder and must not be in the claims")]
+    VcClaimConflict {
+        /// The top-level claim name.
+        name: String,
+    },
+    /// An SD-JWT VC claim has a value that is not allowed.
+    #[error("invalid SD-JWT VC claim {name:?}")]
+    InvalidVcClaim {
+        /// The claim name (`vct`, `iss`, `sub`, `vct#integrity`, `aka_vcts` or `status`).
+        name: &'static str,
+    },
+    /// The attached JWS does not have `typ: dc+sd-jwt`.
+    #[error("the JWS header typ is not dc+sd-jwt")]
+    TypMismatch,
     /// The lower bound of `Decoys::Between` is above the upper bound.
     #[error("decoys: min {min} is greater than max {max}")]
     InvalidDecoys {

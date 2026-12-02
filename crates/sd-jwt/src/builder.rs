@@ -18,6 +18,7 @@ pub struct SdJwtBuilder {
     pointers: Vec<String>,
     decoys: Decoys,
     holder_key: Option<Value>,
+    extra_critical: &'static [&'static str],
 }
 
 /// How many decoy digests to add to each object that has `_sd`.
@@ -68,7 +69,20 @@ impl SdJwtBuilder {
             pointers: Vec::new(),
             decoys: Decoys::default(),
             holder_key: None,
+            extra_critical: &[],
         }
+    }
+
+    /// Claim names, besides `CRITICAL`, that `disclosable` must refuse (SD-JWT VC §2.2.2.3).
+    pub(crate) fn extra_critical(mut self, names: &'static [&'static str]) -> Self {
+        self.extra_critical = names;
+        self
+    }
+
+    /// Discards the claims passed to `new` and replaces them. Used by `vc`, which builds them after checking the input.
+    pub(crate) fn with_claims(mut self, claims: Value) -> Self {
+        self.claims = claims;
+        self
     }
 
     /// Makes the value at `pointer` (RFC 6901) selectively disclosable.
@@ -106,6 +120,7 @@ impl SdJwtBuilder {
             pointers,
             decoys,
             holder_key,
+            extra_critical,
         } = self;
 
         // 1. Validate the input.
@@ -133,7 +148,7 @@ impl SdJwtBuilder {
             }
         }
         for p in &parsed {
-            check_critical(root, p)?;
+            check_critical(root, p, extra_critical)?;
         }
         for p in &parsed {
             check_exists(&claims, p)?;
@@ -225,9 +240,14 @@ fn check_reserved(value: &Value, path: &mut Vec<String>) -> Result<(), SdJwtErro
 }
 
 /// Claims a verifier needs must stay in the clear (RFC 9901 §9.7).
-fn check_critical(root: &Map<String, Value>, p: &Pointer) -> Result<(), SdJwtError> {
+fn check_critical(
+    root: &Map<String, Value>,
+    p: &Pointer,
+    extra: &[&str],
+) -> Result<(), SdJwtError> {
     let first = p.tokens[0].as_str();
     let critical = CRITICAL.contains(&first)
+        || extra.contains(&first)
         || (first == "aud"
             && !(p.tokens.len() == 2 && root.get("aud").is_some_and(Value::is_array)));
     if critical {

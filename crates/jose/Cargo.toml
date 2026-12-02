@@ -22,6 +22,7 @@ time.workspace = true
 rsa.workspace = true
 p256.workspace = true
 pkcs8.workspace = true
+x509-cert.workspace = true
 zeroize.workspace = true
 rand.workspace = true
 
