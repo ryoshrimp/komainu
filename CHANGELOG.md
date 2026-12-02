@@ -15,6 +15,12 @@ a breaking change bumps the minor version.
   certificate chain from DER or PEM, and `SignOptions::x5c` adds it in `jws::sign` and
   `jwt::encode`, failing with `JoseError::CertificateKeyMismatch` unless the first certificate
   holds the signing key. The chain is not validated, and verification still ignores `x5c`.
+- `komainu-sd-jwt` issues SD-JWT VCs (draft-ietf-oauth-sd-jwt-vc-28) with the new `vc` module:
+  `SdJwtVcBuilder` sets `vct` and the SD-JWT VC claims, rejects those claim names in the claims
+  and makes `vct`, `vct#integrity`, `aka_vcts` and `status` non-disclosable. `UnsignedSdJwtVc`
+  signs with `typ: dc+sd-jwt`, optionally with `x5c`, or attaches an external JWS
+  ([#37](https://github.com/ryoshrimp/komainu/issues/37)). Token Status List and Type Metadata
+  are not included.
 - The `komainu-sd-jwt` crate issues SD-JWTs ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)):
   Disclosures, decoy digests, `cnf`, and signing with `komainu-jose` or an external signer
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)). It is a library only: the authorization
