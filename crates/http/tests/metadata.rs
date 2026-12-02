@@ -121,6 +121,37 @@ async fn scopes_key_is_absent_without_scopes() {
 }
 
 #[tokio::test]
+async fn authorization_details_types_are_published_only_when_supported() {
+    use komainu_application::AuthorizationDetailTypeDefinition;
+    use komainu_domain::AuthorizationDetailType;
+
+    let harness = Harness::new();
+    let body = json_body(&harness.send(get(PATH, "")).await.body);
+    assert!(body.get("authorization_details_types_supported").is_none());
+
+    let definition = |name: &str| AuthorizationDetailTypeDefinition {
+        detail_type: AuthorizationDetailType::try_new(name).unwrap(),
+        description: "A type".to_owned(),
+    };
+    let harness = Harness::from_config(
+        TestEnv::new(
+            app_config()
+                .with_authorization_details_types(vec![definition("payment"), definition("file")]),
+        ),
+        HttpConfig::new(common::BASE).unwrap(),
+    );
+    let body = json_body(&harness.send(get(PATH, "")).await.body);
+    assert_eq!(
+        body["authorization_details_types_supported"],
+        json!(["payment", "file"])
+    );
+    assert_eq!(
+        serde_json::to_value(harness.state.metadata()).unwrap(),
+        body
+    );
+}
+
+#[tokio::test]
 async fn post_is_not_allowed_and_head_has_no_body() {
     let harness = Harness::new();
     let post = harness.send(request("POST")).await;

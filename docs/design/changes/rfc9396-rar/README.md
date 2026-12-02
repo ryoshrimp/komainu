@@ -1,6 +1,6 @@
 # Rich Authorization Requests（RFC 9396） 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-02
 - 関連: [#31](https://github.com/ryoshrimp/komainu/issues/31)（PAR と RAR。本書は RAR だけ）、[#35](https://github.com/ryoshrimp/komainu/issues/35)（M2）、[#36](https://github.com/ryoshrimp/komainu/issues/36)（OpenID4VCI）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)、[tokens §4.2](../../tokens/README.md#42-audience-と-resource-indicators)、[core](../../core/README.md)、[clients](../../clients/README.md)
 
@@ -369,6 +369,9 @@ pub(crate) fn narrow(
 - DCR（`crates/application/src/registration/`）: メタデータ `authorization_details_types`（文字列の配列）を受け付ける。`supported_types()` にない、または `RegistrationPolicy::allowed_authorization_details_types`（`Option<Vec<AuthorizationDetailType>>`、`None` なら対応 `type` すべて）にない値、20 件超は `invalid_client_metadata`（スコープの検査と同じ扱い）。応答のメタデータに含める。省略時は空。
 - CIMD（`crates/application/src/client_metadata/document.rs`）: 文書の `authorization_details_types` を、`supported_types()` と `ClientMetadataDocumentPolicy::allowed_authorization_details_types`（同じ型）の両方にある値に絞る。文書は拒否しない（`scope` を絞る既存の手順と同じ）。文字列の配列でないときは、ほかのメンバーの型違いと同じ扱いにする。`interpret` には対応 `type` の一覧を引数で渡す。
 - どちらのポリシーにも `with_allowed_authorization_details_types` を足す。サーバーの設定 `[registration]` と `[client_metadata_document]` に `allowed_authorization_details_types`（文字列の配列、省略可）を足す。対応 `type` にない値は起動時のエラー（§4.3 の `BuildError`）。
+- 実装で決まったこと（事実）:
+  - CIMD は、絞った後に 20 件（`Client::MAX_AUTHORIZATION_DETAILS_TYPES`）を超えたら先頭 20 件に打ち切る。文書は拒否しない。
+  - 管理 API で対応外の `type` を渡すと `AdminError::UnsupportedAuthorizationDetailsType` になる。CLI では usage エラーとして報告する。
 
 ### 4.9 保存（マイグレーション 0016）
 

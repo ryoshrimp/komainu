@@ -47,6 +47,13 @@ Grants and endpoints:
   `--access-token-audience` list, else `invalid_target`; the requested values are the audience
   (`aud`) of the access token, opaque or JWT, and the consent screen lists them. A client with two
   or more allowed resources must send `resource` on `POST /token`
+- Rich Authorization Requests ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)):
+  `authorization_details` on `/authorize` and `/token`. The server defines the types it supports
+  (`[[authorization_details_types]]`), and each client may use only the types in its
+  `--authorization-details-types` list, else `invalid_authorization_details`. The consent screen
+  shows every element, and the granted elements are in the token response, the JWT access token
+  and the introspection answer. A library user checks the content of a `type` with the
+  `AuthorizationDetailsPolicy` port. See [Rich Authorization Requests](#rich-authorization-requests-rfc-9396)
 - Bearer token helper for a resource server in the same process ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750),
   the `komainu-resource-server` crate, `komainu::resource_server` without the `jwt` and
   `introspection` verifiers): an axum layer that reads the `Authorization`
@@ -250,6 +257,7 @@ komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--output text|json]
                       [--access-token-format opaque|jwt] [--access-token-audience URI]...
                       [--access-token-signing-alg RS256|ES256]
+                      [--authorization-details-types "type1 type2"]
 komainu client create --name NAME --auth-method private_key_jwt --grant-type client_credentials
                       (--jwks-file PATH | --jwks-uri URL) [--scope "a b"]
 komainu client list | show | update | rotate-secret | disable | enable | delete
@@ -443,6 +451,25 @@ Run `komainu migrate` (migration `0010`; existing grants get the audience of the
   consent screen shows once more.
 
 The full list is in [docs/security/rfc8707.md](docs/security/rfc8707.md#upgrading).
+
+## Rich Authorization Requests (RFC 9396)
+
+Declare the types the server supports, then give each client the ones it may use:
+
+```toml
+[[authorization_details_types]]
+type = "payment_initiation"
+description = "Initiate a payment from your account"
+```
+
+```sh
+komainu client create --name bank-app --redirect-uri https://app.example/cb --scope read \
+  --access-token-audience https://bank.example \
+  --authorization-details-types "payment_initiation"
+```
+
+See [docs/getting-started.md](docs/getting-started.md#rich-authorization-requests-optional) and
+the checklist [docs/security/rfc9396.md](docs/security/rfc9396.md).
 
 ## Embedding as a library
 

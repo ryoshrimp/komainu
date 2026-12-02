@@ -44,6 +44,11 @@ description = "Read your data"
 [[scopes]]
 name = "write"
 description = "Modify your data"
+
+# Optional, RFC 9396: the authorization_details types this server supports
+[[authorization_details_types]]
+type = "payment_initiation"
+description = "Initiate a payment from your account"
 ```
 
 All other items have defaults; see [config/komainu.example.toml](../config/komainu.example.toml).
@@ -279,6 +284,34 @@ with the keys of `GET /jwks`.
    (`jwt access token client uses a signing algorithm that is not enabled`). The server still
    starts. `komainu client update CLIENT_ID --access-token-signing-alg ...` or putting the
    algorithm back fixes it. Registering or updating such a client is refused (exit code 2).
+
+## Rich authorization requests (optional)
+
+`authorization_details` (RFC 9396) asks for a permission that a scope cannot express. Define the
+types in the configuration (`[[authorization_details_types]]` above), then give a client the types
+it may use:
+
+```sh
+komainu client create --name bank-app --redirect-uri https://localhost:3000/callback --scope read \
+  --access-token-audience https://bank.example \
+  --authorization-details-types "payment_initiation"
+```
+
+`komainu client update CLIENT_ID --authorization-details-types ""` removes the types, and leaving
+the option out keeps them. A client with no types, or a request for a type that the server does not
+support, gets `invalid_authorization_details`. The client sends the JSON array on `/authorize`
+(URL-encoded):
+
+```
+authorization_details=[{"type":"payment_initiation","locations":["https://bank.example"],"instructedAmount":{"currency":"EUR","amount":"123.50"}}]
+```
+
+The user sees the element on the consent screen, and the token response has the granted
+`authorization_details`; a JWT access token has the same claim, and `POST /introspect` returns it.
+A `locations` value must be in the client's `--access-token-audience` list. Write an amount as a
+string, because numbers do not keep their notation. `GET /.well-known/oauth-authorization-server`
+lists the types in `authorization_details_types_supported`. See
+[docs/security/rfc9396.md](security/rfc9396.md).
 
 ## Token introspection
 
