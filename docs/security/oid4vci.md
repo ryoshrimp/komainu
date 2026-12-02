@@ -4,14 +4,16 @@
 (*OpenID4VCI*) says how a wallet gets a verifiable credential from a credential issuer: the issuer
 publishes metadata that describes the credentials it can issue, and the wallet then asks for one
 at the Credential Endpoint with an access token from an authorization server. komainu ships the
-metadata in `komainu-vci` (the type `CredentialIssuerMetadata`) for a **credential issuer**. This
+metadata, the Nonce Endpoint and the verification of key proofs in `komainu-vci` (the types
+`CredentialIssuerMetadata`, `NonceIssuer` and `ProofVerifier`) for a **credential issuer**. This
 page lists the requirements that concern a credential issuer and says whether komainu meets them.
 The Credential Endpoint and the rest of the issuance flow are not built yet.
 
 - Checked on: 2026-12-02, against the code at the commit that adds this file.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
-- Design notes: [Credential Issuer metadata design](../design/changes/credential-issuer-metadata/README.md).
+- Design notes: [Credential Issuer metadata design](../design/changes/credential-issuer-metadata/README.md),
+  [Nonce Endpoint and jwt proof design](../design/changes/nonce-endpoint-jwt-proof/README.md).
 - See also: the [RFC 9728 checklist](rfc9728.md) and the [RFC 8414 checklist](rfc8414.md).
 
 `Status` is one of:
@@ -67,7 +69,9 @@ When the Todo of #36 is split into one issue for each feature, the rows are renu
 | §3.5, §4.1.1, §5, §6, §12.3 | Authorization server requirements (Pre-Authorized Code grant, authorization details, authorization server metadata) | Gap (#36) | komainu's authorization server does not support the Pre-Authorized Code grant or `authorization_details` for credentials yet, and its metadata does not say that it can serve a credential issuer |
 | §4 | Credential Offer (by value and by reference, the grants and the QR code or link) | Gap (#36) | There is no Credential Offer yet |
 | §8 | Credential Endpoint (request, key proof, response, errors) | Gap (#36) | The endpoint does not exist. The `credential_endpoint` of the metadata does not answer |
-| §7 | Nonce Endpoint (`c_nonce`) | Gap (#36) | There is no Nonce Endpoint |
+| §7 | Nonce Endpoint (`c_nonce`) | Met | `NonceIssuer::router(&metadata)` serves `POST` at `nonce_endpoint` and answers `200` with `{"c_nonce": ...}` and `Cache-Control: no-store`. A nonce is a string protected with HMAC-SHA256 and is not stored, so it can be used again until it expires (§13.8 allows that) ([nonce.rs](../../crates/vci/src/nonce.rs)). The `DPoP-Nonce` header is a Gap (#32) |
+| App. F | Key proof of type `jwt`: `typ` `openid4vci-proof+jwt`, an `alg` the configuration lists (not `none`, not a MAC), the key in `jwk` (no private key; komainu accepts only a key in the `jwk` header, so a proof with `kid` or `x5c` is refused), `aud` the Credential Issuer Identifier, `iat`, the `nonce` when a Nonce Endpoint exists, and `iss`, which must equal the `client_id` when it is present and must be left out for an anonymous Pre-Authorized Code request | Met | `ProofVerifier::verify` checks each of them, and `VerifiedProof::key()` is the key to bind the credential to ([proof.rs](../../crates/vci/src/proof.rs)). It does not parse the `proofs` object of the request, and does not check who owns the key |
+| App. F | Key proof of type `di_vp`, `attestation`, and `x5c`, `kid` (DID), `trust_chain` or a key attestation in a `jwt` proof | Gap (#36) | Only the `jwt` proof with `jwk` is supported. Key attestation is also tracked in #39 |
 | §9 | Deferred Credential Endpoint | Gap (#36) | There is no Deferred Credential Endpoint |
 | §11 | Notification Endpoint | Gap (#36) | There is no Notification Endpoint |
 | §10 | Encryption of the Credential Request and Response | Gap (#36) | Encryption is not supported |

@@ -1,6 +1,6 @@
 # Nonce エンドポイントと `jwt` proof の検証 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-02
 - 関連: [#36](https://github.com/ryoshrimp/komainu/issues/36)（OpenID4VCI）、[#32](https://github.com/ryoshrimp/komainu/issues/32)（DPoP）、[#39](https://github.com/ryoshrimp/komainu/issues/39)（鍵の証明、HAIP）、[OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)（以下 OID4VCI）§7、§8.2、§8.3.1.2、§12.2.4、§13.8、Appendix F.1 と F.4、設計書 [credential-issuer-metadata](../credential-issuer-metadata/README.md)
 
