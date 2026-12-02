@@ -58,6 +58,11 @@ Grants and endpoints:
   `Router` that serves it at `/.well-known/oauth-protected-resource` plus the resource's path,
   `BearerConfig::with_metadata` puts its URL in the `resource_metadata` of the challenge, and
   `Komainu::protected_resource_metadata` fills `authorization_servers` with komainu's issuer
+- Credential Issuer metadata ([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §12.2): the `komainu-vci` crate builds and checks the
+  JSON document (Credential configurations for `dc+sd-jwt` and `mso_mdoc`, their claims and
+  display) and an axum `Router` that serves it at `/.well-known/openid-credential-issuer` plus the
+  issuer's path. There is no Credential endpoint yet, so komainu cannot issue credentials; do not
+  publish this metadata in production until it exists
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
   also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
   `private_key_jwt`, the jwt-bearer grant and the signing algorithms, and `registration_endpoint`
@@ -457,6 +462,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-adapter-reqwest` | `ReqwestJwksFetcher` and `ReqwestMetadataDocumentFetcher`, which fetch client `jwks_uri` and client ID metadata documents |
 | `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
+| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; depends on no other komainu crate; no Credential endpoint yet |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
 | `komainu-jose` | JWS, JWK and JWT with RS256 and ES256 |

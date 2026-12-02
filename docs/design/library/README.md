@@ -171,7 +171,7 @@ crate の名前は、実装の技術名（`adapter-postgres`、`adapter-std`、`
 
 ### 4.6 公開の順序の検証
 
-- `scripts/release.py` は、公開の順序 `ORDER`（`komainu-jose`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-reqwest`、`komainu-testkit`、`komainu-adapter-postgres`、`komainu-resource-server`、`komainu-http`、`komainu`、`komainu-server`）を持つ。
+- `scripts/release.py` は、公開の順序 `ORDER`（`komainu-jose`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-reqwest`、`komainu-testkit`、`komainu-adapter-postgres`、`komainu-resource-server`、`komainu-vci`、`komainu-http`、`komainu`、`komainu-server`）を持つ。
 - `komainu-testkit` を `komainu-adapter-postgres`、`komainu-http`、`komainu`、`komainu-server` より前に置く。この 4 つは `komainu-testkit` をバージョンつきの dev-dependency に持ち、`cargo publish -p` はそれをレジストリから解決するためである（`docs/releasing.md`）。
 - `komainu-application` は `komainu-testkit` を、バージョンを書かないパスだけの dev-dependency として持つ。testkit が application に依存していて循環するためである。この依存は順序の検査の対象にしない。
 - `check_order` は `cargo metadata --no-deps --format-version 1 --locked`（`load_packages`）の結果と `ORDER` を、cargo や crates.io を呼ぶ前に照合する。見つける問題は、`ORDER` にない crate、未知の crate、重複、公開しない crate が `ORDER` にあること、依存する crate より前に置かれていること、の 5 種類である。

@@ -126,7 +126,7 @@ export const ja: Ui = {
   specs: {
     title: '対応仕様 | komainu',
     description:
-      'komainu が実装している OAuth 2.0 関連仕様の一覧です。仕様ごとに 1 行の説明と、要件単位のチェックリストがあります。',
+      'komainu が実装している OAuth 2.0 とその関連仕様の一覧です。仕様ごとに 1 行の説明と、要件単位のチェックリストがあります。',
     eyebrow: '対応仕様',
     heading: 'komainu が実装している仕様',
     lead: '1 行が 1 つの仕様で、それぞれの目的を一文で説明しています。各仕様の対応状況は、チェックリストで要件単位に確認できます。',
@@ -137,7 +137,7 @@ export const ja: Ui = {
     jose: '基盤: komainu-jose',
     joseText: 'JWT の署名と検証は、komainu 独自のクレートで実装しています。このクレートは次の仕様に準拠します。',
     notYet: '未対応の仕様',
-    notYetText: 'OpenID Connect、PAR、DPoP、クレデンシャル発行（OpenID4VCI）、FAPI 2.0 は対応予定で、まだ実装していません。',
+    notYetText: 'OpenID Connect、PAR、DPoP、OpenID4VCI による Credential の発行（Credential エンドポイントなど）、FAPI 2.0 は対応予定で、まだ実装していません。',
     follow: 'ロードマップを GitHub で見る →',
   },
   spec: {
