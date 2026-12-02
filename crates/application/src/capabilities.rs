@@ -37,6 +37,8 @@ pub struct ServerCapabilities {
     pub revocation_endpoint_auth_signing_algs: Vec<Algorithm>,
     /// Same as `revocation_endpoint_auth_signing_algs`.
     pub introspection_endpoint_auth_signing_algs: Vec<Algorithm>,
+    /// `[Es256, Rs256]`: the algorithms of a DPoP proof (RFC 9449 §5.1). Always present.
+    pub dpop_signing_algs: Vec<Algorithm>,
     /// `ApplicationConfig::scopes` names, in configuration order. May be empty.
     pub scopes: Vec<ScopeToken>,
     /// The `supported_types()` of the `AuthorizationDetailsPolicy`, in its order. May be empty.
@@ -68,6 +70,7 @@ impl ServerCapabilities {
             token_endpoint_auth_signing_algs: algs.clone(),
             introspection_endpoint_auth_signing_algs: algs.clone(),
             revocation_endpoint_auth_signing_algs: algs,
+            dpop_signing_algs: vec![Algorithm::Es256, Algorithm::Rs256],
             scopes: config.scopes.iter().map(|s| s.name.clone()).collect(),
             authorization_details_types: authorization_details
                 .supported_types()

@@ -89,7 +89,10 @@ a breaking change bumps the minor version.
   `cnf.jkt` in a JWT access token and in the introspection response), and so is the refresh token
   of a public client. A client with `dpop_bound_access_tokens` must send a proof. With a nonce
   secret configured (`DpopPolicy::with_nonce`), the endpoint answers `use_dpop_nonce` and sends
-  `DPoP-Nonce`. The CORS preflight of `/token` and `/revoke` allows the `DPoP` header.
+  `DPoP-Nonce`. The CORS preflight of `/token` and `/revoke` allows the `DPoP` header. The authorization server metadata has
+  `dpop_signing_alg_values_supported` (`["ES256", "RS256"]`), and `ServerCapabilities` has the
+  field `dpop_signing_algs`. The server reads the `[dpop]` section (`iat_leeway_secs`,
+  `nonce_secret`, `nonce_lifetime_secs`).
 - `GET /authorize` accepts `dpop_jkt` (RFC 9449 §10). The authorization code is then bound to that
   key: the token request needs a proof of the same key, or it fails with `invalid_grant`. A
   malformed or repeated `dpop_jkt` is `invalid_request`. `AuthorizeParams` has the new field

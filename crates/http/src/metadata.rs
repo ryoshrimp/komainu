@@ -13,8 +13,8 @@ use crate::state::{AppState, HttpConfig};
 
 /// RFC 8414 authorization server metadata, serialized as the response body.
 ///
-/// Field names are the RFC 8414 / RFC 7009 / RFC 7636 / RFC 7662 / RFC 9396 / RFC 9701 member names. It
-/// implements [`IntoResponse`], so an embedder can return it from its own route (for example when
+/// Field names are the RFC 8414 / RFC 7009 / RFC 7636 / RFC 7662 / RFC 9396 / RFC 9449 / RFC 9701
+/// member names. It implements [`IntoResponse`], so an embedder can return it from its own route (for example when
 /// the issuer has a path, see `komainu::Komainu::metadata`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
@@ -49,6 +49,8 @@ pub struct AuthorizationServerMetadata {
     pub code_challenge_methods_supported: Vec<&'static str>,
     /// Always `true` (RFC 9207). Serialized after `code_challenge_methods_supported`.
     pub authorization_response_iss_parameter_supported: bool,
+    /// RFC 9449 §5.1. The algorithms of a DPoP proof; always present.
+    pub dpop_signing_alg_values_supported: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scopes_supported: Vec<String>,
     /// RFC 9396 §10. The types the `AuthorizationDetailsPolicy` supports; omitted when it
@@ -138,6 +140,11 @@ impl AuthorizationServerMetadata {
                 .map(|v| v.as_str())
                 .collect(),
             authorization_response_iss_parameter_supported: true,
+            dpop_signing_alg_values_supported: capabilities
+                .dpop_signing_algs
+                .iter()
+                .map(|v| v.as_str())
+                .collect(),
             scopes_supported: capabilities
                 .scopes
                 .iter()
