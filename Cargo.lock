@@ -2189,11 +2189,13 @@ name = "komainu-application"
 version = "0.1.0-alpha.4"
 dependencies = [
  "base64 0.23.1",
+ "hmac",
  "komainu-domain",
  "komainu-jose",
  "komainu-testkit",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "time",
  "uuid",

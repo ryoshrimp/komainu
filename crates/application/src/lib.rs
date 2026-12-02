@@ -16,6 +16,9 @@ pub mod client_metadata;
 pub mod config;
 pub mod context;
 pub mod deps;
+// Nothing calls the nonce functions until the token endpoint uses DPoP (T4).
+#[cfg_attr(not(test), expect(dead_code))]
+mod dpop;
 pub mod ids;
 pub mod maintenance;
 pub mod port;
@@ -43,7 +46,8 @@ pub use authorization::{
 pub use authorization_details::InvalidDetailsReason;
 pub use capabilities::{ResponseMode, ResponseType, ServerCapabilities};
 pub use config::{
-    ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, HostPattern,
+    ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, DpopNonceConfig,
+    DpopNonceSecret, DpopPolicy, DpopPolicyError, HostPattern, InvalidNonceSecret,
     RegistrationMode, RegistrationPolicy, ScopeDefinition,
 };
 pub use context::RequestContext;
