@@ -1,6 +1,6 @@
 # RFC 9449 DPoP 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-02
 - 関連: Issue #32（トラッキング #35）、[cnf クレームと JWK Thumbprint URI](../cnf-claim-jwk-thumbprint-uri/README.md)、[RAR](../rfc9396-rar/README.md)、[リソースサーバー](../../resource-server/README.md)、RFC 9449、RFC 7800、RFC 7638、RFC 9728
 

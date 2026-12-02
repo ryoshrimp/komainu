@@ -313,6 +313,25 @@ string, because numbers do not keep their notation. `GET /.well-known/oauth-auth
 lists the types in `authorization_details_types_supported`. See
 [docs/security/rfc9396.md](security/rfc9396.md).
 
+## DPoP (optional)
+
+A client that sends a DPoP proof (RFC 9449) in the `DPoP` header of `POST /token` gets an access
+token bound to its key (`token_type` `DPoP`); without a proof it gets a Bearer token as before.
+`komainu client create` and `client update` have `--dpop-bound-access-tokens true` to make a
+client send one. The `[dpop]` section is optional:
+
+```toml
+[dpop]
+iat_leeway_secs = 60          # how far a proof's iat may be from now, 1 to 600
+nonce_secret = ""             # standard base64, 32 bytes or more. Empty: no DPoP-Nonce
+nonce_lifetime_secs = 300     # 10 to 3600
+```
+
+Make a `nonce_secret` with `komainu key generate-encryption-key` and prefer the environment
+variable `KOMAINU_DPOP__NONCE_SECRET` to the file. With a secret, the token endpoint answers a
+proof without a valid nonce with `use_dpop_nonce` and a `DPoP-Nonce` header. See
+[docs/security/rfc9449.md](security/rfc9449.md).
+
 ## Token introspection
 
 A resource server can ask komainu whether an access token is active with `POST /introspect`
