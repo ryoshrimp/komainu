@@ -11,6 +11,13 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu-jose` can sign a JWS with its public key in the `jwk` header (`SignOptions::embed_jwk`)
+  and verify one with that key (`jws::verify_embedded_jwk`, which returns `EmbeddedKeyVerified`).
+  It rejects `x5c`, `x5u` and `jku`, private key parameters in `jwk`, and a key that does not
+  match `alg`. It does not decide whether the embedded key is trusted. These are parts for
+  OpenID for Verifiable Credential Issuance
+  ([#36](https://github.com/ryoshrimp/komainu/issues/36)) and DPoP
+  ([#32](https://github.com/ryoshrimp/komainu/issues/32)).
 - `komainu-jose` can write the `x5c` header (RFC 7515 §4.1.6): `CertificateChain` reads an X.509
   certificate chain from DER or PEM, and `SignOptions::x5c` adds it in `jws::sign` and
   `jwt::encode`, failing with `JoseError::CertificateKeyMismatch` unless the first certificate
@@ -25,7 +32,6 @@ a breaking change bumps the minor version.
   (draft-ietf-oauth-sd-jwt-vc-28 §4), with either a `jwks_uri` or an inline `JwkSet`. It checks
   that the issuer is an `https` URL, and its `router()` serves it at
   `/.well-known/jwt-vc-issuer` ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
-  `komainu-vci` now depends on `komainu-jose`.
 - The `komainu-sd-jwt` crate issues SD-JWTs ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)):
   Disclosures, decoy digests, `cnf`, and signing with `komainu-jose` or an external signer
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)). It is a library only: the authorization
@@ -35,9 +41,13 @@ a breaking change bumps the minor version.
   builder that checks the identifier, the authorization servers, the display and the Credential
   configurations for `dc+sd-jwt` and `mso_mdoc` (`CredentialConfiguration`, `ClaimDescription`,
   `IssuerDisplay`, `CredentialDisplay`). It serializes to the JSON document, and its `router()`
-  serves it at `/.well-known/openid-credential-issuer`. The crate depends only on `komainu-jose`,
-  for `JwkSet`. There is no Credential endpoint yet, so komainu cannot issue credentials, and the
-  metadata must not be published in production until it exists. The checklist is
+  serves it at `/.well-known/openid-credential-issuer`. It also has a Nonce Endpoint (§7:
+  `NonceKey`, `NonceIssuer`, whose `router` answers `POST` with a stateless `c_nonce`) and publishes
+  `nonce_endpoint` when a configuration has `key_binding`. `ProofVerifier` checks the `jwt` proof of a
+  Credential Request (Appendix F.1: `typ`, algorithm, the `jwk` header, `aud`, `iss`, `iat`, and the
+  `c_nonce`) and returns the key to bind the credential to; it always requires a nonce. The crate
+  depends on no komainu crate other than `komainu-jose`. There is no Credential endpoint yet, so komainu cannot issue
+  credentials, and the metadata must not be published in production until it exists. The checklist is
   [docs/security/oid4vci.md](docs/security/oid4vci.md).
 - The `cnf` claim (RFC 7800) and JWK Thumbprint URI (RFC 9278), as parts for DPoP
   ([#32](https://github.com/ryoshrimp/komainu/issues/32)). `komainu-jose` has `JwkThumbprint`,
@@ -84,6 +94,10 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- Breaking: `CredentialConfiguration::key_binding` takes only `ES256` and `RS256`, the algorithms
+  `komainu-jose` can verify. `build()` rejects other names, such as `EdDSA`, with
+  `ConfigurationError::InvalidProofSigningAlgorithm`
+  ([#36](https://github.com/ryoshrimp/komainu/issues/36)).
 - `BearerLayer` answers `401 invalid_token` to a token that has a `cnf` claim, whether it
   is a JWT or comes from an introspection response, because it does not check the proof of possession. A token with a
   `cnf` that cannot be read is also `401 invalid_token`

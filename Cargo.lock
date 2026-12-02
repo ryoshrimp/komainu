@@ -2362,11 +2362,16 @@ name = "komainu-vci"
 version = "0.1.0-alpha.4"
 dependencies = [
  "axum",
+ "base64 0.23.1",
+ "hmac",
  "http-body-util",
  "komainu-jose",
+ "rand 0.10.4",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
+ "time",
  "tokio",
  "tower",
  "url",

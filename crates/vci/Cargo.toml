@@ -1,6 +1,6 @@
 [package]
 name = "komainu-vci"
-description = "Credential Issuer support for komainu: OpenID for Verifiable Credential Issuance 1.0 Credential Issuer metadata"
+description = "Credential Issuer support for komainu: OpenID for Verifiable Credential Issuance 1.0 Credential Issuer metadata, Nonce Endpoint and key proof verification"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,6 +20,11 @@ serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
 thiserror.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+rand.workspace = true
+base64.workspace = true
+time.workspace = true
 
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }

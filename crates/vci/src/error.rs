@@ -61,8 +61,10 @@ pub enum ConfigurationError {
     /// A signing algorithm is listed twice.
     #[error("credential signing algorithm is listed twice")]
     DuplicateSigningAlgorithm,
-    /// The proof signing algorithm list is empty, or has an invalid JOSE name.
-    #[error("proof signing algorithms must be a non-empty list of asymmetric JOSE algorithm names")]
+    /// The proof signing algorithm list is empty, or has a name that komainu cannot verify.
+    #[error(
+        "proof signing algorithms must be a non-empty list of JOSE algorithms that komainu can verify (ES256, RS256)"
+    )]
     InvalidProofSigningAlgorithm,
     /// A proof signing algorithm is listed twice.
     #[error("proof signing algorithm is listed twice")]
@@ -117,4 +119,55 @@ pub enum IssuerMetadataError {
     /// The JWK Set has no key.
     #[error("jwks must have at least one key")]
     EmptyJwks,
+}
+
+/// Why a [`NonceKey`](crate::NonceKey) or a nonce could not be made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum NonceError {
+    /// The secret of a `NonceKey` is shorter than 32 bytes.
+    #[error("nonce key must be at least 32 bytes")]
+    KeyTooShort,
+    /// The random number generator of the OS failed.
+    #[error("the OS random number generator failed")]
+    Random,
+}
+
+/// Why a proof of possession was not accepted by [`ProofVerifier`](crate::ProofVerifier).
+///
+/// [`error_code`](Self::error_code) is the `error` of the Credential Error Response
+/// (OID4VCI §8.3.1.2). The `reason` strings are for logs and are not part of the specification.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProofError {
+    /// The credential configuration id is not in the metadata.
+    #[error("unknown credential configuration")]
+    UnknownCredentialConfiguration,
+    /// The configuration has no `key_binding`, so it takes no proof.
+    #[error("the credential configuration does not bind a key")]
+    KeyBindingNotSupported,
+    /// The proof is not acceptable.
+    #[error("invalid proof: {reason}")]
+    InvalidProof {
+        /// What was wrong, for logs.
+        reason: &'static str,
+    },
+    /// The `nonce` of the proof is not a valid `c_nonce`. The wallet should fetch a new one.
+    #[error("invalid nonce: {reason}")]
+    InvalidNonce {
+        /// What was wrong, for logs.
+        reason: &'static str,
+    },
+}
+
+impl ProofError {
+    /// The `error` value of the Credential Error Response (OID4VCI §8.3.1.2).
+    pub fn error_code(&self) -> &'static str {
+        match self {
+            Self::UnknownCredentialConfiguration => "unknown_credential_configuration",
+            Self::KeyBindingNotSupported => "invalid_credential_request",
+            Self::InvalidProof { .. } => "invalid_proof",
+            Self::InvalidNonce { .. } => "invalid_nonce",
+        }
+    }
 }

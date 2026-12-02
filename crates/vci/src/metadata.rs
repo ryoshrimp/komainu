@@ -58,6 +58,11 @@ pub struct CredentialIssuerMetadata {
     authorization_servers: Vec<String>,
     #[serde(serialize_with = "serialize_url")]
     credential_endpoint: Url,
+    #[serde(
+        serialize_with = "serialize_url_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    nonce_endpoint: Option<Url>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     display: Vec<IssuerDisplay>,
     credential_configurations_supported: Configurations,
@@ -65,6 +70,13 @@ pub struct CredentialIssuerMetadata {
 
 fn serialize_url<S: Serializer>(url: &Url, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(url.as_str())
+}
+
+fn serialize_url_opt<S: Serializer>(url: &Option<Url>, s: S) -> Result<S::Ok, S::Error> {
+    match url {
+        Some(url) => serialize_url(url, s),
+        None => s.serialize_none(),
+    }
 }
 
 /// The configurations in the order they were added, serialized as a JSON object.
@@ -143,12 +155,27 @@ impl CredentialIssuerMetadata {
         &self.credential_endpoint
     }
 
+    /// `{credential_issuer}/nonce` when at least one configuration has `key_binding`, otherwise
+    /// `None` (and the member is left out of the metadata).
+    ///
+    /// Serve it with [`NonceIssuer::router`](crate::NonceIssuer::router).
+    pub fn nonce_endpoint(&self) -> Option<&Url> {
+        self.nonce_endpoint.as_ref()
+    }
+
     /// The ids of the configurations in the order they were added.
     pub fn credential_configuration_ids(&self) -> impl Iterator<Item = &str> {
         self.credential_configurations_supported
             .0
             .iter()
             .map(|(id, _)| id.as_str())
+    }
+
+    pub(crate) fn configurations(&self) -> impl Iterator<Item = (&str, &CredentialConfiguration)> {
+        self.credential_configurations_supported
+            .0
+            .iter()
+            .map(|(id, c)| (id.as_str(), c))
     }
 
     /// `/.well-known/openid-credential-issuer` followed by the identifier's path (OID4VCI
@@ -304,8 +331,13 @@ impl CredentialIssuerMetadataBuilder {
                     source,
                 })?;
         }
+        let has_key_binding = self
+            .configurations
+            .iter()
+            .any(|(_, c)| c.proof_signing_algs().is_some());
         Ok(CredentialIssuerMetadata {
-            credential_endpoint: credential_endpoint(&issuer),
+            credential_endpoint: endpoint_url(&issuer, "credential"),
+            nonce_endpoint: has_key_binding.then(|| endpoint_url(&issuer, "nonce")),
             credential_issuer: self.credential_issuer,
             authorization_servers: self.authorization_servers,
             display: self.display,
@@ -314,13 +346,13 @@ impl CredentialIssuerMetadataBuilder {
     }
 }
 
-/// `credential` appended to the path of `issuer`.
-fn credential_endpoint(issuer: &Url) -> Url {
+/// `segment` appended to the path of `issuer`.
+fn endpoint_url(issuer: &Url, segment: &str) -> Url {
     let mut url = issuer.clone();
     let path = if issuer.path().ends_with('/') {
-        format!("{}credential", issuer.path())
+        format!("{}{segment}", issuer.path())
     } else {
-        format!("{}/credential", issuer.path())
+        format!("{}/{segment}", issuer.path())
     };
     url.set_path(&path);
     url

@@ -21,6 +21,7 @@ pub const DEFAULT_MAX_TOKEN_LEN: usize = 8192;
 pub struct SignOptions {
     typ: Option<String>,
     x5c: Option<CertificateChain>,
+    embed_jwk: bool,
 }
 
 impl SignOptions {
@@ -44,6 +45,15 @@ impl SignOptions {
     /// the default [`DEFAULT_MAX_TOKEN_LEN`].
     pub fn x5c(mut self, chain: CertificateChain) -> Self {
         self.x5c = Some(chain);
+        self
+    }
+
+    /// Writes the public key of the signing key as the `jwk` header parameter.
+    ///
+    /// The value is the JSON object of [`VerifyingKey::to_jwk`], with no private key
+    /// parameters. Verify such a token with [`verify_embedded_jwk`].
+    pub fn embed_jwk(mut self) -> Self {
+        self.embed_jwk = true;
         self
     }
 }
@@ -157,6 +167,7 @@ struct HeaderOut<'a> {
     kid: Option<&'a Kid>,
     typ: Option<&'a str>,
     x5c: Option<&'a [Vec<u8>]>,
+    jwk: Option<Value>,
 }
 
 impl Serialize for HeaderOut<'_> {
@@ -173,14 +184,18 @@ impl Serialize for HeaderOut<'_> {
             let chain: Vec<String> = chain.iter().map(|der| STANDARD.encode(der)).collect();
             map.serialize_entry("x5c", &chain)?;
         }
+        if let Some(jwk) = &self.jwk {
+            map.serialize_entry("jwk", jwk)?;
+        }
         map.end()
     }
 }
 
 /// Signs `payload` and returns a JWS Compact string.
 ///
-/// The header has `alg` (from the key), `kid` (if the key has one), `typ` (if set) and `x5c` (if
-/// set, see [`SignOptions::x5c`]), in this order.
+/// The header has `alg` (from the key), `kid` (if the key has one), `typ` (if set), `x5c` (if
+/// set, see [`SignOptions::x5c`]) and `jwk` (if [`SignOptions::embed_jwk`] was called), in this
+/// order.
 pub fn sign(payload: &[u8], key: &SigningKey, options: &SignOptions) -> Result<String, JoseError> {
     if let Some(typ) = &options.typ {
         check_typ(typ)?;
@@ -190,11 +205,20 @@ pub fn sign(payload: &[u8], key: &SigningKey, options: &SignOptions) -> Result<S
     {
         return Err(JoseError::CertificateKeyMismatch);
     }
+    let jwk = if options.embed_jwk {
+        Some(
+            serde_json::from_str(&key.verifying_key().to_jwk())
+                .map_err(|_| JoseError::Encoding("header"))?,
+        )
+    } else {
+        None
+    };
     let header = serde_json::to_vec(&HeaderOut {
         alg: key.algorithm(),
         kid: key.kid(),
         typ: options.typ.as_deref(),
         x5c: options.x5c.as_ref().map(CertificateChain::certificates),
+        jwk,
     })
     .map_err(|_| JoseError::Encoding("header"))?;
     let signing_input = format!("{}.{}", b64::encode(header), b64::encode(payload));
@@ -216,6 +240,11 @@ fn header_str(
 }
 
 fn parse_header(bytes: &[u8]) -> Result<Header, JoseError> {
+    parse_header_map(bytes).map(|(header, _)| header)
+}
+
+/// Like [`parse_header`], and also returns the header members.
+fn parse_header_map(bytes: &[u8]) -> Result<(Header, serde_json::Map<String, Value>), JoseError> {
     let map = json::parse_object(bytes, Kind::Header)?;
     let Some(Value::String(alg)) = map.get("alg") else {
         return Err(JoseError::Malformed("header.alg"));
@@ -229,7 +258,7 @@ fn parse_header(bytes: &[u8]) -> Result<Header, JoseError> {
         .transpose()?;
     let typ = header_str(&map, "typ", "header.typ")?;
     let cty = header_str(&map, "cty", "header.cty")?;
-    Ok(Header { alg, kid, typ, cty })
+    Ok((Header { alg, kid, typ, cty }, map))
 }
 
 /// A compact token split into segments, each base64url-decoded.
@@ -326,6 +355,71 @@ pub fn verify(
         }
     }
     Ok(Verified { header, payload })
+}
+
+/// A JWS verified with the public key in its `jwk` header parameter.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct EmbeddedKeyVerified {
+    /// The header.
+    pub header: Header,
+    /// The key read from the `jwk` header parameter.
+    pub key: VerifyingKey,
+    /// The payload bytes.
+    pub payload: Vec<u8>,
+}
+
+/// Verifies a JWS Compact string with the public key in its `jwk` header parameter.
+///
+/// This only proves that the signer holds the private key of the embedded `jwk`. It does not
+/// decide whether that key is trusted; the caller must. A `kid` header is not rejected.
+///
+/// Checks in order: the required `typ` (`InvalidValue` if it is ill-formed), the token shape
+/// and header (as [`verify`]), `typ` (`InvalidTyp`), `x5c`, `x5u` and `jku`
+/// (`UnsupportedHeader`), `jwk` (`KeyNotFound` if missing, `Malformed("header.jwk")` if not an
+/// object, `InvalidKey` for private key parameters or an unsupported key), the key against
+/// `alg` (`AlgorithmMismatch`), and the signature (`InvalidSignature`).
+pub fn verify_embedded_jwk(
+    token: &str,
+    options: &VerifyOptions,
+) -> Result<EmbeddedKeyVerified, JoseError> {
+    if let Some(typ) = &options.typ {
+        check_typ(typ)?;
+    }
+    let Segments {
+        header_b64,
+        payload_b64,
+        header_bytes,
+        payload,
+        signature,
+    } = split(token, options.max_token_len)?;
+    let (header, map) = parse_header_map(&header_bytes)?;
+    if let Some(required) = &options.typ {
+        match header.typ() {
+            Some(typ) if typ_matches(typ, required) => {}
+            _ => return Err(JoseError::InvalidTyp),
+        }
+    }
+    for name in ["x5c", "x5u", "jku"] {
+        if map.contains_key(name) {
+            return Err(JoseError::UnsupportedHeader(name));
+        }
+    }
+    let key = match map.get("jwk") {
+        None => return Err(JoseError::KeyNotFound),
+        Some(Value::Object(jwk)) => VerifyingKey::from_jwk_map(jwk)?,
+        Some(_) => return Err(JoseError::Malformed("header.jwk")),
+    };
+    if key.algorithm() != header.algorithm() {
+        return Err(JoseError::AlgorithmMismatch);
+    }
+    let signing_input = &token[..header_b64.len() + 1 + payload_b64.len()];
+    key.verify_raw(signing_input.as_bytes(), &signature)?;
+    Ok(EmbeddedKeyVerified {
+        header,
+        key,
+        payload,
+    })
 }
 
 #[cfg(test)]
@@ -876,5 +970,72 @@ mod tests {
         let key = es();
         let token = token_with_header(r#"{"alg":"ES256","cty":"JWT"}"#, b"", &key);
         assert_eq!(verify_one(&token, &key).unwrap().header.cty(), Some("JWT"));
+    }
+
+    fn embedded(header_tail: &str, signer: &SigningKey) -> String {
+        token_with_header(&format!(r#"{{"alg":"ES256"{header_tail}}}"#), b"p", signer)
+    }
+
+    fn embedded_err(token: &str) -> JoseError {
+        verify_embedded_jwk(token, &opts()).unwrap_err()
+    }
+
+    #[test]
+    fn embedded_jwk_rejects_x5_and_jku() {
+        let key = es();
+        let jwk = key.verifying_key().to_jwk();
+        for (name, value) in [("x5c", r#"["x"]"#), ("x5u", r#""x""#), ("jku", r#""x""#)] {
+            let t = embedded(&format!(r#","jwk":{jwk},"{name}":{value}"#), &key);
+            let err = embedded_err(&t);
+            assert!(matches!(err, JoseError::UnsupportedHeader(n) if n == name));
+        }
+    }
+
+    #[test]
+    fn embedded_jwk_must_be_an_object() {
+        let key = es();
+        let t = embedded(r#","jwk":"x""#, &key);
+        assert_eq!(embedded_err(&t), JoseError::Malformed("header.jwk"));
+    }
+
+    #[test]
+    fn embedded_jwk_rejects_private_parameters() {
+        let key = es();
+        let mut jwk: serde_json::Value =
+            serde_json::from_str(&key.verifying_key().to_jwk()).unwrap();
+        jwk["d"] = "AAAA".into();
+        let t = embedded(&format!(r#","jwk":{jwk}"#), &key);
+        assert_eq!(
+            embedded_err(&t),
+            JoseError::InvalidKey("private key parameters")
+        );
+    }
+
+    #[test]
+    fn embedded_jwk_algorithm_must_match_the_key() {
+        let key = rsa();
+        let t = embedded(&format!(r#","jwk":{}"#, key.verifying_key().to_jwk()), &key);
+        assert_eq!(embedded_err(&t), JoseError::AlgorithmMismatch);
+    }
+
+    #[test]
+    fn embedded_jwk_is_not_the_signer() {
+        let (signer, other) = (es(), es_b());
+        let t = embedded(
+            &format!(r#","jwk":{}"#, other.verifying_key().to_jwk()),
+            &signer,
+        );
+        assert_eq!(embedded_err(&t), JoseError::InvalidSignature);
+    }
+
+    #[test]
+    fn embedded_jwk_allows_kid_and_verify_ignores_jwk() {
+        let key = es();
+        let jwk = key.verifying_key().to_jwk();
+        let t = embedded(&format!(r#","kid":"k","jwk":{jwk}"#), &key);
+        let ok = verify_embedded_jwk(&t, &opts()).unwrap();
+        assert_eq!(ok.payload, b"p");
+        assert_eq!(ok.header.kid().map(|k| k.as_inner().as_str()), Some("k"));
+        assert!(verify(&t, &[], &opts()).is_err());
     }
 }
