@@ -300,7 +300,7 @@ UseDpopNonce,                     // 400 use_dpop_nonce（http が DPoP-Nonce �
 - 認可要求: `dpop_jkt`（任意）。
 - DCR 要求・応答、CIMD: `"dpop_bound_access_tokens": bool`（省略時 false。応答には常に出す）。
 - Introspection 応答（active）: DPoP トークンなら `"token_type":"DPoP"` と `"cnf":{"jkt":"..."}` を足す。
-  Bearer トークンの応答は変えない（今と同じく `token_type` を出さない）。署名付き Introspection 応答
+  Bearer トークンの応答は変えない（今と同じく `"token_type":"Bearer"`）。署名付き Introspection 応答
   （`introspection_signed_response_alg`）の `token_introspection` にも同じ項目を入れる。
 - JWT アクセストークン: DPoP なら `"cnf":{"jkt":"..."}` クレーム。
 - CORS: プリフライトの `Access-Control-Allow-Headers: Content-Type, DPoP`（プリフライトは `/token` と
@@ -479,7 +479,7 @@ Proof がない要求には Nonce を求めない（Proof が要るかどうか�
 - 監査 `token.issued` の詳細に `dpop_jkt`（DPoP のときだけ）を足す。詳細は `token/mod.rs` の `issued_event`
   （`issued()` から呼ぶ）で組み立てている。
 - Introspection: `AccessTokenInfo.dpop_jkt`、`IntrospectedToken.dpop_jkt` を足す。`dpop_jkt` があるときだけ
-  `token_type: "DPoP"` と `cnf: {"jkt": ...}` を出す（Bearer は今と同じく出さない。§4.4）。JWT トークンの
+  `token_type: "DPoP"` と `cnf: {"jkt": ...}` を出す（Bearer は今と同じく `"Bearer"`。§4.4）。JWT トークンの
   Introspection も DB の値（`access_tokens.dpop_jkt`）を使う。署名付き応答にも同じ項目を入れる。
 - `crates/http/src/bearer.rs` の `TokenServiceVerifier` は `dpop_jkt` を `Confirmation::Jkt` に入れる。
 
