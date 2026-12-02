@@ -69,7 +69,8 @@ async fn revoke_inner(
             | TokenError::UnauthorizedClient
             | TokenError::UnsupportedGrantType
             | TokenError::InvalidScope
-            | TokenError::InvalidTarget(_),
+            | TokenError::InvalidTarget(_)
+            | TokenError::InvalidAuthorizationDetails(_),
         ) => return (failure(&RevocationError::InvalidRequest), None),
     };
     let client_id = cors::public_client_id(&authentication);

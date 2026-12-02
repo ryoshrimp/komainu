@@ -67,8 +67,24 @@ pub(crate) fn validate_new(
     stage: AuthorizationDetailStage,
 ) -> Result<AuthorizationDetails, InvalidDetailsReason> {
     let details = AuthorizationDetails::parse(raw).map_err(InvalidDetailsReason::Malformed)?;
-    let supported = policy.supported_types();
     let ctx = AuthorizationDetailContext::new(client.id(), stage);
+    check_allowed(&details, client, policy)?;
+    for detail in details.iter() {
+        if policy.validate(detail, &ctx).is_err() {
+            return Err(InvalidDetailsReason::Rejected);
+        }
+    }
+    Ok(details)
+}
+
+/// Steps 2 to 4: every `type` is supported and allowed for the client, and every `locations`
+/// value is in the client's allow list.
+fn check_allowed(
+    details: &AuthorizationDetails,
+    client: &Client,
+    policy: &dyn AuthorizationDetailsPolicy,
+) -> Result<(), InvalidDetailsReason> {
+    let supported = policy.supported_types();
     for detail in details.iter() {
         if !supported.contains(detail.detail_type()) {
             return Err(InvalidDetailsReason::UnsupportedType);
@@ -91,10 +107,37 @@ pub(crate) fn validate_new(
             return Err(InvalidDetailsReason::LocationNotAllowed);
         }
     }
-    for detail in details.iter() {
-        if policy.validate(detail, &ctx).is_err() {
-            return Err(InvalidDetailsReason::Rejected);
+    Ok(())
+}
+
+/// Decides the elements to issue from the granted ones (design 4.5).
+///
+/// Without `requested` the granted elements are issued as they are. With it, every requested
+/// element must be contained in a granted element of the same `type`. Either way the elements
+/// to issue are checked again against the client as it is now (steps 2 to 4), so an element
+/// whose `type` was removed after the grant is not issued.
+pub(crate) fn narrow(
+    requested: Option<&str>,
+    granted: &AuthorizationDetails,
+    client: &Client,
+    policy: &dyn AuthorizationDetailsPolicy,
+) -> Result<AuthorizationDetails, InvalidDetailsReason> {
+    let issued = match requested {
+        None => granted.clone(),
+        Some(raw) => {
+            let requested =
+                AuthorizationDetails::parse(raw).map_err(InvalidDetailsReason::Malformed)?;
+            let contained = requested.iter().all(|r| {
+                granted
+                    .iter()
+                    .any(|g| g.detail_type() == r.detail_type() && policy.contains(g, r))
+            });
+            if !contained {
+                return Err(InvalidDetailsReason::NotGranted);
+            }
+            requested
         }
-    }
-    Ok(details)
+    };
+    check_allowed(&issued, client, policy)?;
+    Ok(issued)
 }

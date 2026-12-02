@@ -22,6 +22,8 @@ struct TokenBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     refresh_token: Option<String>,
     scope: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authorization_details: Option<serde_json::Value>,
 }
 
 fn grant_type_label(grant_type: Option<&str>) -> &'static str {
@@ -87,6 +89,8 @@ async fn token_inner(
                     .refresh_token
                     .map(|token| token.expose().to_owned()),
                 scope: response.scope.to_string(),
+                authorization_details: (!response.authorization_details.is_empty())
+                    .then(|| response.authorization_details.to_json()),
             };
             let mut http = Json(body).into_response();
             apply_headers(&mut http, token_headers());
