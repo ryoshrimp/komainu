@@ -1,7 +1,10 @@
 //! Conversions between domain values and database column values.
 
 use komainu_application::StoreError;
-use komainu_domain::{DomainError, ResourceUri, ScopeSet, ScopeToken, TokenHash};
+use komainu_domain::{
+    AuthorizationDetailType, AuthorizationDetails, DomainError, ResourceUri, ScopeSet, ScopeToken,
+    TokenHash,
+};
 use sqlx::postgres::PgRow;
 use sqlx::{Decode, Row, Type};
 
@@ -43,6 +46,31 @@ pub(crate) fn resources_from_db(
     values
         .into_iter()
         .map(|u| valid(ResourceUri::try_new(u), column))
+        .collect()
+}
+
+pub(crate) fn details_to_db(details: &AuthorizationDetails) -> serde_json::Value {
+    details.to_json()
+}
+
+pub(crate) fn details_from_db(
+    value: serde_json::Value,
+    column: &str,
+) -> Result<AuthorizationDetails, StoreError> {
+    AuthorizationDetails::from_json(value).map_err(|_| corrupted(column))
+}
+
+pub(crate) fn detail_types_to_db(types: &[AuthorizationDetailType]) -> Vec<String> {
+    types.iter().map(|t| t.as_str().to_owned()).collect()
+}
+
+pub(crate) fn detail_types_from_db(
+    values: Vec<String>,
+    column: &str,
+) -> Result<Vec<AuthorizationDetailType>, StoreError> {
+    values
+        .into_iter()
+        .map(|t| AuthorizationDetailType::try_new(t).map_err(|_| corrupted(column)))
         .collect()
 }
 
