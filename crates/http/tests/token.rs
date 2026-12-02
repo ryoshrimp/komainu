@@ -137,8 +137,13 @@ async fn non_form_content_type_is_invalid_request() {
 /// Runs authorize -> login -> decision and returns the issued authorization code.
 /// Creates user alice; call once per Harness.
 async fn obtain_code(h: &Harness, c: &Registered) -> String {
+    obtain_code_with(h, c, "").await
+}
+
+/// `obtain_code` with extra authorization request parameters (`&name=value`).
+async fn obtain_code_with(h: &Harness, c: &Registered, extra: &str) -> String {
     h.create_user("alice").await;
-    let started = h.send(get(&authorize_uri(&c.id(), ""), "")).await;
+    let started = h.send(get(&authorize_uri(&c.id(), extra), "")).await;
     let rid = query_param(started.location(), "request_id").unwrap();
     let csrf = started.cookie_value("komainu_csrf").unwrap();
     let csrf_cookie = format!("komainu_csrf={csrf}");
@@ -539,4 +544,36 @@ async fn use_dpop_nonce_carries_a_nonce_that_works_on_retry() {
     let reply = h.send(token_request(Some(&auth), "grant_type=bogus")).await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);
     assert!(reply.header("dpop-nonce").is_some());
+}
+
+// ---- DPoP authorization code binding (design F-7) ----
+
+async fn dpop_code_client(h: &Harness) -> Registered {
+    h.register(confidential(&[GrantType::AuthorizationCode]))
+        .await
+}
+
+#[tokio::test]
+async fn dpop_jkt_binds_the_code_to_the_key() {
+    let h = Harness::new();
+    let c = dpop_code_client(&h).await;
+    let key = DpopKey::new();
+    let code = obtain_code_with(&h, &c, &format!("&dpop_jkt={}", key.jkt)).await;
+    let auth = basic(&c.id(), &c.secret());
+    let body = code_exchange_body(&code);
+    // No proof, and another key's proof: invalid_grant, and the code is not consumed.
+    let reply = h.send(token_request(Some(&auth), &body)).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"error\":\"invalid_grant\""));
+    let other = DpopKey::new();
+    let reply = h
+        .send(dpop_request(&auth, &[other.proof(&h, "j1", None)], &body))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"error\":\"invalid_grant\""));
+    let reply = h
+        .send(dpop_request(&auth, &[key.proof(&h, "j2", None)], &body))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains("\"token_type\":\"DPoP\""));
 }

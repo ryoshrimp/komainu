@@ -90,6 +90,10 @@ a breaking change bumps the minor version.
   of a public client. A client with `dpop_bound_access_tokens` must send a proof. With a nonce
   secret configured (`DpopPolicy::with_nonce`), the endpoint answers `use_dpop_nonce` and sends
   `DPoP-Nonce`. The CORS preflight of `/token` and `/revoke` allows the `DPoP` header.
+- `GET /authorize` accepts `dpop_jkt` (RFC 9449 §10). The authorization code is then bound to that
+  key: the token request needs a proof of the same key, or it fails with `invalid_grant`. A
+  malformed or repeated `dpop_jkt` is `invalid_request`. `AuthorizeParams` has the new field
+  `dpop_jkt`; use `..Default::default()` where you build it.
 - Breaking (new values): `TokenError::InvalidDpopProof` and `TokenError::UseDpopNonce`
   (`invalid_dpop_proof` and `use_dpop_nonce`, both `400`); `TokenRequest` has the field
   `dpop_proof`, `TokenResponse::token_type` can be `"DPoP"`, and `AccessTokenInfo` and

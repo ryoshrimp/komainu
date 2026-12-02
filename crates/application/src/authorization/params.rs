@@ -15,6 +15,8 @@ pub struct AuthorizeParams {
     pub code_challenge_method: Option<String>,
     /// `authorization_details` (RFC 9396): the raw JSON. Hidden from `Debug`.
     pub authorization_details: Option<String>,
+    /// `dpop_jkt` (RFC 9449 §10): the thumbprint of the key the code is bound to.
+    pub dpop_jkt: Option<String>,
     /// Every `resource` (RFC 8707), in order. Unlike the others, empty values are kept and
     /// repetition is allowed.
     pub resources: Vec<String>,
@@ -37,6 +39,7 @@ impl AuthorizeParams {
                 code_challenge,
                 code_challenge_method,
                 authorization_details,
+                dpop_jkt,
             ],
             duplicated,
         ) = collect_params(
@@ -50,6 +53,7 @@ impl AuthorizeParams {
                 "code_challenge",
                 "code_challenge_method",
                 "authorization_details",
+                "dpop_jkt",
             ],
         );
         Self {
@@ -61,6 +65,7 @@ impl AuthorizeParams {
             code_challenge,
             code_challenge_method,
             authorization_details,
+            dpop_jkt,
             resources,
             duplicated,
         }
@@ -93,6 +98,7 @@ impl fmt::Debug for AuthorizeParams {
                 "authorization_details",
                 &Redacted(&self.authorization_details),
             )
+            .field("dpop_jkt", &self.dpop_jkt)
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
             .finish()
@@ -120,5 +126,14 @@ mod tests {
         let pair = || ("authorization_details".to_owned(), "[]".to_owned());
         let params = AuthorizeParams::from_pairs([pair(), pair()]);
         assert_eq!(params.duplicated, vec!["authorization_details"]);
+    }
+
+    #[test]
+    fn dpop_jkt_is_read_and_repetition_is_duplicated() {
+        let pair = |v: &str| ("dpop_jkt".to_owned(), v.to_owned());
+        let params = AuthorizeParams::from_pairs([pair("a")]);
+        assert_eq!(params.dpop_jkt.as_deref(), Some("a"));
+        let params = AuthorizeParams::from_pairs([pair("a"), pair("b")]);
+        assert_eq!(params.duplicated, vec!["dpop_jkt"]);
     }
 }
