@@ -1121,6 +1121,7 @@ mod tests {
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
                 introspection_resources: Vec::new(),
+                dpop_bound_access_tokens: false,
                 require_pushed_authorization_requests: false,
             },
             None,
@@ -1322,6 +1323,7 @@ mod tests {
                 ScopeSet::empty(),
                 Vec::new(),
                 AuthorizationDetails::none(),
+                None,
                 cutoff + Duration::days(1),
                 Duration::hours(1),
             )

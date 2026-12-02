@@ -301,6 +301,7 @@ impl AuthorizationService {
             scope,
             resources,
             authorization_details,
+            dpop_jkt,
             pkce,
         } = match validate_request(deps, ctx, uow.as_mut(), &client, params, entry).await? {
             Ok(validated) => validated,
@@ -330,6 +331,7 @@ impl AuthorizationService {
                 scope,
                 resources,
                 authorization_details,
+                dpop_jkt,
                 state,
                 csrf_token_hash: csrf.hash(),
                 pkce,

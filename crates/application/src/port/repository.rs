@@ -267,6 +267,8 @@ pub trait SubjectMappingRepository: Send {
 pub enum AssertionKind {
     ClientAuthentication,
     AuthorizationGrant,
+    /// A DPoP proof's `jti` (RFC 9449), keyed by the proof key's thumbprint.
+    DpopProof,
 }
 
 impl AssertionKind {
@@ -275,6 +277,7 @@ impl AssertionKind {
         match self {
             Self::ClientAuthentication => "client_authentication",
             Self::AuthorizationGrant => "authorization_grant",
+            Self::DpopProof => "dpop_proof",
         }
     }
 }
@@ -284,7 +287,7 @@ impl AssertionKind {
 pub struct UsedAssertion {
     pub kind: AssertionKind,
     /// The client ID for `ClientAuthentication`, the assertion's `iss` for
-    /// `AuthorizationGrant`.
+    /// `AuthorizationGrant`, the `jkt` of the proof key for `DpopProof`.
     pub issuer: String,
     /// The assertion's `jti` (1 to 255 bytes).
     pub jti: String,

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, AuthorizationDetailType, Client, GrantType, ResourceUri, ScopeToken,
+    AccessTokenFormat, AuthorizationDetailType, Client, GrantType, ResourceUri, ScopeToken, Secret,
     SigningAlgorithm, SigningPolicy, TokenEndpointAuthMethod,
 };
 use time::Duration;
@@ -359,6 +359,9 @@ pub struct ApplicationConfig {
     pub registration: RegistrationPolicy,
     /// Client ID metadata documents. Defaults to disabled.
     pub client_metadata_document: ClientMetadataDocumentPolicy,
+    /// DPoP (RFC 9449). Defaults to [`DpopPolicy::new`]. Its ranges are checked by the
+    /// [`DpopPolicy`] constructors, so [`Self::validate`] does not look at it.
+    pub dpop: DpopPolicy,
 }
 
 impl ApplicationConfig {
@@ -505,6 +508,13 @@ impl ApplicationConfig {
     #[must_use]
     pub fn with_client_metadata_document(mut self, value: ClientMetadataDocumentPolicy) -> Self {
         self.client_metadata_document = value;
+        self
+    }
+
+    /// Sets `dpop`.
+    #[must_use]
+    pub fn with_dpop(mut self, value: DpopPolicy) -> Self {
+        self.dpop = value;
         self
     }
 
@@ -698,9 +708,145 @@ impl ApplicationConfig {
             disabled_auth_methods: BTreeSet::new(),
             registration: RegistrationPolicy::default(),
             client_metadata_document: ClientMetadataDocumentPolicy::default(),
+            dpop: DpopPolicy::new(),
         }
     }
 }
+
+/// DPoP settings (RFC 9449).
+#[derive(Debug, Clone)]
+pub struct DpopPolicy {
+    iat_leeway: std::time::Duration,
+    nonce: Option<DpopNonceConfig>,
+}
+
+impl DpopPolicy {
+    /// Creates a policy with an `iat` leeway of 60 seconds and no server-provided nonce.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            iat_leeway: std::time::Duration::from_secs(60),
+            nonce: None,
+        }
+    }
+
+    /// Sets how far a proof's `iat` may differ from the server's clock.
+    ///
+    /// # Errors
+    ///
+    /// [`DpopPolicyError::IatLeewayOutOfRange`] unless `leeway` is 1 to 600 seconds.
+    pub fn with_iat_leeway(mut self, leeway: std::time::Duration) -> Result<Self, DpopPolicyError> {
+        if !(std::time::Duration::from_secs(1)..=std::time::Duration::from_secs(600))
+            .contains(&leeway)
+        {
+            return Err(DpopPolicyError::IatLeewayOutOfRange);
+        }
+        self.iat_leeway = leeway;
+        Ok(self)
+    }
+
+    /// Turns on server-provided nonces (`DPoP-Nonce`), signed with `secret` and valid for
+    /// `lifetime`.
+    ///
+    /// # Errors
+    ///
+    /// [`DpopPolicyError::NonceLifetimeOutOfRange`] unless `lifetime` is 10 to 3600 seconds.
+    pub fn with_nonce(
+        mut self,
+        secret: DpopNonceSecret,
+        lifetime: std::time::Duration,
+    ) -> Result<Self, DpopPolicyError> {
+        if !(std::time::Duration::from_secs(10)..=std::time::Duration::from_secs(3600))
+            .contains(&lifetime)
+        {
+            return Err(DpopPolicyError::NonceLifetimeOutOfRange);
+        }
+        self.nonce = Some(DpopNonceConfig { secret, lifetime });
+        Ok(self)
+    }
+
+    /// How far a proof's `iat` may differ from the server's clock.
+    #[must_use]
+    pub fn iat_leeway(&self) -> std::time::Duration {
+        self.iat_leeway
+    }
+
+    /// The nonce settings, or `None` when nonces are off.
+    #[must_use]
+    pub fn nonce(&self) -> Option<&DpopNonceConfig> {
+        self.nonce.as_ref()
+    }
+}
+
+impl Default for DpopPolicy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Settings of the server-provided DPoP nonce. The secret is not exposed.
+#[derive(Debug, Clone)]
+pub struct DpopNonceConfig {
+    secret: DpopNonceSecret,
+    lifetime: std::time::Duration,
+}
+
+impl DpopNonceConfig {
+    pub(crate) fn secret(&self) -> &DpopNonceSecret {
+        &self.secret
+    }
+
+    /// How long an issued nonce stays valid.
+    #[must_use]
+    pub fn lifetime(&self) -> std::time::Duration {
+        self.lifetime
+    }
+}
+
+/// An invalid [`DpopPolicy`] setting.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DpopPolicyError {
+    /// The `iat` leeway is outside 1 to 600 seconds.
+    #[error("DPoP iat leeway must be between 1 and 600 seconds")]
+    IatLeewayOutOfRange,
+    /// The nonce lifetime is outside 10 to 3600 seconds.
+    #[error("DPoP nonce lifetime must be between 10 and 3600 seconds")]
+    NonceLifetimeOutOfRange,
+}
+
+/// A secret of at least 32 bytes that signs DPoP nonces. `Debug` does not print the value.
+#[derive(Debug)]
+pub struct DpopNonceSecret(Secret<Vec<u8>>);
+
+impl DpopNonceSecret {
+    /// Wraps `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidNonceSecret`] if `bytes` is shorter than 32 bytes.
+    pub fn new(bytes: Vec<u8>) -> Result<Self, InvalidNonceSecret> {
+        if bytes.len() < 32 {
+            return Err(InvalidNonceSecret);
+        }
+        Ok(Self(Secret::new(bytes)))
+    }
+
+    pub(crate) fn expose<R>(&self, f: impl FnOnce(&[u8]) -> R) -> R {
+        f(self.0.expose_secret_ref())
+    }
+}
+
+impl Clone for DpopNonceSecret {
+    fn clone(&self) -> Self {
+        Self(self.0.clone_secret())
+    }
+}
+
+/// The DPoP nonce secret is shorter than 32 bytes.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("DPoP nonce secret must be at least 32 bytes")]
+pub struct InvalidNonceSecret;
 
 /// An invalid [`ApplicationConfig`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

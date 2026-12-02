@@ -10,6 +10,8 @@ pub struct BearerConfig {
     allow_form_body: bool,
     max_form_bytes: usize,
     metadata: Option<ProtectedResourceMetadata>,
+    #[cfg(feature = "dpop")]
+    dpop: Option<crate::DpopConfig>,
 }
 
 /// An invalid [`BearerConfig`] value.
@@ -43,6 +45,8 @@ impl BearerConfig {
             allow_form_body: false,
             max_form_bytes: DEFAULT_MAX_FORM_BYTES,
             metadata: None,
+            #[cfg(feature = "dpop")]
+            dpop: None,
         })
     }
 
@@ -89,6 +93,28 @@ impl BearerConfig {
         Ok(self)
     }
 
+    /// Enables DPoP (RFC 9449) as `dpop` says.
+    ///
+    /// The challenge gets the `DPoP` scheme and the metadata gets
+    /// `dpop_signing_alg_values_supported` (and `dpop_bound_access_tokens_required` for
+    /// [`DpopMode::Required`](crate::DpopMode::Required)), whether
+    /// [`with_challenge`](Self::with_challenge) and [`with_metadata`](Self::with_metadata) are
+    /// called before or after. A second call replaces the first.
+    #[cfg(feature = "dpop")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "dpop")))]
+    pub fn with_dpop(mut self, dpop: crate::DpopConfig) -> Self {
+        self.dpop = Some(dpop);
+        self.sync_challenge();
+        self
+    }
+
+    /// The settings set with [`with_dpop`](Self::with_dpop), if any.
+    #[cfg(feature = "dpop")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "dpop")))]
+    pub fn dpop(&self) -> Option<&crate::DpopConfig> {
+        self.dpop.as_ref()
+    }
+
     /// The metadata set with [`with_metadata`](Self::with_metadata), if any.
     pub fn metadata(&self) -> Option<&ProtectedResourceMetadata> {
         self.metadata.as_ref()
@@ -119,6 +145,17 @@ impl BearerConfig {
             self.challenge = std::mem::take(&mut self.challenge)
                 .with_resource_metadata(m.well_known_url())
                 .expect("well-known URL of a validated resource is a valid resource_metadata");
+        }
+        #[cfg(feature = "dpop")]
+        {
+            let mode = self
+                .dpop
+                .as_ref()
+                .map_or(crate::DpopMode::Disabled, |d| d.mode());
+            self.challenge.dpop = mode;
+            if let Some(m) = &mut self.metadata {
+                m.set_dpop(mode);
+            }
         }
     }
 

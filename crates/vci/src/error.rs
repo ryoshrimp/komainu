@@ -104,6 +104,23 @@ pub enum DisplayError {
     InvalidColor,
 }
 
+/// Why `JwtVcIssuerMetadata` could not be made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum IssuerMetadataError {
+    /// The issuer identifier is not acceptable.
+    #[error(
+        "issuer must be an https URL in canonical form, without query, fragment, userinfo or path segments starting with ':' or '*'"
+    )]
+    InvalidIssuer,
+    /// The `jwks_uri` is not acceptable.
+    #[error("jwks_uri must be an https URL without fragment or userinfo")]
+    InvalidJwksUri,
+    /// The JWK Set has no key.
+    #[error("jwks must have at least one key")]
+    EmptyJwks,
+}
+
 /// Why a [`NonceKey`](crate::NonceKey) or a nonce could not be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]

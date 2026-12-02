@@ -81,6 +81,7 @@
 | `introspection_signing_alg_values_supported` | `[signing].algorithms` の順（RFC 9701 §7） | 署名が無効なら省く |
 | `code_challenge_methods_supported` | `["S256"]` | 常にある |
 | `authorization_response_iss_parameter_supported` | `true`（RFC 9207） | 常にある |
+| `dpop_signing_alg_values_supported` | `["ES256", "RS256"]`（RFC 9449 §5.1） | 常にある |
 | `scopes_supported` | `[[scopes]]` の順 | スコープがない、または `publish_scopes = false` なら省く |
 | `client_id_metadata_document_supported` | `true` | CIMD が有効なときだけ |
 | `service_documentation`、`ui_locales_supported`、`op_policy_uri`、`op_tos_uri` | 運用者の設定 | 設定したものだけ |

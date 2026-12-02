@@ -77,6 +77,13 @@ allow_private_use_redirect_schemes = false   # true accepts native-app schemes s
 # max_document_bytes = 5120       # 1 to 65536
 # unused_client_ttl_secs = 86400  # delete never-used clients after this; 0 turns it off, else 3600 to 3153600000
 
+# DPoP (RFC 9449). Proofs are always accepted; these tune the checks.
+# [dpop]
+# iat_leeway_secs = 60          # 1 to 600: how far a proof's iat may be from the server clock
+# nonce_secret = ""             # 32 bytes or more in standard base64; empty turns server-provided nonces off
+#                               # (`komainu key generate-encryption-key` makes one; prefer KOMAINU_DPOP__NONCE_SECRET)
+# nonce_lifetime_secs = 300     # 10 to 3600
+
 # Optional members of the authorization server metadata (RFC 8414).
 # [metadata]
 # service_documentation = "https://docs.example.com/"  # human-readable documentation; absolute http(s) URL

@@ -4,7 +4,7 @@ use time::{Duration, OffsetDateTime};
 use super::event::AccessTokenEvent;
 use crate::error::DomainError;
 use crate::{
-    AuthorizationDetails, ClientId, Grant, GrantId, ResourceUri, ScopeSet, Subject, TokenHash,
+    AuthorizationDetails, ClientId, Grant, GrantId, Jkt, ResourceUri, ScopeSet, Subject, TokenHash,
 };
 
 /// An access token. Its id is the SHA-256 of the token.
@@ -18,6 +18,7 @@ pub struct AccessToken {
     scope: ScopeSet,
     audiences: Vec<ResourceUri>,
     authorization_details: AuthorizationDetails,
+    dpop_jkt: Option<Jkt>,
     issued_at: OffsetDateTime,
     expires_at: OffsetDateTime,
     #[aggregate(events)]
@@ -34,6 +35,7 @@ pub struct AccessTokenRecord {
     pub scope: ScopeSet,
     pub audiences: Vec<ResourceUri>,
     pub authorization_details: AuthorizationDetails,
+    pub dpop_jkt: Option<Jkt>,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -41,12 +43,14 @@ pub struct AccessTokenRecord {
 impl AccessToken {
     /// `scope` must be a subset of `grant.scope()`, `audiences` a subset of
     /// `grant.resources()`, and the grant must be active; otherwise `InvalidState`.
+    #[allow(clippy::too_many_arguments)]
     pub fn issue(
         token_hash: TokenHash,
         grant: &Grant,
         scope: ScopeSet,
         audiences: Vec<ResourceUri>,
         authorization_details: AuthorizationDetails,
+        dpop_jkt: Option<Jkt>,
         now: OffsetDateTime,
         ttl: Duration,
     ) -> Result<AccessToken, DomainError> {
@@ -67,6 +71,7 @@ impl AccessToken {
             scope,
             audiences,
             authorization_details,
+            dpop_jkt,
             issued_at: now,
             expires_at: now.saturating_add(ttl),
             events: Vec::new(),
@@ -105,6 +110,11 @@ impl AccessToken {
         &self.authorization_details
     }
 
+    /// `Some` when this is a DPoP-bound token.
+    pub fn dpop_jkt(&self) -> Option<&Jkt> {
+        self.dpop_jkt.as_ref()
+    }
+
     pub fn issued_at(&self) -> OffsetDateTime {
         self.issued_at
     }
@@ -127,6 +137,7 @@ impl AccessToken {
             scope: self.scope.clone(),
             audiences: self.audiences.clone(),
             authorization_details: self.authorization_details.clone(),
+            dpop_jkt: self.dpop_jkt.clone(),
             issued_at: self.issued_at,
             expires_at: self.expires_at,
         }
@@ -142,6 +153,7 @@ impl AccessToken {
             scope: record.scope,
             audiences: record.audiences,
             authorization_details: record.authorization_details,
+            dpop_jkt: record.dpop_jkt,
             issued_at: record.issued_at,
             expires_at: record.expires_at,
             events: Vec::new(),
@@ -166,6 +178,7 @@ mod tests {
             scopes("read"),
             vec![res("https://b.example")],
             AuthorizationDetails::none(),
+            None,
             t0(),
             Duration::seconds(3600),
         )
@@ -186,6 +199,28 @@ mod tests {
     }
 
     #[test]
+    fn issue_keeps_the_dpop_jkt() {
+        let jkt = crate::Jkt::parse("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs").unwrap();
+        let token = AccessToken::issue(
+            HASH,
+            &code_grant(),
+            scopes("read"),
+            Vec::new(),
+            AuthorizationDetails::none(),
+            Some(jkt.clone()),
+            t0(),
+            Duration::seconds(60),
+        )
+        .unwrap();
+        assert_eq!(token.dpop_jkt(), Some(&jkt));
+        assert_eq!(token.to_record().dpop_jkt, Some(jkt.clone()));
+        assert_eq!(
+            AccessToken::from_record(token.to_record()).dpop_jkt(),
+            Some(&jkt)
+        );
+    }
+
+    #[test]
     fn revoked_grant_is_rejected() {
         let mut grant = code_grant();
         grant.revoke(RevocationReason::ClientDisabled, t0());
@@ -195,6 +230,7 @@ mod tests {
             scopes("read"),
             Vec::new(),
             AuthorizationDetails::none(),
+            None,
             t0(),
             Duration::seconds(60),
         );
@@ -210,6 +246,7 @@ mod tests {
             scopes("admin"),
             Vec::new(),
             AuthorizationDetails::none(),
+            None,
             t0(),
             Duration::seconds(60),
         );
@@ -225,6 +262,7 @@ mod tests {
             scopes("read"),
             vec![res("https://a.example"), res("https://c.example")],
             AuthorizationDetails::none(),
+            None,
             t0(),
             Duration::seconds(60),
         );
@@ -238,6 +276,7 @@ mod tests {
             scopes("read"),
             vec![res("https://b.example"), res("https://a.example")],
             AuthorizationDetails::none(),
+            None,
             t0(),
             Duration::seconds(60),
         )
@@ -256,6 +295,7 @@ mod tests {
             scopes("read"),
             Vec::new(),
             AuthorizationDetails::none(),
+            None,
             t0(),
             Duration::MAX,
         )

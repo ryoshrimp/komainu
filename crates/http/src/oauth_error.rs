@@ -51,6 +51,8 @@ fn description(error: &TokenError) -> &'static str {
         },
         TokenError::InvalidAuthorizationDetails(reason) => reason.description(),
         TokenError::TemporarilyUnavailable => "The client metadata is temporarily unavailable.",
+        TokenError::InvalidDpopProof => "The DPoP proof is invalid.",
+        TokenError::UseDpopNonce => "The DPoP proof must contain the server-provided nonce.",
         TokenError::Server(_) => "Temporarily unavailable.",
     }
 }

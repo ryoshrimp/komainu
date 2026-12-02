@@ -934,3 +934,24 @@ async fn invalid_authorization_details_redirects_with_the_error() {
         Some("authorization_details must not be empty")
     );
 }
+
+#[tokio::test]
+async fn malformed_dpop_jkt_redirects_with_invalid_request() {
+    let h = Harness::new();
+    let client = setup(&h).await;
+    let cookies = session_cookies(&h, &client).await;
+    for extra in ["&dpop_jkt=short", "&dpop_jkt=a&dpop_jkt=b"] {
+        let reply = h
+            .send(get(&authorize_uri(&client.id(), extra), &cookies))
+            .await;
+        let location = reply.location();
+        assert!(
+            location.starts_with("https://app.example/cb?"),
+            "{location}"
+        );
+        assert_eq!(
+            query_param(location, "error").as_deref(),
+            Some("invalid_request")
+        );
+    }
+}

@@ -3,7 +3,7 @@ use time::{Duration, OffsetDateTime};
 
 use super::event::RefreshTokenEvent;
 use crate::error::DomainError;
-use crate::{ClientId, Grant, GrantId, TokenHash};
+use crate::{ClientId, Grant, GrantId, Jkt, TokenHash};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshTokenStatus {
@@ -29,6 +29,7 @@ pub struct RefreshToken {
     id: TokenHash,
     grant_id: GrantId,
     client_id: ClientId,
+    dpop_jkt: Option<Jkt>,
     status: RefreshTokenStatus,
     issued_at: OffsetDateTime,
     expires_at: OffsetDateTime,
@@ -42,6 +43,7 @@ pub struct RefreshTokenRecord {
     pub id: TokenHash,
     pub grant_id: GrantId,
     pub client_id: ClientId,
+    pub dpop_jkt: Option<Jkt>,
     pub status: RefreshTokenStatus,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
@@ -59,6 +61,7 @@ impl RefreshToken {
         now: OffsetDateTime,
         ttl: Duration,
         max_lifetime: Option<Duration>,
+        dpop_jkt: Option<Jkt>,
     ) -> Result<RefreshToken, DomainError> {
         if !grant.is_active() {
             return Err(DomainError::InvalidState("grant is revoked"));
@@ -77,6 +80,7 @@ impl RefreshToken {
             id: token_hash,
             grant_id: *grant.id(),
             client_id: grant.client_id().clone(),
+            dpop_jkt,
             status: RefreshTokenStatus::Active,
             issued_at: now,
             expires_at,
@@ -96,6 +100,11 @@ impl RefreshToken {
 
     pub fn client_id(&self) -> &ClientId {
         &self.client_id
+    }
+
+    /// `Some` when presenting the token requires a proof from the same key.
+    pub fn dpop_jkt(&self) -> Option<&Jkt> {
+        self.dpop_jkt.as_ref()
     }
 
     pub fn rotate(
@@ -133,6 +142,7 @@ impl RefreshToken {
             id: self.id,
             grant_id: self.grant_id,
             client_id: self.client_id.clone(),
+            dpop_jkt: self.dpop_jkt.clone(),
             status: self.status,
             issued_at: self.issued_at,
             expires_at: self.expires_at,
@@ -145,6 +155,7 @@ impl RefreshToken {
             id: record.id,
             grant_id: record.grant_id,
             client_id: record.client_id,
+            dpop_jkt: record.dpop_jkt,
             status: record.status,
             issued_at: record.issued_at,
             expires_at: record.expires_at,
@@ -162,19 +173,47 @@ mod tests {
     const HASH: TokenHash = TokenHash::from_bytes([8; 32]);
 
     fn issued() -> RefreshToken {
-        RefreshToken::issue(HASH, &code_grant(), t0(), Duration::seconds(100), None).unwrap()
+        RefreshToken::issue(
+            HASH,
+            &code_grant(),
+            t0(),
+            Duration::seconds(100),
+            None,
+            None,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn issue_keeps_the_dpop_jkt_through_rotation_and_records() {
+        let jkt = crate::Jkt::parse("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs").unwrap();
+        let mut token = RefreshToken::issue(
+            HASH,
+            &code_grant(),
+            t0(),
+            Duration::seconds(100),
+            None,
+            Some(jkt.clone()),
+        )
+        .unwrap();
+        assert_eq!(token.dpop_jkt(), Some(&jkt));
+        token.rotate(&cid(), t0()).unwrap();
+        assert_eq!(token.dpop_jkt(), Some(&jkt));
+        let restored = RefreshToken::from_record(token.to_record());
+        assert_eq!(restored.dpop_jkt(), Some(&jkt));
+        assert_eq!(issued().dpop_jkt(), None);
     }
 
     #[test]
     fn issue_requires_active_grant() {
         let mut grant = code_grant();
         grant.revoke(RevocationReason::UserDisabled, t0());
-        let result = RefreshToken::issue(HASH, &grant, t0(), Duration::seconds(100), None);
+        let result = RefreshToken::issue(HASH, &grant, t0(), Duration::seconds(100), None, None);
         assert!(matches!(result, Err(DomainError::InvalidState(_))));
     }
 
     fn issue_with(now: OffsetDateTime, max: Option<Duration>) -> Result<RefreshToken, DomainError> {
-        RefreshToken::issue(HASH, &code_grant(), now, Duration::seconds(100), max)
+        RefreshToken::issue(HASH, &code_grant(), now, Duration::seconds(100), max, None)
     }
 
     #[test]
@@ -256,7 +295,8 @@ mod tests {
 
     #[test]
     fn issue_with_max_ttl_saturates() {
-        let token = RefreshToken::issue(HASH, &code_grant(), t0(), Duration::MAX, None).unwrap();
+        let token =
+            RefreshToken::issue(HASH, &code_grant(), t0(), Duration::MAX, None, None).unwrap();
         assert_eq!(
             token.to_record().expires_at,
             t0().saturating_add(Duration::MAX)

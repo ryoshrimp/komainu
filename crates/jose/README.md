@@ -14,6 +14,11 @@ Cryptography is done by RustCrypto (`rsa`, `p256`, `sha2`); nothing is implement
   public keys, public-key JWK and JWK Set, RFC 7638 thumbprints and RFC 9278 JWK Thumbprint URIs
 - Confirmation: the RFC 7800 `cnf` claim (`jwk`, `jkt` and `x5t#S256` members) as `Confirmation`
 - JWS Compact Serialization: sign and verify
+- `x5c`: `CertificateChain` reads X.509 certificates (DER or PEM) and `SignOptions::x5c` writes
+  them into the JWS header (RFC 7515 §4.1.6), after checking that the first certificate holds the
+  signing key's public key. The chain is only parsed, never validated (no signatures, validity
+  periods or trust anchors). A token with `x5c` is larger, so raise `max_token_len` (default
+  8192 bytes) when verifying one
 - JWT: encode and decode with `iss`, `aud` and `exp` required, `nbf` and `iat` checked when
   present, optional `typ` requirement. The current time is passed in by the caller
 
@@ -40,7 +45,8 @@ fn main() -> Result<(), komainu_jose::JoseError> {
   (`alg: none` is never supported)
 - JWS JSON Serialization, unencoded payloads (RFC 7797), nested JWTs
 - Private keys as JWK
-- Fetching or trusting keys named by `jku`, `x5u`, `jwk` or `x5c` headers (they are ignored)
+- Fetching or trusting keys named by `jku`, `x5u`, `jwk` or `x5c` headers (they are ignored when
+  verifying), and validating certificate chains
 - Key storage, rotation, `jwks_uri` endpoints, HTTP access of any kind
 - Reading headers before verification
 

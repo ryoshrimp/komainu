@@ -25,14 +25,14 @@
   - クライアントの `require_pushed_authorization_requests` を、管理 CLI・動的クライアント登録（DCR、RFC 7591/7592）・Client ID Metadata Document（CIMD）で扱う
   - AS メタデータの `pushed_authorization_request_endpoint` と `require_pushed_authorization_requests`
   - `private_key_jwt` の `aud` に `/par` の URL を加える
-  - 保存（マイグレーション 0017）と、期限切れの行の定期削除
+  - 保存（マイグレーション 0018）と、期限切れの行の定期削除
   - 監査イベント `authorization_request.pushed`、メトリクス `komainu_pushed_authorization_requests_total`
   - 設定 `oauth.pushed_authorization_request_ttl_secs` と `oauth.require_pushed_authorization_requests`
   - 文書（セキュリティチェックリスト `docs/security/rfc9126.md` ほか）と CHANGELOG
 - やらないこと
   - JAR（RFC 9101）の `request` パラメータ。`/par` では `invalid_request` で拒否し、`/authorize` では今までどおり無視する（#41）
   - 登録していない `redirect_uri` を PAR で許すこと（RFC 9126 §2.4 の MAY）。登録との完全一致を今までどおり求める
-  - DPoP の `dpop_jkt`（RFC 9449 §10）
+  - `/par` での DPoP の Proof（`DPoP` ヘッダー、RFC 9449 §10.1）。`dpop_jkt` はほかのパラメータと同じく押し込めて、`/authorize` と同じ検査を受ける（DPoP の実装を取り込んだときに足した）。Proof は #178
   - `request_uri` の使い回し。一回限りとする
   - PAR を無効にする設定。`/par` は常に提供する
   - `/par` の要求の失敗の監査（クライアント認証の失敗は今までどおり記録される）
@@ -82,7 +82,7 @@
 | 押し込んだ要求の集約 | `PushedAuthorizationRequest`（ハッシュ、クライアント、パラメータ、期限） | `crates/domain/src/authorization/pushed.rs`（新規） | §4.1 |
 | クライアントの必須化 | `Client::require_pushed_authorization_requests` | `crates/domain/src/client/client.rs` | §4.1 |
 | port | `PushedAuthorizationRequestRepository`、`UnitOfWork::pushed_authorization_requests`、`PurgeCounts` | `crates/application/src/port/` | §4.2 |
-| 保存 | マイグレーション 0017、adapter、定期削除 | `crates/adapter-postgres/` | §4.3 |
+| 保存 | マイグレーション 0018、adapter、定期削除 | `crates/adapter-postgres/` | §4.3 |
 | インメモリと適合テスト | testkit のストアと共通の適合ケース | `crates/testkit/` | §4.3 |
 | 検証の共通化 | `/authorize` の検証（手順 3 の `redirect_uri` から 10b まで）を `/par` と共有する関数に切り出す | `crates/application/src/authorization/validate.rs`（新規） | §4.4 |
 | `/par` のユースケース | `PushedAuthorizationService::push` | `crates/application/src/authorization/pushed.rs`（新規） | §4.5 |
@@ -198,7 +198,7 @@ pub trait PushedAuthorizationRequestRepository: Send {
 
 ### 4.3 保存
 
-`crates/adapter-postgres/migrations/0017_pushed_authorization_requests.sql`:
+`crates/adapter-postgres/migrations/0018_pushed_authorization_requests.sql`:
 
 ```sql
 -- Authorization requests pushed to /par (RFC 9126). Only the hash of request_uri is stored.
@@ -467,7 +467,7 @@ graph LR
 ### T1. ドメイン、port、保存
 
 - 依存: なし
-- 対象: `crates/domain/src/authorization/pushed.rs`（新規）、`crates/domain/src/authorization/mod.rs`、`crates/domain/src/lib.rs`、`crates/domain/src/client/client.rs`、`crates/application/src/port/repository.rs`、`crates/application/src/port/store.rs`、`crates/application/src/port/mod.rs`、`crates/application/src/lib.rs`、`crates/adapter-postgres/migrations/0017_pushed_authorization_requests.sql`（新規）、`crates/adapter-postgres/src/pushed_authorization_request.rs`（新規）、`crates/adapter-postgres/src/{lib,uow,client,purge}.rs`、`crates/server/src/cleanup.rs`（`PurgeCounts` の件数のログに `pushed_authorization_requests` を足す）、`crates/testkit/src/store.rs`、`crates/testkit/tests/in_memory_conformance.rs`、`crates/testkit/src/conformance/cases.rs`、`NewClient`・`ClientRecord` を作る既存のコード（admin、DCR、CIMD、testkit の fixtures、examples、テスト。値は `false`）
+- 対象: `crates/domain/src/authorization/pushed.rs`（新規）、`crates/domain/src/authorization/mod.rs`、`crates/domain/src/lib.rs`、`crates/domain/src/client/client.rs`、`crates/application/src/port/repository.rs`、`crates/application/src/port/store.rs`、`crates/application/src/port/mod.rs`、`crates/application/src/lib.rs`、`crates/adapter-postgres/migrations/0018_pushed_authorization_requests.sql`（新規）、`crates/adapter-postgres/src/pushed_authorization_request.rs`（新規）、`crates/adapter-postgres/src/{lib,uow,client,purge}.rs`、`crates/server/src/cleanup.rs`（`PurgeCounts` の件数のログに `pushed_authorization_requests` を足す）、`crates/testkit/src/store.rs`、`crates/testkit/tests/in_memory_conformance.rs`、`crates/testkit/src/conformance/cases.rs`、`NewClient`・`ClientRecord` を作る既存のコード（admin、DCR、CIMD、testkit の fixtures、examples、テスト。値は `false`）
 - 内容: §4.1、§4.2、§4.3
 - 完了条件: `PushedAuthorizationRequest` の `is_expired` の境界（`expires_at == now` で期限切れ）と `Debug` が値を出さないことの単体テストがある。適合テスト（insert、take の 2 回目が `None`、期限切れも返す、重複の insert が `Conflict`、purge の件数、削除済みクライアントの行の削除、`delete_unused_metadata_document` での行の削除、クライアントの新しい列の往復）がインメモリと Postgres の両方で通る。既存テストが通る
 - 検証: `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --features pg-tests -- -D warnings`、`cargo nextest run -p komainu-domain -p komainu-testkit -p komainu-adapter-postgres --features pg-tests`、`cargo build --workspace --all-targets --features pg-tests`

@@ -95,7 +95,7 @@ impl Serialize for Configurations {
 
 /// Parses `s` when it is a valid identifier URL: canonical form, `https` (or loopback `http`),
 /// no query, fragment or userinfo, and no path segment axum would read as a parameter.
-fn parse_identifier(s: &str) -> Option<Url> {
+pub(crate) fn parse_identifier(s: &str) -> Option<Url> {
     let url = Url::parse(s).ok()?;
     let canonical =
         s == url.as_str() || (url.path() == "/" && s == url.as_str().trim_end_matches('/'));
@@ -221,23 +221,28 @@ impl CredentialIssuerMetadata {
     }
 
     fn response(&self) -> Response {
-        let body = serde_json::to_vec(self).expect("the metadata serializes to JSON");
-        let mut response = Response::new(axum::body::Body::from(body));
-        let headers = response.headers_mut();
-        headers.insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static(JSON_CONTENT_TYPE),
-        );
-        headers.insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=3600"),
-        );
-        headers.insert(
-            header::ACCESS_CONTROL_ALLOW_ORIGIN,
-            HeaderValue::from_static("*"),
-        );
-        response
+        json_response(serde_json::to_vec(self).expect("the metadata serializes to JSON"))
     }
+}
+
+/// A 200 response with the JSON `body`, `Content-Type`, `Cache-Control` and
+/// `Access-Control-Allow-Origin` of a well-known metadata document.
+pub(crate) fn json_response(body: Vec<u8>) -> Response {
+    let mut response = Response::new(axum::body::Body::from(body));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(JSON_CONTENT_TYPE),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    response
 }
 
 /// The 200 response of the metadata document: the JSON body, `Content-Type`, `Cache-Control` and

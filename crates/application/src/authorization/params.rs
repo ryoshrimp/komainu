@@ -15,6 +15,8 @@ pub struct AuthorizeParams {
     pub code_challenge_method: Option<String>,
     /// `authorization_details` (RFC 9396): the raw JSON. Hidden from `Debug`.
     pub authorization_details: Option<String>,
+    /// `dpop_jkt` (RFC 9449 §10): the thumbprint of the key the code is bound to.
+    pub dpop_jkt: Option<String>,
     /// `request_uri` (RFC 9126 §4).
     pub request_uri: Option<String>,
     /// `request` (RFC 9101). Only detected: `/par` rejects it, `/authorize` ignores it.
@@ -41,6 +43,7 @@ impl AuthorizeParams {
                 code_challenge,
                 code_challenge_method,
                 authorization_details,
+                dpop_jkt,
                 request_uri,
                 request,
             ],
@@ -56,6 +59,7 @@ impl AuthorizeParams {
                 "code_challenge",
                 "code_challenge_method",
                 "authorization_details",
+                "dpop_jkt",
                 "request_uri",
                 "request",
             ],
@@ -69,6 +73,7 @@ impl AuthorizeParams {
             code_challenge,
             code_challenge_method,
             authorization_details,
+            dpop_jkt,
             request_uri,
             request,
             resources,
@@ -89,6 +94,7 @@ impl AuthorizeParams {
             ("code_challenge", &self.code_challenge),
             ("code_challenge_method", &self.code_challenge_method),
             ("authorization_details", &self.authorization_details),
+            ("dpop_jkt", &self.dpop_jkt),
         ];
         singles
             .into_iter()
@@ -128,6 +134,7 @@ impl fmt::Debug for AuthorizeParams {
                 "authorization_details",
                 &Redacted(&self.authorization_details),
             )
+            .field("dpop_jkt", &self.dpop_jkt)
             .field("request_uri", &Redacted(&self.request_uri))
             .field("request", &Redacted(&self.request))
             .field("resources", &self.resources)
@@ -193,5 +200,14 @@ mod tests {
         let pair = || ("authorization_details".to_owned(), "[]".to_owned());
         let params = AuthorizeParams::from_pairs([pair(), pair()]);
         assert_eq!(params.duplicated, vec!["authorization_details"]);
+    }
+
+    #[test]
+    fn dpop_jkt_is_read_and_repetition_is_duplicated() {
+        let pair = |v: &str| ("dpop_jkt".to_owned(), v.to_owned());
+        let params = AuthorizeParams::from_pairs([pair("a")]);
+        assert_eq!(params.dpop_jkt.as_deref(), Some("a"));
+        let params = AuthorizeParams::from_pairs([pair("a"), pair("b")]);
+        assert_eq!(params.duplicated, vec!["dpop_jkt"]);
     }
 }

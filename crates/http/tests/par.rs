@@ -115,6 +115,7 @@ async fn an_invalid_request_is_400_with_the_authorize_error_code() {
         ("&scope=admin", "invalid_scope"),
         ("&resource=not+a+uri", "invalid_target"),
         ("&request_uri=urn%3Ax", "invalid_request"),
+        ("&dpop_jkt=short", "invalid_request"),
     ] {
         // Later duplicates are not allowed, so the scope is replaced by building the body by hand.
         let body = if extra.starts_with("&scope") {
@@ -187,15 +188,14 @@ async fn an_oversized_body_is_413() {
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
-#[tokio::test]
-async fn push_authorize_and_redeem() {
-    let h = Harness::new();
-    h.create_user("alice").await;
-    let c = h
-        .register(confidential(&[GrantType::AuthorizationCode]))
-        .await;
+/// Pushes `pushed_params(extra)` for `c`, then goes through `/authorize` with the `request_uri`
+/// as alice. Returns the code and the `/authorize` URI.
+async fn push_and_authorize(h: &Harness, c: &Registered, extra: &str) -> (String, String) {
     let pushed = h
-        .send(form(Some(&basic(&c.id(), &c.secret())), &pushed_params("")))
+        .send(form(
+            Some(&basic(&c.id(), &c.secret())),
+            &pushed_params(extra),
+        ))
         .await;
     assert_eq!(pushed.status, StatusCode::CREATED);
     let request_uri = json(&pushed.body)["request_uri"]
@@ -231,15 +231,25 @@ async fn push_authorize_and_redeem() {
         query_param(decision.location(), "state").as_deref(),
         Some("xyz")
     );
-    let code = query_param(decision.location(), "code").unwrap();
+    (query_param(decision.location(), "code").unwrap(), uri)
+}
+
+const CODE_EXCHANGE: &str = "grant_type=authorization_code&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+#[tokio::test]
+async fn push_authorize_and_redeem() {
+    let h = Harness::new();
+    h.create_user("alice").await;
+    let c = h
+        .register(confidential(&[GrantType::AuthorizationCode]))
+        .await;
+    let (code, uri) = push_and_authorize(&h, &c, "").await;
 
     let tokens = h
         .send(form_to(
             "/token",
             Some(&basic(&c.id(), &c.secret())),
-            &format!(
-                "grant_type=authorization_code&code={code}&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            ),
+            &format!("{CODE_EXCHANGE}&code={code}"),
         ))
         .await;
     assert_eq!(tokens.status, StatusCode::OK, "{}", tokens.body);
@@ -248,6 +258,30 @@ async fn push_authorize_and_redeem() {
     // The `request_uri` is single use.
     let again = h.send(get(&uri, "")).await;
     assert_eq!(again.status, StatusCode::BAD_REQUEST);
+}
+
+/// RFC 9449 §10.1: a pushed `dpop_jkt` binds the code to the key like one sent to `/authorize`.
+#[tokio::test]
+async fn a_pushed_dpop_jkt_binds_the_code() {
+    let h = Harness::new();
+    h.create_user("alice").await;
+    let c = h
+        .register(confidential(&[GrantType::AuthorizationCode]))
+        .await;
+    let key = DpopKey::new();
+    let (code, _) = push_and_authorize(&h, &c, &format!("&dpop_jkt={}", key.jkt)).await;
+    let auth = basic(&c.id(), &c.secret());
+    let body = format!("{CODE_EXCHANGE}&code={code}");
+    let without = h.send(form_to("/token", Some(&auth), &body)).await;
+    assert_eq!(without.status, StatusCode::BAD_REQUEST);
+    assert_eq!(json(&without.body)["error"], "invalid_grant");
+    let mut request = form_to("/token", Some(&auth), &body);
+    request
+        .headers_mut()
+        .insert("dpop", key.proof(&h, "j1", None).parse().unwrap());
+    let with = h.send(request).await;
+    assert_eq!(with.status, StatusCode::OK, "{}", with.body);
+    assert_eq!(json(&with.body)["token_type"], "DPoP");
 }
 
 fn form_to(uri: &str, auth: Option<&str>, body: &str) -> Request<Body> {

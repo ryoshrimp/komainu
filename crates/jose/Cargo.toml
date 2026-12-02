@@ -16,11 +16,13 @@ base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 time.workspace = true
 rsa.workspace = true
 p256.workspace = true
 pkcs8.workspace = true
+x509-cert.workspace = true
 zeroize.workspace = true
 rand.workspace = true
 

@@ -573,6 +573,70 @@ async fn cli_introspection_signed_response_alg_is_created_shown_and_updated() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn cli_dpop_bound_access_tokens_is_created_shown_and_updated() {
+    let env = env().await;
+    let base = [
+        "client",
+        "create",
+        "--name",
+        "app",
+        "--redirect-uri",
+        "https://app.example/cb",
+    ];
+    let json_of = |extra: &[&str]| {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--output", "json"]);
+        let out = env.run(&args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        serde_json::from_str::<serde_json::Value>(&common::stdout(&out)).unwrap()
+    };
+    assert_eq!(json_of(&[])["dpop_bound_access_tokens"], false);
+    let bound = json_of(&["--dpop-bound-access-tokens", "true"]);
+    assert_eq!(bound["dpop_bound_access_tokens"], true);
+    let id = bound["client_id"].as_str().unwrap().to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&shown, "dpop_bound_access_tokens"), "true");
+
+    let default_id = json_of(&[])["client_id"].as_str().unwrap().to_owned();
+    let on = env.run(&[
+        "client",
+        "update",
+        &default_id,
+        "--dpop-bound-access-tokens",
+        "true",
+    ]);
+    assert_eq!(on.status.code(), Some(0), "{on:?}");
+    assert_eq!(
+        field(&common::stdout(&on), "dpop_bound_access_tokens"),
+        "true"
+    );
+
+    // Unrelated updates keep the value; an explicit one replaces it.
+    let kept = env.run(&["client", "update", &id, "--name", "renamed"]);
+    assert_eq!(
+        field(&common::stdout(&kept), "dpop_bound_access_tokens"),
+        "true"
+    );
+    let off = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--dpop-bound-access-tokens",
+        "false",
+    ]);
+    assert_eq!(off.status.code(), Some(0), "{off:?}");
+    assert_eq!(
+        field(&common::stdout(&off), "dpop_bound_access_tokens"),
+        "false"
+    );
+
+    let mut args = base.to_vec();
+    args.extend_from_slice(&["--dpop-bound-access-tokens", "maybe"]);
+    assert_eq!(env.run(&args).status.code(), Some(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cli_jwt_client_without_signing_exits_2() {
     let env = env().await;
     let output = env.run(&[

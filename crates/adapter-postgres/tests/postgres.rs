@@ -220,6 +220,7 @@ async fn seed_code_and_client(db: &TestDb) {
     client.secret_hash = Some(opaque("client-secret").hash());
     let now = time::OffsetDateTime::now_utc();
     let code = AuthorizationCodeRecord {
+        dpop_jkt: None,
         id: opaque("the-code").hash(),
         client_id: cid("c1"),
         subject: subject("alice"),
@@ -382,6 +383,7 @@ async fn tokens_are_stored_hashed_only() {
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
                 introspection_resources: Vec::new(),
+                dpop_bound_access_tokens: false,
                 require_pushed_authorization_requests: false,
             },
         )

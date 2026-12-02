@@ -1,7 +1,7 @@
 //! The checks of `/authorize` after the client is found, shared by `/authorize` and `/par`.
 
 use komainu_domain::{
-    AuthorizationDetails, Client, ClientType, CodeChallenge, CodeChallengeMethod, GrantType,
+    AuthorizationDetails, Client, ClientType, CodeChallenge, CodeChallengeMethod, GrantType, Jkt,
     PkceChallenge, RedirectUri, ResourceUri, ScopeSet, State,
 };
 
@@ -38,6 +38,7 @@ pub(crate) struct ValidatedRequest {
     pub scope: ScopeSet,
     pub resources: Vec<ResourceUri>,
     pub authorization_details: AuthorizationDetails,
+    pub dpop_jkt: Option<Jkt>,
     pub pkce: PkceChallenge,
 }
 
@@ -219,6 +220,15 @@ pub(crate) async fn validate_request(
             None => AuthorizationDetails::none(),
         };
 
+        // dpop_jkt (RFC 9449 §10).
+        let dpop_jkt =
+            match params.dpop_jkt.as_deref() {
+                Some(raw) => Some(Jkt::parse(raw).map_err(|_| {
+                    fail(AuthorizeErrorCode::InvalidRequest, "dpop_jkt is malformed")
+                })?),
+                None => None,
+            };
+
         // 10: PKCE (RFC 7636); S256 only.
         let Some(challenge) = params.code_challenge.as_deref() else {
             return Err(fail(
@@ -243,9 +253,16 @@ pub(crate) async fn validate_request(
                 "code_challenge is malformed",
             )
         })?;
-        Ok((scope, resources, authorization_details, challenge, method))
+        Ok((
+            scope,
+            resources,
+            authorization_details,
+            dpop_jkt,
+            challenge,
+            method,
+        ))
     })();
-    let (scope, resources, authorization_details, challenge, method) = match checked {
+    let (scope, resources, authorization_details, dpop_jkt, challenge, method) = match checked {
         Ok(checked) => checked,
         Err(rejection) => return rejected(echo, rejection),
     };
@@ -281,6 +298,7 @@ pub(crate) async fn validate_request(
         scope,
         resources,
         authorization_details,
+        dpop_jkt,
         pkce: PkceChallenge::new(challenge, method),
     }))
 }

@@ -134,6 +134,7 @@ impl Settings {
             session,
             oauth,
             signing,
+            dpop,
             clients,
             registration,
             client_metadata_document,
@@ -200,7 +201,8 @@ impl Settings {
             client_metadata_document_policy(&client_metadata_document)?;
         let application = application
             .with_registration(registration_policy(registration)?)
-            .with_client_metadata_document(metadata_document_policy);
+            .with_client_metadata_document(metadata_document_policy)
+            .with_dpop(crate::config::dpop_policy(&dpop)?);
         let mut application = match oauth.refresh_token_max_lifetime_secs {
             Some(value) => application.with_refresh_token_max_lifetime(secs(value)),
             None => application,
@@ -509,6 +511,25 @@ mod tests {
                 .allowed_authorization_details_types
                 .is_none()
         );
+    }
+
+    #[test]
+    fn dpop_settings_reach_the_application_config() {
+        let sections = "[dpop]\nnonce_secret = \"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU=\"\n\
+                        iat_leeway_secs = 120\nnonce_lifetime_secs = 60";
+        let settings = settings_with("", "", sections).expect("ok");
+        let dpop = &settings.application.dpop;
+        assert_eq!(dpop.iat_leeway(), std::time::Duration::from_secs(120));
+        assert_eq!(
+            dpop.nonce().expect("nonce").lifetime(),
+            std::time::Duration::from_secs(60)
+        );
+        let defaults = settings_with("", "", "").expect("ok").application;
+        assert_eq!(
+            defaults.dpop.iat_leeway(),
+            std::time::Duration::from_secs(60)
+        );
+        assert!(defaults.dpop.nonce().is_none());
     }
 
     #[test]

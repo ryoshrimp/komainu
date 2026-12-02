@@ -72,6 +72,7 @@ pub fn uri(s: &str) -> RedirectUri {
 
 pub fn client_record(id: &str) -> ClientRecord {
     ClientRecord {
+        dpop_bound_access_tokens: false,
         id: cid(id),
         name: ClientName::try_new(format!("Client {id}")).unwrap(),
         client_type: ClientType::Confidential,

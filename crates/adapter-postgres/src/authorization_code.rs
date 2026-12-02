@@ -5,8 +5,8 @@ use komainu_domain::*;
 use sqlx::postgres::PgRow;
 
 use crate::codec::{
-    col, details_from_db, details_to_db, hash_from_db, hash_to_db, resources_from_db,
-    resources_to_db, scope_from_db, scope_to_db, valid,
+    col, details_from_db, details_to_db, hash_from_db, hash_to_db, jkt_from_db, jkt_to_db,
+    resources_from_db, resources_to_db, scope_from_db, scope_to_db, valid,
 };
 use crate::error::{corrupted, map_sqlx, not_found};
 use crate::uow::PgUnitOfWork;
@@ -44,6 +44,7 @@ fn from_row(row: &PgRow) -> Result<AuthorizationCode, StoreError> {
         _ => return Err(corrupted("authorization_codes.status")),
     };
     Ok(AuthorizationCode::from_record(AuthorizationCodeRecord {
+        dpop_jkt: jkt_from_db(col(row, "dpop_jkt")?, "authorization_codes.dpop_jkt")?,
         id: hash_from_db(col(row, "id")?, "authorization_codes.id")?,
         client_id: valid(
             ClientId::try_new(col(row, "client_id")?),
@@ -90,7 +91,7 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
             let row = sqlx::query(
                 "SELECT id, client_id, subject, redirect_uri, redirect_uri_provided, scope, resources, \
                  authorization_details, code_challenge, code_challenge_method, status, grant_id, \
-                 redeemed_at, issued_at, expires_at \
+                 redeemed_at, issued_at, expires_at, dpop_jkt \
                  FROM authorization_codes WHERE id = $1 FOR UPDATE",
             )
             .bind(hash_to_db(&id))
@@ -108,8 +109,8 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
             sqlx::query(
                 "INSERT INTO authorization_codes (id, client_id, subject, redirect_uri, \
                  redirect_uri_provided, scope, code_challenge, code_challenge_method, status, \
-                 grant_id, redeemed_at, issued_at, expires_at, resources, authorization_details) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+                 grant_id, redeemed_at, issued_at, expires_at, resources, authorization_details, dpop_jkt) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
             )
             .bind(hash_to_db(&r.id))
             .bind(r.client_id.as_inner())
@@ -126,6 +127,7 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
             .bind(r.expires_at)
             .bind(resources_to_db(&r.resources))
             .bind(details_to_db(&r.authorization_details))
+            .bind(jkt_to_db(&r.dpop_jkt))
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -142,7 +144,7 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
                  redirect_uri_provided = $5, scope = $6, \
                  code_challenge = $7, code_challenge_method = $8, status = $9, grant_id = $10, \
                  redeemed_at = $11, issued_at = $12, expires_at = $13, resources = $14, \
-                 authorization_details = $15 WHERE id = $1",
+                 authorization_details = $15, dpop_jkt = $16 WHERE id = $1",
             )
             .bind(hash_to_db(&r.id))
             .bind(r.client_id.as_inner())
@@ -159,6 +161,7 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
             .bind(r.expires_at)
             .bind(resources_to_db(&r.resources))
             .bind(details_to_db(&r.authorization_details))
+            .bind(jkt_to_db(&r.dpop_jkt))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
