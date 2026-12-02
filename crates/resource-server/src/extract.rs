@@ -58,6 +58,21 @@ fn is_b64token(s: &[u8]) -> bool {
 /// Returns `BearerError::InvalidRequest(_)` for several `Authorization` headers or a malformed
 /// `Bearer` credential.
 pub fn bearer_from_headers(headers: &HeaderMap) -> Result<Option<BearerToken>, BearerError> {
+    credential_from_headers(headers, b"bearer")
+}
+
+/// Extracts the token of an `Authorization: DPoP <token>` header (RFC 9449 §7.1), which has the
+/// same syntax as a Bearer credential.
+#[cfg(feature = "dpop")]
+pub(crate) fn dpop_from_headers(headers: &HeaderMap) -> Result<Option<BearerToken>, BearerError> {
+    credential_from_headers(headers, b"dpop")
+}
+
+/// The token of the `Authorization` header when its scheme is `scheme` (lower case ASCII).
+fn credential_from_headers(
+    headers: &HeaderMap,
+    scheme: &[u8],
+) -> Result<Option<BearerToken>, BearerError> {
     let mut values = headers.get_all(AUTHORIZATION).iter();
     let Some(value) = values.next() else {
         return Ok(None);
@@ -70,7 +85,7 @@ pub fn bearer_from_headers(headers: &HeaderMap) -> Result<Option<BearerToken>, B
     let bytes = value.as_bytes();
     let is_sep = |b: &u8| *b == b' ' || *b == b'\t';
     let scheme_end = bytes.iter().position(is_sep).unwrap_or(bytes.len());
-    if !bytes[..scheme_end].eq_ignore_ascii_case(b"bearer") {
+    if !bytes[..scheme_end].eq_ignore_ascii_case(scheme) {
         return Ok(None);
     }
     let rest = &bytes[scheme_end..];

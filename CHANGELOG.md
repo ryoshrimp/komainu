@@ -107,6 +107,22 @@ a breaking change bumps the minor version.
   `dpop_proof`, `TokenResponse::token_type` can be `"DPoP"`, and `AccessTokenInfo` and
   `IntrospectedToken` have the field `dpop_jkt`. Add a `..` or the new arm where you build or
   match them.
+- `komainu-resource-server` with the feature `dpop` accepts DPoP-bound tokens
+  ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §7). `BearerConfig::with_dpop` takes a
+  `DpopConfig` (a `DpopMode` of `Disabled`, `Allowed` or `Required`, the public origin, and a
+  `DpopReplayCache`; `InMemoryDpopReplayCache` is provided). In `Allowed` and `Required` mode,
+  `BearerLayer` checks `Authorization: DPoP` with the `DPoP` proof (method, URI, `ath`, `jkt`
+  against `cnf.jkt`, and replay of the `jti`) and puts `Authenticated` in the request.
+  `Authenticated::scheme()` tells `AuthScheme::Bearer` from `AuthScheme::Dpop`. `Required` refuses
+  Bearer tokens with `401`. A `DPoP` request that fails answers `401` with
+  `WWW-Authenticate: DPoP error="invalid_dpop_proof"` or `error="invalid_token"`; a replay cache
+  that is full or fails answers `503`. `Allowed` sends a `Bearer` and a `DPoP algs="ES256 RS256"`
+  challenge (`Challenge::header_values`, `Challenge::response_for`), and the 403 of
+  `require_scopes` names the scheme of the request. The protected resource metadata has
+  `dpop_signing_alg_values_supported` and, in `Required` mode, `dpop_bound_access_tokens_required`.
+  `IntrospectionVerifier` accepts `token_type` `DPoP` when `cnf.jkt` is present.
+  `BearerError::InvalidDpopProof` is a new value (`401`); add the arm where you match
+  `BearerError`.
 - `BearerLayer` answers `401 invalid_token` to a token that has a `cnf` claim, whether it
   is a JWT or comes from an introspection response, because it does not check the proof of possession. A token with a
   `cnf` that cannot be read is also `401 invalid_token`

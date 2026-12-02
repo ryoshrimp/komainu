@@ -2273,9 +2273,11 @@ name = "komainu-resource-server"
 version = "0.1.0-alpha.4"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "form_urlencoded",
  "http-body-util",
  "komainu-jose",
+ "p256",
  "reqwest",
  "rmcp",
  "serde",
