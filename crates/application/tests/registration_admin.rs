@@ -172,6 +172,7 @@ fn insert_dynamic(fx: &Fixture, id: &str) -> ClientId {
             introspection_allowed: false,
             introspection_signed_response_alg: template.introspection_signed_response_alg,
             introspection_resources: Vec::new(),
+            require_pushed_authorization_requests: false,
         },
         Some(hash_of("secret")),
         DynamicRegistration {

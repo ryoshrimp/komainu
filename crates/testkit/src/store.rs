@@ -16,6 +16,7 @@ pub struct InMemoryState {
     pub authorization_requests: BTreeMap<AuthorizationRequestId, AuthorizationRequestRecord>,
     pub deferred_authorization_errors:
         BTreeMap<AuthorizationRequestId, DeferredAuthorizationErrorRecord>,
+    pub pushed_authorization_requests: BTreeMap<TokenHash, PushedAuthorizationRequestRecord>,
     pub authorization_codes: BTreeMap<TokenHash, AuthorizationCodeRecord>,
     pub consents: BTreeMap<ConsentId, ConsentRecord>,
     pub grants: BTreeMap<GrantId, GrantRecord>,
@@ -143,6 +144,9 @@ impl UnitOfWork for InMemoryUnitOfWork {
         self
     }
     fn deferred_authorization_errors(&mut self) -> &mut dyn DeferredAuthorizationErrorRepository {
+        self
+    }
+    fn pushed_authorization_requests(&mut self) -> &mut dyn PushedAuthorizationRequestRepository {
         self
     }
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository {
@@ -327,6 +331,8 @@ impl ClientRepository for InMemoryUnitOfWork {
         s.authorization_requests
             .retain(|_, r| !gone.contains(&r.client_id));
         s.deferred_authorization_errors
+            .retain(|_, r| !gone.contains(&r.client_id));
+        s.pushed_authorization_requests
             .retain(|_, r| !gone.contains(&r.client_id));
         s.consents.retain(|_, r| !gone.contains(&r.id.client_id));
         s.grants.retain(|_, r| !gone.contains(&r.client_id));
@@ -593,6 +599,32 @@ impl DeferredAuthorizationErrorRepository for InMemoryUnitOfWork {
             .deferred_authorization_errors
             .remove(&id)
             .is_some()))
+    }
+}
+
+impl PushedAuthorizationRequestRepository for InMemoryUnitOfWork {
+    fn insert(
+        &mut self,
+        request: &PushedAuthorizationRequest,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = request.to_record();
+        ready(insert_unique(
+            &mut self.working.pushed_authorization_requests,
+            record.request_uri_hash,
+            record,
+        ))
+    }
+
+    fn take(
+        &mut self,
+        request_uri_hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<PushedAuthorizationRequest>, StoreError>> {
+        let taken = self
+            .working
+            .pushed_authorization_requests
+            .remove(request_uri_hash)
+            .map(PushedAuthorizationRequest::from_record);
+        ready(Ok(taken))
     }
 }
 
@@ -968,6 +1000,10 @@ impl PurgeRepository for InMemoryUnitOfWork {
             delete_where(&mut s.deferred_authorization_errors, |r| {
                 r.expires_at <= cutoff
             });
+        let pushed_authorization_requests =
+            delete_where(&mut s.pushed_authorization_requests, |r| {
+                r.expires_at <= cutoff
+            });
         let login_sessions = delete_where(&mut s.login_sessions, |r| r.expires_at <= cutoff);
 
         let mut referenced: BTreeSet<GrantId> = BTreeSet::new();
@@ -1010,6 +1046,8 @@ impl PurgeRepository for InMemoryUnitOfWork {
             .retain(|_, r| !gone.contains(&r.client_id));
         s.deferred_authorization_errors
             .retain(|_, r| !gone.contains(&r.client_id));
+        s.pushed_authorization_requests
+            .retain(|_, r| !gone.contains(&r.client_id));
         s.consents.retain(|_, r| !gone.contains(&r.id.client_id));
         s.grants.retain(|_, r| !gone.contains(&r.client_id));
         let clients = delete_where(&mut s.clients, |r| gone.contains(&r.id));
@@ -1017,6 +1055,7 @@ impl PurgeRepository for InMemoryUnitOfWork {
         ready(Ok(PurgeCounts {
             authorization_requests,
             deferred_authorization_errors,
+            pushed_authorization_requests,
             authorization_codes,
             access_tokens,
             refresh_tokens,
@@ -1082,6 +1121,7 @@ mod tests {
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
                 introspection_resources: Vec::new(),
+                require_pushed_authorization_requests: false,
             },
             None,
             t0(),

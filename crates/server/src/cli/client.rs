@@ -436,6 +436,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 } else {
                     Some(resource_uris(&args.introspection_resources)?)
                 },
+                require_pushed_authorization_requests: None,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

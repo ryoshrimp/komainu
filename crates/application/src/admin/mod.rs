@@ -355,6 +355,7 @@ impl AdminService {
                 introspection_allowed: input.introspection_allowed,
                 introspection_signed_response_alg: input.introspection_signed_response_alg,
                 introspection_resources: input.introspection_resources,
+                require_pushed_authorization_requests: false,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

@@ -16,6 +16,7 @@ mod error;
 mod grant;
 mod initial_access_token;
 mod purge;
+mod pushed_authorization_request;
 mod refresh_token;
 mod session;
 mod signing_key;
@@ -186,6 +187,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0016_rich_authorization_requests.sql").into_sql_str(),
         false,
     );
+    let pushed_authorization_requests = Migration::new(
+        17,
+        Cow::Borrowed("pushed_authorization_requests"),
+        MigrationType::Simple,
+        include_str!("../migrations/0017_pushed_authorization_requests.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -203,6 +211,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         authorization_codes_challenge_index,
         client_frame_ancestors,
         rich_authorization_requests,
+        pushed_authorization_requests,
     ])
     .run(pool)
     .await

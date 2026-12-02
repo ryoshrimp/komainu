@@ -4,6 +4,7 @@ mod code;
 mod consent;
 mod deferred_error;
 mod event;
+mod pushed;
 mod request;
 
 pub use code::{
@@ -14,6 +15,9 @@ pub use deferred_error::{
     DeferredAuthorizationError, DeferredAuthorizationErrorRecord, NewDeferredAuthorizationError,
 };
 pub use event::{AuthorizationCodeEvent, AuthorizationRequestEvent, ConsentEvent};
+pub use pushed::{
+    NewPushedAuthorizationRequest, PushedAuthorizationRequest, PushedAuthorizationRequestRecord,
+};
 pub use request::{
     AuthorizationRequest, AuthorizationRequestError, AuthorizationRequestRecord,
     AuthorizationRequestStatus, NewAuthorizationRequest,

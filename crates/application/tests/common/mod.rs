@@ -208,6 +208,7 @@ fn insert_dynamic(
             introspection_allowed: false,
             introspection_signed_response_alg: template.introspection_signed_response_alg,
             introspection_resources: Vec::new(),
+            require_pushed_authorization_requests: false,
         },
         secret,
         DynamicRegistration {

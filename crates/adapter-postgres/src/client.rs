@@ -23,7 +23,7 @@ macro_rules! columns {
          access_token_signing_alg, introspection_allowed, introspection_signed_response_alg, \
          introspection_resources, origin, registration_metadata, registration_token_hash, \
          first_used_at, deleted_at, metadata_fetched_at, metadata_expires_at, frame_ancestors, \
-         authorization_details_types"
+         authorization_details_types, require_pushed_authorization_requests"
     };
 }
 
@@ -121,6 +121,7 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         )?)
         .map_err(|_| corrupted("clients.access_token_signing_alg"))?,
         introspection_allowed: col(row, "introspection_allowed")?,
+        require_pushed_authorization_requests: col(row, "require_pushed_authorization_requests")?,
         introspection_signed_response_alg: SigningAlgorithm::from_str(&col::<String>(
             row,
             "introspection_signed_response_alg",
@@ -191,9 +192,9 @@ impl ClientRepository for PgUnitOfWork {
                  introspection_signed_response_alg, introspection_resources, origin, \
                  registration_metadata, registration_token_hash, first_used_at, deleted_at, \
                  metadata_fetched_at, metadata_expires_at, frame_ancestors, \
-                 authorization_details_types) \
+                 authorization_details_types, require_pushed_authorization_requests) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)",
+                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -226,6 +227,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
             .bind(origins_to_db(&r.frame_ancestors))
             .bind(detail_types_to_db(&r.authorization_details_types))
+            .bind(r.require_pushed_authorization_requests)
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -247,7 +249,8 @@ impl ClientRepository for PgUnitOfWork {
                  introspection_resources = $22, origin = $23, registration_metadata = $24, \
                  registration_token_hash = $25, deleted_at = $26, metadata_fetched_at = $27, \
                  metadata_expires_at = $28, frame_ancestors = $29, \
-                 authorization_details_types = $30 WHERE id = $1",
+                 authorization_details_types = $30, \
+                 require_pushed_authorization_requests = $31 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -279,6 +282,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
             .bind(origins_to_db(&r.frame_ancestors))
             .bind(detail_types_to_db(&r.authorization_details_types))
+            .bind(r.require_pushed_authorization_requests)
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -414,6 +418,7 @@ impl ClientRepository for PgUnitOfWork {
             delete_of_clients!("refresh_tokens");
             delete_of_clients!("authorization_requests");
             delete_of_clients!("deferred_authorization_errors");
+            delete_of_clients!("pushed_authorization_requests");
             delete_of_clients!("consents");
             delete_of_clients!("grants");
             sqlx::query("DELETE FROM clients WHERE id = ANY($1)")

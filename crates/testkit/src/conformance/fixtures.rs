@@ -65,6 +65,7 @@ pub(super) fn client_record(id: &str) -> ClientRecord {
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
         introspection_resources: Vec::new(),
+        require_pushed_authorization_requests: false,
         status: ClientStatus::Active,
         origin: ClientOrigin::Admin,
         registration_metadata: None,
