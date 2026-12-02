@@ -18,6 +18,7 @@ ORDER = (
     "komainu-testkit",
     "komainu-adapter-postgres",
     "komainu-resource-server",
+    "komainu-vci",
     "komainu-http",
     "komainu",
     "komainu-server",
