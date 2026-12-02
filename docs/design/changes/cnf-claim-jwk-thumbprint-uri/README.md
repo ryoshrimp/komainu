@@ -1,6 +1,6 @@
 # cnf クレーム（RFC 7800）と JWK Thumbprint URI（RFC 9278） 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-02
 - 関連: Issue #32（DPoP、M2）、#40（mTLS）、[鍵の設計](../../keys/README.md)、[リソースサーバーの設計](../../resource-server/README.md)
 
@@ -450,7 +450,7 @@ graph LR
     | §3.1 | MUST: 理解できない confirmation メンバーを無視する | Met | RS の `parse_cnf`（[confirmation.rs](../../crates/resource-server/src/confirmation.rs)）。`kid` や未知の名前は読まず、鍵メンバーが読めない `cnf` は `Confirmation::Unsupported` にする（Bearer としては 401）。別に注記: `komainu_jose::Confirmation` も鍵メンバーの横の未知のメンバーは無視するが、読める鍵メンバーがない `cnf` は誤りにする |
     | §3.1 | MUST: `cnf` は 1 つの鍵だけを表す（`jwk`、`jwe`、`jku` は高々 1 つ）（発行者） | Not applicable | 発行者の要件。komainu は受け取る側で確かめ、2 つ以上なら拒む。より厳しく、`jkt` と `x5t#S256` も数える |
     | §3.2 | MUST: `jwk` はその鍵種の必須メンバーを持つ（発行者） | Not applicable | 発行者の要件。`VerifyingKey::from_jwk` が確かめ、欠けていれば拒む。RSA と P-256 だけ |
-    | §3.2 | MAY: `jwk` は `kid` などのメンバーを持てる | Met | `from_jwk` は `kid` を保ち、他は無視する |
+    | §3.2 | MAY: `jwk` は `kid` などのメンバーを持てる | Met | `from_jwk` は `kid` を保つ。`use` が `sig` 以外、鍵と合わない `alg`、秘密鍵のパラメーターは拒み、他は無視する |
     | §3.2 | 対称鍵の `jwk`（MAY: JWT が暗号化されていれば使える。MUST: そうでなければ鍵を暗号化する） | Not applicable | 対称鍵と `jwe` を扱わない。1 行にまとめる |
     | §3.5 | `jku`（MUST: 複数の鍵なら `kid` を含める。MUST: 完全性の保護。MUST: TLS とサーバーの検証） | Not applicable | `jku` を取りに行かない。1 行にまとめる |
     | — | Client and authorization server requirements not listed above | Not applicable | 提示者（クライアント）と発行者の要件。komainu の認可サーバーは `cnf` を発行しない（#32） |

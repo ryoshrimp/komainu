@@ -195,6 +195,31 @@ export const specGroups: SpecGroup[] = [
         guides: ['token-introspection', 'protect-an-mcp-server'],
       },
       {
+        id: 'rfc7800',
+        numbers: ['RFC 7800'],
+        urls: [rfc(7800)],
+        title: {
+          en: 'Proof-of-Possession Key Semantics for JSON Web Tokens (JWTs)',
+          ja: 'Proof-of-Possession Key Semantics for JSON Web Tokens (JWTs)',
+        },
+        summary: {
+          en: 'The cnf claim, which ties a token to a key that only its holder has.',
+          ja: 'トークンを、保持者だけが持つ鍵に結び付ける cnf クレームを定義しています。',
+        },
+        plain: {
+          en: [
+            'A bearer token works for anyone who holds it, so a stolen token is as good as the real one. A sender-constrained token is tied to a key instead: the token carries a "cnf" (confirmation) claim that names the key, and the holder has to prove that it owns the key each time it uses the token. This spec defines the claim. It can hold the key itself, or a thumbprint of it.',
+            'In komainu, the komainu-jose crate has types for the cnf claim, and the komainu-resource-server crate reads cnf from JWT access tokens and introspection responses. A resource server that uses BearerLayer answers 401 to a token that has cnf, because it does not check the proof yet. The authorization server does not issue such tokens yet; that comes with DPoP support (issue #32).',
+          ],
+          ja: [
+            'Bearer トークンは、持っていれば誰でも使えるため、盗まれたトークンは本物と同じように使われてしまいます。送信者制約付きトークンは、代わりに鍵に結び付けられます。トークンに鍵を示す cnf（confirmation）クレームを含め、保持者はトークンを使うたびに、その鍵を持っていることを証明します。この仕様は、そのクレームを定義しています。クレームには、鍵そのものか、鍵のサムプリントを入れられます。',
+            'komainu では、komainu-jose クレートが cnf クレームの型を提供し、komainu-resource-server クレートが JWT アクセストークンとイントロスペクションのレスポンスから cnf を読み取ります。BearerLayer を使うリソースサーバーは、証明をまだ検証しないため、cnf を持つトークンに 401 を返します。認可サーバーはまだこのようなトークンを発行せず、発行は DPoP への対応（Issue #32）で行います。',
+          ],
+        },
+        related: ['rfc9278', 'rfc9068', 'rfc7662', 'rfc6750'],
+        guides: [],
+      },
+      {
         id: 'rfc9068',
         numbers: ['RFC 9068'],
         urls: [rfc(9068)],
@@ -215,6 +240,28 @@ export const specGroups: SpecGroup[] = [
         },
         related: ['rfc7662', 'rfc8707', 'rfc6750', 'rfc10017'],
         guides: ['jwt-access-tokens', 'protect-an-mcp-server'],
+      },
+      {
+        id: 'rfc9278',
+        numbers: ['RFC 9278'],
+        urls: [rfc(9278)],
+        title: { en: 'JWK Thumbprint URI', ja: 'JWK Thumbprint URI' },
+        summary: {
+          en: 'A URI that names a public key by its thumbprint.',
+          ja: '公開鍵を、そのサムプリントで指し示す URI を定義しています。',
+        },
+        plain: {
+          en: [
+            'A JWK thumbprint is a short fingerprint of a public key: a hash of the key that is the same wherever it is computed. This spec turns it into a URI of the form urn:ietf:params:oauth:jwk-thumbprint:sha-256:<thumbprint>, so that a key can be named in a place that needs a URI, such as the subject of a token or the key that a token is bound to.',
+            'In komainu, the komainu-jose crate can compute a thumbprint, build the URI of a key and read a URI back. Only SHA-256 is supported. komainu does not use the URI in a protocol yet; it is a building block for DPoP support (issue #32).',
+          ],
+          ja: [
+            'JWK サムプリントは、公開鍵の短い指紋です。鍵をハッシュにしたもので、どこで計算しても同じ値になります。この仕様は、それを urn:ietf:params:oauth:jwk-thumbprint:sha-256:<サムプリント> という形の URI にします。トークンの subject や、トークンを結び付ける鍵のように、URI が必要な場所で鍵を指し示せるようになります。',
+            'komainu では、komainu-jose クレートがサムプリントの計算、鍵の URI の生成、URI の読み取りを行えます。対応するハッシュは SHA-256 だけです。komainu はまだこの URI をプロトコルの中では使っておらず、DPoP への対応（Issue #32）に向けた部品です。',
+          ],
+        },
+        related: ['rfc7800', 'rfc9068'],
+        guides: [],
       },
       {
         id: 'rfc9701',
