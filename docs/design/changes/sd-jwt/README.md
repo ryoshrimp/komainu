@@ -1,6 +1,6 @@
 # SD-JWT の発行 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-02
 - 関連: Issue #37（SD-JWT VC、Token Status List）、#36（OpenID4VCI 1.0）、#35（ロードマップ M2）、[RFC 9901: Selective Disclosure for JSON Web Tokens (SD-JWT)](https://www.rfc-editor.org/rfc/rfc9901)、鍵と JOSE の設計書 [`docs/design/keys/README.md`](../../keys/README.md)
 
@@ -426,7 +426,7 @@ graph LR
 
 - 依存: T2（チェックリストにテストの名前を書くため T1 が要る。設計書の状態とロードマップを「実装済み」にするので、最後に行う）
 - 対象: `docs/security/rfc9901.md`（新規）、`docs/security/README.md`（索引と書き方の決まり）、`site/src/data/specs.ts`、`site/src/i18n/en.ts`、`site/src/i18n/ja.ts`、`docs/design/README.md`（ロードマップの表）
-- 内容: §4.4、§4.5 のとおり。`docs/design/README.md` のロードマップの表は、M2 の行の状態を「未着手」から「着手。SD-JWT の発行（RFC 9901、[#37](https://github.com/ryoshrimp/komainu/issues/37) の一部）を実装済み（Unreleased）。設計は [changes/sd-jwt](changes/sd-jwt/README.md)、[チェックリスト](../security/rfc9901.md)」に変える（行は増やさない）。この設計書の「状態」を「実装済み」にする。領域の文書への統合は M2 の区切りで行い、統合先はそのとき決める。
+- 内容: §4.4、§4.5 のとおり。`docs/design/README.md` のロードマップの表は、M2 の行の状態を「未着手」から「着手。SD-JWT の発行（RFC 9901、[#37](https://github.com/ryoshrimp/komainu/issues/37) の一部）を実装済み（Unreleased）。設計は changes/sd-jwt、チェックリストは `docs/security/rfc9901.md`」（どちらもリンクにする）に変える（行は増やさない）。この設計書の「状態」を「実装済み」にする。領域の文書への統合は M2 の区切りで行い、統合先はそのとき決める。
 - 完了条件: チェックリストの各行の Status が定義どおりで、Notes のテスト名が実在する。サイトに `/specs/rfc9901/` と `/ja/specs/rfc9901/` ができる。
 - 検証: `cd site && npm ci && npm run build && npm run check:links`、チェックリストのテスト名を `grep` で確かめる
 

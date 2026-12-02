@@ -476,6 +476,36 @@ export const specGroups: SpecGroup[] = [
       },
     ],
   },
+  {
+    title: { en: 'Verifiable credentials', ja: '検証可能なクレデンシャル' },
+    specs: [
+      {
+        id: 'rfc9901',
+        numbers: ['RFC 9901'],
+        urls: [rfc(9901)],
+        title: {
+          en: 'Selective Disclosure for JSON Web Tokens (SD-JWT)',
+          ja: 'Selective Disclosure for JSON Web Tokens (SD-JWT)',
+        },
+        summary: {
+          en: 'A JWT whose claims the holder can reveal one by one. komainu issues them (Issuer side) as a library.',
+          ja: 'ホルダーがクレームを 1 つずつ選んで開示できる JWT です。komainu は発行側（Issuer）をライブラリーとして提供しています。',
+        },
+        plain: {
+          en: [
+            'A normal signed JWT is all or nothing: whoever holds it can read every claim, so showing your age means showing your name and address too. SD-JWT fixes this. The issuer replaces each claim you may want to hide with a salted hash and gives you the hidden claims separately. You pick which ones to show when you present the credential, and the verifier can still check the issuer\'s signature.',
+            'komainu covers the issuer side only, as the komainu-sd-jwt crate. You give it the claims and say which ones are selectively disclosable, and it makes the disclosures, adds decoy hashes and signs the result with komainu-jose or with a signature made elsewhere. Choosing disclosures and verifying are the holder\'s and the verifier\'s work, so komainu does not do them. The crate is not part of the authorization server yet.',
+          ],
+          ja: [
+            '通常の署名付き JWT では、受け取った人がすべてのクレームを読めてしまいます。年齢を示したいだけでも、氏名や住所まで見せることになります。SD-JWT はこれを解決します。発行者は、隠したい可能性のあるクレームをソルト付きのハッシュ値に置き換え、隠したクレーム自体はホルダーに別に渡します。ホルダーは提示するときに見せるクレームを選び、検証者は発行者の署名を確認できます。',
+            'komainu が対応するのは発行者の側だけで、komainu-sd-jwt crate として提供しています。クレームと、選択的に開示できるようにする箇所を渡すと、Disclosure を作り、デコイのハッシュ値を足し、komainu-jose または外部で作った署名で署名します。Disclosure の選択と検証はホルダーと検証者の仕事なので、komainu は行いません。この crate は、まだ認可サーバーには組み込んでいません。',
+          ],
+        },
+        related: ['rfc9068', 'rfc7523'],
+        guides: [],
+      },
+    ],
+  },
 ];
 
 export const allSpecs: Spec[] = specGroups.flatMap((group) => group.specs);

@@ -41,7 +41,7 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | 済 | Protected Resource Metadata（RFC 9728）。設計は [resource-server §4.4](resource-server/README.md#44-protected-resource-metadata)、[チェックリスト](../security/rfc9728.md)、[#30](https://github.com/ryoshrimp/komainu/issues/30) | 次のリリースで実装済み（Unreleased） |
 | 済 | リソースサーバー向けの検証器: JWT の手元検証（`JwtVerifier`、RFC 9068）と Introspection での検証（`IntrospectionVerifier`、RFC 7662）。設計は [resource-server §4.5](resource-server/README.md#45-jwt-の手元検証jwtverifier)、[§4.6](resource-server/README.md#46-introspection-での検証introspectionverifier)、[#71](https://github.com/ryoshrimp/komainu/issues/71)、[#70](https://github.com/ryoshrimp/komainu/issues/70) | 次のリリースで実装済み（Unreleased） |
 | 済 | MCP の認可仕様との対応: MCP サーバーの example、公式 SDK での結合確認、手引き [docs/mcp.md](../mcp.md)。設計は [resource-server §4.9〜§4.11](resource-server/README.md#49-mcp-サーバーの-example)、[チェックリスト](../security/mcp-authorization.md)、[#88](https://github.com/ryoshrimp/komainu/issues/88) | 次のリリースで実装済み（Unreleased） |
-| 次 | M2: VC 発行基盤（PAR / RAR、DPoP、OpenID4VCI など）。割り当ては [#35](https://github.com/ryoshrimp/komainu/issues/35) | 未着手 |
+| 次 | M2: VC 発行基盤（PAR / RAR、DPoP、OpenID4VCI など）。割り当ては [#35](https://github.com/ryoshrimp/komainu/issues/35) | 着手。SD-JWT の発行（RFC 9901、[#37](https://github.com/ryoshrimp/komainu/issues/37) の一部）を実装済み（Unreleased）。設計は [changes/sd-jwt](changes/sd-jwt/README.md)、[チェックリスト](../security/rfc9901.md) |
 | 未定 | OIDC | 順番は未定 |
 | 保留 | SAML 2.0 アサーション（RFC 7522） | 保留。XML 署名の検証が要るため。需要が出たら RFC 7521 の共通部分に足す |
 

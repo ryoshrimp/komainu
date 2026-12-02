@@ -127,7 +127,7 @@ export const en = {
   specs: {
     title: 'Supported specs | komainu',
     description:
-      'The OAuth 2.0 specifications komainu implements, each with a one-line explanation and a requirement-by-requirement checklist.',
+      'The OAuth 2.0 and related specifications komainu implements, each with a one-line explanation and a requirement-by-requirement checklist.',
     eyebrow: 'SPECS',
     heading: 'What komainu implements',
     lead: 'Each line is one specification, with a sentence on what it is for. Each has a checklist that goes through the spec requirement by requirement.',
