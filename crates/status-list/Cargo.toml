@@ -1,0 +1,55 @@
+[package]
+name = "komainu-status-list"
+description = "Token Status List (draft-ietf-oauth-status-list-21) for komainu: Status List encoding, Status List Tokens, and a Status Issuer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["status-list", "oauth", "verifiable-credentials", "revocation", "jwt"]
+categories = ["authentication", "web-programming::http-server"]
+exclude = ["tests/fixtures/"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# The HTTP router (`StatusListManager::router`).
+axum = ["dep:axum", "dep:tracing"]
+# `PostgresStore`.
+postgres = ["dep:sqlx"]
+# Tests against a Postgres in Docker. Also enables `postgres` and `axum`.
+pg-tests = ["postgres", "axum"]
+
+[dependencies]
+base64.workspace = true
+axum = { workspace = true, optional = true }
+bytes.workspace = true
+komainu-cose.workspace = true
+komainu-jose.workspace = true
+miniz_oxide.workspace = true
+rand.workspace = true
+serde_json.workspace = true
+sqlx = { workspace = true, optional = true }
+thiserror.workspace = true
+time.workspace = true
+tracing = { workspace = true, optional = true }
+url.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tower = { workspace = true, features = ["util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+testcontainers-modules.workspace = true
+
+[[test]]
+name = "router"
+required-features = ["axum"]
+
+[[test]]
+name = "postgres"
+required-features = ["pg-tests"]
+
+[lints]
+workspace = true

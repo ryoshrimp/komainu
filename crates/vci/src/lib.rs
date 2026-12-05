@@ -36,6 +36,9 @@ pub use komainu_jose::{CertificateChain, SigningKey};
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub use komainu_resource_server::{BearerLayer, BoxFuture, Clock, SystemClock, VerifiedToken};
+#[cfg(feature = "status-list")]
+#[cfg_attr(docsrs, doc(cfg(feature = "status-list")))]
+pub use komainu_status_list as status_list;
 pub use metadata::{CredentialIssuerMetadata, CredentialIssuerMetadataBuilder};
 pub use nonce::{NonceIssuer, NonceKey};
 pub use proof::{ProofContext, ProofVerifier, VerifiedProof};

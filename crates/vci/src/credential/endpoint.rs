@@ -25,6 +25,11 @@ use crate::metadata::CredentialIssuerMetadata;
 use crate::nonce::NonceIssuer;
 use crate::proof::{ProofContext, ProofVerifier, VerifiedProof};
 
+#[cfg(feature = "status-list")]
+type StatusContext = komainu_status_list::EntryContext;
+#[cfg(not(feature = "status-list"))]
+type StatusContext = std::convert::Infallible;
+
 const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
 
 /// What the endpoint copies from a credential configuration.
@@ -43,6 +48,8 @@ struct Inner {
     signer: Arc<dyn CredentialSigner>,
     data: Arc<dyn CredentialDataSource>,
     clock: Arc<dyn Clock>,
+    #[cfg(feature = "status-list")]
+    status_list: Option<komainu_status_list::StatusListManager>,
 }
 
 /// The Credential Endpoint (OID4VCI 1.0 section 8), immediate issuance of `dc+sd-jwt` only.
@@ -77,6 +84,8 @@ impl CredentialEndpoint {
             data,
             clock: Arc::new(SystemClock),
             leeway: None,
+            #[cfg(feature = "status-list")]
+            status_list: None,
         }
     }
 
@@ -109,6 +118,8 @@ pub struct CredentialEndpointBuilder {
     data: Arc<dyn CredentialDataSource>,
     clock: Arc<dyn Clock>,
     leeway: Option<Duration>,
+    #[cfg(feature = "status-list")]
+    status_list: Option<komainu_status_list::StatusListManager>,
 }
 
 impl CredentialEndpointBuilder {
@@ -121,6 +132,21 @@ impl CredentialEndpointBuilder {
     /// Passed to [`ProofVerifier::iat_leeway`].
     pub fn iat_leeway(mut self, leeway: Duration) -> Self {
         self.leeway = Some(leeway);
+        self
+    }
+
+    /// Gives every Credential a Token Status List entry (draft-ietf-oauth-status-list-21):
+    /// one index per Credential of a batch, written as `status.status_list`, with the context
+    /// recorded so the Credential can be revoked later with `StatusListManager::set_status`.
+    ///
+    /// The context is the `sub` and the client of the access token, the configuration id and the
+    /// `credential_identifier`. Data that sets [`CredentialData::status`] itself is a 500, and so
+    /// is a failure of the manager (only the `Display` of the error is logged). An entry
+    /// allocated before a later failure stays VALID and unused.
+    #[cfg(feature = "status-list")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "status-list")))]
+    pub fn status_list(mut self, manager: komainu_status_list::StatusListManager) -> Self {
+        self.status_list = Some(manager);
         self
     }
 
@@ -171,6 +197,8 @@ impl CredentialEndpointBuilder {
                 signer: self.signer,
                 data: self.data,
                 clock: self.clock,
+                #[cfg(feature = "status-list")]
+                status_list: self.status_list,
             }),
         })
     }
@@ -217,12 +245,37 @@ impl Inner {
             Err(e @ CredentialDataError::Unavailable(_)) => return Err(internal(&e)),
         };
 
+        #[cfg(feature = "status-list")]
+        let context = match &self.status_list {
+            Some(_) if data.status.is_some() => {
+                return Err(internal(
+                    &"CredentialData::status conflicts with the status list",
+                ));
+            }
+            Some(_) => Some(komainu_status_list::EntryContext {
+                subject: token.subject.clone(),
+                client_id: token.client_id.clone(),
+                credential_configuration_id: configuration_id.to_owned(),
+                credential_identifier: identifier.map(str::to_owned),
+                issued_at: now,
+            }),
+            None => None,
+        };
+        #[cfg(not(feature = "status-list"))]
+        let context = None;
+
         let mut credentials = Vec::new();
         if keys.is_empty() {
-            credentials.push(self.issue(configuration, &data, None, now).await?);
+            credentials.push(
+                self.issue(configuration, &data, None, now, context.as_ref())
+                    .await?,
+            );
         } else {
             for proof in &keys {
-                credentials.push(self.issue(configuration, &data, Some(proof), now).await?);
+                credentials.push(
+                    self.issue(configuration, &data, Some(proof), now, context.as_ref())
+                        .await?,
+                );
             }
         }
         let body = serde_json::json!({
@@ -327,6 +380,7 @@ impl Inner {
         data: &CredentialData,
         proof: Option<&VerifiedProof>,
         now: OffsetDateTime,
+        context: Option<&StatusContext>,
     ) -> Result<String, Response> {
         let mut builder = SdJwtVcBuilder::new(
             configuration.vct.as_str(),
@@ -349,6 +403,16 @@ impl Inner {
         if let Some(status) = &data.status {
             builder = builder.status(status.clone());
         }
+        #[cfg(feature = "status-list")]
+        if let (Some(manager), Some(context)) = (&self.status_list, context) {
+            let reference = manager
+                .allocate(context.clone())
+                .await
+                .map_err(|e| internal(&e))?;
+            builder = builder.status(reference.to_json());
+        }
+        #[cfg(not(feature = "status-list"))]
+        let _ = context;
         for pointer in &data.disclosable {
             builder = builder.disclosable(pointer.as_str());
         }

@@ -12,10 +12,11 @@ categories = ["authentication", "web-programming::http-server"]
 [features]
 default = ["http", "postgres", "std", "reqwest"]
 http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server"]
-postgres = ["dep:komainu-adapter-postgres"]
+postgres = ["dep:komainu-adapter-postgres", "komainu-status-list?/postgres"]
 std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]
 vci = ["dep:komainu-vci", "komainu-vci/credential-endpoint"]
+status-list = ["vci", "komainu-vci/status-list", "dep:komainu-status-list", "komainu-status-list/axum"]
 
 [dependencies]
 komainu-domain.workspace = true
@@ -27,6 +28,7 @@ komainu-adapter-postgres = { workspace = true, optional = true }
 komainu-adapter-std = { workspace = true, optional = true }
 komainu-adapter-reqwest = { workspace = true, optional = true }
 komainu-vci = { workspace = true, optional = true }
+komainu-status-list = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [[example]]
