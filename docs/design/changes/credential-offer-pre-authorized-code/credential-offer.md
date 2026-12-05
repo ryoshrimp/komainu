@@ -19,7 +19,7 @@ credential-offer = []             # rand・axum・time は既存の必須の依�
 qr = ["dep:qrcode"]
 
 [dependencies]
-qrcode = { workspace = true, optional = true }  # ルートの Cargo.toml: qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+qrcode = { workspace = true, optional = true }  # ルートの Cargo.toml: qrcode = { version = "0.15.0", default-features = false, features = ["std", "svg"] }
 ```
 
 `komainu` の feature `vci` は `komainu-vci/credential-offer` と `komainu-vci/qr` も有効にする。CI の `cargo tree` の検査に `--features credential-offer,qr` の段を足し、komainu の crate は `komainu-jose` 以外に依存しないことを確かめる。
@@ -86,8 +86,8 @@ impl TxCode {
     pub fn unspecified(input_mode: TxCodeInputMode) -> Self;
     pub fn description(self, description: impl Into<String>) -> Self;
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TxCodeInputMode { Numeric, Text }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TxCodeInputMode { #[default] Numeric, Text }
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -123,7 +123,7 @@ pub enum CredentialOfferError {
 - `grants` のキーは `urn:ietf:params:oauth:grant-type:pre-authorized_code` と `authorization_code`。中は `pre-authorized_code`（ハイフン）、`tx_code`、`authorization_server`、`issuer_state`。`None` のフィールドは出さない。
 - `CredentialOffer` は `serde::Serialize` を手書きで実装する（上のキーは非公開の中間の構造体で表す）。`Deserialize` は実装しない。読み込みは `from_json` だけで、中間の構造体に読んでから `build` と同じ検査を通すので、不正な値の `CredentialOffer` は作れない。
 - `Debug`: `CredentialOffer` と `PreAuthorizedCodeGrant` の `Debug` は手書きで、`pre-authorized_code` の値を `"<redacted>"` にする（AS 側の N-2 と同じ方針）。`tx_code` の仕様と `issuer_state` は秘密ではないのでそのまま出す。
-- `TxCodeInputMode` は `"numeric"`・`"text"`。`input_mode` が `numeric` のときも省略せずに出す（ウォレットの実装差を避ける）。
+- `TxCodeInputMode` は `"numeric"`・`"text"`。`input_mode` が `numeric` のときも省略せずに出す（ウォレットの実装差を避ける）。`from_json` では省略を許し、`numeric` として読む（OID4VCI 1.0 §4.1.1 の既定値。`TxCodeInputMode` は `Default`（`Numeric`）を実装する）。
 
 `check_against`:
 

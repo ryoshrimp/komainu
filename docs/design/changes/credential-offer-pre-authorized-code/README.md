@@ -128,7 +128,7 @@ graph LR
 |---|---|---|---|
 | コードの保存 | AS が新しいテーブルにハッシュで保存 | 一回限り・`tx_code` の試行回数を AS が保証できる | 署名つきの無状態コード（一回限りにできない）、埋め込む側の port（総当たり対策が利用者任せ） |
 | 公開 trait の形 | 判断だけを返す狭い trait | `TokenService`・`UnitOfWork`・`Step` を公開すると内部の変更が破壊的変更になる | 内部型ごとの公開 |
-| QR | `qrcode` crate（`default-features = false`、`svg` だけ） | 純 Rust で依存が少ない。SVG なら画像処理の依存が要らない | `fast_qr`（版の更新が少ない）、自作 |
+| QR | `qrcode` crate（0.15、`default-features = false`、`std` と `svg` だけ） | 純 Rust で依存が少ない。SVG なら画像処理の依存が要らない | `fast_qr`（版の更新が少ない）、自作 |
 | `issuer_state` | AS には不透明な値。port で検証し持ち回る | 値の意味（手続きの ID など）は Credential Issuer が決める | AS が発行・保存（保存と失効の管理が増える） |
 
 ### 3.2 主要な流れ
