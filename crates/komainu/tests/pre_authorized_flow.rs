@@ -22,9 +22,10 @@ use komainu::http::{HttpConfig, TokenServiceVerifier};
 use komainu::resource_server::BearerConfig;
 use komainu::vci::{
     BearerLayer, CredentialConfiguration, CredentialData, CredentialDataError,
-    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuerMetadata,
-    CredentialOffer, CredentialOfferEndpoint, InMemoryCredentialOfferStore, KeySigner, NonceIssuer,
-    NonceKey, OfferUri, PreAuthorizedCodeGrant, SigningKey, TxCode, Url,
+    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
+    CredentialIssuerMetadata, CredentialOffer, CredentialOfferEndpoint,
+    InMemoryCredentialOfferStore, KeySigner, NonceIssuer, NonceKey, OfferUri,
+    PreAuthorizedCodeGrant, SigningKey, TxCode, Url,
 };
 use komainu::{Komainu, SigningConfig, SigningPolicy};
 use komainu_jose::jws::{self, SignOptions, VerifyOptions};
@@ -57,10 +58,12 @@ impl CredentialDataSource for Claims {
     fn credential_data<'a>(
         &'a self,
         _request: &'a CredentialDataRequest<'a>,
-    ) -> BoxFuture<'a, Result<CredentialData, CredentialDataError>> {
+    ) -> BoxFuture<'a, Result<CredentialIssuance, CredentialDataError>> {
         Box::pin(async {
             let claims = json!({ "given_name": "Alice", "family_name": "Doe" });
-            Ok(CredentialData::new(claims.as_object().unwrap().clone()).disclosable("/given_name"))
+            Ok(CredentialData::new(claims.as_object().unwrap().clone())
+                .disclosable("/given_name")
+                .into())
         })
     }
 }

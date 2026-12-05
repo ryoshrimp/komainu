@@ -16,7 +16,7 @@ use serde_json::Value;
 use time::OffsetDateTime;
 
 use super::data::CredentialDataSource;
-use super::data::{CredentialData, CredentialDataError, CredentialDataRequest};
+use super::data::{CredentialData, CredentialDataError, CredentialDataRequest, CredentialIssuance};
 use super::request::{self, ErrorCode, MAX_BODY_BYTES, Selector};
 use super::signer::CredentialSigner;
 use crate::configuration::CredentialSigningAlg;
@@ -240,7 +240,12 @@ impl Inner {
 
         let data_request = CredentialDataRequest::new(configuration_id, identifier, token);
         let data = match self.data.credential_data(&data_request).await {
-            Ok(data) => data,
+            Ok(CredentialIssuance::Ready(data)) => data,
+            Ok(_) => {
+                return Err(internal(
+                    &"CredentialDataSource returned Pending without the Deferred Credential Endpoint",
+                ));
+            }
             Err(CredentialDataError::Denied) => return Err(error("credential_request_denied")),
             Err(e @ CredentialDataError::Unavailable(_)) => return Err(internal(&e)),
         };

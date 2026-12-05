@@ -2,9 +2,19 @@
 
 mod data;
 mod endpoint;
+mod notification;
 mod request;
 mod signer;
+mod store;
 
-pub use data::{CredentialData, CredentialDataError, CredentialDataRequest, CredentialDataSource};
+pub use data::{
+    CredentialData, CredentialDataError, CredentialDataRequest, CredentialDataSource,
+    CredentialIssuance, Pending,
+};
 pub use endpoint::{CredentialEndpoint, CredentialEndpointBuilder};
+pub use notification::{Notification, NotificationError, NotificationEvent, NotificationHandler};
 pub use signer::{CredentialSigner, KeySigner, SignerError};
+pub use store::{
+    IdHash, InMemoryIssuanceStore, IssuanceStore, IssuanceStoreError, IssuedCredentials,
+    PendingIssuance,
+};

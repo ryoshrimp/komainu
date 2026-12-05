@@ -105,8 +105,8 @@ use axum::Router;
 use komainu_resource_server::{BearerConfig, BearerToken, TokenVerifier, VerifyError};
 use komainu_vci::{
     BearerLayer, BoxFuture, CredentialConfiguration, CredentialData, CredentialDataError,
-    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuerMetadata,
-    KeySigner, NonceIssuer, NonceKey, SigningKey, VerifiedToken,
+    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
+    CredentialIssuerMetadata, KeySigner, NonceIssuer, NonceKey, SigningKey, VerifiedToken,
 };
 
 // Replace with `JwtVerifier` or `IntrospectionVerifier` from `komainu-resource-server`.
@@ -128,12 +128,12 @@ impl CredentialDataSource for Claims {
     fn credential_data<'a>(
         &'a self,
         request: &'a CredentialDataRequest<'a>,
-    ) -> BoxFuture<'a, Result<CredentialData, CredentialDataError>> {
+    ) -> BoxFuture<'a, Result<CredentialIssuance, CredentialDataError>> {
         Box::pin(async move {
             let _subject = request.token.subject.as_deref();
             let claims = serde_json::json!({ "given_name": "Alice" });
             let claims = claims.as_object().cloned().unwrap_or_default();
-            Ok(CredentialData::new(claims).disclosable("/given_name"))
+            Ok(CredentialData::new(claims).disclosable("/given_name").into())
         })
     }
 }

@@ -20,7 +20,10 @@ pub use configuration::{CredentialConfiguration, CredentialSigningAlg};
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub use credential::{
     CredentialData, CredentialDataError, CredentialDataRequest, CredentialDataSource,
-    CredentialEndpoint, CredentialEndpointBuilder, CredentialSigner, KeySigner, SignerError,
+    CredentialEndpoint, CredentialEndpointBuilder, CredentialIssuance, CredentialSigner, IdHash,
+    InMemoryIssuanceStore, IssuanceStore, IssuanceStoreError, IssuedCredentials, KeySigner,
+    Notification, NotificationError, NotificationEvent, NotificationHandler, Pending,
+    PendingIssuance, SignerError,
 };
 pub use display::{ClaimDisplay, CredentialDisplay, IssuerDisplay, Logo};
 #[cfg(feature = "credential-endpoint")]

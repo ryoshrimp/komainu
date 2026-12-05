@@ -20,8 +20,8 @@ use komainu_vci::status_list::{
 };
 use komainu_vci::{
     BearerLayer, BoxFuture, Clock, CredentialConfiguration, CredentialData, CredentialDataError,
-    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuerMetadata,
-    CredentialSigner, KeySigner, NonceIssuer, NonceKey, VerifiedToken,
+    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
+    CredentialIssuerMetadata, CredentialSigner, KeySigner, NonceIssuer, NonceKey, VerifiedToken,
 };
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -105,11 +105,11 @@ impl CredentialDataSource for Data {
     fn credential_data<'a>(
         &'a self,
         _request: &'a CredentialDataRequest<'a>,
-    ) -> BoxFuture<'a, Result<CredentialData, CredentialDataError>> {
+    ) -> BoxFuture<'a, Result<CredentialIssuance, CredentialDataError>> {
         Box::pin(async move {
             let claims = json!({ "family_name": "Doe" }).as_object().unwrap().clone();
             let data = CredentialData::new(claims);
-            Ok(if self.with_status {
+            Ok(CredentialIssuance::from(if self.with_status {
                 data.status(
                     json!({ "status_list": { "idx": 0, "uri": "x" } })
                         .as_object()
@@ -118,7 +118,7 @@ impl CredentialDataSource for Data {
                 )
             } else {
                 data
-            })
+            }))
         })
     }
 }

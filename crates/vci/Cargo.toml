@@ -59,6 +59,10 @@ name = "credential"
 required-features = ["credential-endpoint"]
 
 [[test]]
+name = "store"
+required-features = ["credential-endpoint"]
+
+[[test]]
 name = "status_list"
 required-features = ["status-list"]
 
