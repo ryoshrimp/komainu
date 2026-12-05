@@ -531,7 +531,8 @@ impl TokenService {
         let issued_details = enrich_details(
             details,
             deps.authorization_details.as_ref(),
-            AuthorizationDetailEnrichContext::new(client.id(), decision.subject.as_ref()),
+            AuthorizationDetailEnrichContext::new(client.id(), decision.subject.as_ref())
+                .with_grant_type(&GrantType::Extension(name.clone())),
         )
         .await?;
         let response = self

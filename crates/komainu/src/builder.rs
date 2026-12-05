@@ -384,7 +384,7 @@ impl KomainuBuilder {
             ))
         });
         let authorization_details: Arc<dyn AuthorizationDetailsPolicy> =
-            match self.credential_datasets {
+            match &self.credential_datasets {
                 None => authorization_details,
                 Some(datasets) => {
                     let own = CredentialDetailsPolicy::OPENID_CREDENTIAL;
@@ -397,7 +397,7 @@ impl KomainuBuilder {
                     }
                     Arc::new(CredentialDetailsPolicy::new(
                         authorization_details,
-                        datasets,
+                        datasets.clone(),
                     ))
                 }
             };
@@ -490,6 +490,7 @@ impl KomainuBuilder {
             signing_keys: signing_keys.clone(),
             extension_grants: self.extension_grants,
             extension_client_auths: self.extension_client_auths,
+            credential_datasets: self.credential_datasets,
             authenticator,
             config: Arc::new(application_config),
         };

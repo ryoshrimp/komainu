@@ -49,6 +49,7 @@ impl TestEnv {
             signing_keys: None,
             extension_grants: Vec::new(),
             extension_client_auths: Vec::new(),
+            credential_datasets: None,
         };
         Self { deps, store, clock }
     }
@@ -105,6 +106,22 @@ impl TestEnv {
         method: Arc<dyn komainu_application::ExtensionClientAuth>,
     ) -> Self {
         self.deps.extension_client_auths.push(method);
+        self
+    }
+
+    /// Sets `Dependencies::credential_datasets` and adds the `openid_credential` type to the
+    /// `authorization_details` policy, as `KomainuBuilder::credential_datasets` does. Build the
+    /// services after this call.
+    pub fn with_credential_datasets(
+        mut self,
+        datasets: Arc<dyn komainu_application::CredentialDatasets>,
+    ) -> Self {
+        self.deps.authorization_details =
+            Arc::new(komainu_application::CredentialDetailsPolicy::new(
+                self.deps.authorization_details.clone(),
+                datasets.clone(),
+            ));
+        self.deps.credential_datasets = Some(datasets);
         self
     }
 

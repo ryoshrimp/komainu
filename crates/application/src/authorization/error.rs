@@ -74,6 +74,8 @@ pub enum AuthorizeErrorCode {
     InvalidTarget,
     /// RFC 9396 section 5.
     InvalidAuthorizationDetails,
+    /// A port failed (RFC 6749 section 4.1.2.1).
+    ServerError,
 }
 
 impl AuthorizeErrorCode {
@@ -86,6 +88,7 @@ impl AuthorizeErrorCode {
             Self::InvalidScope => "invalid_scope",
             Self::InvalidTarget => "invalid_target",
             Self::InvalidAuthorizationDetails => "invalid_authorization_details",
+            Self::ServerError => "server_error",
         }
     }
 }

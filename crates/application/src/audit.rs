@@ -87,6 +87,8 @@ pub enum AuditKind {
     AuthorizationCodeReplayDetected,
     /// An authorization request reused the `code_challenge` of an issued code.
     AuthorizationPkceChallengeReused,
+    /// `CredentialDatasets::accept_issuer_state` failed. `error` has the reason.
+    AuthorizationIssuerStateCheckFailed,
     /// An authorization request was pushed to `/par` (RFC 9126).
     AuthorizationRequestPushed,
     RefreshTokenReplayDetected,
@@ -143,6 +145,7 @@ impl AuditKind {
             Self::AuthorizationCodeIssued => "authorization_code.issued",
             Self::AuthorizationCodeReplayDetected => "authorization_code.replay_detected",
             Self::AuthorizationPkceChallengeReused => "authorization.pkce_challenge_reused",
+            Self::AuthorizationIssuerStateCheckFailed => "authorization.issuer_state_check_failed",
             Self::AuthorizationRequestPushed => "authorization_request.pushed",
             Self::RefreshTokenReplayDetected => "refresh_token.replay_detected",
             Self::GrantRevoked => "grant.revoked",

@@ -10,9 +10,10 @@ mod target;
 
 use komainu_domain::{
     AccessToken, AccessTokenFormat, AuthorizationDetails, Client, ClientId, ClientKeys,
-    ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantType, IssuerId, Jkt,
-    OpaqueToken, Origin, RedeemCodeError, RedirectUri, RefreshToken, ResourceUri, RevocationReason,
-    RotateRefreshTokenError, ScopeSet, Secret, Subject, TokenEndpointAuthMethod, UserId,
+    ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantOrigin, GrantType, IssuerId,
+    IssuerState, Jkt, OpaqueToken, Origin, RedeemCodeError, RedirectUri, RefreshToken, ResourceUri,
+    RevocationReason, RotateRefreshTokenError, ScopeSet, Secret, Subject, TokenEndpointAuthMethod,
+    UserId,
 };
 use komainu_jose::dpop::{DpopValidation, normalize_htu, verify_proof};
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
@@ -68,6 +69,17 @@ pub const TOKEN_INTROSPECTION_JWT_TYP: &str = "token-introspection+jwt";
 #[derive(serde::Serialize)]
 struct IntrospectionResponseClaims<'a> {
     token_introspection: &'a Introspection,
+}
+
+/// The grant type a grant came from, for `AuthorizationDetailEnrichContext::grant_type`.
+fn origin_grant_type(origin: &GrantOrigin) -> GrantType {
+    match origin {
+        GrantOrigin::AuthorizationCode { .. } => GrantType::AuthorizationCode,
+        GrantOrigin::ClientCredentials => GrantType::ClientCredentials,
+        GrantOrigin::JwtBearer => GrantType::JwtBearer,
+        GrantOrigin::PreAuthorizedCode { .. } => GrantType::PreAuthorizedCode,
+        GrantOrigin::Extension { grant_type } => GrantType::Extension(grant_type.clone()),
+    }
 }
 
 #[derive(Clone)]
@@ -233,7 +245,8 @@ async fn find_active_access(
 }
 
 impl TokenService {
-    pub fn new(deps: Dependencies) -> Self {
+    pub fn new(mut deps: Dependencies) -> Self {
+        deps.mark_credential_datasets();
         let grants =
             Arc::new(GrantRegistry::builtin(&deps.config).with_extensions(&deps.extension_grants));
         let auth_methods = Arc::new(
@@ -1106,7 +1119,9 @@ impl TokenService {
         let issued_details = enrich_details(
             details,
             deps.authorization_details.as_ref(),
-            AuthorizationDetailEnrichContext::new(client.id(), Some(code.subject())),
+            AuthorizationDetailEnrichContext::new(client.id(), Some(code.subject()))
+                .with_issuer_state(code.issuer_state().map(IssuerState::as_str))
+                .with_grant_type(&GrantType::AuthorizationCode),
         )
         .await?;
         let audiences = resolve_audiences(
@@ -1173,7 +1188,8 @@ impl TokenService {
         let issued_details = enrich_details(
             details,
             deps.authorization_details.as_ref(),
-            AuthorizationDetailEnrichContext::new(client.id(), None),
+            AuthorizationDetailEnrichContext::new(client.id(), None)
+                .with_grant_type(&GrantType::ClientCredentials),
         )
         .await?;
         let response = self
@@ -1266,7 +1282,8 @@ impl TokenService {
         let issued_details = enrich_details(
             details,
             deps.authorization_details.as_ref(),
-            AuthorizationDetailEnrichContext::new(client.id(), Some(&subject)),
+            AuthorizationDetailEnrichContext::new(client.id(), Some(&subject))
+                .with_grant_type(&GrantType::JwtBearer),
         )
         .await?;
         let response = self
@@ -1434,7 +1451,9 @@ impl TokenService {
         let issued_details = enrich_details(
             details,
             deps.authorization_details.as_ref(),
-            AuthorizationDetailEnrichContext::new(client.id(), grant.subject()),
+            AuthorizationDetailEnrichContext::new(client.id(), grant.subject())
+                .with_issuer_state(grant.issuer_state().map(IssuerState::as_str))
+                .with_grant_type(&origin_grant_type(grant.origin())),
         )
         .await?;
         let audiences = resolve_audiences(

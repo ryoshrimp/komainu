@@ -21,6 +21,9 @@ pub struct AuthorizeParams {
     pub request_uri: Option<String>,
     /// `request` (RFC 9101). Only detected: `/par` rejects it, `/authorize` ignores it.
     pub request: Option<String>,
+    /// `issuer_state` (OID4VCI 1.0 §5.1.3). Read only when `CredentialDatasets` is set; never
+    /// part of [`to_pairs`](Self::to_pairs), because `/par` stores the accepted value apart.
+    pub issuer_state: Option<String>,
     /// Every `resource` (RFC 8707), in order. Unlike the others, empty values are kept and
     /// repetition is allowed.
     pub resources: Vec<String>,
@@ -46,6 +49,7 @@ impl AuthorizeParams {
                 dpop_jkt,
                 request_uri,
                 request,
+                issuer_state,
             ],
             duplicated,
         ) = collect_params(
@@ -62,6 +66,7 @@ impl AuthorizeParams {
                 "dpop_jkt",
                 "request_uri",
                 "request",
+                "issuer_state",
             ],
         );
         Self {
@@ -76,6 +81,7 @@ impl AuthorizeParams {
             dpop_jkt,
             request_uri,
             request,
+            issuer_state,
             resources,
             duplicated,
         }
@@ -137,6 +143,7 @@ impl fmt::Debug for AuthorizeParams {
             .field("dpop_jkt", &self.dpop_jkt)
             .field("request_uri", &Redacted(&self.request_uri))
             .field("request", &Redacted(&self.request))
+            .field("issuer_state", &Redacted(&self.issuer_state))
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
             .finish()

@@ -128,7 +128,7 @@ impl PushedAuthorizationService {
                 "request objects are not supported",
             ));
         }
-        match validate_request(
+        let issuer_state = match validate_request(
             deps,
             ctx,
             uow.as_mut(),
@@ -139,12 +139,18 @@ impl PushedAuthorizationService {
         .await
         .map_err(PushedAuthorizationError::Server)?
         {
-            Ok(_) => {}
+            Ok(validated) => validated.issuer_state,
             Err(RequestInvalid::Rejected { rejection, .. }) => {
                 // The PKCE reuse audit event is in `uow`.
                 uow.commit()
                     .await
                     .map_err(PushedAuthorizationError::Server)?;
+                if rejection.code == AuthorizeErrorCode::ServerError {
+                    // A port failed: 500, not a 400 the client could fix.
+                    return Err(PushedAuthorizationError::Server(StoreError::Other(
+                        rejection.cause.map_or(rejection.description, String::from),
+                    )));
+                }
                 return Err(PushedAuthorizationError::Rejected {
                     code: rejection.code,
                     description: rejection.description,
@@ -155,7 +161,7 @@ impl PushedAuthorizationService {
                     non_redirectable_description(&error),
                 ));
             }
-        }
+        };
 
         let ttl = deps.config.pushed_authorization_request_ttl;
         let token = new_opaque_token(deps.random.as_ref());
@@ -164,7 +170,7 @@ impl PushedAuthorizationService {
                 request_uri_hash: token.hash(),
                 client_id: client.id().clone(),
                 parameters: params.to_pairs(),
-                issuer_state: None,
+                issuer_state,
             },
             deps.clock.now(),
             ttl,

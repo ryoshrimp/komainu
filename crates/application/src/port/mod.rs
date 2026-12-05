@@ -25,6 +25,7 @@ pub use authorization_details::{
 pub use clock::Clock;
 pub use credential_datasets::{
     CredentialDatasetError, CredentialDatasetRequest, CredentialDatasets, CredentialDetailsPolicy,
+    IssuerStateRequest,
 };
 pub use jwks::{JwksFetchError, JwksFetcher};
 pub use metadata_document::{

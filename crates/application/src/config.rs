@@ -362,6 +362,9 @@ pub struct ApplicationConfig {
     /// DPoP (RFC 9449). Defaults to [`DpopPolicy::new`]. Its ranges are checked by the
     /// [`DpopPolicy`] constructors, so [`Self::validate`] does not look at it.
     pub dpop: DpopPolicy,
+    /// Whether `Dependencies::credential_datasets` is set. Each service's `new` sets it from
+    /// the dependencies, so a library user cannot.
+    pub(crate) credential_datasets_present: bool,
 }
 
 impl ApplicationConfig {
@@ -728,6 +731,7 @@ impl ApplicationConfig {
             registration: RegistrationPolicy::default(),
             client_metadata_document: ClientMetadataDocumentPolicy::default(),
             dpop: DpopPolicy::new(),
+            credential_datasets_present: false,
         }
     }
 }

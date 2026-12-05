@@ -92,9 +92,9 @@ pub use komainu_status_list as status_list;
 pub use komainu_application::{
     ApplicationConfigError, ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest,
     CredentialNames, ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision,
-    GrantRejection, KeySealer, PresentedClientCredentials, RevokeOutcome, RotationReport,
-    SealError, SigningConfig, SigningConfigError, SigningKeyError, SigningKeyService,
-    SigningKeySummary,
+    GrantRejection, IssuerStateRequest, KeySealer, PresentedClientCredentials, RevokeOutcome,
+    RotationReport, SealError, SigningConfig, SigningConfigError, SigningKeyError,
+    SigningKeyService, SigningKeySummary,
 };
 pub use komainu_domain::{ExtensionName, SigningAlgorithm, SigningPolicy};
 

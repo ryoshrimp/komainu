@@ -223,6 +223,7 @@ pub(crate) fn request_events(
     request: &mut AuthorizationRequest,
 ) -> Vec<AuditEvent> {
     let types = details_types(request.authorization_details());
+    let has_issuer_state = request.issuer_state().is_some();
     request
         .pull_events()
         .into_iter()
@@ -257,8 +258,14 @@ pub(crate) fn request_events(
                 .client(&client_id)
                 .subject(&subject)
                 .detail("scope", scope.to_string());
-            if kind == AuditKind::AuthorizationApproved && !types.is_empty() {
+            let event = if kind == AuditKind::AuthorizationApproved && !types.is_empty() {
                 event.detail("authorization_details_types", types.clone())
+            } else {
+                event
+            };
+            // The value is never audited, only that there was one.
+            if kind == AuditKind::AuthorizationApproved && has_issuer_state {
+                event.detail("issuer_state_present", "true")
             } else {
                 event
             }
