@@ -1,6 +1,6 @@
 # Credential エンドポイント（SD-JWT VC の発行） 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-05
 - 関連: [#36](https://github.com/ryoshrimp/komainu/issues/36)（OpenID4VCI）、[#37](https://github.com/ryoshrimp/komainu/issues/37)（SD-JWT VC）、[#35](https://github.com/ryoshrimp/komainu/issues/35)（M2）、[OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)（以下 OID4VCI）§5.1.1、§6.2、§8、§12.2.4、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)、[RFC 6750 §3](https://www.rfc-editor.org/rfc/rfc6750#section-3)、設計書 [credential-issuer-metadata](../credential-issuer-metadata/README.md)、[nonce-endpoint-jwt-proof](../nonce-endpoint-jwt-proof/README.md)、[sd-jwt-vc](../sd-jwt-vc/README.md)、[rfc9396-rar](../rfc9396-rar/README.md)、[rfc9449-dpop](../rfc9449-dpop/README.md)、[resource-server](../../resource-server/README.md)
 

@@ -113,6 +113,7 @@ jobs:
       - run: cargo test -p komainu-resource-server --all-features
       - run: cargo test -p komainu-vci
       - run: cargo test -p komainu-vci --features credential-endpoint
+      - run: cargo check -p komainu --features vci
 
   check:
     needs: [base-branch, lint, test, features, site]

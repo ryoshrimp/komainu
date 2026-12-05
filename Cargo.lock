@@ -2151,6 +2151,7 @@ dependencies = [
  "komainu-http",
  "komainu-resource-server",
  "komainu-testkit",
+ "komainu-vci",
  "serde_json",
  "thiserror",
  "time",

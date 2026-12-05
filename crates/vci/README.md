@@ -88,7 +88,86 @@ When you run more than one instance, make the `NonceKey` from the same secret wi
 
 On failure, `ProofError::error_code()` is the `error` of the response. A `c_nonce` can be used again until it expires (`NonceIssuer::ttl`).
 
-There is no Credential endpoint yet. The metadata names `{credential_issuer}/credential`, but nothing answers there, so do not publish this metadata in production until the endpoint exists. An identifier with the `http` scheme is accepted only for a loopback host (`localhost`, `127.0.0.1`, `[::1]`), for development.
+An identifier with the `http` scheme is accepted only for a loopback host (`localhost`, `127.0.0.1`, `[::1]`), for development.
+
+## Credential Endpoint
+
+With the feature `credential-endpoint`, `CredentialEndpoint` answers `POST {credential_issuer}/credential` (§8) and issues SD-JWT VCs. It is built from the metadata, the `NonceIssuer`, a `CredentialSigner` (`KeySigner` signs with a key in memory) and your `CredentialDataSource`, which returns the claims of a Credential for a verified access token (`VerifiedToken`, with its `scope` and `authorization_details`). `router` takes a `BearerLayer` that checks the access token: build it with a `TokenVerifier` (the `komainu-resource-server` verifiers for JWT access tokens or Token Introspection, which you enable in your own dependencies). The token's audience must be the resource of the `BearerConfig`, here the Credential Endpoint itself.
+
+```rust
+# #[cfg(feature = "credential-endpoint")]
+# mod demo {
+use std::sync::Arc;
+
+use axum::Router;
+use komainu_resource_server::{BearerConfig, BearerToken, TokenVerifier, VerifyError};
+use komainu_vci::{
+    BearerLayer, BoxFuture, CredentialConfiguration, CredentialData, CredentialDataError,
+    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuerMetadata,
+    KeySigner, NonceIssuer, NonceKey, SigningKey, VerifiedToken,
+};
+
+// Replace with `JwtVerifier` or `IntrospectionVerifier` from `komainu-resource-server`.
+struct Tokens;
+
+impl TokenVerifier for Tokens {
+    fn verify<'a>(
+        &'a self,
+        _token: &'a BearerToken,
+    ) -> BoxFuture<'a, Result<Option<VerifiedToken>, VerifyError>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+// Your claims: look the subject up in your own store.
+struct Claims;
+
+impl CredentialDataSource for Claims {
+    fn credential_data<'a>(
+        &'a self,
+        request: &'a CredentialDataRequest<'a>,
+    ) -> BoxFuture<'a, Result<CredentialData, CredentialDataError>> {
+        Box::pin(async move {
+            let _subject = request.token.subject.as_deref();
+            let claims = serde_json::json!({ "given_name": "Alice" });
+            let claims = claims.as_object().cloned().unwrap_or_default();
+            Ok(CredentialData::new(claims).disclosable("/given_name"))
+        })
+    }
+}
+
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let metadata = CredentialIssuerMetadata::builder("https://issuer.example")
+        .credential_configuration(
+            "identity_sd_jwt",
+            CredentialConfiguration::sd_jwt_vc("https://credentials.example/identity")
+                .scope("identity")
+                .key_binding(["ES256"]),
+        )
+        .build()?;
+    let nonces = NonceIssuer::new(NonceKey::generate()?);
+    let signer = Arc::new(KeySigner::new(SigningKey::generate_es256()?));
+    let endpoint = CredentialEndpoint::builder(&metadata, nonces.clone(), signer, Arc::new(Claims))
+        .build()?;
+    let bearer = BearerLayer::new(
+        BearerConfig::new("https://issuer.example/credential")?,
+        Arc::new(Tokens),
+    );
+
+    let _app: Router = Router::new()
+        .merge(metadata.router())
+        .merge(nonces.router(&metadata))
+        .merge(endpoint.router(bearer));
+    Ok(())
+}
+# }
+# fn main() {
+#     #[cfg(feature = "credential-endpoint")]
+#     demo::run().unwrap();
+# }
+```
+
+Supported: immediate issuance of `dc+sd-jwt` with the `jwt` key proof, one Credential or a batch up to the `batch_size` of the metadata. Not supported: the Deferred Credential Endpoint (§9), the Notification Endpoint (§11), encryption of the request and the response (§10), `mso_mdoc` (the endpoint cannot be built when the metadata has one), and the other proof types. A configuration is allowed by the `scope` of the access token or by an `openid_credential` element of its `authorization_details` (the authorization server needs `KomainuBuilder::credential_datasets` for the latter).
 
 ## JWT VC Issuer Metadata
 
