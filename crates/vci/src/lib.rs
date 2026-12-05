@@ -7,7 +7,9 @@ mod configuration;
 #[cfg(feature = "credential-endpoint")]
 mod credential;
 mod display;
+mod encryption;
 mod error;
+mod future;
 mod jwt_vc_issuer;
 mod metadata;
 mod nonce;
@@ -32,12 +34,17 @@ pub use credential::{
 #[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
 pub use credential::{MdocSigner, MdocSigning};
 pub use display::{ClaimDisplay, CredentialDisplay, IssuerDisplay, Logo};
+pub use encryption::{
+    DecryptionKeyError, DecryptionKeySource, RequestEncryption, ResponseEncryption,
+    StaticDecryptionKeys,
+};
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub use error::CredentialEndpointError;
 pub use error::{
     ConfigurationError, DisplayError, IssuerMetadataError, MetadataError, NonceError, ProofError,
 };
+pub use future::BoxFuture;
 pub use jwt_vc_issuer::JwtVcIssuerMetadata;
 pub use komainu_jose::VerifyingKey;
 #[cfg(feature = "credential-endpoint")]
@@ -48,15 +55,12 @@ pub use komainu_jose::{CertificateChain, SigningKey};
 pub use komainu_mdoc as mdoc;
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
-pub use komainu_resource_server::{BearerLayer, BoxFuture, Clock, SystemClock, VerifiedToken};
+pub use komainu_resource_server::{BearerLayer, Clock, SystemClock, VerifiedToken};
 #[cfg(feature = "status-list")]
 #[cfg_attr(docsrs, doc(cfg(feature = "status-list")))]
 pub use komainu_status_list as status_list;
 pub use metadata::{CredentialIssuerMetadata, CredentialIssuerMetadataBuilder};
 pub use nonce::{NonceIssuer, NonceKey};
-#[cfg(all(feature = "credential-offer", not(feature = "credential-endpoint")))]
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-offer")))]
-pub use offer::BoxFuture;
 pub use offer::{
     AuthorizationCodeGrant, CredentialOffer, CredentialOfferBuilder, CredentialOfferError,
     OfferUri, PreAuthorizedCodeGrant, TxCode, TxCodeInputMode,

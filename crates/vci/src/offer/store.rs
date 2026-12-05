@@ -5,11 +5,7 @@ use time::OffsetDateTime;
 
 use super::CredentialOffer;
 
-/// A boxed future, the same type as `komainu_resource_server::BoxFuture`.
-#[cfg(not(feature = "credential-endpoint"))]
-pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
-#[cfg(feature = "credential-endpoint")]
-use komainu_resource_server::BoxFuture;
+use crate::future::BoxFuture;
 
 const MAX_STORED: usize = 10_000;
 

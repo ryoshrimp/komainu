@@ -90,6 +90,10 @@ name = "deferred"
 required-features = ["credential-endpoint"]
 
 [[test]]
+name = "encryption"
+required-features = ["credential-endpoint"]
+
+[[test]]
 name = "notification"
 required-features = ["credential-endpoint"]
 

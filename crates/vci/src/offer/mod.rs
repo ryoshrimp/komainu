@@ -25,8 +25,6 @@ use crate::metadata::{CredentialIssuerMetadata, parse_identifier};
 pub use endpoint::{CredentialOfferEndpoint, PublishError};
 #[cfg(feature = "qr")]
 pub use qr::{QrError, qr_svg};
-#[cfg(all(feature = "credential-offer", not(feature = "credential-endpoint")))]
-pub use store::BoxFuture;
 #[cfg(feature = "credential-offer")]
 pub use store::{
     CredentialOfferStore, CredentialOfferStoreError, InMemoryCredentialOfferStore, StoredOffer,

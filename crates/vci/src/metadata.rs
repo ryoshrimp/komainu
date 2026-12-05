@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::{
     Router,
-    http::{HeaderValue, header},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -14,6 +14,7 @@ use url::{Host, Url};
 
 use crate::configuration::CredentialConfiguration;
 use crate::display::{IssuerDisplay, check_issuer_displays, is_plain};
+use crate::encryption::{DecryptionKeyError, RequestEncryption, ResponseEncryption};
 use crate::error::MetadataError;
 
 const WELL_KNOWN_PREFIX: &str = "/.well-known/openid-credential-issuer";
@@ -51,7 +52,7 @@ const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CredentialIssuerMetadata {
     credential_issuer: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -77,6 +78,10 @@ pub struct CredentialIssuerMetadata {
     batch_credential_issuance: Option<BatchCredentialIssuance>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     display: Vec<IssuerDisplay>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credential_request_encryption: Option<RequestEncryption>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credential_response_encryption: Option<ResponseEncryption>,
     credential_configurations_supported: Configurations,
 }
 
@@ -154,6 +159,8 @@ impl CredentialIssuerMetadata {
             batch_size: None,
             deferred: false,
             notification: false,
+            request_encryption: None,
+            response_encryption: None,
         }
     }
 
@@ -251,7 +258,7 @@ impl CredentialIssuerMetadata {
             &self.well_known_path(),
             get(move || {
                 let metadata = Arc::clone(&metadata);
-                async move { metadata.response() }
+                async move { metadata.response().await }
             }),
         )
     }
@@ -260,8 +267,67 @@ impl CredentialIssuerMetadata {
         Url::parse(&self.credential_issuer).expect("validated by `build`")
     }
 
-    fn response(&self) -> Response {
-        json_response(serde_json::to_vec(self).expect("the metadata serializes to JSON"))
+    async fn response(&self) -> Response {
+        match self.with_keys().await {
+            Ok(document) => json_response(
+                serde_json::to_vec(&document).expect("the metadata serializes to JSON"),
+            ),
+            Err(_error) => {
+                #[cfg(feature = "credential-endpoint")]
+                tracing::error!(error = %_error, "the Credential Issuer metadata could not be built");
+                let mut response = StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                response
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                response
+            }
+        }
+    }
+
+    /// A copy whose `credential_request_encryption` has its `jwks`.
+    async fn with_keys(&self) -> Result<Self, DecryptionKeyError> {
+        let mut document = self.clone();
+        if let Some(settings) = &mut document.credential_request_encryption {
+            let keys: Vec<serde_json::Value> = settings
+                .keys
+                .keys()
+                .await?
+                .iter()
+                .filter(|key| key.kid().is_some())
+                .map(|key| key.public_jwk())
+                .collect();
+            #[cfg(feature = "credential-endpoint")]
+            if keys.is_empty() {
+                tracing::warn!("credential_request_encryption has no key with a kid");
+            }
+            settings.jwks = Some(keys);
+        }
+        Ok(document)
+    }
+
+    /// The document that [`router`](Self::router) serves.
+    ///
+    /// `Serialize` gives the same document except that `credential_request_encryption` has no
+    /// `jwks`, because the keys are read asynchronously; this is the one to serve. `jwks.keys` are
+    /// the public JWKs of [`DecryptionKeySource::keys`](crate::DecryptionKeySource::keys), in its
+    /// order, with `use`, `alg` and `kid`. A key without a `kid` is left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the key source.
+    pub async fn document(&self) -> Result<serde_json::Value, DecryptionKeyError> {
+        let document = self.with_keys().await?;
+        Ok(serde_json::to_value(&document).expect("the metadata serializes to JSON"))
+    }
+
+    /// The `credential_request_encryption` setting, if any.
+    pub fn credential_request_encryption(&self) -> Option<&RequestEncryption> {
+        self.credential_request_encryption.as_ref()
+    }
+
+    /// The `credential_response_encryption` setting, if any.
+    pub fn credential_response_encryption(&self) -> Option<&ResponseEncryption> {
+        self.credential_response_encryption.as_ref()
     }
 }
 
@@ -285,14 +351,6 @@ pub(crate) fn json_response(body: Vec<u8>) -> Response {
     response
 }
 
-/// The 200 response of the metadata document: the JSON body, `Content-Type`, `Cache-Control` and
-/// `Access-Control-Allow-Origin`.
-impl IntoResponse for CredentialIssuerMetadata {
-    fn into_response(self) -> Response {
-        self.response()
-    }
-}
-
 /// A builder of [`CredentialIssuerMetadata`]. Nothing is checked until
 /// [`build`](Self::build).
 #[derive(Debug, Clone)]
@@ -305,6 +363,8 @@ pub struct CredentialIssuerMetadataBuilder {
     batch_size: Option<u32>,
     deferred: bool,
     notification: bool,
+    request_encryption: Option<RequestEncryption>,
+    response_encryption: Option<ResponseEncryption>,
 }
 
 impl CredentialIssuerMetadataBuilder {
@@ -349,6 +409,22 @@ impl CredentialIssuerMetadataBuilder {
         self
     }
 
+    /// Declares that Credential Requests can be encrypted (`credential_request_encryption`,
+    /// OID4VCI 1.0 section 12.2.4). Call it before
+    /// [`credential_response_encryption`](Self::credential_response_encryption).
+    pub fn credential_request_encryption(mut self, settings: RequestEncryption) -> Self {
+        self.request_encryption = Some(settings);
+        self
+    }
+
+    /// Declares that Credential Responses can be encrypted (`credential_response_encryption`).
+    /// [`build`](Self::build) fails without a
+    /// [`credential_request_encryption`](Self::credential_request_encryption).
+    pub fn credential_response_encryption(mut self, settings: ResponseEncryption) -> Self {
+        self.response_encryption = Some(settings);
+        self
+    }
+
     /// Declares the Notification Endpoint at `{credential_issuer}/notification` (OID4VCI 1.0
     /// section 11).
     pub fn notification_endpoint(mut self) -> Self {
@@ -358,7 +434,8 @@ impl CredentialIssuerMetadataBuilder {
 
     /// Checks everything and returns the metadata, or the first error found: the issuer, the
     /// authorization servers in order, the issuer's display, the presence of a configuration, then
-    /// each configuration in order (its id, then its own checks), then the batch size.
+    /// each configuration in order (its id, then its own checks), then the batch size, then the encryption settings (a response encryption needs a
+    /// request encryption; the `enc_values` and `alg_values` are not empty).
     ///
     /// # Errors
     ///
@@ -398,6 +475,27 @@ impl CredentialIssuerMetadataBuilder {
         if self.batch_size.is_some_and(|n| n < 2) {
             return Err(MetadataError::InvalidBatchSize);
         }
+        if self.response_encryption.is_some() && self.request_encryption.is_none() {
+            return Err(MetadataError::ResponseEncryptionWithoutRequestEncryption);
+        }
+        if self
+            .request_encryption
+            .as_ref()
+            .is_some_and(|e| e.enc_values.is_empty())
+            || self
+                .response_encryption
+                .as_ref()
+                .is_some_and(|e| e.enc_values.is_empty())
+        {
+            return Err(MetadataError::EmptyEncryptionValues("enc_values"));
+        }
+        if self
+            .response_encryption
+            .as_ref()
+            .is_some_and(|e| e.alg_values.is_empty())
+        {
+            return Err(MetadataError::EmptyEncryptionValues("alg_values"));
+        }
         let has_key_binding = self
             .configurations
             .iter()
@@ -417,6 +515,8 @@ impl CredentialIssuerMetadataBuilder {
             credential_issuer: self.credential_issuer,
             authorization_servers: self.authorization_servers,
             display: self.display,
+            credential_request_encryption: self.request_encryption,
+            credential_response_encryption: self.response_encryption,
             credential_configurations_supported: Configurations(self.configurations),
         })
     }

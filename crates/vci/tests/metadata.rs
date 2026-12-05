@@ -1,6 +1,5 @@
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use axum::response::IntoResponse;
 use http_body_util::BodyExt;
 use komainu_vci::{
     ClaimDescription, ClaimDisplay, ClaimPathElement, ConfigurationError, CredentialConfiguration,
@@ -500,10 +499,10 @@ async fn path_issuers_and_the_root_with_slash() {
 }
 
 #[tokio::test]
-async fn into_response_has_the_same_headers_and_body() {
+async fn router_serves_the_document_with_the_same_headers() {
     let m = example();
     let expected = serde_json::to_vec(&m).unwrap();
-    let r = m.into_response();
+    let r = call(&m, Method::GET, "/.well-known/openid-credential-issuer").await;
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(
         r.headers()[header::CONTENT_TYPE],
@@ -511,7 +510,12 @@ async fn into_response_has_the_same_headers_and_body() {
     );
     assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=3600");
     assert_eq!(r.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
-    assert_eq!(body(r).await, expected);
+    let bytes = body(r).await;
+    assert_eq!(bytes, expected);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        m.document().await.unwrap()
+    );
 }
 
 #[test]

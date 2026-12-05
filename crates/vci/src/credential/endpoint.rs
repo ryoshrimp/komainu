@@ -11,6 +11,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use komainu_jose::VerifyingKey;
+use komainu_jose::jwe::{self, EncryptOptions};
 use komainu_resource_server::{
     Authenticated, BearerLayer, BearerRejection, Clock, SystemClock, VerifiedToken,
 };
@@ -23,10 +24,11 @@ use super::data::{
     CredentialData, CredentialDataError, CredentialDataRequest, CredentialIssuance, Pending,
 };
 use super::notification::NotificationHandler;
-use super::request::{self, ErrorCode, MAX_BODY_BYTES, Selector};
+use super::request::{self, ErrorCode, MAX_BODY_BYTES, ResponseEncryptionParams, Selector};
 use super::signer::CredentialSigner;
 use super::store::{IdHash, IssuanceStore, IssuedCredentials, PendingIssuance};
 use crate::configuration::CredentialSigningAlg;
+use crate::encryption::{RequestEncryption, ResponseEncryption, response_encryption};
 use crate::error::CredentialEndpointError;
 use crate::metadata::CredentialIssuerMetadata;
 use crate::nonce::NonceIssuer;
@@ -38,6 +40,7 @@ pub(super) type StatusContext = komainu_status_list::EntryContext;
 pub(super) type StatusContext = std::convert::Infallible;
 
 const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
+const JWT_CONTENT_TYPE: &str = "application/jwt";
 /// The longest `Pending::reference`.
 const MAX_REFERENCE_BYTES: usize = 1024;
 /// The default of `transaction_ttl` and `notification_ttl`.
@@ -87,6 +90,8 @@ pub(super) struct Inner {
     pub(super) notifications: Option<Arc<dyn NotificationHandler>>,
     /// `notification_ttl` in whole seconds.
     notification_ttl_secs: i64,
+    request_encryption: Option<RequestEncryption>,
+    pub(super) response_encryption: Option<ResponseEncryption>,
     #[cfg(feature = "status-list")]
     pub(super) status_list: Option<komainu_status_list::StatusListManager>,
 }
@@ -390,6 +395,8 @@ impl CredentialEndpointBuilder {
                 transaction_ttl_secs: ttl_secs(self.transaction_ttl),
                 notifications: self.notification_handler,
                 notification_ttl_secs: ttl_secs(self.notification_ttl),
+                request_encryption: self.metadata.credential_request_encryption().cloned(),
+                response_encryption: self.metadata.credential_response_encryption().cloned(),
                 #[cfg(feature = "status-list")]
                 status_list: self.status_list,
             }),
@@ -457,13 +464,14 @@ impl Inner {
         headers: &HeaderMap,
         body: Body,
     ) -> Result<Response, Response> {
-        if !request::is_json(headers) {
-            return Err(error("invalid_credential_request"));
-        }
-        let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
-            .await
-            .map_err(|_| error("invalid_credential_request"))?;
+        let (bytes, encrypted) = self.read_request(headers, body).await?;
         let request = request::parse(&bytes).map_err(error)?;
+        let response_encryption = response_encryption(
+            request.response_encryption,
+            self.response_encryption.as_ref(),
+            encrypted,
+        )
+        .map_err(error)?;
         let token = auth.token();
 
         let (configuration_id, identifier) = self
@@ -480,7 +488,15 @@ impl Inner {
             Ok(CredentialIssuance::Ready(data)) => data,
             Ok(CredentialIssuance::Pending(pending)) => {
                 return self
-                    .defer(token, configuration_id, identifier, &keys, &pending, now)
+                    .defer(
+                        token,
+                        configuration_id,
+                        identifier,
+                        &keys,
+                        &pending,
+                        now,
+                        response_encryption.as_ref(),
+                    )
                     .await;
             }
             Err(CredentialDataError::Denied) => return Err(error("credential_request_denied")),
@@ -508,13 +524,52 @@ impl Inner {
             &token.client_id,
             token.subject.as_deref(),
             now,
+            response_encryption.as_ref(),
         )
         .await
+    }
+
+    /// Steps 1 and 2 of the processing order: the body of the request as plaintext JSON, and
+    /// whether it was a JWE (`application/jwt`).
+    ///
+    /// Shared with the Deferred Credential Endpoint.
+    pub(super) async fn read_request(
+        &self,
+        headers: &HeaderMap,
+        body: Body,
+    ) -> Result<(Vec<u8>, bool), Response> {
+        const INVALID: ErrorCode = "invalid_encryption_parameters";
+        let encrypted = if request::is_json(headers) {
+            if self.request_encryption.as_ref().is_some_and(|e| e.required) {
+                return Err(error(INVALID));
+            }
+            false
+        } else if request::is_jwt(headers) && self.request_encryption.is_some() {
+            true
+        } else {
+            return Err(error("invalid_credential_request"));
+        };
+        let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
+            .await
+            .map_err(|_| error("invalid_credential_request"))?;
+        let Some(settings) = self.request_encryption.as_ref().filter(|_| encrypted) else {
+            return Ok((bytes.to_vec(), false));
+        };
+        let jwe = std::str::from_utf8(&bytes).map_err(|_| error(INVALID))?;
+        let header = jwe::peek_header(jwe).map_err(|_| error(INVALID))?;
+        if header.kid.is_none() || !settings.enc_values.contains(&header.enc) {
+            return Err(error(INVALID));
+        }
+        let keys = settings.keys.keys().await.map_err(|e| internal(&e))?;
+        let decrypted =
+            jwe::decrypt_with_any(jwe, &keys, &settings.enc_values).map_err(|_| error(INVALID))?;
+        Ok((decrypted.plaintext.to_vec(), true))
     }
 
     /// The 200: the Credentials, and a `notification_id` when the Notification Endpoint is on.
     ///
     /// A failure of the store is a 500 and the signed Credentials are dropped.
+    #[allow(clippy::too_many_arguments)] // the encryption is one more fact of the same answer
     pub(super) async fn ok(
         &self,
         issued: Vec<Issued>,
@@ -523,6 +578,7 @@ impl Inner {
         client_id: &str,
         subject: Option<&str>,
         now: OffsetDateTime,
+        encryption: Option<&ResponseEncryptionParams>,
     ) -> Result<Response, Response> {
         let mut notification_id = None;
         if let (Some(_), Some(store)) = (&self.notifications, &self.store) {
@@ -544,10 +600,11 @@ impl Inner {
             notification_id = Some(id);
         }
         let credentials = issued.into_iter().map(|i| i.credential).collect();
-        Ok(json(
+        answer(
             StatusCode::OK,
             credentials_body(credentials, notification_id.as_deref()),
-        ))
+            encryption,
+        )
     }
 
     /// The time of the request in whole seconds.
@@ -557,6 +614,7 @@ impl Inner {
     }
 
     /// A `Pending` answer: keeps the transaction and answers 202.
+    #[allow(clippy::too_many_arguments)] // the encryption is one more fact of the same answer
     async fn defer(
         &self,
         token: &VerifiedToken,
@@ -565,6 +623,7 @@ impl Inner {
         keys: &[VerifiedProof],
         pending: &Pending,
         now: OffsetDateTime,
+        encryption: Option<&ResponseEncryptionParams>,
     ) -> Result<Response, Response> {
         let store = match &self.store {
             Some(store) if self.deferred => store,
@@ -604,7 +663,7 @@ impl Inner {
             .put_transaction(&hash, &record, now)
             .await
             .map_err(|e| internal(&e))?;
-        Ok(pending_response(&id, pending.interval_secs()))
+        pending_response(&id, pending.interval_secs(), encryption)
     }
 
     /// Step 6: the configuration id (and the identifier, if the request used one).
@@ -952,11 +1011,42 @@ pub(super) fn credentials_body(credentials: Vec<String>, notification_id: Option
 }
 
 /// The 202 of a transaction that is not ready.
-pub(super) fn pending_response(transaction_id: &str, interval: u64) -> Response {
-    json(
+pub(super) fn pending_response(
+    transaction_id: &str,
+    interval: u64,
+    encryption: Option<&ResponseEncryptionParams>,
+) -> Result<Response, Response> {
+    answer(
         StatusCode::ACCEPTED,
         serde_json::json!({ "transaction_id": transaction_id, "interval": interval }).to_string(),
+        encryption,
     )
+}
+
+/// A successful answer: the JSON `body`, or a JWE of it (`application/jwt`) when the Wallet asked
+/// for encryption. The key and `enc` were checked, so a failure is a 500.
+pub(super) fn answer(
+    status: StatusCode,
+    body: String,
+    encryption: Option<&ResponseEncryptionParams>,
+) -> Result<Response, Response> {
+    let Some(params) = encryption else {
+        return Ok(json(status, body));
+    };
+    let jwe = jwe::encrypt(
+        body.as_bytes(),
+        &params.key,
+        params.enc,
+        &EncryptOptions::default(),
+    )
+    .map_err(|e| internal(&e))?;
+    let mut response = Response::new(Body::from(jwe));
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(JWT_CONTENT_TYPE),
+    );
+    Ok(response)
 }
 
 /// A 400 with `{"error":"<code>"}`.

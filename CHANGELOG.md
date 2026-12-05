@@ -317,6 +317,16 @@ a breaking change bumps the minor version.
   `0018_pushed_authorization_requests` adds the table of pushed requests (deleted when used and
   by `purge_expired`, counted in `PurgeCounts::pushed_authorization_requests`) and the client
   column `require_pushed_authorization_requests`.
+- `komainu-vci` encrypts the Credential Request and the Credential Response (OID4VCI 1.0
+  sections 8.2 and 8.3). `RequestEncryption` (with `DecryptionKeySource` and
+  `StaticDecryptionKeys`) and `ResponseEncryption` go to the metadata builder as
+  `credential_request_encryption` and `credential_response_encryption`. A Credential Request or a
+  Deferred Credential Request of `Content-Type: application/jwt` is a JWE that is decrypted with
+  the keys of the source, and `credential_response_encryption` encrypts the 200 and the 202 of both
+  endpoints as `application/jwt`; errors stay plaintext JSON. `CredentialIssuerMetadata::document`
+  gives the document with the public `jwks`, and the new accessors and
+  `MetadataError::ResponseEncryptionWithoutRequestEncryption` and
+  `MetadataError::EmptyEncryptionValues` go with them.
 
 - Attestation-Based Client Authentication
   ([draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-attestation-based-client-auth-12),
@@ -359,6 +369,12 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- **Breaking:** `komainu-vci`: `CredentialIssuerMetadata` is no longer `Eq` (it is still
+  `PartialEq`) and no longer implements `IntoResponse`, because the keys of the request encryption
+  are read asynchronously. `router()` serves `document()`. `Serialize` leaves out
+  `credential_request_encryption.jwks`; serve `document()` instead.
+- `komainu-vci`: `komainu_vci::BoxFuture` is available when neither the feature
+  `credential-offer` nor `credential-endpoint` is on (it is the same type as `komainu_resource_server::BoxFuture`).
 - `komainu_jose::JoseError` has a new variant, `DecryptionFailed` (the type is `#[non_exhaustive]`,
   so adding it is compatible).
 - `BuildError::MissingKeySealer` now reads "a key sealer is required when signing or credential keys are enabled; call KomainuBuilder::key_sealer", because `KomainuBuilder::credential_keys` needs a key sealer too.
