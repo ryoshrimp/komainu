@@ -21,14 +21,24 @@ thiserror.workspace = true
 time.workspace = true
 rsa.workspace = true
 p256.workspace = true
+p384.workspace = true
+p521.workspace = true
 pkcs8.workspace = true
 x509-cert.workspace = true
 zeroize.workspace = true
 rand.workspace = true
 
+[features]
+# `x509::test_util`: a test CA that issues certificates at run time. Not for production use.
+test-util = []
+
 [dev-dependencies]
 proptest.workspace = true
 jsonwebtoken.workspace = true
+
+[[test]]
+name = "x509"
+required-features = ["test-util"]
 
 [lints]
 workspace = true

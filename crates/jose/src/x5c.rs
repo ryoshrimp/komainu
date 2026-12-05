@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use time::OffsetDateTime;
 use x509_cert::Certificate;
 use x509_cert::der::{Decode, Encode};
 
@@ -17,6 +18,8 @@ use crate::key::VerifyingKey;
 pub struct CertificateChain {
     certificates: Vec<Vec<u8>>,
     leaf_key: VerifyingKey,
+    not_before: OffsetDateTime,
+    not_after: OffsetDateTime,
 }
 
 impl CertificateChain {
@@ -43,9 +46,13 @@ impl CertificateChain {
             .to_der()
             .map_err(|_| JoseError::InvalidCertificate("der"))?;
         let leaf_key = VerifyingKey::from_spki_der(&spki)?;
+        let (not_before, not_after) =
+            crate::x509::validity_of(&leaf).ok_or(JoseError::InvalidCertificate("validity"))?;
         Ok(Self {
             certificates,
             leaf_key,
+            not_before,
+            not_after,
         })
     }
 
@@ -89,6 +96,16 @@ impl CertificateChain {
     /// The public key of the first certificate.
     pub fn leaf_key(&self) -> &VerifyingKey {
         &self.leaf_key
+    }
+
+    /// The `notBefore` of the first certificate.
+    pub fn not_before(&self) -> OffsetDateTime {
+        self.not_before
+    }
+
+    /// The `notAfter` of the first certificate.
+    pub fn not_after(&self) -> OffsetDateTime {
+        self.not_after
     }
 }
 

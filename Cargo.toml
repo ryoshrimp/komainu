@@ -65,8 +65,10 @@ base64 = "0.23"
 miniz_oxide = "0.9.1"
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "getrandom", "pkcs1v15"] }
 p256 = "0.14"
+p384 = "0.14"
+p521 = "0.14"
 pkcs8 = { version = "0.11", features = ["pem", "std"] }
-x509-cert = { version = "0.3", default-features = false, features = ["pem", "std"] }
+x509-cert = { version = "0.3", default-features = false, features = ["pem", "std", "builder"] }
 zeroize = "1"
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 
