@@ -137,7 +137,7 @@ impl PreAuthorizedCode {
 - 束縛と `tx_code` を使い回しの判定より先に見るのは、コードだけを知る第三者（束縛と違うクライアント、`tx_code` を知らない者）に正規のグラントを失効させないため。束縛のないコードで `tx_code` もないものは、コードを知る登録済みクライアントなら誰でも失効を起こせる（認可コードと同じ）。
 - `tx_code` の比較は SHA-256 のハッシュどうしを `subtle` で定数時間で比べる（`TokenHash::ct_eq` と同じ）。
 - イベント: `Issued`、`Redeemed { grant_id }`、`Replayed { grant_id }`、`TxCodeFailed { failures }`、`Locked`。監査は application がイベントから作る。
-- `GrantOrigin::PreAuthorizedCode { code_hash: TokenHash }` と `GrantOrigin::Extension { grant_type: ExtensionName }`（§2.2）を足し、`Grant::from_pre_authorized_code(id, code_hash, client_id, subject, authorization_details, now)`（`code_hash: TokenHash` は `GrantOrigin::PreAuthorizedCode` に入れる） を足す（`scope` は空、`resources` は空、`issuer_state` は `None`）。
+- `GrantOrigin::PreAuthorizedCode { code_hash: TokenHash }` と `GrantOrigin::Extension { grant_type: ExtensionName }`（§2.2）を足し、`Grant::from_pre_authorized_code(id, code_hash, client_id, subject, authorization_details, resources, now)`（`code_hash: TokenHash` は `GrantOrigin::PreAuthorizedCode` に入れる） を足す（`scope` は空、`resources` はトークン要求で解決した audience、`issuer_state` は `None`）。
 
 ## 2. 拡張ポイントの公開（#151）
 
@@ -411,7 +411,7 @@ pub enum PreAuthorizationError {
 2. クライアントの `authorization_details_types` に `openid_credential` がない → `unauthorized_client`。
 3. コードのハッシュでリポジトリを `find_for_update` し、無ければ `invalid_grant`。
 4. `GrantId` を作り、`redeem(client_id, tx_code, grant_id, now)` を呼ぶ。結果ごとに:
-   - `Redeemed`: 同じ UoW で、先に `Grant` を `grants().insert` で保存し、その後にコードを `pre_authorized_codes().update` で保存する（`pre_authorized_codes.grant_id` は `grants(id)` を FK で参照するため。インメモリの実装も存在しない `grant_id` の update を `StoreError` にし、適合テストでこの順序を確かめる）。構成 ID ごとに `{"type":"openid_credential","credential_configuration_id": id}` の要素を作り、`Grant::from_pre_authorized_code` を保存し、既存の発行処理で enrich（`credential_identifiers`）してトークンを出す。リフレッシュトークンはクライアントが `refresh_token` を許していれば出す。
+   - `Redeemed`: 同じ UoW で、先に `Grant` を `grants().insert` で保存し、その後にコードを `pre_authorized_codes().update` で保存する（`pre_authorized_codes.grant_id` は `grants(id)` を FK で参照するため。インメモリの実装も存在しない `grant_id` の update を `StoreError` にし、適合テストでこの順序を確かめる）。構成 ID ごとに `{"type":"openid_credential","credential_configuration_id": id}` の要素を作り、audience を `client_credentials` と同じ規則（候補と許可はどちらもクライアントの `access_token_audiences`。`resource` がなく許す audience が 1 つならそれを使う）で解決し、それを `resources` に入れた `Grant::from_pre_authorized_code` を保存し、既存の発行処理で enrich（`credential_identifiers`）してトークンを出す。リフレッシュトークンはクライアントが `refresh_token` を許していれば出す。
    - `Replayed { grant_id }`: そのグラントを `RevocationReason::CodeReplay` で失効させ、監査 `pre_authorized_code.replayed`、`invalid_grant`（`Step::Replay`）。
    - `TxCodeMismatch { locked }`: `Step` に新しい変種 `Step::RejectedCommitted { audit: Vec<AuditEvent> }` を足して返す。`exchange` はこの変種では、リクエストの UoW のまま `update`（失敗回数・Locked）と監査（`pre_authorized_code.tx_code_failed`（`failures`、`locked`）と `token.rejected`）を書いてコミットし、`invalid_grant` を返す。既存の `Step::Rejected`（`finish_rejected`）は UoW を巻き戻して監査だけを別の UoW に書くので、失敗回数が残らない。コミットに失敗したら `TokenError::Server`。
    - `TxCodePresence` → `invalid_request`、`Rejected` → `invalid_grant`。

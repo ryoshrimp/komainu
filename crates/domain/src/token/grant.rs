@@ -134,13 +134,15 @@ impl Grant {
         )
     }
 
-    /// The grant a pre-authorized code is redeemed for. `scope` and `resources` are empty and
-    /// there is no `issuer_state`.
+    /// The grant a pre-authorized code is redeemed for. `resources` are the audiences of the
+    /// first access token (an access token's audiences must be within the grant's). `scope` is
+    /// empty and there is no `issuer_state`.
     pub fn from_pre_authorized_code(
         id: GrantId,
         code_hash: TokenHash,
         client_id: ClientId,
         subject: Subject,
+        resources: Vec<ResourceUri>,
         authorization_details: AuthorizationDetails,
         now: OffsetDateTime,
     ) -> Grant {
@@ -149,7 +151,7 @@ impl Grant {
             client_id,
             Some(subject),
             ScopeSet::empty(),
-            Vec::new(),
+            resources,
             authorization_details,
             None,
             GrantOrigin::PreAuthorizedCode { code_hash },
@@ -437,6 +439,7 @@ mod tests {
             hash,
             cid(),
             Subject::try_new("u1".to_owned()).unwrap(),
+            Vec::new(),
             AuthorizationDetails::none(),
             t0(),
         );

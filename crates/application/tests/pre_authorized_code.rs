@@ -502,3 +502,41 @@ fn purge_removes_expired_codes() {
     assert_eq!(report.counts.pre_authorized_codes, 2);
     assert!(w.fx.env.store.state().pre_authorized_codes.is_empty());
 }
+
+// ---- audience (`resource`, RFC 8707) ----
+
+fn world_with_audiences(audiences: &[&str]) -> World {
+    let mut input = credential_client(&[GrantType::PreAuthorizedCode]);
+    input.access_token_audiences = audiences
+        .iter()
+        .map(|a| komainu_domain::ResourceUri::try_new(*a).unwrap())
+        .collect();
+    let env = TestEnv::new(config()).with_credential_datasets(Arc::new(Datasets));
+    let fx = Fixture::with_env(env);
+    let client = register(&fx, input);
+    let pre = PreAuthorizationService::new(fx.env.deps.clone());
+    World { fx, client, pre }
+}
+
+#[test]
+fn the_only_allowed_audience_is_implied() {
+    let w = world_with_audiences(&["https://issuer.example/credential"]);
+    let issued = issue(&w, request());
+    let response = redeem(&w, code_of(&issued), None).unwrap();
+    let got: Vec<&str> = response.audiences.iter().map(|a| a.as_str()).collect();
+    assert_eq!(got, ["https://issuer.example/credential"]);
+}
+
+#[test]
+fn an_allowed_resource_is_accepted() {
+    let w = world_with_audiences(&[
+        "https://issuer.example/credential",
+        "https://other.example/api",
+    ]);
+    let issued = issue(&w, request());
+    let mut req = token_request(code_of(&issued), None);
+    req.resources = vec!["https://other.example/api".to_owned()];
+    let response = exchange(&w.fx, w.client.basic(), req).unwrap();
+    let got: Vec<&str> = response.audiences.iter().map(|a| a.as_str()).collect();
+    assert_eq!(got, ["https://other.example/api"]);
+}

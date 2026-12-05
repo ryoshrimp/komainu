@@ -1254,7 +1254,7 @@ impl TokenService {
         let audiences = resolve_audiences(
             &request.resources,
             &issued_details.locations(),
-            &[],
+            client.access_token_audiences(),
             client.access_token_audiences(),
             client.access_token_format() == AccessTokenFormat::Jwt,
         )?;
@@ -1263,6 +1263,7 @@ impl TokenService {
             code_hash,
             client.id().clone(),
             subject,
+            audiences.clone(),
             details,
             now,
         );
