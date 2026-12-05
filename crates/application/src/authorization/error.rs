@@ -57,6 +57,10 @@ pub enum NonRedirectableError {
     /// `decide` was called without a valid session.
     #[error("login required")]
     LoginRequired,
+    /// `request_uri` is malformed, unknown, expired, already used, or was pushed by another
+    /// client (RFC 9126 §4).
+    #[error("request_uri is invalid")]
+    InvalidRequestUri,
 }
 
 /// Error codes of RFC 6749 §4.1.2.1 used by this server.

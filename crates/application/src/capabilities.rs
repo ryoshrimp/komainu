@@ -43,6 +43,8 @@ pub struct ServerCapabilities {
     pub scopes: Vec<ScopeToken>,
     /// The `supported_types()` of the `AuthorizationDetailsPolicy`, in its order. May be empty.
     pub authorization_details_types: Vec<String>,
+    /// `ApplicationConfig::require_pushed_authorization_requests`.
+    pub require_pushed_authorization_requests: bool,
 }
 
 impl ServerCapabilities {
@@ -77,6 +79,7 @@ impl ServerCapabilities {
                 .iter()
                 .map(|t| t.as_str().to_owned())
                 .collect(),
+            require_pushed_authorization_requests: config.require_pushed_authorization_requests,
         }
     }
 }

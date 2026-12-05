@@ -37,7 +37,7 @@ pub(crate) fn public_client_id(authentication: &ClientAuthentication) -> Option<
     }
 }
 
-/// Adds the CORS headers to a `POST /token` or `POST /revoke` response.
+/// Adds the CORS headers to a `POST /token`, `POST /revoke` or `POST /par` response.
 pub(crate) async fn apply(
     token: &TokenService,
     origin: Option<Origin>,

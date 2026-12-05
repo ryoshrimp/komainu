@@ -126,9 +126,9 @@ impl ClientAuthMethod for ClientSecretBasic {
         service: &'a TokenService,
         ctx: &'a RequestContext,
         auth: &'a ClientAuthentication,
-        _endpoint: Endpoint,
+        endpoint: Endpoint,
     ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
-        Box::pin(service.authenticate_presented(ctx, auth))
+        Box::pin(service.authenticate_presented(ctx, auth, endpoint))
     }
 }
 
@@ -147,9 +147,9 @@ impl ClientAuthMethod for ClientSecretPost {
         service: &'a TokenService,
         ctx: &'a RequestContext,
         auth: &'a ClientAuthentication,
-        _endpoint: Endpoint,
+        endpoint: Endpoint,
     ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
-        Box::pin(service.authenticate_presented(ctx, auth))
+        Box::pin(service.authenticate_presented(ctx, auth, endpoint))
     }
 }
 
@@ -168,9 +168,9 @@ impl ClientAuthMethod for PublicNone {
         service: &'a TokenService,
         ctx: &'a RequestContext,
         auth: &'a ClientAuthentication,
-        _endpoint: Endpoint,
+        endpoint: Endpoint,
     ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
-        Box::pin(service.authenticate_presented(ctx, auth))
+        Box::pin(service.authenticate_presented(ctx, auth, endpoint))
     }
 }
 

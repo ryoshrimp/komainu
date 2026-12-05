@@ -52,6 +52,12 @@ impl PurgeRepository for PgUnitOfWork {
                     cutoff,
                 )
                 .await?;
+            let pushed_authorization_requests = self
+                .delete_before(
+                    "DELETE FROM pushed_authorization_requests WHERE expires_at <= $1",
+                    cutoff,
+                )
+                .await?;
             let login_sessions = self
                 .delete_before("DELETE FROM login_sessions WHERE expires_at <= $1", cutoff)
                 .await?;
@@ -88,6 +94,7 @@ impl PurgeRepository for PgUnitOfWork {
             delete_of_deleted_clients!("refresh_tokens");
             delete_of_deleted_clients!("authorization_requests");
             delete_of_deleted_clients!("deferred_authorization_errors");
+            delete_of_deleted_clients!("pushed_authorization_requests");
             delete_of_deleted_clients!("consents");
             sqlx::query(
                 "DELETE FROM grants WHERE client_id IN \
@@ -106,6 +113,7 @@ impl PurgeRepository for PgUnitOfWork {
             Ok(PurgeCounts {
                 authorization_requests,
                 deferred_authorization_errors,
+                pushed_authorization_requests,
                 authorization_codes,
                 access_tokens,
                 refresh_tokens,

@@ -54,6 +54,8 @@ pub struct RegisterClient {
     pub introspection_resources: Vec<ResourceUri>,
     /// RFC 9449 `dpop_bound_access_tokens`.
     pub dpop_bound_access_tokens: bool,
+    /// The client must push its authorization requests to `/par` (RFC 9126).
+    pub require_pushed_authorization_requests: bool,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -81,6 +83,7 @@ pub struct ClientView {
     pub introspection_signed_response_alg: SigningAlgorithm,
     pub introspection_resources: Vec<ResourceUri>,
     pub dpop_bound_access_tokens: bool,
+    pub require_pushed_authorization_requests: bool,
     pub active: bool,
     pub origin: ClientOrigin,
     /// Set once the client is logically deleted.
@@ -120,6 +123,7 @@ impl ClientView {
             introspection_signed_response_alg: client.introspection_signed_response_alg(),
             introspection_resources: client.introspection_resources().to_vec(),
             dpop_bound_access_tokens: client.dpop_bound_access_tokens(),
+            require_pushed_authorization_requests: client.require_pushed_authorization_requests(),
             active: client.is_active(),
             origin: client.origin(),
             deleted_at: client.deleted_at(),
@@ -360,6 +364,7 @@ impl AdminService {
                 introspection_signed_response_alg: input.introspection_signed_response_alg,
                 introspection_resources: input.introspection_resources,
                 dpop_bound_access_tokens: input.dpop_bound_access_tokens,
+                require_pushed_authorization_requests: input.require_pushed_authorization_requests,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

@@ -382,6 +382,8 @@ pub struct NewClient {
     pub introspection_resources: Vec<ResourceUri>,
     /// RFC 9449 `dpop_bound_access_tokens`.
     pub dpop_bound_access_tokens: bool,
+    /// Requests to `/authorize` must use a `request_uri` from `/par` (RFC 9126 §6).
+    pub require_pushed_authorization_requests: bool,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -416,6 +418,8 @@ pub struct ClientUpdate {
     pub introspection_resources: Option<Vec<ResourceUri>>,
     /// `Some` replaces `dpop_bound_access_tokens`.
     pub dpop_bound_access_tokens: Option<bool>,
+    /// `Some` replaces whether PAR is required.
+    pub require_pushed_authorization_requests: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -455,6 +459,7 @@ pub struct Client {
     introspection_signed_response_alg: SigningAlgorithm,
     introspection_resources: Vec<ResourceUri>,
     dpop_bound_access_tokens: bool,
+    require_pushed_authorization_requests: bool,
     status: ClientStatus,
     origin: ClientOrigin,
     registration_metadata: Option<RegistrationMetadata>,
@@ -494,6 +499,8 @@ pub struct ClientRecord {
     pub introspection_resources: Vec<ResourceUri>,
     /// RFC 9449 §5.2: every access token issued to the client is DPoP-bound.
     pub dpop_bound_access_tokens: bool,
+    /// Requests to `/authorize` must use a `request_uri` from `/par` (RFC 9126 §6).
+    pub require_pushed_authorization_requests: bool,
     pub status: ClientStatus,
     pub origin: ClientOrigin,
     /// `Some` exactly when `origin` is `Dynamic` (enforced by storage, not by `from_record`).
@@ -596,6 +603,7 @@ impl Client {
             introspection_signed_response_alg: new.introspection_signed_response_alg,
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             status: ClientStatus::Active,
             origin,
             registration_metadata,
@@ -670,6 +678,7 @@ impl Client {
             introspection_signed_response_alg: new.introspection_signed_response_alg,
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             status: self.status,
             origin: self.origin,
             registration_metadata: Some(registration.metadata),
@@ -733,6 +742,7 @@ impl Client {
             introspection_signed_response_alg: new.introspection_signed_response_alg,
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             status: self.status,
             origin: self.origin,
             registration_metadata: None,
@@ -865,6 +875,9 @@ impl Client {
             dpop_bound_access_tokens: update
                 .dpop_bound_access_tokens
                 .unwrap_or(self.dpop_bound_access_tokens),
+            require_pushed_authorization_requests: update
+                .require_pushed_authorization_requests
+                .unwrap_or(self.require_pushed_authorization_requests),
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1054,6 +1067,10 @@ impl Client {
         self.dpop_bound_access_tokens
     }
 
+    pub fn require_pushed_authorization_requests(&self) -> bool {
+        self.require_pushed_authorization_requests
+    }
+
     pub fn introspection_resources(&self) -> &[ResourceUri] {
         &self.introspection_resources
     }
@@ -1148,6 +1165,7 @@ impl Client {
             introspection_signed_response_alg: self.introspection_signed_response_alg,
             introspection_resources: self.introspection_resources.clone(),
             dpop_bound_access_tokens: self.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: self.require_pushed_authorization_requests,
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1184,6 +1202,7 @@ impl Client {
             introspection_signed_response_alg: record.introspection_signed_response_alg,
             introspection_resources: record.introspection_resources,
             dpop_bound_access_tokens: record.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: record.require_pushed_authorization_requests,
             status: record.status,
             origin: record.origin,
             registration_metadata: record.registration_metadata,
@@ -1478,6 +1497,7 @@ mod tests {
             introspection_signed_response_alg: SigningAlgorithm::Rs256,
             introspection_resources: Vec::new(),
             dpop_bound_access_tokens: false,
+            require_pushed_authorization_requests: false,
         }
     }
 

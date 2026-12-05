@@ -5,9 +5,9 @@
 use komainu_domain::{
     AccessToken, AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, Client, ClientId,
     CodeChallenge, Consent, DeferredAuthorizationError, ExternalSubject, Grant, GrantId,
-    InitialAccessToken, InitialAccessTokenId, IssuerId, LoginSession, RefreshToken,
-    ServerSigningKey, SigningKeyId, Subject, SubjectMapping, TokenHash, TrustedIssuer, User,
-    UserId, Username,
+    InitialAccessToken, InitialAccessTokenId, IssuerId, LoginSession, PushedAuthorizationRequest,
+    RefreshToken, ServerSigningKey, SigningKeyId, Subject, SubjectMapping, TokenHash,
+    TrustedIssuer, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -125,6 +125,21 @@ pub trait DeferredAuthorizationErrorRepository: Send {
     ) -> BoxFuture<'_, Result<(), StoreError>>;
     /// Returns whether a row was deleted.
     fn delete(&mut self, id: AuthorizationRequestId) -> BoxFuture<'_, Result<bool, StoreError>>;
+}
+
+/// Authorization requests pushed to `/par` (RFC 9126).
+pub trait PushedAuthorizationRequestRepository: Send {
+    /// A duplicate `request_uri_hash` is `Conflict`.
+    fn insert(
+        &mut self,
+        request: &PushedAuthorizationRequest,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// Deletes the row and returns it, expired or not. `None` when there is no row.
+    /// Of two concurrent calls for the same hash, at most one gets `Some`.
+    fn take(
+        &mut self,
+        request_uri_hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<PushedAuthorizationRequest>, StoreError>>;
 }
 
 pub trait AuthorizationCodeRepository: Send {

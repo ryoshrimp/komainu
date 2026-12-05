@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use komainu_application::{
-    AuthorizationService, CachedJwtSigner, RegistrationMode, RegistrationService,
-    SigningKeyService, TokenService,
+    AuthorizationService, CachedJwtSigner, PushedAuthorizationService, RegistrationMode,
+    RegistrationService, SigningKeyService, TokenService,
 };
 
 use crate::csp::ContentSecurityPolicy;
@@ -173,6 +173,7 @@ pub enum AppStateError {
 pub struct AppState {
     pub(crate) authorization: AuthorizationService,
     pub(crate) token: TokenService,
+    pub(crate) pushed_authorization: PushedAuthorizationService,
     pub(crate) config: Arc<HttpConfig>,
     pub(crate) screens: Arc<dyn ScreenRenderer>,
     pub(crate) metadata: Arc<AuthorizationServerMetadata>,
@@ -206,6 +207,10 @@ impl AppState {
         }
         let metadata = AuthorizationServerMetadata::new(&config, &token.server_capabilities());
         Ok(Self {
+            pushed_authorization: PushedAuthorizationService::new(
+                authorization.clone(),
+                token.clone(),
+            ),
             authorization,
             token,
             config: Arc::new(config),

@@ -475,3 +475,31 @@ async fn loopback_redirect_reaches_login_and_consent() {
         "{calls:?}"
     );
 }
+
+#[tokio::test]
+async fn invalid_request_uri_is_a_400_error_screen() {
+    let rec = Arc::new(Recorder::default());
+    let h = harness(&rec);
+    let client = h
+        .register(confidential(&[GrantType::AuthorizationCode]))
+        .await;
+    let reply = h
+        .send(get(
+            &format!(
+                "/authorize?client_id={}&request_uri=urn:ietf:params:oauth:request_uri:unknown",
+                client.id()
+            ),
+            "",
+        ))
+        .await;
+    assert_html(&reply, 400, "<p>error</p>");
+    assert!(reply.header("location").is_none());
+    assert!(rec.calls().iter().any(|c| matches!(
+        c,
+        Call::Error {
+            kind: ErrorKind::InvalidRequestUri,
+            status: 400,
+            ..
+        }
+    )));
+}

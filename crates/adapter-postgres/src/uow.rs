@@ -4,9 +4,10 @@ use komainu_application::{
     AccessTokenRepository, AuditLogRepository, AuthorizationCodeRepository,
     AuthorizationRequestRepository, BoxFuture, ClientRepository, ConsentRepository,
     DeferredAuthorizationErrorRepository, GrantRepository, InitialAccessTokenRepository,
-    LoginSessionRepository, PurgeRepository, RefreshTokenRepository, SigningKeyRepository,
-    StoreError, SubjectMappingRepository, TrustedIssuerRepository, UnitOfWork, UnitOfWorkFactory,
-    UsedAssertionRepository, UserRepository,
+    LoginSessionRepository, PurgeRepository, PushedAuthorizationRequestRepository,
+    RefreshTokenRepository, SigningKeyRepository, StoreError, SubjectMappingRepository,
+    TrustedIssuerRepository, UnitOfWork, UnitOfWorkFactory, UsedAssertionRepository,
+    UserRepository,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -62,6 +63,9 @@ impl UnitOfWork for PgUnitOfWork {
         self
     }
     fn deferred_authorization_errors(&mut self) -> &mut dyn DeferredAuthorizationErrorRepository {
+        self
+    }
+    fn pushed_authorization_requests(&mut self) -> &mut dyn PushedAuthorizationRequestRepository {
         self
     }
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository {

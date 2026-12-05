@@ -103,6 +103,7 @@ struct ClientJson<'a> {
     introspection_signed_response_alg: &'static str,
     introspection_resources: Vec<&'a str>,
     dpop_bound_access_tokens: bool,
+    require_pushed_authorization_requests: bool,
     keys: Option<KeysJson>,
     active: bool,
     origin: &'static str,
@@ -146,6 +147,7 @@ impl<'a> ClientJson<'a> {
                 .map(|u| u.as_str())
                 .collect(),
             dpop_bound_access_tokens: view.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: view.require_pushed_authorization_requests,
             keys: view.keys.as_ref().map(KeysJson::new),
             active: view.active,
             origin: view.origin.as_str(),
@@ -330,6 +332,10 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
             println!(
                 "dpop_bound_access_tokens: {}",
                 view.dpop_bound_access_tokens
+            );
+            println!(
+                "require_pushed_authorization_requests: {}",
+                view.require_pushed_authorization_requests
             );
             if let Some(keys) = &view.keys {
                 println!("{}", keys_line(keys));

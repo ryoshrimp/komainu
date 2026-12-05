@@ -235,6 +235,8 @@ pub enum ErrorKind {
     RedirectUriSchemeNotAllowed,
     /// The authorization request is unknown, expired or already used.
     RequestNotFound,
+    /// `request_uri` is invalid, expired or already used.
+    InvalidRequestUri,
     /// The CSRF token does not match.
     CsrfMismatch,
     /// The user has to sign in again.
@@ -264,6 +266,7 @@ impl ErrorKind {
             Self::RequestNotFound => {
                 "This authorization request has expired or was already used. Please start again from the application."
             }
+            Self::InvalidRequestUri => "The request_uri is invalid, expired or already used.",
             Self::CsrfMismatch => "The form has expired. Please start again from the application.",
             Self::LoginRequired => "Please sign in again.",
             Self::TemporarilyUnavailable => "Temporarily unavailable.",
@@ -288,6 +291,7 @@ impl From<NonRedirectableError> for ErrorKind {
             NonRedirectableError::MissingRedirectUri => Self::MissingRedirectUri,
             NonRedirectableError::RedirectUriSchemeNotAllowed => Self::RedirectUriSchemeNotAllowed,
             NonRedirectableError::RequestNotFound => Self::RequestNotFound,
+            NonRedirectableError::InvalidRequestUri => Self::InvalidRequestUri,
             NonRedirectableError::CsrfMismatch => Self::CsrfMismatch,
             NonRedirectableError::LoginRequired => Self::LoginRequired,
             NonRedirectableError::InvalidClientMetadataDocument => {

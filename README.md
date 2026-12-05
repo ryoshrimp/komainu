@@ -47,6 +47,13 @@ Grants and endpoints:
   `--access-token-audience` list, else `invalid_target`; the requested values are the audience
   (`aud`) of the access token, opaque or JWT, and the consent screen lists them. A client with two
   or more allowed resources must send `resource` on `POST /token`
+- Pushed Authorization Requests ([RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)):
+  `POST /par` takes the authorization request over an authenticated back channel and returns a
+  single-use `request_uri` (60 seconds by default, `oauth.pushed_authorization_request_ttl_secs`).
+  `/authorize` accepts it. PAR can be required for all clients
+  (`oauth.require_pushed_authorization_requests`) or for one client
+  (`--require-pushed-authorization-requests`). See the checklist
+  [docs/security/rfc9126.md](docs/security/rfc9126.md).
 - Rich Authorization Requests ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)):
   `authorization_details` on `/authorize` and `/token`. The server defines the types it supports
   (`[[authorization_details_types]]`), and each client may use only the types in its
@@ -114,8 +121,8 @@ Grants and endpoints:
 - Optional maximum lifetime of refresh tokens, counted from the creation of the grant
   (`[oauth] refresh_token_max_lifetime_secs`, no limit by default), as
   [RFC 10017](https://www.rfc-editor.org/rfc/rfc10017) §6.3.2.3 asks for browser-based apps
-- CORS on `/token` and `/revoke` for browser-based apps (RFC 10017 §6.3.3.4): a public client
-  registers the origins of its pages (`--allowed-origin`), and only a `POST` from one of them
+- CORS on `/token`, `/revoke` and `/par` for browser-based apps (RFC 10017 §6.3.3.4): a public
+  client registers the origins of its pages (`--allowed-origin`), and only a `POST` from one of them
   gets `Access-Control-Allow-Origin`. Preflight requests (`OPTIONS`) are answered for any valid
   origin, since they carry no `client_id`; the `POST` response decides
 - PKCE ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), required for every client; only the

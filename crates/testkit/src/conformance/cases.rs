@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 36] = [
+pub(super) static CASES: [StoreCase; 38] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -61,7 +61,9 @@ pub(super) static CASES: [StoreCase; 36] = [
     case!(client_introspection_allowed_roundtrip),
     case!(client_introspection_signed_response_alg_roundtrip),
     case!(client_introspection_resources_roundtrip),
+    case!(client_require_pushed_authorization_requests_roundtrip),
     case!(deferred_authorization_error_roundtrip),
+    case!(pushed_authorization_request_roundtrip),
     case!(purge_expired_deletes_only_expired_rows),
     case!(client_dynamic_registration_roundtrip),
     case!(client_delete_unused_dynamic),
@@ -401,6 +403,74 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
             .map(|c| c.to_record()),
         Some(changed),
         "consents().find after upsert"
+    );
+    Ok(())
+}
+
+fn pushed(n: u8, client: &str, expires: i64) -> PushedAuthorizationRequest {
+    PushedAuthorizationRequest::from_record(PushedAuthorizationRequestRecord {
+        request_uri_hash: hash(n),
+        client_id: cid(client),
+        parameters: vec![
+            ("response_type".to_owned(), "code".to_owned()),
+            ("scope".to_owned(), "read write".to_owned()),
+            ("state".to_owned(), "a \"quoted\" \u{3042} state".to_owned()),
+        ],
+        created_at: t(0),
+        expires_at: t(expires),
+    })
+}
+
+async fn pushed_authorization_request_roundtrip(store: Store) -> CaseResult {
+    seed_client(&store, "c1").await?;
+    let request = pushed(41, "c1", 600);
+    let mut uow = store.begin().await?;
+    ensure!(
+        uow.pushed_authorization_requests()
+            .take(&hash(41))
+            .await?
+            .is_none(),
+        "take returned a row before insert"
+    );
+    uow.pushed_authorization_requests().insert(&request).await?;
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    let duplicate = uow.pushed_authorization_requests().insert(&request).await;
+    ensure!(
+        matches!(duplicate, Err(StoreError::Conflict)),
+        "duplicate insert: expected Conflict, got {duplicate:?}"
+    );
+    drop(uow);
+
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.pushed_authorization_requests()
+            .take(&hash(41))
+            .await?
+            .map(|r| r.to_record()),
+        Some(request.to_record()),
+        "take after roundtrip"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .take(&hash(41))
+            .await?
+            .is_none(),
+        "second take returned a row"
+    );
+    uow.commit().await?;
+
+    // An expired row is returned too; the caller decides.
+    let expired = pushed(42, "c1", 10);
+    let mut uow = store.begin().await?;
+    uow.pushed_authorization_requests().insert(&expired).await?;
+    uow.commit().await?;
+    let mut uow = store.begin().await?;
+    let taken = uow.pushed_authorization_requests().take(&hash(42)).await?;
+    ensure!(
+        taken.is_some_and(|r| r.is_expired(t(10))),
+        "take of an expired row did not return it"
     );
     Ok(())
 }
@@ -1016,6 +1086,34 @@ async fn client_introspection_allowed_roundtrip(store: Store) -> CaseResult {
     Ok(())
 }
 
+async fn client_require_pushed_authorization_requests_roundtrip(store: Store) -> CaseResult {
+    let mut record = client_record("c1");
+    record.require_pushed_authorization_requests = true;
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert with require_pushed_authorization_requests"
+    );
+    record.require_pushed_authorization_requests = false;
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record),
+        "clients().find after update of require_pushed_authorization_requests"
+    );
+    Ok(())
+}
+
 async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> CaseResult {
     let mut record = client_record("c1");
     record.introspection_signed_response_alg = SigningAlgorithm::Es256;
@@ -1203,6 +1301,12 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     uow.deferred_authorization_errors()
         .insert(&deferred(12, 1001))
         .await?;
+    uow.pushed_authorization_requests()
+        .insert(&pushed(21, "c1", 1000))
+        .await?;
+    uow.pushed_authorization_requests()
+        .insert(&pushed(22, "c1", 1001))
+        .await?;
     // Used assertions are purged only when strictly older than the cutoff.
     for (jti, expires) in [("old", 999), ("edge", 1000), ("new", 1001)] {
         uow.used_assertions()
@@ -1219,6 +1323,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
         PurgeCounts {
             authorization_requests: 1,
             deferred_authorization_errors: 1,
+            pushed_authorization_requests: 1,
             authorization_codes: 1,
             access_tokens: 1,
             refresh_tokens: 1,
@@ -1305,6 +1410,20 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             .await?
             .is_some(),
         "deferred error expiring after the cutoff was purged"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .take(&hash(21))
+            .await?
+            .is_none(),
+        "pushed authorization request expiring at the cutoff was kept"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .take(&hash(22))
+            .await?
+            .is_some(),
+        "pushed authorization request expiring after the cutoff was purged"
     );
     for (jti, kept) in [("old", false), ("edge", true), ("new", true)] {
         let outcome = uow
@@ -2290,6 +2409,9 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
             },
         ))
         .await?;
+    uow.pushed_authorization_requests()
+        .insert(&pushed(84, old, 5000))
+        .await?;
     uow.consents()
         .upsert(&Consent::from_record(ConsentRecord {
             id: ConsentId {
@@ -2359,6 +2481,13 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
             .await?
             .is_none(),
         "a deferred authorization error of a deleted metadata document client remains"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .take(&hash(84))
+            .await?
+            .is_none(),
+        "a pushed authorization request of a deleted metadata document client remains"
     );
     ensure!(
         uow.consents()
@@ -2624,6 +2753,9 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
             },
         ))
         .await?;
+    uow.pushed_authorization_requests()
+        .insert(&pushed(31, "gone", 5000))
+        .await?;
     uow.consents()
         .upsert(&Consent::from_record(ConsentRecord {
             id: ConsentId {
@@ -2694,6 +2826,9 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
             },
         ))
         .await?;
+    uow.pushed_authorization_requests()
+        .insert(&pushed(32, "recent", 5000))
+        .await?;
     uow.consents()
         .upsert(&Consent::from_record(ConsentRecord {
             id: ConsentId {
@@ -2755,6 +2890,13 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         "the deferred error of the purged client remains"
     );
     ensure!(
+        uow.pushed_authorization_requests()
+            .take(&hash(31))
+            .await?
+            .is_none(),
+        "the pushed authorization request of the purged client remains"
+    );
+    ensure!(
         uow.consents()
             .find(&subject("alice"), &cid("gone"))
             .await?
@@ -2771,6 +2913,11 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
             && uow
                 .deferred_authorization_errors()
                 .find(AuthorizationRequestId::new(uuid::Uuid::from_u128(4)))
+                .await?
+                .is_some()
+            && uow
+                .pushed_authorization_requests()
+                .take(&hash(32))
                 .await?
                 .is_some()
             && uow

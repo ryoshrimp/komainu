@@ -19,6 +19,7 @@ mod metadata;
 mod metrics;
 mod middleware;
 mod oauth_error;
+mod par;
 mod registration;
 mod revoke;
 mod screens;
@@ -63,6 +64,7 @@ pub fn router(state: AppState) -> Router {
         .route("/logout", post(login::logout))
         .route("/token", post(token::token).options(cors::preflight))
         .route("/revoke", post(revoke::revoke).options(cors::preflight))
+        .route("/par", post(par::par).options(cors::preflight))
         .route("/introspect", post(introspect::introspect))
         .route("/jwks", get(jwks::serve))
         .route(

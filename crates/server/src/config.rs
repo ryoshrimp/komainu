@@ -46,6 +46,8 @@ authorization_code_ttl_secs = 60
 access_token_ttl_secs = 3600
 refresh_token_ttl_secs = 2592000
 authorization_request_ttl_secs = 600
+pushed_authorization_request_ttl_secs = 60
+require_pushed_authorization_requests = false
 require_state = false
 disabled_grant_types = []
 disabled_auth_methods = []
@@ -183,6 +185,10 @@ pub struct OauthConfig {
     #[serde(default)]
     pub refresh_token_max_lifetime_secs: Option<u64>,
     pub authorization_request_ttl_secs: u64,
+    /// Lifetime of a `request_uri` issued by `/par`. 1 to 600.
+    pub pushed_authorization_request_ttl_secs: u64,
+    /// Require every client to use `/par`.
+    pub require_pushed_authorization_requests: bool,
     pub require_state: bool,
     pub disabled_grant_types: Vec<String>,
     pub disabled_auth_methods: Vec<String>,
@@ -422,6 +428,10 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
             "oauth.authorization_request_ttl_secs",
             config.oauth.authorization_request_ttl_secs,
         ),
+        (
+            "oauth.pushed_authorization_request_ttl_secs",
+            config.oauth.pushed_authorization_request_ttl_secs,
+        ),
         ("cleanup.interval_secs", config.cleanup.interval_secs),
         ("cleanup.grace_secs", config.cleanup.grace_secs),
         (
@@ -439,6 +449,15 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
         return Err(invalid(
             "oauth.refresh_token_max_lifetime_secs must be 1 or greater",
         ));
+    }
+
+    if config.oauth.pushed_authorization_request_ttl_secs
+        > MAX_PUSHED_AUTHORIZATION_REQUEST_TTL_SECS
+    {
+        return Err(invalid(format!(
+            "oauth.pushed_authorization_request_ttl_secs must be \
+             {MAX_PUSHED_AUTHORIZATION_REQUEST_TTL_SECS} or less"
+        )));
     }
 
     let secs_limited = [
@@ -822,6 +841,8 @@ fn validate_extension_points(oauth: &OauthConfig) -> Result<(), ConfigError> {
     Ok(())
 }
 
+/// Largest `oauth.pushed_authorization_request_ttl_secs` (RFC 9126 keeps a `request_uri` short-lived).
+const MAX_PUSHED_AUTHORIZATION_REQUEST_TTL_SECS: u64 = 600;
 /// Largest value of a `*_days` duration setting: 100 years, as `ApplicationConfig::MAX_DURATION`.
 const MAX_DURATION_DAYS: u64 = 36_500;
 /// Largest value of a `*_secs` duration setting: 100 years, as `ApplicationConfig::MAX_DURATION`.
@@ -1328,6 +1349,43 @@ mod tests {
                 error.contains("oauth.refresh_token_max_lifetime_secs must be 1 or greater"),
                 "{error}"
             );
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn pushed_authorization_request_settings_default_and_are_limited() {
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", EXAMPLE)?;
+            let config = load_validated(jail).expect("valid");
+            assert_eq!(config.oauth.pushed_authorization_request_ttl_secs, 60);
+            assert!(!config.oauth.require_pushed_authorization_requests);
+            let max = with_extra(
+                jail,
+                "[oauth]",
+                "pushed_authorization_request_ttl_secs = 600",
+            )
+            .expect("600 is the maximum");
+            assert_eq!(max.oauth.pushed_authorization_request_ttl_secs, 600);
+            for (value, message) in [
+                (
+                    0,
+                    "oauth.pushed_authorization_request_ttl_secs must be 1 or greater",
+                ),
+                (
+                    601,
+                    "oauth.pushed_authorization_request_ttl_secs must be 600 or less",
+                ),
+            ] {
+                let error = with_extra(
+                    jail,
+                    "[oauth]",
+                    &format!("pushed_authorization_request_ttl_secs = {value}"),
+                )
+                .expect_err("out of range")
+                .to_string();
+                assert!(error.contains(message), "{value}: {error}");
+            }
             Ok(())
         });
     }

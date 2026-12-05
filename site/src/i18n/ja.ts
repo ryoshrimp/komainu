@@ -137,7 +137,7 @@ export const ja: Ui = {
     jose: '基盤: komainu-jose',
     joseText: 'JWT の署名と検証は、komainu 独自のクレートで実装しています。このクレートは次の仕様に準拠します。',
     notYet: '未対応の仕様',
-    notYetText: 'OpenID Connect、PAR、DPoP、OpenID4VCI による Credential の発行（Credential エンドポイントなど）、FAPI 2.0 は対応予定で、まだ実装していません。',
+    notYetText: 'OpenID Connect、DPoP、OpenID4VCI による Credential の発行（Credential エンドポイントなど）、FAPI 2.0 は対応予定で、まだ実装していません。',
     follow: 'ロードマップを GitHub で見る →',
   },
   spec: {

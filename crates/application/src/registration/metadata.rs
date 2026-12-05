@@ -158,6 +158,10 @@ pub(super) fn client_information(
         "authorization_details_types".to_owned(),
         json!(detail_types),
     );
+    body.insert(
+        "require_pushed_authorization_requests".to_owned(),
+        json!(client.require_pushed_authorization_requests()),
+    );
     match client.keys() {
         Some(ClientKeys::Jwks(doc)) => {
             if let Ok(jwks) = serde_json::from_str::<Value>(doc.as_str()) {

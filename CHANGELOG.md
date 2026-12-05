@@ -131,6 +131,41 @@ a breaking change bumps the minor version.
 - The migration `0017_dpop` adds `dpop_jkt` to the authorization request, the code, the access
   token and the refresh token, `dpop_bound_access_tokens` to the client, and the kind `dpop_proof`
   to the used assertions.
+- Pushed Authorization Requests ([RFC 9126](https://www.rfc-editor.org/rfc/rfc9126),
+  [#31](https://github.com/ryoshrimp/komainu/issues/31); JAR is not part of it). `POST /par`
+  authenticates the client like `/token` (`client_secret_basic`, `client_secret_post`,
+  `private_key_jwt` with `{issuer}/par` as an accepted `aud`, and `none` for a public client),
+  validates the request like `/authorize`, stores it, and answers `201` with
+  `{"request_uri": "urn:ietf:params:oauth:request_uri:...", "expires_in": ...}`. `/authorize`
+  accepts `request_uri` (with `client_id`) and takes the stored parameters. A `request_uri` works
+  once, only for the client that pushed it, and is not restored when the request fails after it was
+  taken: the client pushes again. An unknown, expired, used or foreign `request_uri` is the error
+  screen `400`, never a redirect (`ErrorKind::InvalidRequestUri`). A `request` or `request_uri`
+  given twice is refused at `/authorize` too. A new client ID metadata document client has its
+  document fetched by its first `POST /par`. `dpop_jkt` can be pushed like the other parameters;
+  a DPoP proof sent to `/par` (RFC 9449 §10.1) is not checked. The checklist is
+  [docs/security/rfc9126.md](docs/security/rfc9126.md).
+- PAR can be required. `oauth.require_pushed_authorization_requests` (default `false`) applies to
+  every client, and each client has `require_pushed_authorization_requests`, set with
+  `komainu client create --require-pushed-authorization-requests`,
+  `komainu client update --require-pushed-authorization-requests true|false`, the registration
+  metadata (DCR and RFC 7592) and the member of a client ID metadata document. A request that does
+  not use `/par` is `invalid_request`, "pushed authorization request is required". A client
+  registered through DCR or CIMD can write the flag itself (a RFC 7592 update that leaves it out
+  sets `false`, and a new fetch of the document replaces it), so an administrator who must enforce
+  PAR uses the server-wide setting.
+- The server metadata has `pushed_authorization_request_endpoint` (`{issuer}/par`) and
+  `require_pushed_authorization_requests`. `/par` answers CORS like `/token` for a public client's
+  `allowed_origins`.
+- The settings `oauth.pushed_authorization_request_ttl_secs` (default 60, 1 to 600; the lifetime
+  of a `request_uri`) and `oauth.require_pushed_authorization_requests`
+  (`ApplicationConfig::with_pushed_authorization_request_ttl`,
+  `with_require_pushed_authorization_requests`). A value out of range stops the start.
+- The metric `komainu_pushed_authorization_requests_total{result}` (`success` or the error code)
+  and the audit event `authorization_request.pushed`. The migration
+  `0018_pushed_authorization_requests` adds the table of pushed requests (deleted when used and
+  by `purge_expired`, counted in `PurgeCounts::pushed_authorization_requests`) and the client
+  column `require_pushed_authorization_requests`.
 
 ### Changed
 
@@ -174,6 +209,18 @@ a breaking change bumps the minor version.
 - Breaking (arguments): `AccessToken::issue`, `Grant::for_client_credentials` and
   `Grant::for_jwt_bearer` have the new argument `authorization_details`, and
   `ServerCapabilities::from_config` is now `ServerCapabilities::new(config, policy)`.
+- Breaking (new fields, new values; `AuditKind` is exhaustive): `AuthorizeParams::request_uri`
+  and `AuthorizeParams::request`;
+  `RegisterClient::require_pushed_authorization_requests` and
+  `ClientView::require_pushed_authorization_requests` in `komainu-application`; `NewClient`,
+  `ClientUpdate` and `ClientRecord` in `komainu-domain` (`require_pushed_authorization_requests`);
+  `PurgeCounts::pushed_authorization_requests`; `NonRedirectableError::InvalidRequestUri`,
+  `ApplicationConfigError::PushedAuthorizationRequestTtlOutOfRange` and
+  `AuditKind::AuthorizationRequestPushed`. A struct literal must set the fields, and an exhaustive
+  `match` on the enums no longer compiles.
+  The trait `UnitOfWork` has the new method `pushed_authorization_requests`, which returns the new
+  port `PushedAuthorizationRequestRepository`, so a custom store must implement both
+  (`komainu-testkit` has a conformance test).
 - `AuthorizationServerMetadata`, `ServerCapabilities`, `ConsentScreen`, `ApplicationConfig`,
   `RegistrationPolicy` and `ClientMetadataDocumentPolicy` are `#[non_exhaustive]`, so the new
   fields (`authorization_details_types_supported`, `authorization_details_types`,

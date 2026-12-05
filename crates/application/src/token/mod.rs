@@ -74,6 +74,19 @@ pub(crate) enum Endpoint {
     Token,
     Revocation,
     Introspection,
+    /// `POST /par` (RFC 9126).
+    PushedAuthorization,
+}
+
+impl Endpoint {
+    /// `/par` registers a metadata document client that is not stored yet, as `/authorize`
+    /// does; the other endpoints never do.
+    fn resolve_endpoint(self) -> ResolveEndpoint {
+        match self {
+            Self::PushedAuthorization => ResolveEndpoint::Authorize,
+            Self::Token | Self::Revocation | Self::Introspection => ResolveEndpoint::Token,
+        }
+    }
 }
 
 /// Why `authenticate_assertion` did not accept.
@@ -594,7 +607,7 @@ impl TokenService {
 
     /// Step 3. Returns the request's unit of work with the authenticated client. On failure
     /// the unit of work is dropped and the failure is audited in a new one.
-    async fn authenticate_client(
+    pub(crate) async fn authenticate_client(
         &self,
         ctx: &RequestContext,
         auth: &ClientAuthentication,
@@ -630,6 +643,7 @@ impl TokenService {
         &self,
         ctx: &RequestContext,
         auth: &ClientAuthentication,
+        endpoint: Endpoint,
     ) -> Result<(Box<dyn UnitOfWork>, Client), TokenError> {
         let deps = &self.deps;
         let (method, presented, secret, basic) = match auth {
@@ -649,7 +663,7 @@ impl TokenService {
         if let Some(id) = &id {
             match deps
                 .client_metadata_documents
-                .prepare(deps, ctx, id, ResolveEndpoint::Token)
+                .prepare(deps, ctx, id, endpoint.resolve_endpoint())
                 .await
             {
                 Ok(()) => {}
@@ -807,7 +821,7 @@ impl TokenService {
         };
         match deps
             .client_metadata_documents
-            .prepare(deps, ctx, &id, ResolveEndpoint::Token)
+            .prepare(deps, ctx, &id, endpoint.resolve_endpoint())
             .await
         {
             Ok(()) => {}
@@ -844,10 +858,12 @@ impl TokenService {
         let token_endpoint = format!("{issuer}/token");
         let revocation_endpoint = format!("{issuer}/revoke");
         let introspection_endpoint = format!("{issuer}/introspect");
+        let par_endpoint = format!("{issuer}/par");
         let audiences = match endpoint {
             Endpoint::Token => vec![issuer, &token_endpoint],
             Endpoint::Revocation => vec![issuer, &token_endpoint, &revocation_endpoint],
             Endpoint::Introspection => vec![issuer, &token_endpoint, &introspection_endpoint],
+            Endpoint::PushedAuthorization => vec![issuer, &token_endpoint, &par_endpoint],
         };
         let expected = Expected {
             issuer: &iss,

@@ -532,6 +532,34 @@ fn user_and_client_crud_and_listing() {
     assert!(!dump.contains(PASSWORD) && !dump.contains("another password"));
 }
 
+#[test]
+fn require_pushed_authorization_requests_is_registered_and_updated_by_option() {
+    let fx = Fixture::new();
+    let mut input = confidential(&ALL_GRANTS);
+    input.require_pushed_authorization_requests = true;
+    let client = register(&fx, input);
+    let get = || block_on(fx.admin.get_client(&ctx(), &client.id)).unwrap();
+    assert!(get().require_pushed_authorization_requests);
+    let update = |value: Option<bool>| {
+        block_on(fx.admin.update_client(
+            &ctx(),
+            &client.id,
+            komainu_domain::ClientUpdate {
+                require_pushed_authorization_requests: value,
+                ..Default::default()
+            },
+        ))
+        .unwrap()
+    };
+    // None leaves it as it is.
+    assert!(update(None).require_pushed_authorization_requests);
+    assert!(!update(Some(false)).require_pushed_authorization_requests);
+    assert!(!get().require_pushed_authorization_requests);
+    assert!(!update(None).require_pushed_authorization_requests);
+    assert!(update(Some(true)).require_pushed_authorization_requests);
+    assert!(get().require_pushed_authorization_requests);
+}
+
 // ---- private_key_jwt keys (F-1) ----
 
 mod keys {

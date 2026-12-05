@@ -87,6 +87,8 @@ pub enum AuditKind {
     AuthorizationCodeReplayDetected,
     /// An authorization request reused the `code_challenge` of an issued code.
     AuthorizationPkceChallengeReused,
+    /// An authorization request was pushed to `/par` (RFC 9126).
+    AuthorizationRequestPushed,
     RefreshTokenReplayDetected,
     GrantRevoked,
     TokenIssued,
@@ -139,6 +141,7 @@ impl AuditKind {
             Self::AuthorizationCodeIssued => "authorization_code.issued",
             Self::AuthorizationCodeReplayDetected => "authorization_code.replay_detected",
             Self::AuthorizationPkceChallengeReused => "authorization.pkce_challenge_reused",
+            Self::AuthorizationRequestPushed => "authorization_request.pushed",
             Self::RefreshTokenReplayDetected => "refresh_token.replay_detected",
             Self::GrantRevoked => "grant.revoked",
             Self::TokenIssued => "token.issued",

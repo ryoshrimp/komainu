@@ -1373,3 +1373,81 @@ fn invalid_authorization_details_types_are_invalid_client_metadata() {
         assert_metadata_error(update(&service, &id, &token(&info), body));
     }
 }
+
+#[test]
+fn require_pushed_authorization_requests_is_a_boolean_and_always_returned() {
+    let (fx, service) = open_fixture();
+    let with = |value: Value| {
+        let mut body = minimal();
+        body["require_pushed_authorization_requests"] = value;
+        body
+    };
+    let flag = |info: &ClientInformation| {
+        let id = ClientId::try_new(client_id(info)).unwrap();
+        fx.env.store.state().clients[&id].require_pushed_authorization_requests
+    };
+
+    // Omitted: false, and the response says so.
+    let omitted = register(&service, minimal()).unwrap();
+    assert_eq!(
+        omitted.body["require_pushed_authorization_requests"],
+        json!(false)
+    );
+    assert!(!flag(&omitted));
+
+    let off = register(&service, with(json!(false))).unwrap();
+    assert_eq!(
+        off.body["require_pushed_authorization_requests"],
+        json!(false)
+    );
+    assert!(!flag(&off));
+
+    let on = register(&service, with(json!(true))).unwrap();
+    assert_eq!(
+        on.body["require_pushed_authorization_requests"],
+        json!(true)
+    );
+    assert!(flag(&on));
+
+    // Read returns it; RFC 7592 update replaces it (an omitted member resets it to false).
+    let id = client_id(&on);
+    let read_back = read(&service, &id, &token(&on)).unwrap();
+    assert_eq!(
+        read_back.body["require_pushed_authorization_requests"],
+        json!(true)
+    );
+    let mut replacement = minimal();
+    replacement["client_id"] = json!(id);
+    let updated = update(&service, &id, &token(&on), replacement).unwrap();
+    assert_eq!(
+        updated.body["require_pushed_authorization_requests"],
+        json!(false)
+    );
+    assert!(!flag(&updated));
+    let mut replacement = with(json!(true));
+    replacement["client_id"] = json!(id);
+    let updated = update(&service, &id, &token(&updated), replacement).unwrap();
+    assert_eq!(
+        updated.body["require_pushed_authorization_requests"],
+        json!(true)
+    );
+    assert!(flag(&updated));
+
+    // Anything but a boolean is invalid_client_metadata, on register and on update.
+    for bad in [json!("true"), json!(1), json!(null), json!([true])] {
+        let result = register(&service, with(bad.clone()));
+        match result.unwrap_err() {
+            RegistrationError::Invalid { code, description } => {
+                assert_eq!(code, RegistrationErrorCode::InvalidClientMetadata);
+                assert!(
+                    description.contains("require_pushed_authorization_requests must be a boolean"),
+                    "{description}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        let mut replacement = with(bad);
+        replacement["client_id"] = json!(id);
+        assert_metadata_error(update(&service, &id, &token(&updated), replacement));
+    }
+}

@@ -17,6 +17,10 @@ pub struct AuthorizeParams {
     pub authorization_details: Option<String>,
     /// `dpop_jkt` (RFC 9449 §10): the thumbprint of the key the code is bound to.
     pub dpop_jkt: Option<String>,
+    /// `request_uri` (RFC 9126 §4).
+    pub request_uri: Option<String>,
+    /// `request` (RFC 9101). Only detected: `/par` rejects it, `/authorize` ignores it.
+    pub request: Option<String>,
     /// Every `resource` (RFC 8707), in order. Unlike the others, empty values are kept and
     /// repetition is allowed.
     pub resources: Vec<String>,
@@ -40,6 +44,8 @@ impl AuthorizeParams {
                 code_challenge_method,
                 authorization_details,
                 dpop_jkt,
+                request_uri,
+                request,
             ],
             duplicated,
         ) = collect_params(
@@ -54,6 +60,8 @@ impl AuthorizeParams {
                 "code_challenge_method",
                 "authorization_details",
                 "dpop_jkt",
+                "request_uri",
+                "request",
             ],
         );
         Self {
@@ -66,9 +74,37 @@ impl AuthorizeParams {
             code_challenge_method,
             authorization_details,
             dpop_jkt,
+            request_uri,
+            request,
             resources,
             duplicated,
         }
+    }
+
+    /// The parameters to store for a pushed request: `response_type`, `redirect_uri`,
+    /// `scope`, `state`, `code_challenge`, `code_challenge_method`, `authorization_details`
+    /// (each when present, in this order), then every `resource` in order. Never
+    /// `client_id`, `request_uri` or `request`.
+    pub fn to_pairs(&self) -> Vec<(String, String)> {
+        let singles = [
+            ("response_type", &self.response_type),
+            ("redirect_uri", &self.redirect_uri),
+            ("scope", &self.scope),
+            ("state", &self.state),
+            ("code_challenge", &self.code_challenge),
+            ("code_challenge_method", &self.code_challenge_method),
+            ("authorization_details", &self.authorization_details),
+            ("dpop_jkt", &self.dpop_jkt),
+        ];
+        singles
+            .into_iter()
+            .filter_map(|(name, value)| Some((name.to_owned(), value.clone()?)))
+            .chain(
+                self.resources
+                    .iter()
+                    .map(|value| ("resource".to_owned(), value.clone())),
+            )
+            .collect()
     }
 }
 
@@ -99,6 +135,8 @@ impl fmt::Debug for AuthorizeParams {
                 &Redacted(&self.authorization_details),
             )
             .field("dpop_jkt", &self.dpop_jkt)
+            .field("request_uri", &Redacted(&self.request_uri))
+            .field("request", &Redacted(&self.request))
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
             .finish()
@@ -119,6 +157,42 @@ mod tests {
         let shown = format!("{params:?}");
         assert!(!shown.contains("secret-marker"), "{shown}");
         assert!(shown.contains("REDACTED"));
+    }
+
+    #[test]
+    fn debug_hides_request_and_request_uri() {
+        let params = AuthorizeParams::from_pairs([
+            ("request".to_owned(), "jwt-marker".to_owned()),
+            ("request_uri".to_owned(), "uri-marker".to_owned()),
+        ]);
+        let shown = format!("{params:?}");
+        assert!(!shown.contains("marker"), "{shown}");
+    }
+
+    #[test]
+    fn to_pairs_round_trips_in_order() {
+        let pairs: Vec<(String, String)> = [
+            ("response_type", "code"),
+            ("redirect_uri", "https://app.example/cb"),
+            ("scope", "read write"),
+            ("state", "xyz"),
+            ("code_challenge", "abc"),
+            ("code_challenge_method", "S256"),
+            ("authorization_details", "[]"),
+            ("resource", "https://b.example"),
+            ("resource", "https://a.example"),
+        ]
+        .map(|(n, v)| (n.to_owned(), v.to_owned()))
+        .to_vec();
+        let mut input = pairs.clone();
+        input.push(("client_id".to_owned(), "c".to_owned()));
+        input.push(("request_uri".to_owned(), "u".to_owned()));
+        input.push(("request".to_owned(), "r".to_owned()));
+        let params = AuthorizeParams::from_pairs(input);
+        assert_eq!(params.to_pairs(), pairs);
+        let again = AuthorizeParams::from_pairs(params.to_pairs());
+        assert_eq!(again.to_pairs(), pairs);
+        assert_eq!(again.resources, ["https://b.example", "https://a.example"]);
     }
 
     #[test]

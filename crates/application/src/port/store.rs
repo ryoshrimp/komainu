@@ -28,6 +28,7 @@ pub trait UnitOfWork: Send {
     fn login_sessions(&mut self) -> &mut dyn LoginSessionRepository;
     fn authorization_requests(&mut self) -> &mut dyn AuthorizationRequestRepository;
     fn deferred_authorization_errors(&mut self) -> &mut dyn DeferredAuthorizationErrorRepository;
+    fn pushed_authorization_requests(&mut self) -> &mut dyn PushedAuthorizationRequestRepository;
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository;
     fn consents(&mut self) -> &mut dyn ConsentRepository;
     fn grants(&mut self) -> &mut dyn GrantRepository;
@@ -54,6 +55,7 @@ pub struct ListPage<K> {
 pub struct PurgeCounts {
     pub authorization_requests: u64,
     pub deferred_authorization_errors: u64,
+    pub pushed_authorization_requests: u64,
     pub authorization_codes: u64,
     pub access_tokens: u64,
     pub refresh_tokens: u64,

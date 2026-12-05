@@ -18,7 +18,7 @@ async fn in_memory_store_passes() {
 }
 
 #[test]
-fn thirty_six_cases_with_the_documented_names() {
+fn thirty_eight_cases_with_the_documented_names() {
     let names: Vec<_> = store_cases().iter().map(|case| case.name).collect();
     assert_eq!(
         names,
@@ -38,7 +38,9 @@ fn thirty_six_cases_with_the_documented_names() {
             "client_introspection_allowed_roundtrip",
             "client_introspection_signed_response_alg_roundtrip",
             "client_introspection_resources_roundtrip",
+            "client_require_pushed_authorization_requests_roundtrip",
             "deferred_authorization_error_roundtrip",
+            "pushed_authorization_request_roundtrip",
             "purge_expired_deletes_only_expired_rows",
             "client_dynamic_registration_roundtrip",
             "client_delete_unused_dynamic",
@@ -125,6 +127,9 @@ impl UnitOfWork for BrokenUow {
     }
     fn deferred_authorization_errors(&mut self) -> &mut dyn DeferredAuthorizationErrorRepository {
         self.inner.deferred_authorization_errors()
+    }
+    fn pushed_authorization_requests(&mut self) -> &mut dyn PushedAuthorizationRequestRepository {
+        self.inner.pushed_authorization_requests()
     }
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository {
         self.inner.authorization_codes()

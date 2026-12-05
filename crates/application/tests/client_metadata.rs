@@ -1245,3 +1245,63 @@ fn private_use_redirect_uri_document_is_accepted_when_allowed() {
         ["com.example.app:/cb"]
     );
 }
+
+#[test]
+fn require_pushed_authorization_requests_is_read_from_the_document() {
+    let s = setup();
+    s.set(ok(doc(
+        json!({ "require_pushed_authorization_requests": true }),
+    )));
+    s.authorize().unwrap();
+    assert!(
+        s.client(URL)
+            .unwrap()
+            .require_pushed_authorization_requests()
+    );
+
+    let s = setup();
+    s.set(ok(doc(
+        json!({ "require_pushed_authorization_requests": false }),
+    )));
+    s.authorize().unwrap();
+    assert!(
+        !s.client(URL)
+            .unwrap()
+            .require_pushed_authorization_requests()
+    );
+
+    let s = setup();
+    s.set(ok(doc(json!({}))));
+    s.authorize().unwrap();
+    assert!(
+        !s.client(URL)
+            .unwrap()
+            .require_pushed_authorization_requests()
+    );
+}
+
+#[test]
+fn non_boolean_require_pushed_authorization_requests_makes_an_invalid_document() {
+    for value in [json!("true"), json!(1), json!([true])] {
+        let s = setup();
+        s.set(ok(doc(
+            json!({ "require_pushed_authorization_requests": value }),
+        )));
+        assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+        assert!(s.client(URL).is_none());
+    }
+
+    // `doc()` drops a null member, so a null is written as raw JSON.
+    let s = setup();
+    let raw = json!({
+        "client_id": URL,
+        "client_name": "Example App",
+        "redirect_uris": ["https://app.example.com/cb"],
+    })
+    .to_string()
+    .replacen('}', r#","require_pushed_authorization_requests":null}"#, 1);
+    assert!(raw.contains("null"));
+    s.set(ok(raw));
+    assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+    assert!(s.client(URL).is_none());
+}

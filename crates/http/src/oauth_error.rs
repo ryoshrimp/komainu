@@ -2,7 +2,9 @@ use axum::Json;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, PRAGMA, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use komainu_application::{IntrospectionError, InvalidTargetReason, RevocationError, TokenError};
+use komainu_application::{
+    IntrospectionError, InvalidTargetReason, PushedAuthorizationError, RevocationError, TokenError,
+};
 use serde::Serialize;
 
 pub(crate) const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
@@ -121,6 +123,51 @@ pub(crate) fn revocation_error_response(error: &RevocationError) -> Response {
         );
     }
     let body = ErrorBody {
+        error: error.code(),
+        error_description: description,
+    };
+    let mut response = (status, Json(body)).into_response();
+    apply_headers(&mut response, headers);
+    response
+}
+
+#[derive(Serialize)]
+struct DescribedErrorBody<'a> {
+    error: &'static str,
+    error_description: &'a str,
+}
+
+/// RFC 9126 section 2.3 error response (same shape as the token endpoint's).
+pub(crate) fn pushed_authorization_error_response(error: &PushedAuthorizationError) -> Response {
+    let (status, description) = match error {
+        PushedAuthorizationError::Rejected { description, .. } => {
+            (StatusCode::BAD_REQUEST, description.as_str())
+        }
+        PushedAuthorizationError::InvalidClient { .. } => {
+            (StatusCode::UNAUTHORIZED, "Client authentication failed.")
+        }
+        PushedAuthorizationError::TemporarilyUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The client metadata is temporarily unavailable.",
+        ),
+        PushedAuthorizationError::Server(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Temporarily unavailable.",
+        ),
+    };
+    let mut headers = token_headers();
+    if matches!(
+        error,
+        PushedAuthorizationError::InvalidClient {
+            basic_attempted: true
+        }
+    ) {
+        headers.insert(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static(r#"Basic realm="komainu""#),
+        );
+    }
+    let body = DescribedErrorBody {
         error: error.code(),
         error_description: description,
     };
