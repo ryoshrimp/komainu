@@ -4,6 +4,8 @@ mod data;
 mod deferred;
 mod endpoint;
 mod notification;
+#[cfg(feature = "postgres")]
+mod postgres;
 mod request;
 mod signer;
 mod store;
@@ -14,6 +16,8 @@ pub use data::{
 };
 pub use endpoint::{CredentialEndpoint, CredentialEndpointBuilder};
 pub use notification::{Notification, NotificationError, NotificationEvent, NotificationHandler};
+#[cfg(feature = "postgres")]
+pub use postgres::PostgresIssuanceStore;
 pub use signer::{CredentialSigner, KeySigner, SignerError};
 pub use store::{
     IdHash, InMemoryIssuanceStore, IssuanceStore, IssuanceStoreError, IssuedCredentials,

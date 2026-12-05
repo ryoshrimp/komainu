@@ -16,6 +16,9 @@ mod proof;
 
 pub use claims::{ClaimDescription, ClaimPathElement};
 pub use configuration::{CredentialConfiguration, CredentialSigningAlg};
+#[cfg(feature = "postgres")]
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres")))]
+pub use credential::PostgresIssuanceStore;
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub use credential::{

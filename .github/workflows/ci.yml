@@ -94,6 +94,12 @@ jobs:
           deps=$(cargo tree -p komainu-vci -e normal --prefix none --features status-list | tail -n +2)
           if grep -vE '^(komainu-jose|komainu-cose|komainu-resource-server|komainu-sd-jwt|komainu-status-list) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest) '; then exit 1; fi
       - run: cargo clippy -p komainu-vci --all-targets --features status-list -- -D warnings
+      - name: komainu-vci with postgres depends on no komainu crate other than komainu-jose, komainu-resource-server and komainu-sd-jwt, and not on reqwest
+        run: |
+          set -o pipefail
+          deps=$(cargo tree -p komainu-vci -e normal --prefix none --features postgres | tail -n +2)
+          if grep -vE '^(komainu-jose|komainu-resource-server|komainu-sd-jwt) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest) '; then exit 1; fi
+      - run: cargo clippy -p komainu-vci --all-targets --features postgres -- -D warnings
       - run: cargo clippy -p komainu-status-list --all-targets --all-features -- -D warnings
       - name: komainu-status-list depends on no komainu crate other than komainu-jose and komainu-cose and not on reqwest
         run: |
@@ -150,6 +156,7 @@ jobs:
       - run: cargo test -p komainu-vci --features credential-offer,qr
       - run: cargo test -p komainu --features vci
       - run: cargo check -p komainu --features status-list
+      - run: cargo check -p komainu-vci --features postgres
 
   check:
     needs: [base-branch, lint, test, features, site]

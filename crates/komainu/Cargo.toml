@@ -12,7 +12,7 @@ categories = ["authentication", "web-programming::http-server"]
 [features]
 default = ["http", "postgres", "std", "reqwest"]
 http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server"]
-postgres = ["dep:komainu-adapter-postgres", "komainu-status-list?/postgres"]
+postgres = ["dep:komainu-adapter-postgres", "komainu-status-list?/postgres", "komainu-vci?/postgres"]
 std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]
 vci = [
