@@ -230,7 +230,8 @@ fn redirect_error(
 }
 
 impl AuthorizationService {
-    pub fn new(deps: Dependencies) -> Self {
+    pub fn new(mut deps: Dependencies) -> Self {
+        deps.mark_credential_datasets();
         Self { deps }
     }
 
@@ -302,6 +303,7 @@ impl AuthorizationService {
             resources,
             authorization_details,
             dpop_jkt,
+            issuer_state,
             pkce,
         } = match validate_request(deps, ctx, uow.as_mut(), &client, params, entry).await? {
             Ok(validated) => validated,
@@ -332,6 +334,7 @@ impl AuthorizationService {
                 resources,
                 authorization_details,
                 dpop_jkt,
+                issuer_state,
                 state,
                 csrf_token_hash: csrf.hash(),
                 pkce,
@@ -382,13 +385,16 @@ impl AuthorizationService {
         let pushed = pushed
             .filter(|pushed| !pushed.is_expired(now) && pushed.client_id().as_inner() == client_id)
             .ok_or_else(invalid)?;
-        Ok(AuthorizeParams::from_pairs(
+        let mut params = AuthorizeParams::from_pairs(
             pushed
                 .parameters()
                 .iter()
                 .cloned()
                 .chain([("client_id".to_owned(), client_id.to_owned())]),
-        ))
+        );
+        // The value `/par` accepted comes from its own column, not from `parameters`.
+        params.issuer_state = pushed.issuer_state().map(|value| value.as_str().to_owned());
+        Ok(params)
     }
 
     /// Reports a redirectable error found by `start` (RFC 9700 §4.11.2).

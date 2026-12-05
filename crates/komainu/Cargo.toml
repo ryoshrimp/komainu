@@ -15,7 +15,12 @@ http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server"]
 postgres = ["dep:komainu-adapter-postgres", "komainu-status-list?/postgres"]
 std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]
-vci = ["dep:komainu-vci", "komainu-vci/credential-endpoint"]
+vci = [
+    "dep:komainu-vci",
+    "komainu-vci/credential-endpoint",
+    "komainu-vci/credential-offer",
+    "komainu-vci/qr",
+]
 status-list = ["vci", "komainu-vci/status-list", "dep:komainu-status-list", "komainu-status-list/axum"]
 
 [dependencies]
@@ -43,6 +48,14 @@ required-features = ["http", "std"]
 name = "resource_server"
 required-features = ["http", "std"]
 
+[[example]]
+name = "pre_authorized_offer"
+required-features = ["http", "std", "vci"]
+
+[[test]]
+name = "pre_authorized_flow"
+required-features = ["http", "std", "vci"]
+
 [[test]]
 name = "resource_server"
 required-features = ["http", "std"]
@@ -53,6 +66,7 @@ required-features = ["http", "std"]
 
 [dev-dependencies]
 komainu-testkit.workspace = true
+komainu-jose.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 tower.workspace = true
 http-body-util.workspace = true

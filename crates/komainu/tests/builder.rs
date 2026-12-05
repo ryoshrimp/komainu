@@ -835,3 +835,143 @@ mod authorization_details {
         assert_eq!(unsupported(error), "other");
     }
 }
+
+mod extensions {
+    use std::sync::Arc;
+
+    use komainu::application::port::BoxFuture;
+    use komainu::{
+        BuildError, ClientAuthRejection, ClientAuthRequest, CredentialNames, ExtensionClientAuth,
+        ExtensionGrant, ExtensionGrantRequest, GrantDecision, GrantRejection, Komainu,
+        PresentedClientCredentials,
+    };
+    use komainu_testkit::InMemoryUnitOfWorkFactory;
+
+    struct Grant(&'static str);
+    impl ExtensionGrant for Grant {
+        fn grant_type(&self) -> &str {
+            self.0
+        }
+        fn handle<'a>(
+            &'a self,
+            _: ExtensionGrantRequest<'a>,
+        ) -> BoxFuture<'a, Result<GrantDecision, GrantRejection>> {
+            Box::pin(async { Err(GrantRejection::InvalidGrant) })
+        }
+    }
+
+    struct Auth(&'static str);
+    impl ExtensionClientAuth for Auth {
+        fn method(&self) -> &str {
+            self.0
+        }
+        fn credential_names(&self) -> CredentialNames {
+            CredentialNames::default()
+        }
+        fn identify(&self, _: &PresentedClientCredentials) -> Option<String> {
+            None
+        }
+        fn verify<'a>(
+            &'a self,
+            _: ClientAuthRequest<'a>,
+        ) -> BoxFuture<'a, Result<(), ClientAuthRejection>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn builder() -> komainu::KomainuBuilder {
+        let builder = Komainu::builder().store(InMemoryUnitOfWorkFactory::new());
+        #[cfg(feature = "http")]
+        let builder = builder
+            .http_config(komainu::http::HttpConfig::new("https://auth.example.com").unwrap());
+        #[cfg(not(feature = "std"))]
+        let builder = {
+            use komainu_testkit::{FixedClock, PlainPasswordHasher, SequenceRandom};
+            builder
+                .clock(Arc::new(FixedClock::new(time::OffsetDateTime::UNIX_EPOCH)))
+                .random(Arc::new(SequenceRandom::default()))
+                .password_hasher(Arc::new(PlainPasswordHasher))
+        };
+        builder
+    }
+
+    fn invalid(b: komainu::KomainuBuilder) -> bool {
+        matches!(b.build().err(), Some(BuildError::InvalidExtension { .. }))
+    }
+
+    #[test]
+    fn valid_extensions_build() {
+        let b = builder()
+            .grant_handler(Arc::new(Grant("urn:example:grant:a")))
+            .client_auth_method(Arc::new(Auth("attest_jwt")));
+        assert!(b.build().is_ok());
+    }
+
+    #[test]
+    fn invalid_extensions_are_refused() {
+        assert!(invalid(
+            builder().grant_handler(Arc::new(Grant("refresh_token")))
+        ));
+        assert!(invalid(
+            builder().grant_handler(Arc::new(Grant("not a uri")))
+        ));
+        assert!(invalid(builder().grant_handler(Arc::new(Grant("plain")))));
+        assert!(invalid(builder().grant_handler(Arc::new(Grant(
+            "urn:ietf:params:oauth:grant-type:pre-authorized_code"
+        )))));
+        assert!(invalid(
+            builder()
+                .grant_handler(Arc::new(Grant("urn:example:grant:a")))
+                .grant_handler(Arc::new(Grant("urn:example:grant:a")))
+        ));
+        assert!(invalid(
+            builder().client_auth_method(Arc::new(Auth("none")))
+        ));
+        assert!(invalid(
+            builder()
+                .client_auth_method(Arc::new(Auth("a")))
+                .client_auth_method(Arc::new(Auth("a")))
+        ));
+    }
+
+    /// Claims the given credential names.
+    struct Names(
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+    );
+    impl ExtensionClientAuth for Names {
+        fn method(&self) -> &str {
+            self.0
+        }
+        fn credential_names(&self) -> CredentialNames {
+            CredentialNames::new(
+                self.1.iter().map(|s| (*s).to_owned()).collect(),
+                self.2.iter().map(|s| (*s).to_owned()).collect(),
+            )
+        }
+        fn identify(&self, _: &PresentedClientCredentials) -> Option<String> {
+            None
+        }
+        fn verify<'a>(
+            &'a self,
+            _: ClientAuthRequest<'a>,
+        ) -> BoxFuture<'a, Result<(), ClientAuthRejection>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[test]
+    fn credential_names_of_builtin_methods_are_refused() {
+        assert!(invalid(builder().client_auth_method(Arc::new(Names(
+            "m",
+            &[],
+            &["client_secret"]
+        )))));
+        assert!(invalid(builder().client_auth_method(Arc::new(Names(
+            "m",
+            &["Authorization"],
+            &[]
+        )))));
+    }
+}

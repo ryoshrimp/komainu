@@ -2,7 +2,7 @@ use std::fmt;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::{ClientId, TokenHash};
+use crate::{ClientId, IssuerState, TokenHash};
 
 /// Input of [`PushedAuthorizationRequest::create`].
 #[derive(Debug, Clone)]
@@ -13,6 +13,8 @@ pub struct NewPushedAuthorizationRequest {
     /// The authorization request parameters other than `client_id`, in request order
     /// (see `AuthorizeParams::to_pairs`).
     pub parameters: Vec<(String, String)>,
+    /// The `issuer_state` accepted at `/par`; `/authorize` copies it as is.
+    pub issuer_state: Option<IssuerState>,
 }
 
 /// An authorization request pushed to `/par` (RFC 9126), usable once until `expires_at`.
@@ -23,6 +25,7 @@ pub struct PushedAuthorizationRequest {
     request_uri_hash: TokenHash,
     client_id: ClientId,
     parameters: Vec<(String, String)>,
+    issuer_state: Option<IssuerState>,
     created_at: OffsetDateTime,
     expires_at: OffsetDateTime,
 }
@@ -33,6 +36,7 @@ pub struct PushedAuthorizationRequestRecord {
     pub request_uri_hash: TokenHash,
     pub client_id: ClientId,
     pub parameters: Vec<(String, String)>,
+    pub issuer_state: Option<IssuerState>,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -43,6 +47,7 @@ impl PushedAuthorizationRequest {
             request_uri_hash: new.request_uri_hash,
             client_id: new.client_id,
             parameters: new.parameters,
+            issuer_state: new.issuer_state,
             created_at: now,
             expires_at: now.saturating_add(ttl),
         }
@@ -60,6 +65,10 @@ impl PushedAuthorizationRequest {
         &self.parameters
     }
 
+    pub fn issuer_state(&self) -> Option<&IssuerState> {
+        self.issuer_state.as_ref()
+    }
+
     pub fn expires_at(&self) -> OffsetDateTime {
         self.expires_at
     }
@@ -74,6 +83,7 @@ impl PushedAuthorizationRequest {
             request_uri_hash: self.request_uri_hash,
             client_id: self.client_id.clone(),
             parameters: self.parameters.clone(),
+            issuer_state: self.issuer_state.clone(),
             created_at: self.created_at,
             expires_at: self.expires_at,
         }
@@ -85,6 +95,7 @@ impl PushedAuthorizationRequest {
             request_uri_hash: record.request_uri_hash,
             client_id: record.client_id,
             parameters: record.parameters,
+            issuer_state: record.issuer_state,
             created_at: record.created_at,
             expires_at: record.expires_at,
         }
@@ -118,6 +129,7 @@ mod tests {
                     ("response_type".to_owned(), "code".to_owned()),
                     ("state".to_owned(), "secret-state-value".to_owned()),
                 ],
+                issuer_state: None,
             },
             OffsetDateTime::UNIX_EPOCH,
             Duration::seconds(60),
@@ -158,6 +170,7 @@ mod tests {
                 request_uri_hash: base.request_uri_hash,
                 client_id: base.client_id,
                 parameters: Vec::new(),
+                issuer_state: None,
             },
             now,
             Duration::MAX,

@@ -18,6 +18,7 @@ pub struct InMemoryState {
         BTreeMap<AuthorizationRequestId, DeferredAuthorizationErrorRecord>,
     pub pushed_authorization_requests: BTreeMap<TokenHash, PushedAuthorizationRequestRecord>,
     pub authorization_codes: BTreeMap<TokenHash, AuthorizationCodeRecord>,
+    pub pre_authorized_codes: BTreeMap<TokenHash, PreAuthorizedCodeRecord>,
     pub consents: BTreeMap<ConsentId, ConsentRecord>,
     pub grants: BTreeMap<GrantId, GrantRecord>,
     pub access_tokens: BTreeMap<TokenHash, AccessTokenRecord>,
@@ -147,6 +148,9 @@ impl UnitOfWork for InMemoryUnitOfWork {
         self
     }
     fn pushed_authorization_requests(&mut self) -> &mut dyn PushedAuthorizationRequestRepository {
+        self
+    }
+    fn pre_authorized_codes(&mut self) -> &mut dyn PreAuthorizedCodeRepository {
         self
     }
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository {
@@ -326,6 +330,16 @@ impl ClientRepository for InMemoryUnitOfWork {
         }
         s.authorization_codes
             .retain(|_, r| !gone.contains(&r.client_id));
+        let gone_grants: BTreeSet<GrantId> = s
+            .grants
+            .values()
+            .filter(|r| gone.contains(&r.client_id))
+            .map(|r| r.id)
+            .collect();
+        s.pre_authorized_codes.retain(|_, r| {
+            !r.client_id.as_ref().is_some_and(|c| gone.contains(c))
+                && !matches!(r.status, PreAuthorizedCodeStatus::Redeemed { grant_id } if gone_grants.contains(&grant_id))
+        });
         s.access_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.refresh_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.authorization_requests
@@ -675,6 +689,46 @@ impl AuthorizationCodeRepository for InMemoryUnitOfWork {
     }
 }
 
+impl PreAuthorizedCodeRepository for InMemoryUnitOfWork {
+    fn insert(&mut self, code: &PreAuthorizedCode) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = code.to_record();
+        ready(insert_unique(
+            &mut self.working.pre_authorized_codes,
+            record.id,
+            record,
+        ))
+    }
+
+    fn find_for_update(
+        &mut self,
+        id: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<PreAuthorizedCode>, StoreError>> {
+        let found = self
+            .working
+            .pre_authorized_codes
+            .get(id)
+            .cloned()
+            .map(PreAuthorizedCode::from_record);
+        ready(Ok(found))
+    }
+
+    /// Like the foreign key of PostgreSQL, `Redeemed` needs the grant to exist.
+    fn update(&mut self, code: &PreAuthorizedCode) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = code.to_record();
+        if let PreAuthorizedCodeStatus::Redeemed { grant_id } = record.status
+            && !self.working.grants.contains_key(&grant_id)
+        {
+            return ready(Err(StoreError::Other("grant not found".to_owned())));
+        }
+        ready(replace_existing(
+            &mut self.working.pre_authorized_codes,
+            record.id,
+            record,
+            "pre-authorized code",
+        ))
+    }
+}
+
 impl ConsentRepository for InMemoryUnitOfWork {
     fn find(
         &mut self,
@@ -992,6 +1046,8 @@ impl PurgeRepository for InMemoryUnitOfWork {
         let s = &mut self.working;
         let authorization_codes =
             delete_where(&mut s.authorization_codes, |r| r.expires_at <= cutoff);
+        let pre_authorized_codes =
+            delete_where(&mut s.pre_authorized_codes, |r| r.expires_at <= cutoff);
         let access_tokens = delete_where(&mut s.access_tokens, |r| r.expires_at <= cutoff);
         let refresh_tokens = delete_where(&mut s.refresh_tokens, |r| r.expires_at <= cutoff);
         let authorization_requests =
@@ -1017,6 +1073,14 @@ impl PurgeRepository for InMemoryUnitOfWork {
                     AuthorizationCodeStatus::Issued => None,
                 }),
         );
+        referenced.extend(
+            s.pre_authorized_codes
+                .values()
+                .filter_map(|r| match r.status {
+                    PreAuthorizedCodeStatus::Redeemed { grant_id } => Some(grant_id),
+                    _ => None,
+                }),
+        );
         let grants = delete_where(&mut s.grants, |r| {
             r.created_at <= cutoff && !referenced.contains(&r.id)
         });
@@ -1040,6 +1104,16 @@ impl PurgeRepository for InMemoryUnitOfWork {
         }
         s.authorization_codes
             .retain(|_, r| !gone.contains(&r.client_id));
+        let gone_grants: BTreeSet<GrantId> = s
+            .grants
+            .values()
+            .filter(|r| gone.contains(&r.client_id))
+            .map(|r| r.id)
+            .collect();
+        s.pre_authorized_codes.retain(|_, r| {
+            !r.client_id.as_ref().is_some_and(|c| gone.contains(c))
+                && !matches!(r.status, PreAuthorizedCodeStatus::Redeemed { grant_id } if gone_grants.contains(&grant_id))
+        });
         s.access_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.refresh_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.authorization_requests
@@ -1057,6 +1131,7 @@ impl PurgeRepository for InMemoryUnitOfWork {
             deferred_authorization_errors,
             pushed_authorization_requests,
             authorization_codes,
+            pre_authorized_codes,
             access_tokens,
             refresh_tokens,
             login_sessions,

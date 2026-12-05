@@ -56,3 +56,37 @@ pub enum ConsentEvent {
         occurred_at: OffsetDateTime,
     },
 }
+
+/// Events recorded by the `PreAuthorizedCode` aggregate. They never carry the code, its
+/// hash or the `tx_code`.
+#[derive(Debug, Clone, PartialEq, Eq, DomainEvent)]
+pub enum PreAuthorizedCodeEvent {
+    Issued {
+        subject: Subject,
+        client_id: Option<ClientId>,
+        occurred_at: OffsetDateTime,
+    },
+    Redeemed {
+        subject: Subject,
+        client_id: ClientId,
+        grant_id: GrantId,
+        occurred_at: OffsetDateTime,
+    },
+    Replayed {
+        subject: Subject,
+        client_id: ClientId,
+        grant_id: GrantId,
+        occurred_at: OffsetDateTime,
+    },
+    TxCodeFailed {
+        subject: Subject,
+        client_id: ClientId,
+        failures: u8,
+        occurred_at: OffsetDateTime,
+    },
+    Locked {
+        subject: Subject,
+        client_id: ClientId,
+        occurred_at: OffsetDateTime,
+    },
+}

@@ -1,6 +1,6 @@
 # komainu-vci
 
-Credential Issuer support for komainu: the Credential Issuer metadata of [OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §12.2, with the Credential configurations for `dc+sd-jwt` and `mso_mdoc`, their claims and display. `CredentialIssuerMetadata` is built with a builder that checks everything, serializes to the JSON document, and has an axum `Router` that serves it at `/.well-known/openid-credential-issuer` (plus the path of the issuer identifier). The crate also has the Nonce Endpoint (§7) and the verification of the `jwt` key proof (Appendix F).
+Credential Issuer support for komainu: the Credential Issuer metadata of [OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §12.2, with the Credential configurations for `dc+sd-jwt` and `mso_mdoc`, their claims and display. `CredentialIssuerMetadata` is built with a builder that checks everything, serializes to the JSON document, and has an axum `Router` that serves it at `/.well-known/openid-credential-issuer` (plus the path of the issuer identifier). The crate also has the Nonce Endpoint (§7), the verification of the `jwt` key proof (Appendix F), the Credential Endpoint (§8) and the Credential Offer (§4).
 
 ```rust
 use axum::Router;
@@ -170,6 +170,57 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Supported: immediate issuance of `dc+sd-jwt` with the `jwt` key proof, one Credential or a batch up to the `batch_size` of the metadata. Not supported: the Deferred Credential Endpoint (§9), the Notification Endpoint (§11), encryption of the request and the response (§10), `mso_mdoc` (the endpoint cannot be built when the metadata has one), and the other proof types. A configuration is allowed by the `scope` of the access token or by an `openid_credential` element of its `authorization_details` (the authorization server needs `KomainuBuilder::credential_datasets` for the latter).
+
+## Credential Offer
+
+A Credential Offer (§4) tells a wallet what to ask for and how: the Credential configurations, and the grants (`pre-authorized_code` with an optional `tx_code`, or `authorization_code` with an `issuer_state`). `CredentialOffer::builder` checks it, `check_against(&metadata)` compares it with your metadata, and `by_value_uri()` gives the `openid-credential-offer://` URI to show as a link or a QR code (`OfferUri::with_base` changes the scheme). The types need no feature. The code itself comes from the authorization server (`Komainu::pre_authorization().issue(..)` of `komainu`), which also gives the `tx_code` to send to the user over another channel.
+
+With the feature `credential-offer`, `CredentialOfferEndpoint` hands the offer out by reference: `publish(&offer, expires_at)` saves it in a `CredentialOfferStore` under a random id and returns the `credential_offer_uri` URI, and `router()` serves `GET {credential_issuer}/credential-offer/{id}`. `InMemoryCredentialOfferStore` is the only store: it is lost on restart and is not shared between instances, so write your own `CredentialOfferStore` when you run more than one. With the feature `qr`, `qr_svg(&uri)` draws a URI as an SVG (`QrError::TooLong` when it does not fit: use the by reference URI). The example `pre_authorized_offer` of `komainu` (feature `vci`) puts it all together.
+
+```rust
+# #[cfg(all(feature = "credential-offer", feature = "qr"))]
+# mod demo {
+use std::sync::Arc;
+
+use komainu_vci::{
+    CredentialConfiguration, CredentialIssuerMetadata, CredentialOffer, CredentialOfferEndpoint,
+    InMemoryCredentialOfferStore, PreAuthorizedCodeGrant, TxCode, qr_svg,
+};
+use time::{Duration, OffsetDateTime};
+
+pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let metadata = CredentialIssuerMetadata::builder("https://issuer.example")
+        .credential_configuration(
+            "identity_sd_jwt",
+            CredentialConfiguration::sd_jwt_vc("https://credentials.example/identity"),
+        )
+        .build()?;
+
+    // `code` comes from the authorization server, with the `tx_code` you send to the user.
+    let offer = CredentialOffer::builder("https://issuer.example")
+        .credential_configuration_id("identity_sd_jwt")
+        .pre_authorized_code(PreAuthorizedCodeGrant::new("code").tx_code(TxCode::numeric(6)))
+        .build()?;
+    offer.check_against(&metadata)?;
+
+    // By reference: keep the offer until the code expires, and show a QR code of the short URI.
+    let endpoint = CredentialOfferEndpoint::new(&metadata, Arc::new(InMemoryCredentialOfferStore::new()));
+    let uri = endpoint
+        .publish(&offer, OffsetDateTime::now_utc() + Duration::minutes(5))
+        .await?;
+    let _svg = qr_svg(&uri)?;
+    let _router: axum::Router = endpoint.router();
+    Ok(())
+}
+# }
+# #[cfg(all(feature = "credential-offer", feature = "qr"))]
+# #[tokio::main]
+# async fn main() {
+#     demo::run().await.unwrap();
+# }
+# #[cfg(not(all(feature = "credential-offer", feature = "qr")))]
+# fn main() {}
+```
 
 ## JWT VC Issuer Metadata
 

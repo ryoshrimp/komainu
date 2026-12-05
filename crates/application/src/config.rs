@@ -322,6 +322,9 @@ pub struct ApplicationConfig {
     /// Lifetime of a `request_uri` issued by `/par` (RFC 9126). `validate` accepts 1 to 600
     /// seconds. Defaults to 60 seconds.
     pub pushed_authorization_request_ttl: Duration,
+    /// Lifetime of a pre-authorized code when the request gives none (OID4VCI 1.0 §3.5).
+    /// `validate` accepts 60 to 86400 seconds. Defaults to 300 seconds.
+    pub pre_authorized_code_ttl: Duration,
     /// Every `/authorize` request must carry a `request_uri` from `/par`. Defaults to `false`.
     pub require_pushed_authorization_requests: bool,
     pub login_session_ttl: Duration,
@@ -362,6 +365,9 @@ pub struct ApplicationConfig {
     /// DPoP (RFC 9449). Defaults to [`DpopPolicy::new`]. Its ranges are checked by the
     /// [`DpopPolicy`] constructors, so [`Self::validate`] does not look at it.
     pub dpop: DpopPolicy,
+    /// Whether `Dependencies::credential_datasets` is set. Each service's `new` sets it from
+    /// the dependencies, so a library user cannot.
+    pub(crate) credential_datasets_present: bool,
 }
 
 impl ApplicationConfig {
@@ -462,6 +468,13 @@ impl ApplicationConfig {
         self
     }
 
+    /// Sets `pre_authorized_code_ttl`.
+    #[must_use]
+    pub fn with_pre_authorized_code_ttl(mut self, value: Duration) -> Self {
+        self.pre_authorized_code_ttl = value;
+        self
+    }
+
     /// Sets `purge_grace`.
     #[must_use]
     pub fn with_purge_grace(mut self, value: Duration) -> Self {
@@ -531,6 +544,11 @@ impl ApplicationConfig {
         {
             return Err(ApplicationConfigError::PushedAuthorizationRequestTtlOutOfRange);
         }
+        if !(Duration::seconds(60)..=Duration::seconds(86_400))
+            .contains(&self.pre_authorized_code_ttl)
+        {
+            return Err(ApplicationConfigError::PreAuthorizedCodeTtlOutOfRange);
+        }
         if self
             .refresh_token_max_lifetime
             .is_some_and(|max| max <= Duration::ZERO)
@@ -542,6 +560,25 @@ impl ApplicationConfig {
             .contains(&GrantType::AuthorizationCode)
         {
             return Err(ApplicationConfigError::AuthorizationCodeDisabled);
+        }
+        // Extensions are registered through `Dependencies`; a disabled list cannot name one.
+        if let Some(GrantType::Extension(name)) = self
+            .disabled_grant_types
+            .iter()
+            .find(|g| matches!(g, GrantType::Extension(_)))
+        {
+            return Err(ApplicationConfigError::UnknownGrantType(
+                name.as_str().to_owned(),
+            ));
+        }
+        if let Some(TokenEndpointAuthMethod::Extension(name)) = self
+            .disabled_auth_methods
+            .iter()
+            .find(|m| matches!(m, TokenEndpointAuthMethod::Extension(_)))
+        {
+            return Err(ApplicationConfigError::UnknownAuthMethod(
+                name.as_str().to_owned(),
+            ));
         }
         if AuthMethodRegistry::builtin(self).available(self).is_empty() {
             return Err(ApplicationConfigError::NoAuthMethod);
@@ -693,6 +730,7 @@ impl ApplicationConfig {
             refresh_token_max_lifetime: None,
             authorization_request_ttl: Duration::seconds(600),
             pushed_authorization_request_ttl: Duration::seconds(60),
+            pre_authorized_code_ttl: Duration::seconds(300),
             require_pushed_authorization_requests: false,
             login_session_ttl: Duration::hours(8),
             require_state: false,
@@ -709,6 +747,7 @@ impl ApplicationConfig {
             registration: RegistrationPolicy::default(),
             client_metadata_document: ClientMetadataDocumentPolicy::default(),
             dpop: DpopPolicy::new(),
+            credential_datasets_present: false,
         }
     }
 }
@@ -857,9 +896,19 @@ pub enum ApplicationConfigError {
     /// `pushed_authorization_request_ttl` is not between 1 and 600 seconds.
     #[error("pushed_authorization_request_ttl must be between 1 and 600 seconds")]
     PushedAuthorizationRequestTtlOutOfRange,
+    /// `pre_authorized_code_ttl` is not between 60 and 86400 seconds.
+    #[error("pre_authorized_code_ttl must be between 60 and 86400 seconds")]
+    PreAuthorizedCodeTtlOutOfRange,
     /// `disabled_grant_types` contains `AuthorizationCode`.
     #[error("authorization_code cannot be disabled")]
     AuthorizationCodeDisabled,
+    /// `disabled_grant_types` names an extension grant type. Extensions cannot be disabled by
+    /// configuration: do not register them.
+    #[error("disabled_grant_types names an extension grant type: {0}")]
+    UnknownGrantType(String),
+    /// `disabled_auth_methods` names an extension authentication method.
+    #[error("disabled_auth_methods names an extension authentication method: {0}")]
+    UnknownAuthMethod(String),
     /// Every client authentication method is disabled or unavailable.
     #[error("at least one client authentication method must stay enabled")]
     NoAuthMethod,

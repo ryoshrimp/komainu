@@ -8,10 +8,12 @@ use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 use time::OffsetDateTime;
 
+use super::extension::PresentedClientCredentials;
 use crate::support::{collect_params, collect_repeated};
 
 /// Client credentials as presented to the token endpoint (parsed by the HTTP layer).
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum ClientAuthentication {
     /// `Authorization: Basic`, already URL-decoded.
     Basic {
@@ -31,6 +33,8 @@ pub enum ClientAuthentication {
         client_id: Option<String>,
         assertion: Secret<String>,
     },
+    /// Credentials of a method registered through `ExtensionClientAuth`.
+    Extension(PresentedClientCredentials),
     /// No credentials.
     None,
 }
@@ -48,6 +52,10 @@ pub struct TokenRequest {
     pub assertion: Option<String>,
     /// `authorization_details` (RFC 9396), the raw JSON. Not shown by `Debug`.
     pub authorization_details: Option<String>,
+    /// `pre-authorized_code` of the Pre-Authorized Code grant (OID4VCI 1.0 §3.5).
+    pub pre_authorized_code: Option<String>,
+    /// `tx_code` of the Pre-Authorized Code grant.
+    pub tx_code: Option<String>,
     /// Every `resource` (RFC 8707), in order. Unlike the others, empty values are kept and
     /// repetition is allowed.
     pub resources: Vec<String>,
@@ -55,6 +63,11 @@ pub struct TokenRequest {
     pub duplicated: Vec<&'static str>,
     /// The value of the `DPoP` header (RFC 9449), if the HTTP layer found exactly one.
     pub dpop_proof: Option<String>,
+    /// Every form parameter except `grant_type`, `client_id`, `client_secret`,
+    /// `client_assertion`, `client_assertion_type` and the credentials of extension client
+    /// authentication (see `without_extension_parameters`), in order. Not shown by `Debug`
+    /// except the names.
+    pub extension_parameters: Vec<(String, String)>,
 }
 
 impl TokenRequest {
@@ -69,6 +82,20 @@ impl TokenRequest {
     pub fn from_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Self {
         let pairs: Vec<(String, String)> = pairs.into_iter().collect();
         let resources = collect_repeated(&pairs, "resource");
+        let extension_parameters = pairs
+            .iter()
+            .filter(|(name, _)| {
+                !matches!(
+                    name.as_str(),
+                    "grant_type"
+                        | "client_id"
+                        | "client_secret"
+                        | "client_assertion"
+                        | "client_assertion_type"
+                )
+            })
+            .cloned()
+            .collect();
         let (
             [
                 grant_type,
@@ -79,6 +106,8 @@ impl TokenRequest {
                 code_verifier,
                 assertion,
                 authorization_details,
+                pre_authorized_code,
+                tx_code,
             ],
             duplicated,
         ) = collect_params(
@@ -92,6 +121,8 @@ impl TokenRequest {
                 "code_verifier",
                 "assertion",
                 "authorization_details",
+                "pre-authorized_code",
+                "tx_code",
             ],
         );
         Self {
@@ -103,10 +134,22 @@ impl TokenRequest {
             code_verifier,
             assertion,
             authorization_details,
+            pre_authorized_code,
+            tx_code,
             resources,
             duplicated,
             dpop_proof: None,
+            extension_parameters,
         }
+    }
+
+    /// Removes the named parameters from `extension_parameters`: the credentials of extension
+    /// client authentication are not for the grant.
+    #[must_use]
+    pub fn without_extension_parameters(mut self, names: &[String]) -> Self {
+        self.extension_parameters
+            .retain(|(name, _)| !names.contains(name));
+        self
     }
 }
 
@@ -136,9 +179,19 @@ impl fmt::Debug for TokenRequest {
                 "authorization_details",
                 &Redacted(&self.authorization_details),
             )
+            .field("pre_authorized_code", &Redacted(&self.pre_authorized_code))
+            .field("tx_code", &Redacted(&self.tx_code))
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
             .field("dpop_proof", &Redacted(&self.dpop_proof))
+            .field(
+                "extension_parameters",
+                &self
+                    .extension_parameters
+                    .iter()
+                    .map(|(name, _)| name)
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }

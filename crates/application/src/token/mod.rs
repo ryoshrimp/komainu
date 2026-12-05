@@ -3,15 +3,17 @@
 mod access_jwt;
 mod auth;
 mod error;
+mod extension;
 mod grant;
 mod request;
 mod target;
 
 use komainu_domain::{
-    AccessToken, AccessTokenFormat, AuthorizationDetails, Client, ClientId, ClientKeys,
-    ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantType, IssuerId, Jkt,
-    OpaqueToken, Origin, RedeemCodeError, RedirectUri, RefreshToken, ResourceUri, RevocationReason,
-    RotateRefreshTokenError, ScopeSet, Secret, Subject, TokenEndpointAuthMethod, UserId,
+    AccessToken, AccessTokenFormat, AuthorizationDetail, AuthorizationDetails, Client, ClientId,
+    ClientKeys, ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantOrigin,
+    GrantType, IssuerId, IssuerState, Jkt, OpaqueToken, Origin, RedeemCodeError, RedeemOutcome,
+    RedirectUri, RefreshToken, ResourceUri, RevocationReason, RotateRefreshTokenError, ScopeSet,
+    Secret, Subject, TokenEndpointAuthMethod, UserId,
 };
 use komainu_jose::dpop::{DpopValidation, normalize_htu, verify_proof};
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
@@ -19,6 +21,12 @@ use komainu_jose::{JwkSet, jwt};
 
 pub use error::{
     IntrospectionError, InvalidDetailsReason, InvalidTargetReason, RevocationError, TokenError,
+};
+pub(crate) use extension::ExtensionAuth;
+pub use extension::{
+    ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest, CredentialNames,
+    ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision, GrantRejection,
+    InvalidExtension, PresentedClientCredentials, validate_extensions,
 };
 pub use request::{
     AccessTokenInfo, ClientAuthentication, IntrospectedToken, Introspection, IntrospectionRequest,
@@ -42,7 +50,7 @@ use crate::port::{
 use crate::signing::{SigningKeyError, SigningKeyService};
 use crate::support::{
     AuditEventExt, append_all, audit_event, code_events, details_types, grant_events,
-    refresh_events, truncate_chars,
+    pre_authorized_code_events, refresh_events, truncate_chars,
 };
 use komainu_domain::{ClientType, TokenHash};
 use std::sync::Arc;
@@ -63,6 +71,17 @@ struct IntrospectionResponseClaims<'a> {
     token_introspection: &'a Introspection,
 }
 
+/// The grant type a grant came from, for `AuthorizationDetailEnrichContext::grant_type`.
+fn origin_grant_type(origin: &GrantOrigin) -> GrantType {
+    match origin {
+        GrantOrigin::AuthorizationCode { .. } => GrantType::AuthorizationCode,
+        GrantOrigin::ClientCredentials => GrantType::ClientCredentials,
+        GrantOrigin::JwtBearer => GrantType::JwtBearer,
+        GrantOrigin::PreAuthorizedCode { .. } => GrantType::PreAuthorizedCode,
+        GrantOrigin::Extension { grant_type } => GrantType::Extension(grant_type.clone()),
+    }
+}
+
 #[derive(Clone)]
 pub struct TokenService {
     deps: Dependencies,
@@ -81,6 +100,18 @@ pub(crate) enum Endpoint {
 }
 
 impl Endpoint {
+    /// The endpoint's URL under `issuer` (no trailing `/`). Used for the `aud` of a client
+    /// assertion and handed to extension client authentication.
+    pub(crate) fn url(self, issuer: &str) -> String {
+        let path = match self {
+            Self::Token => "token",
+            Self::Revocation => "revoke",
+            Self::Introspection => "introspect",
+            Self::PushedAuthorization => "par",
+        };
+        format!("{issuer}/{path}")
+    }
+
     /// `/par` registers a metadata document client that is not stored yet, as `/authorize`
     /// does; the other endpoints never do.
     fn resolve_endpoint(self) -> ResolveEndpoint {
@@ -214,9 +245,13 @@ async fn find_active_access(
 }
 
 impl TokenService {
-    pub fn new(deps: Dependencies) -> Self {
-        let grants = Arc::new(GrantRegistry::builtin(&deps.config));
-        let auth_methods = Arc::new(AuthMethodRegistry::builtin(&deps.config));
+    pub fn new(mut deps: Dependencies) -> Self {
+        deps.mark_credential_datasets();
+        let grants =
+            Arc::new(GrantRegistry::builtin(&deps.config).with_extensions(&deps.extension_grants));
+        let auth_methods = Arc::new(
+            AuthMethodRegistry::builtin(&deps.config).with_extensions(&deps.extension_client_auths),
+        );
         Self {
             deps,
             grants,
@@ -228,6 +263,10 @@ impl TokenService {
     /// and the `authorization_details` policy this service was built with.
     pub fn server_capabilities(&self) -> crate::ServerCapabilities {
         crate::ServerCapabilities::new(&self.deps.config, self.deps.authorization_details.as_ref())
+            .with_extensions(
+                self.grants.extension_grant_types(),
+                self.auth_methods.extensions(),
+            )
     }
 
     /// The server-provided nonce to send as `DPoP-Nonce`, or `None` when nonces are not used.
@@ -306,7 +345,7 @@ impl TokenService {
         let (mut uow, client) = self
             .authenticate_client(ctx, &auth, Endpoint::Token)
             .await?;
-        if !client.supports_grant(grant_type) {
+        if !client.supports_grant(&grant_type) {
             return Err(TokenError::UnauthorizedClient);
         }
         if client.dpop_bound_access_tokens() && dpop.is_none() {
@@ -335,7 +374,17 @@ impl TokenService {
                 reason,
             } => return Err(self.finish_replay(ctx, uow, events, grant_id, reason).await),
             Step::Rejected { audit } => {
-                return Err(self.finish_rejected(ctx, uow, *audit).await);
+                return Err(self
+                    .finish_rejected(ctx, uow, *audit, TokenError::InvalidGrant)
+                    .await);
+            }
+            Step::Refused { audit, error } => {
+                return Err(self.finish_rejected(ctx, uow, *audit, error).await);
+            }
+            Step::RejectedCommitted { audit } => {
+                append_all(uow.as_mut(), audit).await?;
+                uow.commit().await?;
+                return Err(TokenError::InvalidGrant);
             }
         };
         let mut event = audit
@@ -648,19 +697,22 @@ impl TokenService {
         auth: &ClientAuthentication,
         endpoint: Endpoint,
     ) -> Result<(Box<dyn UnitOfWork>, Client), TokenError> {
+        if let ClientAuthentication::Extension(presented) = auth {
+            return self.authenticate_extension(ctx, presented, endpoint).await;
+        }
         let Some(method) = presented_method(auth) else {
             self.fail_authentication(ctx, "missing", None, None).await?;
             return Err(TokenError::InvalidClient {
                 basic_attempted: false,
             });
         };
-        let Some(handler) = self.auth_methods.find(method) else {
+        let Some(handler) = self.auth_methods.find(&method) else {
             let presented = match auth {
                 ClientAuthentication::Basic { client_id, .. }
                 | ClientAuthentication::Post { client_id, .. }
                 | ClientAuthentication::PublicId { client_id } => Some(client_id.as_str()),
                 ClientAuthentication::Assertion { client_id, .. } => client_id.as_deref(),
-                ClientAuthentication::None => None,
+                ClientAuthentication::Extension(_) | ClientAuthentication::None => None,
             };
             self.fail_authentication(ctx, method.as_str(), presented, Some("method_disabled"))
                 .await?;
@@ -682,7 +734,9 @@ impl TokenService {
     ) -> Result<(Box<dyn UnitOfWork>, Client), TokenError> {
         let deps = &self.deps;
         let (method, presented, secret, basic) = match auth {
-            ClientAuthentication::Assertion { .. } | ClientAuthentication::None => {
+            ClientAuthentication::Assertion { .. }
+            | ClientAuthentication::Extension(_)
+            | ClientAuthentication::None => {
                 unreachable!("not a secret or public client authentication")
             }
             ClientAuthentication::Basic { client_id, secret } => {
@@ -752,7 +806,7 @@ impl TokenService {
     async fn fail_authentication(
         &self,
         ctx: &RequestContext,
-        method: &'static str,
+        method: &str,
         presented: Option<&str>,
         reason: Option<&'static str>,
     ) -> Result<(), StoreError> {
@@ -890,15 +944,11 @@ impl TokenService {
             None => return Err("invalid_jwks".into()),
         };
         let now = deps.clock.now();
-        let token_endpoint = format!("{issuer}/token");
-        let revocation_endpoint = format!("{issuer}/revoke");
-        let introspection_endpoint = format!("{issuer}/introspect");
-        let par_endpoint = format!("{issuer}/par");
+        let token_endpoint = Endpoint::Token.url(issuer);
+        let this_endpoint = endpoint.url(issuer);
         let audiences = match endpoint {
             Endpoint::Token => vec![issuer, &token_endpoint],
-            Endpoint::Revocation => vec![issuer, &token_endpoint, &revocation_endpoint],
-            Endpoint::Introspection => vec![issuer, &token_endpoint, &introspection_endpoint],
-            Endpoint::PushedAuthorization => vec![issuer, &token_endpoint, &par_endpoint],
+            _ => vec![issuer, &token_endpoint, &this_endpoint],
         };
         let expected = Expected {
             issuer: &iss,
@@ -995,6 +1045,7 @@ impl TokenService {
         _ctx: &RequestContext,
         uow: Box<dyn UnitOfWork>,
         audit: AuditEvent,
+        error: TokenError,
     ) -> TokenError {
         drop(uow);
         let result: Result<(), StoreError> = async {
@@ -1004,7 +1055,7 @@ impl TokenService {
         }
         .await;
         match result {
-            Ok(()) => TokenError::InvalidGrant,
+            Ok(()) => error,
             Err(e) => TokenError::Server(e),
         }
     }
@@ -1073,7 +1124,9 @@ impl TokenService {
         let issued_details = enrich_details(
             details,
             deps.authorization_details.as_ref(),
-            AuthorizationDetailEnrichContext::new(client.id(), Some(code.subject())),
+            AuthorizationDetailEnrichContext::new(client.id(), Some(code.subject()))
+                .with_issuer_state(code.issuer_state().map(IssuerState::as_str))
+                .with_grant_type(&GrantType::AuthorizationCode),
         )
         .await?;
         let audiences = resolve_audiences(
@@ -1094,6 +1147,135 @@ impl TokenService {
                 client,
                 &grant,
                 (grant.scope().clone(), audiences, issued_details),
+                true,
+                IssueAt {
+                    now,
+                    signers,
+                    access_jkt: dpop,
+                    refresh_jkt: dpop.filter(|_| is_public(client)),
+                },
+            )
+            .await?;
+        Ok(self.issued(ctx, client, &grant, response))
+    }
+
+    /// Pre-Authorized Code grant (OID4VCI 1.0 §3.5).
+    async fn pre_authorized_code(
+        &self,
+        ctx: &RequestContext,
+        uow: &mut dyn UnitOfWork,
+        client: &Client,
+        request: &TokenRequest,
+        signers: &AccessTokenSigners,
+        dpop: Option<&Jkt>,
+    ) -> Result<Step, TokenError> {
+        let deps = &self.deps;
+        let now = deps.clock.now();
+        let raw = request
+            .pre_authorized_code
+            .as_deref()
+            .ok_or(TokenError::InvalidRequest)?;
+        // These belong to other grants; `scope` and `authorization_details` are fixed by the offer.
+        if request.code.is_some()
+            || request.redirect_uri.is_some()
+            || request.code_verifier.is_some()
+            || request.refresh_token.is_some()
+            || request.assertion.is_some()
+            || request.scope.is_some()
+            || request.authorization_details.is_some()
+        {
+            return Err(TokenError::InvalidRequest);
+        }
+        let credential = client
+            .authorization_details_types()
+            .iter()
+            .any(|t| t.as_str() == "openid_credential");
+        if !credential {
+            return Err(TokenError::UnauthorizedClient);
+        }
+        let code_token = parse_token(raw).ok_or(TokenError::InvalidGrant)?;
+        let code_hash = code_token.hash();
+        let mut code = uow
+            .pre_authorized_codes()
+            .find_for_update(&code_hash)
+            .await?
+            .ok_or(TokenError::InvalidGrant)?;
+        let grant_id = GrantId::new(new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()));
+        match code.redeem(client.id(), request.tx_code.as_deref(), grant_id, now) {
+            RedeemOutcome::Redeemed => {}
+            RedeemOutcome::Replayed { grant_id } => {
+                return Ok(Step::Replay {
+                    events: pre_authorized_code_events(deps, ctx, &mut code),
+                    grant_id,
+                    reason: RevocationReason::CodeReplay,
+                });
+            }
+            RedeemOutcome::TxCodeMismatch { .. } => {
+                // The count must survive the rejection, so it is committed with the audit.
+                uow.pre_authorized_codes().update(&code).await?;
+                let mut audit = pre_authorized_code_events(deps, ctx, &mut code);
+                audit.push(
+                    audit_event(
+                        deps,
+                        ctx,
+                        AuditKind::TokenRejected,
+                        AuditOutcome::Failure,
+                        AuditActor::Client,
+                    )
+                    .client(client.id())
+                    .detail("grant_type", GrantType::PreAuthorizedCode.as_str())
+                    .detail("reason", "tx_code_mismatch"),
+                );
+                return Ok(Step::RejectedCommitted { audit });
+            }
+            RedeemOutcome::TxCodePresence => return Err(TokenError::InvalidRequest),
+            RedeemOutcome::Rejected => return Err(TokenError::InvalidGrant),
+        }
+        let subject = code.subject().clone();
+        let elements = code
+            .credential_configuration_ids()
+            .iter()
+            .map(|id| {
+                let mut object = serde_json::Map::new();
+                object.insert("type".to_owned(), "openid_credential".into());
+                object.insert("credential_configuration_id".to_owned(), id.clone().into());
+                AuthorizationDetail::from_object(object)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| TokenError::Server(StoreError::Other("invalid offered element".into())))?;
+        let details = AuthorizationDetails::from_details(elements);
+        let issued_details = enrich_details(
+            details.clone(),
+            deps.authorization_details.as_ref(),
+            AuthorizationDetailEnrichContext::new(client.id(), Some(&subject))
+                .with_grant_type(&GrantType::PreAuthorizedCode),
+        )
+        .await?;
+        let audiences = resolve_audiences(
+            &request.resources,
+            &issued_details.locations(),
+            client.access_token_audiences(),
+            client.access_token_audiences(),
+            client.access_token_format() == AccessTokenFormat::Jwt,
+        )?;
+        let grant = Grant::from_pre_authorized_code(
+            grant_id,
+            code_hash,
+            client.id().clone(),
+            subject,
+            audiences.clone(),
+            details,
+            now,
+        );
+        // The grant goes first: the code references it.
+        uow.grants().insert(&grant).await?;
+        uow.pre_authorized_codes().update(&code).await?;
+        let response = self
+            .issue_tokens(
+                uow,
+                client,
+                &grant,
+                (ScopeSet::empty(), audiences, issued_details),
                 true,
                 IssueAt {
                     now,
@@ -1140,7 +1322,8 @@ impl TokenService {
         let issued_details = enrich_details(
             details,
             deps.authorization_details.as_ref(),
-            AuthorizationDetailEnrichContext::new(client.id(), None),
+            AuthorizationDetailEnrichContext::new(client.id(), None)
+                .with_grant_type(&GrantType::ClientCredentials),
         )
         .await?;
         let response = self
@@ -1233,7 +1416,8 @@ impl TokenService {
         let issued_details = enrich_details(
             details,
             deps.authorization_details.as_ref(),
-            AuthorizationDetailEnrichContext::new(client.id(), Some(&subject)),
+            AuthorizationDetailEnrichContext::new(client.id(), Some(&subject))
+                .with_grant_type(&GrantType::JwtBearer),
         )
         .await?;
         let response = self
@@ -1401,7 +1585,9 @@ impl TokenService {
         let issued_details = enrich_details(
             details,
             deps.authorization_details.as_ref(),
-            AuthorizationDetailEnrichContext::new(client.id(), grant.subject()),
+            AuthorizationDetailEnrichContext::new(client.id(), grant.subject())
+                .with_issuer_state(grant.issuer_state().map(IssuerState::as_str))
+                .with_grant_type(&origin_grant_type(grant.origin())),
         )
         .await?;
         let audiences = resolve_audiences(
@@ -1465,7 +1651,7 @@ impl TokenService {
         uow.access_tokens().insert(&record).await?;
         let mut refresh_token = None;
         if refresh
-            && client.supports_grant(GrantType::RefreshToken)
+            && client.supports_grant(&GrantType::RefreshToken)
             && self.grants.is_registered(GrantType::RefreshToken)
         {
             let token = new_opaque_token(deps.random.as_ref());
@@ -1624,6 +1810,14 @@ pub(crate) enum Step {
     },
     /// A jwt-bearer assertion was rejected: commit only the audit, then fail.
     Rejected { audit: Box<AuditEvent> },
+    /// An extension grant refused the request: commit only the audit, then fail with `error`.
+    Refused {
+        audit: Box<AuditEvent>,
+        error: TokenError,
+    },
+    /// A wrong `tx_code`: the handler already updated the code, so commit that together with
+    /// `audit`, then fail with `invalid_grant`.
+    RejectedCommitted { audit: Vec<AuditEvent> },
     /// Replay detected: revoke the grant and commit `events`, then fail.
     Replay {
         events: Vec<AuditEvent>,

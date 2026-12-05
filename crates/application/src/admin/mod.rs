@@ -322,9 +322,9 @@ impl AdminService {
         input: RegisterClient,
     ) -> Result<RegisteredClient, AdminError> {
         let deps = &self.deps;
-        checks::check_enabled(deps, Some(input.auth_method), Some(&input.grant_types))?;
+        checks::check_enabled(deps, Some(&input.auth_method), Some(&input.grant_types))?;
         checks::check_public_allowed(deps, input.client_type)?;
-        let grants: Vec<GrantType> = input.grant_types.iter().copied().collect();
+        let grants: Vec<GrantType> = input.grant_types.iter().cloned().collect();
         Client::check_redirect_uris(
             input.client_type,
             &grants,
@@ -391,7 +391,11 @@ impl AdminService {
         update: ClientUpdate,
     ) -> Result<ClientView, AdminError> {
         let deps = &self.deps;
-        checks::check_enabled(deps, update.auth_method, update.grant_types.as_ref())?;
+        checks::check_enabled(
+            deps,
+            update.auth_method.as_ref(),
+            update.grant_types.as_ref(),
+        )?;
         if let Some(scopes) = &update.allowed_scopes {
             checks::check_scopes(deps, scopes)?;
         }
@@ -404,7 +408,7 @@ impl AdminService {
         let checks_redirects = update.redirect_uris.is_some();
         client.update(update, deps.clock.now())?;
         if checks_redirects {
-            let grants: Vec<GrantType> = client.grant_types().iter().copied().collect();
+            let grants: Vec<GrantType> = client.grant_types().iter().cloned().collect();
             Client::check_redirect_uris(
                 client.client_type(),
                 &grants,

@@ -138,7 +138,7 @@ export const en = {
     jose: 'Under the hood: komainu-jose',
     joseText: "Signing and verifying JWTs is done by komainu's own crate, which follows these:",
     notYet: 'Not yet',
-    notYetText: 'OpenID Connect, DPoP, the issuing of credentials by OpenID4VCI (the Credential endpoint and the rest of the flow) and FAPI 2.0 are planned but not here yet.',
+    notYetText: 'OpenID Connect, DPoP, the rest of OpenID4VCI (deferred issuance, notifications and encryption) and FAPI 2.0 are planned but not here yet.',
     follow: 'Follow the roadmap on GitHub →',
   },
   spec: {

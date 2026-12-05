@@ -34,6 +34,13 @@ impl PurgeRepository for PgUnitOfWork {
                     cutoff,
                 )
                 .await?;
+            // Before the grants they point at.
+            let pre_authorized_codes = self
+                .delete_before(
+                    "DELETE FROM pre_authorized_codes WHERE expires_at <= $1",
+                    cutoff,
+                )
+                .await?;
             let access_tokens = self
                 .delete_before("DELETE FROM access_tokens WHERE expires_at <= $1", cutoff)
                 .await?;
@@ -66,7 +73,8 @@ impl PurgeRepository for PgUnitOfWork {
                     "DELETE FROM grants g WHERE g.created_at <= $1 \
                      AND NOT EXISTS (SELECT 1 FROM access_tokens t WHERE t.grant_id = g.id) \
                      AND NOT EXISTS (SELECT 1 FROM refresh_tokens t WHERE t.grant_id = g.id) \
-                     AND NOT EXISTS (SELECT 1 FROM authorization_codes c WHERE c.grant_id = g.id)",
+                     AND NOT EXISTS (SELECT 1 FROM authorization_codes c WHERE c.grant_id = g.id) \
+                     AND NOT EXISTS (SELECT 1 FROM pre_authorized_codes c WHERE c.grant_id = g.id)",
                     cutoff,
                 )
                 .await?;
@@ -90,6 +98,17 @@ impl PurgeRepository for PgUnitOfWork {
                 };
             }
             delete_of_deleted_clients!("authorization_codes");
+            // A code bound to nobody can still point at a grant of a deleted client.
+            sqlx::query(
+                "DELETE FROM pre_authorized_codes WHERE client_id IN \
+                 (SELECT id FROM clients WHERE status = 'deleted' AND deleted_at <= $1) \
+                 OR grant_id IN (SELECT g.id FROM grants g JOIN clients c ON c.id = g.client_id \
+                 WHERE c.status = 'deleted' AND c.deleted_at <= $1)",
+            )
+            .bind(cutoff)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(map_sqlx)?;
             delete_of_deleted_clients!("access_tokens");
             delete_of_deleted_clients!("refresh_tokens");
             delete_of_deleted_clients!("authorization_requests");
@@ -115,6 +134,7 @@ impl PurgeRepository for PgUnitOfWork {
                 deferred_authorization_errors,
                 pushed_authorization_requests,
                 authorization_codes,
+                pre_authorized_codes,
                 access_tokens,
                 refresh_tokens,
                 login_sessions,

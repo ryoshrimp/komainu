@@ -3,7 +3,7 @@ use komainu_domain::{AuthorizationDetail, AuthorizationDetailType, ClientId, Gra
 use super::BoxFuture;
 
 /// Where an `authorization_details` element is being validated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AuthorizationDetailStage {
     /// The authorization request.
@@ -16,7 +16,7 @@ pub enum AuthorizationDetailStage {
 }
 
 /// The context of a validation.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct AuthorizationDetailContext<'a> {
     /// The client making the request.
@@ -55,12 +55,37 @@ pub struct AuthorizationDetailEnrichContext<'a> {
     pub client_id: &'a ClientId,
     /// The resource owner of the grant. `None` for a grant without a resource owner.
     pub subject: Option<&'a Subject>,
+    /// The `issuer_state` of the authorization request the grant came from. The server
+    /// passes the grant's value; `None` when there is none.
+    pub issuer_state: Option<&'a str>,
+    /// The grant type the grant originally came from. The server always sets it; `None` only
+    /// in a context built with [`new`](Self::new).
+    pub grant_type: Option<&'a GrantType>,
 }
 
 impl<'a> AuthorizationDetailEnrichContext<'a> {
     /// Creates a context, so that a custom [`AuthorizationDetailsPolicy`] can be unit tested.
     pub fn new(client_id: &'a ClientId, subject: Option<&'a Subject>) -> Self {
-        Self { client_id, subject }
+        Self {
+            client_id,
+            subject,
+            issuer_state: None,
+            grant_type: None,
+        }
+    }
+
+    /// Sets [`issuer_state`](Self::issuer_state).
+    #[must_use]
+    pub fn with_issuer_state(mut self, issuer_state: Option<&'a str>) -> Self {
+        self.issuer_state = issuer_state;
+        self
+    }
+
+    /// Sets [`grant_type`](Self::grant_type).
+    #[must_use]
+    pub fn with_grant_type(mut self, grant_type: &'a GrantType) -> Self {
+        self.grant_type = Some(grant_type);
+        self
     }
 }
 

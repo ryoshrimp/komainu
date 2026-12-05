@@ -11,7 +11,7 @@ use komainu_application::{
     TokenError,
 };
 
-use crate::client_auth::client_authentication;
+use crate::client_auth::client_authentication_with_extensions;
 use crate::form::{is_form_content_type, split_client_credentials};
 use crate::metrics::count_introspection_request;
 use crate::middleware::Ctx;
@@ -93,8 +93,13 @@ async fn introspect_inner(
     let Some(credentials) = credentials else {
         return failure(&IntrospectionError::InvalidRequest);
     };
-    let request = IntrospectionRequest::from_pairs(rest);
-    let authentication = match client_authentication(headers, credentials) {
+    let request = IntrospectionRequest::from_pairs(rest.clone());
+    let authentication = match client_authentication_with_extensions(
+        headers,
+        credentials,
+        &rest,
+        &state.extension_credential_names,
+    ) {
         Ok(authentication) => authentication,
         Err(TokenError::InvalidClient { basic_attempted }) => {
             return failure(&IntrospectionError::InvalidClient { basic_attempted });

@@ -823,16 +823,20 @@ fn validate_extension_points(oauth: &OauthConfig) -> Result<(), ConfigError> {
                     "oauth.disabled_grant_types: authorization_code cannot be disabled",
                 ));
             }
-            Ok(_) => {}
-            Err(_) => {
+            // Extension names are not registered at config time; they stay unknown here.
+            Ok(GrantType::Extension(_)) | Err(_) => {
                 return Err(invalid(format!(
                     "oauth.disabled_grant_types: unknown grant type: {value}"
                 )));
             }
+            Ok(_) => {}
         }
     }
     for value in &oauth.disabled_auth_methods {
-        if value.parse::<TokenEndpointAuthMethod>().is_err() {
+        if matches!(
+            value.parse::<TokenEndpointAuthMethod>(),
+            Ok(TokenEndpointAuthMethod::Extension(_)) | Err(_)
+        ) {
             return Err(invalid(format!(
                 "oauth.disabled_auth_methods: unknown authentication method: {value}"
             )));

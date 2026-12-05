@@ -5,8 +5,8 @@ use super::event::AuthorizationCodeEvent;
 use super::request::{AuthorizationRequest, AuthorizationRequestStatus};
 use crate::error::DomainError;
 use crate::{
-    AuthorizationDetails, ClientId, CodeVerifier, GrantId, Jkt, PkceChallenge, RedirectUri,
-    ResourceUri, ScopeSet, Subject, TokenHash,
+    AuthorizationDetails, ClientId, CodeVerifier, GrantId, IssuerState, Jkt, PkceChallenge,
+    RedirectUri, ResourceUri, ScopeSet, Subject, TokenHash,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +44,7 @@ pub struct AuthorizationCode {
     resources: Vec<ResourceUri>,
     authorization_details: AuthorizationDetails,
     dpop_jkt: Option<Jkt>,
+    issuer_state: Option<IssuerState>,
     pkce: PkceChallenge,
     status: AuthorizationCodeStatus,
     issued_at: OffsetDateTime,
@@ -64,6 +65,7 @@ pub struct AuthorizationCodeRecord {
     pub resources: Vec<ResourceUri>,
     pub authorization_details: AuthorizationDetails,
     pub dpop_jkt: Option<Jkt>,
+    pub issuer_state: Option<IssuerState>,
     pub pkce: PkceChallenge,
     pub status: AuthorizationCodeStatus,
     pub issued_at: OffsetDateTime,
@@ -95,6 +97,7 @@ impl AuthorizationCode {
             resources: request.target_resources(),
             authorization_details: request.authorization_details().clone(),
             dpop_jkt: request.dpop_jkt().cloned(),
+            issuer_state: request.issuer_state().cloned(),
             pkce: request.pkce().clone(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: now,
@@ -133,6 +136,11 @@ impl AuthorizationCode {
     /// The key the code is bound to, carried over from the authorization request.
     pub fn dpop_jkt(&self) -> Option<&Jkt> {
         self.dpop_jkt.as_ref()
+    }
+
+    /// The `issuer_state` carried over from the authorization request.
+    pub fn issuer_state(&self) -> Option<&IssuerState> {
+        self.issuer_state.as_ref()
     }
 
     pub fn pkce(&self) -> &PkceChallenge {
@@ -208,6 +216,7 @@ impl AuthorizationCode {
             resources: self.resources.clone(),
             authorization_details: self.authorization_details.clone(),
             dpop_jkt: self.dpop_jkt.clone(),
+            issuer_state: self.issuer_state.clone(),
             pkce: self.pkce.clone(),
             status: self.status,
             issued_at: self.issued_at,
@@ -227,6 +236,7 @@ impl AuthorizationCode {
             resources: record.resources,
             authorization_details: record.authorization_details,
             dpop_jkt: record.dpop_jkt,
+            issuer_state: record.issuer_state,
             pkce: record.pkce,
             status: record.status,
             issued_at: record.issued_at,
@@ -268,6 +278,32 @@ pub(crate) mod tests {
 
     fn cb() -> RedirectUri {
         RedirectUri::try_new("https://a.example/cb".to_owned()).unwrap()
+    }
+
+    #[test]
+    fn issuer_state_carries_from_request_to_code_and_grant() {
+        use crate::{Grant, IssuerState};
+        let state = IssuerState::new("st-1").unwrap();
+        let mut record = request(true).to_record();
+        record.issuer_state = Some(state.clone());
+        let mut req = AuthorizationRequest::from_record(record);
+        assert_eq!(req.issuer_state(), Some(&state));
+        req.approve(subject(), t0()).unwrap();
+        let code = AuthorizationCode::issue(
+            TokenHash::from_bytes([7; 32]),
+            &req,
+            t0(),
+            Duration::seconds(60),
+        )
+        .unwrap();
+        assert_eq!(code.issuer_state(), Some(&state));
+        assert_eq!(
+            AuthorizationCode::from_record(code.to_record()).issuer_state(),
+            Some(&state)
+        );
+        let grant = Grant::from_authorization_code(gid(1), &code, t0());
+        assert_eq!(grant.issuer_state(), Some(&state));
+        assert_eq!(issued_code(true).issuer_state(), None);
     }
 
     #[test]

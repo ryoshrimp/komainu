@@ -34,6 +34,37 @@ a breaking change bumps the minor version.
   and enables the `status-list` feature of `komainu-vci`. With the feature `postgres` it also
   enables `PostgresStore`
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
+- The Pre-Authorized Code grant and Credential Offer of OpenID4VCI 1.0
+  ([#36](https://github.com/ryoshrimp/komainu/issues/36), §3.5, §4, §6.1).
+  The authorization server has the grant `urn:ietf:params:oauth:grant-type:pre-authorized_code`
+  and the `tx_code` (a wrong value counts, and 5 failures lock the code), and a code is used once
+  and stored as a SHA-256 hash. Your app issues a code with `Komainu::pre_authorization()`
+  (`PreAuthorizationService`); the grant needs `KomainuBuilder::credential_datasets`, so
+  `komainu-server` does not turn it on. The authorization request and PAR accept `issuer_state`
+  (§5.1.3), which `CredentialDatasets::accept_issuer_state` checks. The metadata lists the grant and
+  `pre-authorized_grant_anonymous_access_supported` (always `false`). `ApplicationConfig` has
+  `pre_authorized_code_ttl` (300 seconds by default). New audit kinds:
+  `pre_authorized_code.issued`, `.replayed`, `.tx_code_failed`, `token.rejected` and
+  `authorization.issuer_state_check_failed`; `authorization.approved` has `issuer_state_present`.
+  The migration `0019_pre_authorized_codes.sql` adds the table, and the cleanup job deletes expired
+  codes. A client uses the grant when its `grant_types` has the URN and it may use
+  `openid_credential`; it can be registered through dynamic client registration or the admin API,
+  and only when `CredentialDatasets` is given. Anonymous access (a token request without `client_id`) is not supported.
+- `komainu-vci` has the Credential Offer: `CredentialOffer` (a builder, JSON, `check_against` the
+  metadata), `PreAuthorizedCodeGrant`, `TxCode`, `AuthorizationCodeGrant`, and `OfferUri` for the
+  by value and the by reference `openid-credential-offer://` URIs. The feature `credential-offer`
+  adds `CredentialOfferEndpoint` (serves `GET {credential_issuer}/credential-offer/{id}`), the port
+  `CredentialOfferStore` and `InMemoryCredentialOfferStore`. The feature `qr` adds `qr_svg` (and the
+  `qrcode` dependency). The `vci` feature of `komainu` turns them all on, and the example
+  `pre_authorized_offer` shows the flow.
+- Extension points for the token endpoint ([#151](https://github.com/ryoshrimp/komainu/issues/151)):
+  the traits `ExtensionGrant` (a grant type with an absolute URI) and `ExtensionClientAuth` (a
+  client authentication method), registered with `KomainuBuilder::grant_handler` and
+  `KomainuBuilder::client_auth_method`. They only decide; the server issues and stores the token and
+  does the DPoP, refresh token, audit (`token.rejected`) and `authorization_details`. The client
+  registration and the admin API accept the names, and the metadata lists them
+  (`ServerCapabilities::extension_auth_signing_algs`). A bad name fails `build()` with
+  `BuildError::InvalidExtension`.
 - The `komainu-cose` crate: CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) with
   deterministic encoding, COSE_Sign1 with ES256 and COSE_Key for P-256
   ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052),
@@ -221,6 +252,35 @@ a breaking change bumps the minor version.
   column `require_pushed_authorization_requests`.
 
 ### Changed
+
+- Breaking: `GrantType`, `TokenEndpointAuthMethod`, `GrantOrigin`, `AuthorizationDetailStage` and
+  `AuthorizationDetailContext` are no longer `Copy` (they have new values that hold a name). Use
+  `.clone()`. `GrantType::PreAuthorizedCode`, `GrantType::Extension` and
+  `TokenEndpointAuthMethod::Extension` are new values of these enums (`GrantType` and
+  `TokenEndpointAuthMethod` are not `#[non_exhaustive]`), and so are `GrantOrigin::PreAuthorizedCode`
+  and `GrantOrigin::Extension`.
+- Breaking: `ClientAuthentication` is `#[non_exhaustive]`, and `AuthorizeErrorCode` has the new
+  value `ServerError` (`server_error`), used when `CredentialDatasets::accept_issuer_state` fails.
+- Breaking (new fields): `TokenRequest::tx_code`, `TokenRequest::pre_authorized_code`,
+  `TokenRequest::extension_parameters` and `AuthorizeParams::issuer_state` (a struct literal needs
+  them; `TokenRequest` implements `Default`). The lists in the authorization server metadata of
+  `komainu-http` are `Vec<String>` (they were `Vec<&'static str>`).
+- Breaking (new values; `AuditKind` and `ApplicationConfigError` are exhaustive):
+  `AuditKind::AuthorizationIssuerStateCheckFailed`, `PreAuthorizedCodeIssued`,
+  `PreAuthorizedCodeReplayed`, `PreAuthorizedCodeTxCodeFailed` and `TokenRejected`, and
+  `ApplicationConfigError::PreAuthorizedCodeTtlOutOfRange`, `UnknownGrantType` and
+  `UnknownAuthMethod`. An exhaustive `match` on these enums no longer compiles.
+- Breaking (new fields): `PurgeCounts::pre_authorized_codes`; `Dependencies::extension_grants`,
+  `extension_client_auths` and `credential_datasets`; and `issuer_state` in `GrantRecord`,
+  `AuthorizationCodeRecord`, `AuthorizationRequestRecord`, `NewAuthorizationRequest`,
+  `NewPushedAuthorizationRequest` and `PushedAuthorizationRequestRecord` of `komainu-domain`. A
+  struct literal must set them.
+  The trait `UnitOfWork` has the new method `pre_authorized_codes`, which returns the new port
+  `PreAuthorizedCodeRepository`, so a custom store must implement both (`komainu-testkit` has a
+  conformance test).
+- `CredentialDatasets::accept_issuer_state` is a new method, and its default refuses every
+  `issuer_state`. When you give `CredentialDatasets` and want to accept an authorization request
+  with an `issuer_state`, implement it. A request without `issuer_state` passes as before.
 
 - Breaking: `CredentialConfiguration::key_binding` takes only `ES256` and `RS256`, the algorithms
   `komainu-jose` can verify. `build()` rejects other names, such as `EdDSA`, with

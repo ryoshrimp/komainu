@@ -48,6 +48,7 @@ mod test_support {
                 redirect_uri_provided: true,
                 scope: scopes("read write"),
                 dpop_jkt: None,
+                issuer_state: None,
                 resources: vec![res("https://a.example"), res("https://b.example")],
                 authorization_details: AuthorizationDetails::none(),
                 state: None,

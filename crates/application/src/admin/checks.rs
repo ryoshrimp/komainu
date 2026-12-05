@@ -11,24 +11,53 @@ use komainu_jose::JwkSet;
 use super::AdminError;
 use crate::deps::Dependencies;
 
+/// The `unknown value` error of a name that is neither built in nor registered. `None` when
+/// the name is built in (the caller then has nothing to refuse).
+fn unregistered<T>(parsed: Result<T, komainu_domain::DomainError>) -> Option<AdminError> {
+    parsed.err().map(AdminError::Invalid)
+}
+
 /// The auth method and grant types must not be in `disabled_auth_methods` / `disabled_grant_types`.
 pub(crate) fn check_enabled(
     deps: &Dependencies,
-    auth_method: Option<TokenEndpointAuthMethod>,
+    auth_method: Option<&TokenEndpointAuthMethod>,
     grant_types: Option<&BTreeSet<GrantType>>,
 ) -> Result<(), AdminError> {
     let config = &deps.config;
-    if let Some(method) = auth_method
-        && config.disabled_auth_methods.contains(&method)
+    if let Some(method @ TokenEndpointAuthMethod::Extension(name)) = auth_method
+        && !deps
+            .extension_client_auths
+            .iter()
+            .any(|e| e.method() == name.as_str())
+        && let Some(e) = unregistered(TokenEndpointAuthMethod::parse_builtin(method.as_str()))
     {
-        return Err(AdminError::AuthMethodDisabled(method));
+        return Err(e);
+    }
+    for grant in grant_types.into_iter().flatten() {
+        let registered = match grant {
+            // The grant exists only with `CredentialDatasets`.
+            GrantType::PreAuthorizedCode => deps.credential_datasets.is_some(),
+            GrantType::Extension(name) => deps
+                .extension_grants
+                .iter()
+                .any(|e| e.grant_type() == name.as_str()),
+            _ => true,
+        };
+        if !registered && let Some(e) = unregistered(GrantType::parse_builtin(grant.as_str())) {
+            return Err(e);
+        }
+    }
+    if let Some(method) = auth_method
+        && config.disabled_auth_methods.contains(method)
+    {
+        return Err(AdminError::AuthMethodDisabled(method.clone()));
     }
     if let Some(grant) = grant_types
         .into_iter()
         .flatten()
         .find(|g| config.disabled_grant_types.contains(g))
     {
-        return Err(AdminError::GrantTypeDisabled(*grant));
+        return Err(AdminError::GrantTypeDisabled(grant.clone()));
     }
     Ok(())
 }

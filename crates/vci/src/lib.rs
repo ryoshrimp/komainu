@@ -11,6 +11,7 @@ mod error;
 mod jwt_vc_issuer;
 mod metadata;
 mod nonce;
+mod offer;
 mod proof;
 
 pub use claims::{ClaimDescription, ClaimPathElement};
@@ -41,5 +42,21 @@ pub use komainu_resource_server::{BearerLayer, BoxFuture, Clock, SystemClock, Ve
 pub use komainu_status_list as status_list;
 pub use metadata::{CredentialIssuerMetadata, CredentialIssuerMetadataBuilder};
 pub use nonce::{NonceIssuer, NonceKey};
+#[cfg(all(feature = "credential-offer", not(feature = "credential-endpoint")))]
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-offer")))]
+pub use offer::BoxFuture;
+pub use offer::{
+    AuthorizationCodeGrant, CredentialOffer, CredentialOfferBuilder, CredentialOfferError,
+    OfferUri, PreAuthorizedCodeGrant, TxCode, TxCodeInputMode,
+};
+#[cfg(feature = "credential-offer")]
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-offer")))]
+pub use offer::{
+    CredentialOfferEndpoint, CredentialOfferStore, CredentialOfferStoreError,
+    InMemoryCredentialOfferStore, PublishError, StoredOffer,
+};
+#[cfg(feature = "qr")]
+#[cfg_attr(docsrs, doc(cfg(feature = "qr")))]
+pub use offer::{QrError, qr_svg};
 pub use proof::{ProofContext, ProofVerifier, VerifiedProof};
 pub use url::Url;

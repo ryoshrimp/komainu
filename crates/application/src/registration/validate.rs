@@ -2,7 +2,6 @@
 //! (design §5.3 and §5.4).
 
 use std::collections::BTreeSet;
-use std::str::FromStr;
 
 use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
@@ -30,7 +29,12 @@ pub(super) fn validate(
 
     let auth_method = match string(members, "token_endpoint_auth_method")? {
         None => TokenEndpointAuthMethod::ClientSecretBasic,
-        Some(s) => TokenEndpointAuthMethod::from_str(&s).map_err(domain_error)?,
+        Some(s) => TokenEndpointAuthMethod::parse_builtin(&s)
+            .or_else(|e| match s.parse() {
+                Ok(method @ TokenEndpointAuthMethod::Extension(_)) => Ok(method),
+                _ => Err(e),
+            })
+            .map_err(domain_error)?,
     };
     let client_type = if auth_method == TokenEndpointAuthMethod::None {
         ClientType::Public
@@ -43,7 +47,14 @@ pub(super) fn validate(
         Some(items) => {
             let mut set = BTreeSet::new();
             for item in items {
-                let grant = GrantType::from_str(&item).map_err(domain_error)?;
+                let grant = GrantType::parse_builtin(&item)
+                    .or_else(|e| match item.parse() {
+                        Ok(grant @ (GrantType::Extension(_) | GrantType::PreAuthorizedCode)) => {
+                            Ok(grant)
+                        }
+                        _ => Err(e),
+                    })
+                    .map_err(domain_error)?;
                 if grant == GrantType::JwtBearer {
                     return Err(RegistrationError::metadata(format!(
                         "grant type is not supported: {item}"
@@ -63,7 +74,7 @@ pub(super) fn validate(
             &[]
         };
         let types: BTreeSet<&str> = types.iter().map(String::as_str).collect();
-        if types != expected.iter().copied().collect() {
+        if types != expected.iter().cloned().collect() {
             return Err(RegistrationError::metadata(
                 "response_types must be [\"code\"] with authorization_code and empty otherwise",
             ));
@@ -77,7 +88,7 @@ pub(super) fn validate(
             RedirectUri::try_new(uri).map_err(|e| RegistrationError::redirect_uri(e.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let grant_list: Vec<GrantType> = grant_types.iter().copied().collect();
+    let grant_list: Vec<GrantType> = grant_types.iter().cloned().collect();
     Client::check_redirect_uris(
         client_type,
         &grant_list,

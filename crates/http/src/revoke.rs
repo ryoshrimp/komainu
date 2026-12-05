@@ -4,7 +4,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use komainu_application::{RequestContext, RevocationError, RevocationRequest, TokenError};
 
-use crate::client_auth::client_authentication;
+use crate::client_auth::client_authentication_with_extensions;
 use crate::cors;
 use crate::form::{is_form_content_type, split_client_credentials};
 use crate::metrics::count_revocation_request;
@@ -47,8 +47,13 @@ async fn revoke_inner(
     let Some(credentials) = credentials else {
         return (failure(&RevocationError::InvalidRequest), None);
     };
-    let request = RevocationRequest::from_pairs(rest);
-    let authentication = match client_authentication(headers, credentials) {
+    let request = RevocationRequest::from_pairs(rest.clone());
+    let authentication = match client_authentication_with_extensions(
+        headers,
+        credentials,
+        &rest,
+        &state.extension_credential_names,
+    ) {
         Ok(authentication) => authentication,
         Err(TokenError::InvalidClient { basic_attempted }) => {
             return (

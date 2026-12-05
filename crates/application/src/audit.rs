@@ -87,8 +87,16 @@ pub enum AuditKind {
     AuthorizationCodeReplayDetected,
     /// An authorization request reused the `code_challenge` of an issued code.
     AuthorizationPkceChallengeReused,
+    /// `CredentialDatasets::accept_issuer_state` failed. `error` has the reason.
+    AuthorizationIssuerStateCheckFailed,
     /// An authorization request was pushed to `/par` (RFC 9126).
     AuthorizationRequestPushed,
+    /// A pre-authorized code was issued.
+    PreAuthorizedCodeIssued,
+    /// A redeemed pre-authorized code was presented again.
+    PreAuthorizedCodeReplayed,
+    /// A wrong `tx_code` was presented. `failures` and `locked` are in the details.
+    PreAuthorizedCodeTxCodeFailed,
     RefreshTokenReplayDetected,
     GrantRevoked,
     TokenIssued,
@@ -103,6 +111,8 @@ pub enum AuditKind {
     SubjectMapped,
     SubjectUnmapped,
     AssertionRejected,
+    /// An extension grant refused a token request.
+    TokenRejected,
     /// A signing key was created.
     SigningKeyCreated,
     /// A pending signing key became active early.
@@ -141,7 +151,11 @@ impl AuditKind {
             Self::AuthorizationCodeIssued => "authorization_code.issued",
             Self::AuthorizationCodeReplayDetected => "authorization_code.replay_detected",
             Self::AuthorizationPkceChallengeReused => "authorization.pkce_challenge_reused",
+            Self::AuthorizationIssuerStateCheckFailed => "authorization.issuer_state_check_failed",
             Self::AuthorizationRequestPushed => "authorization_request.pushed",
+            Self::PreAuthorizedCodeIssued => "pre_authorized_code.issued",
+            Self::PreAuthorizedCodeReplayed => "pre_authorized_code.replayed",
+            Self::PreAuthorizedCodeTxCodeFailed => "pre_authorized_code.tx_code_failed",
             Self::RefreshTokenReplayDetected => "refresh_token.replay_detected",
             Self::GrantRevoked => "grant.revoked",
             Self::TokenIssued => "token.issued",
@@ -155,6 +169,7 @@ impl AuditKind {
             Self::SubjectMapped => "issuer.subject_mapped",
             Self::SubjectUnmapped => "issuer.subject_unmapped",
             Self::AssertionRejected => "assertion.rejected",
+            Self::TokenRejected => "token.rejected",
             Self::SigningKeyCreated => "signing_key.created",
             Self::SigningKeyActivated => "signing_key.activated",
             Self::SigningKeyRetired => "signing_key.retired",

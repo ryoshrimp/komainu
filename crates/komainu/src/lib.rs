@@ -12,7 +12,7 @@
 //! | `postgres` (default) | [`adapter_postgres`]: the PostgreSQL store |
 //! | `http` (default) | [`http`]: the axum router and the screens; [`Komainu::router`]; [`resource_server`]: Bearer token helpers and protected resource metadata (without the `jwt` and `introspection` verifiers) |
 //! | `reqwest` (default) | [`adapter_reqwest`]: SSRF-safe fetchers of `jwks_uri` and client ID metadata documents; the builder's default fetchers |
-//! | `vci` | `vci`: `komainu-vci` (Credential Issuer metadata, Nonce Endpoint and Credential Endpoint for SD-JWT VC), with its feature `credential-endpoint` |
+//! | `vci` | `vci`: `komainu-vci` (Credential Issuer metadata, Nonce Endpoint, Credential Endpoint for SD-JWT VC, and the Credential Offer with its QR code), with its features `credential-endpoint`, `credential-offer` and `qr` |
 //! | `status-list` | `status_list`: `komainu-status-list` (Token Status List, draft-ietf-oauth-status-list-21), and `CredentialEndpointBuilder::status_list` of `vci`; with `postgres`, its `PostgresStore` |
 //!
 //! The router is built for axum 0.8; add `axum = "0.8"` to your own dependencies to merge or
@@ -90,10 +90,21 @@ pub use komainu_vci as vci;
 pub use komainu_status_list as status_list;
 
 pub use komainu_application::{
-    ApplicationConfigError, KeySealer, RevokeOutcome, RotationReport, SealError, SigningConfig,
-    SigningConfigError, SigningKeyError, SigningKeyService, SigningKeySummary,
+    ApplicationConfigError, ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest,
+    CredentialNames, ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision,
+    GrantRejection, IssuerStateRequest, KeySealer, PreAuthorizationError, PreAuthorizationService,
+    PreAuthorizedCodeIssued, PreAuthorizedCodeRequest, PresentedClientCredentials, RevokeOutcome,
+    RotationReport, SealError, SigningConfig, SigningConfigError, SigningKeyError,
+    SigningKeyService, SigningKeySummary, TxCodeSpec,
 };
-pub use komainu_domain::{SigningAlgorithm, SigningPolicy};
+pub use komainu_domain::{ExtensionName, SigningAlgorithm, SigningPolicy};
+
+/// The characters of a `tx_code`.
+///
+/// This is a different type from `komainu::vci::TxCodeInputMode` of the Credential Offer
+/// crate. The two are not linked by types; convert between them by string (`as_str` and
+/// `FromStr`).
+pub use komainu_domain::TxCodeInputMode;
 
 #[cfg(feature = "std")]
 pub use komainu_adapter_std::AesGcmKeySealer;

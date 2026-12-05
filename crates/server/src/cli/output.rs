@@ -87,7 +87,7 @@ struct ClientJson<'a> {
     client_secret: Option<&'a str>,
     name: &'a str,
     client_type: &'static str,
-    auth_method: &'static str,
+    auth_method: String,
     redirect_uris: Vec<&'a str>,
     allowed_origins: Vec<&'a str>,
     frame_ancestors: Vec<&'a str>,
@@ -95,7 +95,7 @@ struct ClientJson<'a> {
     access_token_audiences: Vec<&'a str>,
     authorization_details_types: Vec<&'a str>,
     access_token_signing_alg: &'static str,
-    grant_types: Vec<&'static str>,
+    grant_types: Vec<String>,
     allowed_scopes: Vec<&'a str>,
     default_scopes: Vec<&'a str>,
     skip_consent: bool,
@@ -119,7 +119,7 @@ impl<'a> ClientJson<'a> {
             client_secret: secret.map(OpaqueToken::expose),
             name: view.name.as_inner(),
             client_type: view.client_type.as_str(),
-            auth_method: view.auth_method.as_str(),
+            auth_method: view.auth_method.as_str().to_owned(),
             redirect_uris: view.redirect_uris.iter().map(|u| u.as_str()).collect(),
             allowed_origins: view.allowed_origins.iter().map(|o| o.as_str()).collect(),
             frame_ancestors: view.frame_ancestors.iter().map(|o| o.as_str()).collect(),
@@ -135,7 +135,11 @@ impl<'a> ClientJson<'a> {
                 .map(|t| t.as_str())
                 .collect(),
             access_token_signing_alg: view.access_token_signing_alg.as_str(),
-            grant_types: view.grant_types.iter().map(|g| g.as_str()).collect(),
+            grant_types: view
+                .grant_types
+                .iter()
+                .map(|g| g.as_str().to_owned())
+                .collect(),
             allowed_scopes: view.allowed_scopes.iter().map(|s| s.as_str()).collect(),
             default_scopes: view.default_scopes.iter().map(|s| s.as_str()).collect(),
             skip_consent: view.skip_consent,

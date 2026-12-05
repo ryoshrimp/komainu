@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use komainu_application::{
-    AuthorizationService, CachedJwtSigner, PushedAuthorizationService, RegistrationMode,
-    RegistrationService, SigningKeyService, TokenService,
+    AuthorizationService, CachedJwtSigner, CredentialNames, PushedAuthorizationService,
+    RegistrationMode, RegistrationService, SigningKeyService, TokenService,
 };
 
 use crate::csp::ContentSecurityPolicy;
@@ -181,6 +181,8 @@ pub struct AppState {
     pub(crate) registration: Option<RegistrationService>,
     pub(crate) metadata_config: Arc<MetadataConfig>,
     pub(crate) metadata_signer: Option<Arc<CachedJwtSigner>>,
+    /// Header and form parameter names of the registered extension client authentications.
+    pub(crate) extension_credential_names: CredentialNames,
 }
 
 impl AppState {
@@ -206,7 +208,9 @@ impl AppState {
             });
         }
         let metadata = AuthorizationServerMetadata::new(&config, &token.server_capabilities());
+        let extension_credential_names = token.extension_credential_names();
         Ok(Self {
+            extension_credential_names,
             pushed_authorization: PushedAuthorizationService::new(
                 authorization.clone(),
                 token.clone(),

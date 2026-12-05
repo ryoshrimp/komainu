@@ -37,16 +37,16 @@ pub struct AuthorizationServerMetadata {
     pub require_pushed_authorization_requests: bool,
     pub response_types_supported: Vec<&'static str>,
     pub response_modes_supported: Vec<&'static str>,
-    pub grant_types_supported: Vec<&'static str>,
-    pub token_endpoint_auth_methods_supported: Vec<&'static str>,
-    pub revocation_endpoint_auth_methods_supported: Vec<&'static str>,
+    pub grant_types_supported: Vec<String>,
+    pub token_endpoint_auth_methods_supported: Vec<String>,
+    pub revocation_endpoint_auth_methods_supported: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub token_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
+    pub token_endpoint_auth_signing_alg_values_supported: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub revocation_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
-    pub introspection_endpoint_auth_methods_supported: Vec<&'static str>,
+    pub revocation_endpoint_auth_signing_alg_values_supported: Vec<String>,
+    pub introspection_endpoint_auth_methods_supported: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub introspection_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
+    pub introspection_endpoint_auth_signing_alg_values_supported: Vec<String>,
     /// RFC 9701 §7. The `[signing]` algorithms; empty (and omitted) when signing is off.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub introspection_signing_alg_values_supported: Vec<&'static str>,
@@ -65,6 +65,13 @@ pub struct AuthorizationServerMetadata {
     /// documents are enabled (see `AppState::with_client_metadata_document`); omitted otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub client_id_metadata_document_supported: bool,
+    /// OID4VCI 1.0 §12.3. `false` when the Pre-Authorized Code grant is in
+    /// `grant_types_supported` (anonymous access is never allowed); omitted otherwise.
+    #[serde(
+        rename = "pre-authorized_grant_anonymous_access_supported",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pre_authorized_grant_anonymous_access_supported: Option<bool>,
     /// RFC 8414 §2. From `MetadataConfig::service_documentation`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service_documentation: Option<String>,
@@ -108,37 +115,40 @@ impl AuthorizationServerMetadata {
             grant_types_supported: capabilities
                 .grant_types
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             token_endpoint_auth_methods_supported: capabilities
                 .token_endpoint_auth_methods
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             revocation_endpoint_auth_methods_supported: capabilities
                 .revocation_endpoint_auth_methods
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             token_endpoint_auth_signing_alg_values_supported: capabilities
                 .token_endpoint_auth_signing_algs
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
+                .chain(capabilities.extension_auth_signing_algs.iter().cloned())
                 .collect(),
             revocation_endpoint_auth_signing_alg_values_supported: capabilities
                 .revocation_endpoint_auth_signing_algs
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
+                .chain(capabilities.extension_auth_signing_algs.iter().cloned())
                 .collect(),
             introspection_endpoint_auth_methods_supported: capabilities
                 .introspection_endpoint_auth_methods
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             introspection_endpoint_auth_signing_alg_values_supported: capabilities
                 .introspection_endpoint_auth_signing_algs
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
+                .chain(capabilities.extension_auth_signing_algs.iter().cloned())
                 .collect(),
             introspection_signing_alg_values_supported: Vec::new(),
             code_challenge_methods_supported: capabilities
@@ -159,6 +169,10 @@ impl AuthorizationServerMetadata {
                 .collect(),
             authorization_details_types_supported: capabilities.authorization_details_types.clone(),
             client_id_metadata_document_supported: false,
+            pre_authorized_grant_anonymous_access_supported: capabilities
+                .grant_types
+                .contains(&komainu_domain::GrantType::PreAuthorizedCode)
+                .then_some(false),
             service_documentation: None,
             ui_locales_supported: Vec::new(),
             op_policy_uri: None,

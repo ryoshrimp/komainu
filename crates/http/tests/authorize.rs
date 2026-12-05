@@ -955,3 +955,87 @@ async fn malformed_dpop_jkt_redirects_with_invalid_request() {
         );
     }
 }
+
+/// Datasets that accept `issuer_state` `good` only (OID4VCI 1.0 section 5.1.3).
+struct IssuerStateDatasets;
+
+impl komainu_application::CredentialDatasets for IssuerStateDatasets {
+    fn credential_configuration_ids(&self) -> Vec<String> {
+        vec!["identity_sd_jwt".to_owned()]
+    }
+
+    fn credential_identifiers<'a>(
+        &'a self,
+        _request: komainu_application::CredentialDatasetRequest<'a>,
+    ) -> komainu_application::BoxFuture<
+        'a,
+        Result<Vec<String>, komainu_application::CredentialDatasetError>,
+    > {
+        Box::pin(async { Ok(vec!["ds-1".to_owned()]) })
+    }
+
+    fn accept_issuer_state<'a>(
+        &'a self,
+        request: komainu_application::IssuerStateRequest<'a>,
+    ) -> komainu_application::BoxFuture<'a, Result<bool, komainu_application::CredentialDatasetError>>
+    {
+        let accepted = request.issuer_state == "good";
+        Box::pin(async move { Ok(accepted) })
+    }
+}
+
+/// F-9 / F-10: `/authorize` passes `issuer_state` to the port; a rejected value is an
+/// `invalid_request` redirect (deferred until login), an accepted one reaches consent.
+#[tokio::test]
+async fn issuer_state_is_checked_by_the_port() {
+    let env = komainu_testkit::TestEnv::new(app_config())
+        .with_credential_datasets(std::sync::Arc::new(IssuerStateDatasets));
+    let config = komainu_http::HttpConfig::new(BASE)
+        .unwrap()
+        .with_cookie_secure(false)
+        .with_csrf_cookie_ttl(env.deps.config.authorization_request_ttl);
+    let h = Harness::from_config(env, config);
+    let client = setup(&h).await;
+
+    for (value, expect_error) in [("good", false), ("bad", true)] {
+        let reply = h
+            .send(get(
+                &authorize_uri(&client.id(), &format!("&issuer_state={value}")),
+                "",
+            ))
+            .await;
+        assert_eq!(reply.status, StatusCode::FOUND, "{value}");
+        let s = Started {
+            request_id: query_param(reply.location(), "request_id").unwrap(),
+            csrf: reply.cookie_value("komainu_csrf").unwrap(),
+        };
+        let csrf_cookie = format!("komainu_csrf={}", s.csrf);
+        let login = h
+            .send(post_form("/login", &csrf_cookie, &login_body(&s, PASSWORD)))
+            .await;
+        let cookies = format!(
+            "{csrf_cookie}; komainu_session={}",
+            login.cookie_value("komainu_session").unwrap()
+        );
+        let resume = h
+            .send(get(
+                &format!("/authorize/resume?request_id={}", s.request_id),
+                &cookies,
+            ))
+            .await;
+        if expect_error {
+            assert_eq!(resume.status, StatusCode::FOUND);
+            let location = resume.location();
+            assert!(
+                location.starts_with("https://app.example/cb?"),
+                "{location}"
+            );
+            assert_eq!(
+                query_param(location, "error").as_deref(),
+                Some("invalid_request")
+            );
+        } else {
+            assert_eq!(resume.status, StatusCode::OK, "consent screen");
+        }
+    }
+}

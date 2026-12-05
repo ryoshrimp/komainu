@@ -4,15 +4,18 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use komainu_application::{GRANT_TYPE_JWT_BEARER, RequestContext, TokenError, TokenRequest};
+
 use serde::Serialize;
 
-use crate::client_auth::client_authentication;
+use crate::client_auth::client_authentication_with_extensions;
 use crate::cors;
 use crate::form::{is_form_content_type, split_client_credentials};
 use crate::metrics::count_token_request;
 use crate::middleware::Ctx;
 use crate::oauth_error::{apply_headers, token_error_response, token_headers};
 use crate::state::AppState;
+
+const GRANT_TYPE_PRE_AUTHORIZED_CODE: &str = "urn:ietf:params:oauth:grant-type:pre-authorized_code";
 
 #[derive(Serialize)]
 struct TokenBody {
@@ -32,6 +35,7 @@ fn grant_type_label(grant_type: Option<&str>) -> &'static str {
         Some("client_credentials") => "client_credentials",
         Some("refresh_token") => "refresh_token",
         Some(GRANT_TYPE_JWT_BEARER) => "jwt_bearer",
+        Some(GRANT_TYPE_PRE_AUTHORIZED_CODE) => "pre_authorized_code",
         _ => "other",
     }
 }
@@ -79,12 +83,18 @@ async fn token_inner(
         return (failure("other", &TokenError::InvalidRequest), None);
     }
     let (credentials, rest) = split_client_credentials(body);
-    let mut request = TokenRequest::from_pairs(rest);
+    let mut request = TokenRequest::from_pairs(rest.clone())
+        .without_extension_parameters(&state.extension_credential_names.parameters);
     let label = grant_type_label(request.grant_type.as_deref());
     let Some(credentials) = credentials else {
         return (failure(label, &TokenError::InvalidRequest), None);
     };
-    let authentication = match client_authentication(headers, credentials) {
+    let authentication = match client_authentication_with_extensions(
+        headers,
+        credentials,
+        &rest,
+        &state.extension_credential_names,
+    ) {
         Ok(authentication) => authentication,
         Err(error) => return (failure(label, &error), None),
     };

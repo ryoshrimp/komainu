@@ -5,6 +5,7 @@ use komainu_jose::Algorithm;
 
 use crate::config::ApplicationConfig;
 use crate::port::AuthorizationDetailsPolicy;
+use crate::token::ExtensionAuth;
 use crate::token::{AuthMethodRegistry, GrantRegistry};
 
 /// What this authorization server supports, independent of URLs.
@@ -39,6 +40,10 @@ pub struct ServerCapabilities {
     pub introspection_endpoint_auth_signing_algs: Vec<Algorithm>,
     /// `[Es256, Rs256]`: the algorithms of a DPoP proof (RFC 9449 §5.1). Always present.
     pub dpop_signing_algs: Vec<Algorithm>,
+    /// The `signing_alg_values` of the registered `ExtensionClientAuth`s, without duplicates and
+    /// without the algorithms already in `token_endpoint_auth_signing_algs`, in registration order.
+    /// Advertised after the built-in algorithms in each `*_auth_signing_alg_values_supported`.
+    pub extension_auth_signing_algs: Vec<String>,
     /// `ApplicationConfig::scopes` names, in configuration order. May be empty.
     pub scopes: Vec<ScopeToken>,
     /// The `supported_types()` of the `AuthorizationDetailsPolicy`, in its order. May be empty.
@@ -64,14 +69,15 @@ impl ServerCapabilities {
             token_endpoint_auth_methods: methods.clone(),
             introspection_endpoint_auth_methods: methods
                 .iter()
-                .copied()
-                .filter(|m| *m != TokenEndpointAuthMethod::None)
+                .filter(|m| **m != TokenEndpointAuthMethod::None)
+                .cloned()
                 .collect(),
             revocation_endpoint_auth_methods: methods,
             code_challenge_methods: vec![CodeChallengeMethod::S256],
             token_endpoint_auth_signing_algs: algs.clone(),
             introspection_endpoint_auth_signing_algs: algs.clone(),
             revocation_endpoint_auth_signing_algs: algs,
+            extension_auth_signing_algs: Vec::new(),
             dpop_signing_algs: vec![Algorithm::Es256, Algorithm::Rs256],
             scopes: config.scopes.iter().map(|s| s.name.clone()).collect(),
             authorization_details_types: authorization_details
@@ -81,6 +87,34 @@ impl ServerCapabilities {
                 .collect(),
             require_pushed_authorization_requests: config.require_pushed_authorization_requests,
         }
+    }
+
+    /// Adds the registered extensions after the built-in values: their names to the grant type
+    /// and authentication method lists (the token and revocation lists, and the introspection
+    /// list), and their algorithms to `extension_auth_signing_algs`.
+    #[must_use]
+    pub(crate) fn with_extensions(
+        mut self,
+        grant_types: Vec<GrantType>,
+        auths: &[ExtensionAuth],
+    ) -> Self {
+        self.grant_types.extend(grant_types);
+        for auth in auths {
+            let method = auth.method();
+            self.token_endpoint_auth_methods.push(method.clone());
+            self.revocation_endpoint_auth_methods.push(method.clone());
+            self.introspection_endpoint_auth_methods.push(method);
+            for alg in auth.inner.signing_alg_values() {
+                let builtin = self
+                    .token_endpoint_auth_signing_algs
+                    .iter()
+                    .any(|a| a.as_str() == alg);
+                if !builtin && !self.extension_auth_signing_algs.contains(&alg) {
+                    self.extension_auth_signing_algs.push(alg);
+                }
+            }
+        }
+        self
     }
 }
 

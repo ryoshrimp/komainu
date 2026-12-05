@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use komainu_domain::{AuthorizationDetail, AuthorizationDetailType, ClientId, Subject};
+use komainu_domain::{AuthorizationDetail, AuthorizationDetailType, ClientId, GrantType, Subject};
 use serde_json::Value;
 
 use super::BoxFuture;
@@ -29,6 +29,42 @@ pub trait CredentialDatasets: Send + Sync + 'static {
         &'a self,
         request: CredentialDatasetRequest<'a>,
     ) -> BoxFuture<'a, Result<Vec<String>, CredentialDatasetError>>;
+
+    /// Whether to accept the `issuer_state` of an authorization request (OID4VCI 1.0 section
+    /// 5.1.3). The default rejects every value.
+    ///
+    /// Called before the resource owner logs in, so the resource owner is not known yet.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialDatasetError::Unavailable`] when the check failed (`server_error`).
+    fn accept_issuer_state<'a>(
+        &'a self,
+        request: IssuerStateRequest<'a>,
+    ) -> BoxFuture<'a, Result<bool, CredentialDatasetError>> {
+        let _ = request;
+        Box::pin(async { Ok(false) })
+    }
+}
+
+/// The input of [`CredentialDatasets::accept_issuer_state`].
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct IssuerStateRequest<'a> {
+    /// The client that sent the authorization request.
+    pub client_id: &'a ClientId,
+    /// The `issuer_state` value: 1 to 512 bytes without control characters.
+    pub issuer_state: &'a str,
+}
+
+impl<'a> IssuerStateRequest<'a> {
+    /// Creates a request, for unit tests of an implementation.
+    pub fn new(client_id: &'a ClientId, issuer_state: &'a str) -> Self {
+        Self {
+            client_id,
+            issuer_state,
+        }
+    }
 }
 
 /// The input of [`CredentialDatasets::credential_identifiers`].
@@ -43,6 +79,10 @@ pub struct CredentialDatasetRequest<'a> {
     pub credential_configuration_id: &'a str,
     /// The whole element as granted (for `claims`).
     pub detail: &'a AuthorizationDetail,
+    /// The `issuer_state` of the authorization request the grant came from, if any.
+    pub issuer_state: Option<&'a str>,
+    /// The grant type the grant originally came from.
+    pub grant_type: &'a GrantType,
 }
 
 impl<'a> CredentialDatasetRequest<'a> {
@@ -58,7 +98,23 @@ impl<'a> CredentialDatasetRequest<'a> {
             client_id,
             credential_configuration_id,
             detail,
+            issuer_state: None,
+            grant_type: &GrantType::AuthorizationCode,
         }
+    }
+
+    /// Sets [`issuer_state`](Self::issuer_state).
+    #[must_use]
+    pub fn with_issuer_state(mut self, issuer_state: Option<&'a str>) -> Self {
+        self.issuer_state = issuer_state;
+        self
+    }
+
+    /// Sets [`grant_type`](Self::grant_type). [`new`](Self::new) uses `authorization_code`.
+    #[must_use]
+    pub fn with_grant_type(mut self, grant_type: &'a GrantType) -> Self {
+        self.grant_type = grant_type;
+        self
     }
 }
 
@@ -175,7 +231,9 @@ impl CredentialDetailsPolicy {
         let (Some(subject), Some(id)) = (ctx.subject, configuration_id(detail)) else {
             return Err(AuthorizationDetailEnrichError::Rejected);
         };
-        let request = CredentialDatasetRequest::new(subject, ctx.client_id, id, detail);
+        let request = CredentialDatasetRequest::new(subject, ctx.client_id, id, detail)
+            .with_issuer_state(ctx.issuer_state)
+            .with_grant_type(ctx.grant_type.unwrap_or(&GrantType::AuthorizationCode));
         let identifiers = match self.datasets.credential_identifiers(request).await {
             Ok(identifiers) => identifiers,
             Err(CredentialDatasetError::NoDataset) => {
@@ -388,10 +446,10 @@ mod tests {
     #[test]
     fn validate_accepts_a_good_element_and_rejects_bad_ones() {
         let request = AuthorizationDetailStage::AuthorizationRequest;
-        assert!(valid(credential(json!({})), request));
+        assert!(valid(credential(json!({})), request.clone()));
         assert!(valid(
             credential(json!({"claims": [{"path": ["a"]}]})),
-            request
+            request.clone()
         ));
         for stage in [
             AuthorizationDetailStage::TokenRequest {
@@ -403,23 +461,35 @@ mod tests {
         ] {
             assert!(!valid(credential(json!({})), stage));
         }
-        assert!(!valid(json!({"type": "openid_credential"}), request));
+        assert!(!valid(
+            json!({"type": "openid_credential"}),
+            request.clone()
+        ));
         assert!(!valid(
             json!({"type": "openid_credential", "credential_configuration_id": 1}),
-            request
+            request.clone()
         ));
         assert!(!valid(
             json!({"type": "openid_credential", "credential_configuration_id": "unknown"}),
-            request
+            request.clone()
         ));
         assert!(!valid(
             credential(json!({"credential_identifiers": ["a"]})),
-            request
+            request.clone()
         ));
-        assert!(!valid(credential(json!({"format": "dc+sd-jwt"})), request));
-        assert!(!valid(credential(json!({"claims": []})), request));
-        assert!(!valid(credential(json!({"claims": {"a": 1}})), request));
-        assert!(!valid(credential(json!({"claims": ["a"]})), request));
+        assert!(!valid(
+            credential(json!({"format": "dc+sd-jwt"})),
+            request.clone()
+        ));
+        assert!(!valid(credential(json!({"claims": []})), request.clone()));
+        assert!(!valid(
+            credential(json!({"claims": {"a": 1}})),
+            request.clone()
+        ));
+        assert!(!valid(
+            credential(json!({"claims": ["a"]})),
+            request.clone()
+        ));
     }
 
     #[test]
