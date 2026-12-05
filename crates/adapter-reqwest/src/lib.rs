@@ -3,6 +3,7 @@
 mod ip;
 mod metadata_document;
 mod safe_client;
+mod status_list;
 
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use komainu_domain::JwksUri;
 pub use metadata_document::{MetadataDocumentFetcherConfig, ReqwestMetadataDocumentFetcher};
 pub use safe_client::BuildError;
 use safe_client::{Failure, SafeHttpClient};
+pub use status_list::{ReqwestStatusListFetcher, StatusListFetcherConfig};
 
 /// Settings of [`ReqwestJwksFetcher`].
 #[derive(Debug, Clone)]

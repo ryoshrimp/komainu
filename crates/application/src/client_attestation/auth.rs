@@ -10,8 +10,9 @@ use serde_json::{Map, Value, json};
 use time::{Duration as TimeDuration, OffsetDateTime};
 
 use super::jwt::{read_x5c, unverified_sub};
+use super::status::{CheckOutcome, StatusListChecker, parse_status};
 use super::{AttestationChallenges, WalletAttestationConfig, WalletAttestationConfigError};
-use crate::port::{BoxFuture, Clock};
+use crate::port::{BoxFuture, Clock, StatusListFetcher};
 use crate::token::{
     ClientAuthRejection, ClientAuthRequest, ClientAuthVerified, CredentialNames,
     ExtensionClientAuth, PresentedClientCredentials,
@@ -39,6 +40,8 @@ const SKEW: TimeDuration = TimeDuration::seconds(60);
 pub struct WalletAttestationAuth {
     config: WalletAttestationConfig,
     challenges: Option<AttestationChallenges>,
+    clock: Arc<dyn Clock>,
+    status: Option<StatusListChecker>,
 }
 
 impl std::fmt::Debug for WalletAttestationAuth {
@@ -64,7 +67,24 @@ impl WalletAttestationAuth {
             .challenges
             .clone()
             .map(|c| AttestationChallenges::new(c, clock.clone()));
-        Ok(Self { config, challenges })
+        Ok(Self {
+            config,
+            challenges,
+            clock,
+            status: None,
+        })
+    }
+
+    /// The fetcher for status checks. Without it while status checking is on, an attestation
+    /// with `status` fails with `Unavailable { reason: "status_unchecked" }`. Has no effect when
+    /// status checking is off.
+    #[must_use]
+    pub fn with_status_fetcher(mut self, fetcher: Arc<dyn StatusListFetcher>) -> Self {
+        self.status = self
+            .config
+            .status_max_cache
+            .map(|max_cache| StatusListChecker::new(fetcher, self.clock.clone(), max_cache));
+        self
     }
 
     /// The challenges to serve at `POST /challenge`, when turned on.
@@ -74,7 +94,7 @@ impl WalletAttestationAuth {
 
     /// Whether status checking is on.
     pub fn status_checking_enabled(&self) -> bool {
-        false
+        self.config.status_max_cache.is_some()
     }
 }
 
@@ -84,8 +104,12 @@ fn invalid(reason: &'static str) -> ClientAuthRejection {
 
 /// `jws::verify` only uses the key whose `kid` equals the header's. The `kid` is not
 /// meaningful here (the key comes from `x5c` or `cnf`), so give the key the header's.
-fn with_header_kid(key: VerifyingKey, token: &str) -> VerifyingKey {
-    match jws::peek_header(token, MAX_TOKEN_LEN) {
+pub(super) fn with_header_kid(
+    key: VerifyingKey,
+    token: &str,
+    max_token_len: usize,
+) -> VerifyingKey {
+    match jws::peek_header(token, max_token_len) {
         Ok(header) => match header.kid() {
             Some(kid) => key.with_kid(kid.clone()),
             None => key,
@@ -99,7 +123,7 @@ fn number(claims: &Map<String, Value>, name: &str) -> Option<f64> {
 }
 
 /// A timestamp claim, as a time. `None` when missing, not a number or out of range.
-fn time_claim(claims: &Map<String, Value>, name: &str) -> Option<OffsetDateTime> {
+pub(super) fn time_claim(claims: &Map<String, Value>, name: &str) -> Option<OffsetDateTime> {
     let seconds = number(claims, name)?.floor();
     if !seconds.is_finite() || seconds.abs() > 1e12 {
         return None;
@@ -111,7 +135,7 @@ fn time_claim(claims: &Map<String, Value>, name: &str) -> Option<OffsetDateTime>
 /// What `verify` takes from a valid attestation.
 struct Attestation {
     key: VerifyingKey,
-    has_status: bool,
+    status: Option<Value>,
 }
 
 impl WalletAttestationAuth {
@@ -133,7 +157,11 @@ impl WalletAttestationAuth {
             .map_err(|_| invalid("attestation_chain"))?;
         let verified = jws::verify(
             token,
-            &[with_header_kid(chain.leaf_key().clone(), token)],
+            &[with_header_kid(
+                chain.leaf_key().clone(),
+                token,
+                MAX_TOKEN_LEN,
+            )],
             &VerifyOptions::new()
                 .require_typ(ATTESTATION_TYP)
                 .max_token_len(MAX_TOKEN_LEN),
@@ -183,7 +211,7 @@ impl WalletAttestationAuth {
         }
         Ok(Attestation {
             key,
-            has_status: claims.contains_key("status"),
+            status: claims.get("status").cloned(),
         })
     }
 
@@ -196,7 +224,7 @@ impl WalletAttestationAuth {
     ) -> Result<(String, OffsetDateTime), ClientAuthRejection> {
         let verified = jws::verify(
             pop,
-            &[with_header_kid(attestation.key.clone(), pop)],
+            &[with_header_kid(attestation.key.clone(), pop, MAX_TOKEN_LEN)],
             &VerifyOptions::new()
                 .require_typ(POP_TYP)
                 .max_token_len(MAX_TOKEN_LEN),
@@ -239,7 +267,7 @@ impl WalletAttestationAuth {
         Ok((jti.to_owned(), iat + window))
     }
 
-    fn verify_now(
+    async fn verify_now(
         &self,
         request: &ClientAuthRequest<'_>,
     ) -> Result<ClientAuthVerified, ClientAuthRejection> {
@@ -281,11 +309,20 @@ impl WalletAttestationAuth {
             }
             (None, None) => return Err(invalid("missing_pop")),
         };
-        // Step 8: status checking comes with T4. Fail closed until then.
-        if attestation.has_status {
-            return Err(ClientAuthRejection::Unavailable {
-                reason: "status_unchecked",
-            });
+        // Step 8: status.
+        if let Some(status) = &attestation.status {
+            let (idx, uri) = parse_status(status).ok_or_else(|| invalid("attestation_status"))?;
+            let client_id = request.client.id().as_inner();
+            let anchors = self.config.trusted.get(client_id.as_str());
+            let (Some(checker), Some(anchors)) = (&self.status, anchors) else {
+                return Err(ClientAuthRejection::Unavailable {
+                    reason: "status_unchecked",
+                });
+            };
+            match checker.check(client_id, &uri, idx, anchors).await? {
+                CheckOutcome::Valid => {}
+                CheckOutcome::NotValid => return Err(invalid("attestation_revoked")),
+            }
         }
         Ok(verified)
     }
@@ -357,6 +394,6 @@ impl ExtensionClientAuth for WalletAttestationAuth {
         &'a self,
         request: ClientAuthRequest<'a>,
     ) -> BoxFuture<'a, Result<ClientAuthVerified, ClientAuthRejection>> {
-        Box::pin(async move { self.verify_now(&request) })
+        Box::pin(async move { self.verify_now(&request).await })
     }
 }

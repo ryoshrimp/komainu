@@ -18,6 +18,8 @@ pub enum WalletAttestationConfigError {
     PopIatWindow,
     #[error("max_attestation_age must be positive")]
     MaxAttestationAge,
+    #[error("status max_cache must be 1 to 3600 seconds")]
+    StatusMaxCache,
 }
 
 /// Settings of Attestation-Based Client Authentication.
@@ -29,6 +31,7 @@ pub struct WalletAttestationConfig {
     pub(crate) combined_mode: bool,
     pub(crate) advertise_pop_methods: bool,
     pub(crate) challenges: Option<AttestationChallengeConfig>,
+    pub(crate) status_max_cache: Option<Duration>,
 }
 
 impl Default for WalletAttestationConfig {
@@ -48,6 +51,7 @@ impl WalletAttestationConfig {
             combined_mode: true,
             advertise_pop_methods: false,
             challenges: None,
+            status_max_cache: None,
         }
     }
 
@@ -100,6 +104,16 @@ impl WalletAttestationConfig {
         self
     }
 
+    /// Checks the `status` claim, reusing a fetched Status List for at most `max_cache`
+    /// (1 to 3600 seconds, else `WalletAttestationAuth::new` fails). Needs
+    /// `WalletAttestationAuth::with_status_fetcher`. Without it, an attestation with `status`
+    /// is rejected (fail closed).
+    #[must_use]
+    pub fn status_checking(mut self, max_cache: Duration) -> Self {
+        self.status_max_cache = Some(max_cache);
+        self
+    }
+
     pub(crate) fn validate(&self) -> Result<(), WalletAttestationConfigError> {
         if self.trusted.is_empty() {
             return Err(WalletAttestationConfigError::NoTrustedClient);
@@ -109,6 +123,11 @@ impl WalletAttestationConfig {
         }
         if self.max_attestation_age == Some(Duration::ZERO) {
             return Err(WalletAttestationConfigError::MaxAttestationAge);
+        }
+        if let Some(max_cache) = self.status_max_cache
+            && !(Duration::from_secs(1)..=Duration::from_secs(3600)).contains(&max_cache)
+        {
+            return Err(WalletAttestationConfigError::StatusMaxCache);
         }
         Ok(())
     }
@@ -124,6 +143,7 @@ impl fmt::Debug for WalletAttestationConfig {
             .field("combined_mode", &self.combined_mode)
             .field("advertise_pop_methods", &self.advertise_pop_methods)
             .field("challenges", &self.challenges)
+            .field("status_max_cache", &self.status_max_cache)
             .finish()
     }
 }
