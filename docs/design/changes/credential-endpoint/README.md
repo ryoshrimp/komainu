@@ -109,7 +109,7 @@ flowchart LR
 | コンポーネント | 責務 | 配置 | 詳細 |
 |---|---|---|---|
 | `CredentialDatasets` と `openid_credential` の検証 | 要素の検証と `credential_identifiers` の付与（`AuthorizationDetailsPolicy::enrich`） | `crates/application/src/port/credential_datasets.rs`、`crates/application/src/port/authorization_details.rs`、`crates/application/src/token/mod.rs` | [authorization-server.md](authorization-server.md) |
-| `KomainuBuilder::credential_datasets` | port を受け取り、既存のポリシーと合成する | `crates/komainu/src/builder.rs` | [authorization-server.md §4](authorization-server.md#4-komainubuilder) |
+| `KomainuBuilder::credential_datasets` | port を受け取り、既存のポリシーと合成する | `crates/komainu/src/builder.rs` | [authorization-server.md §4](authorization-server.md#4-komainubuilderbuild-の変更) |
 | `VerifiedToken::authorization_details` | トークンの `authorization_details` を検証結果に載せる | `crates/resource-server/src/{verifier,jwt/claims,introspection/response}.rs` | [credential-endpoint.md §1](credential-endpoint.md#1-komainu-resource-server-の変更) |
 | `batch_credential_issuance` | メタデータに batch の上限を出す | `crates/vci/src/metadata.rs` | [credential-endpoint.md §2](credential-endpoint.md#2-メタデータの-batch_credential_issuance) |
 | `CredentialEndpoint` ほか | 要求の検査、認可、proof、発行、応答 | `crates/vci/src/credential/` | [credential-endpoint.md §3](credential-endpoint.md#3-credentialendpoint) |
