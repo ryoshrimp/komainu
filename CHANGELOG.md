@@ -65,6 +65,49 @@ a breaking change bumps the minor version.
   registration and the admin API accept the names, and the metadata lists them
   (`ServerCapabilities::extension_auth_signing_algs`). A bad name fails `build()` with
   `BuildError::InvalidExtension`.
+- The `komainu-mdoc` crate: the issuer side of mdoc (ISO/IEC 18013-5, see
+  [docs/security/iso18013-5.md](docs/security/iso18013-5.md),
+  [#38](https://github.com/ryoshrimp/komainu/issues/38)). `IssuerSignedBuilder` makes the
+  `IssuerSignedItem`s (random `digestID`s and 32 random bytes each), the Mobile Security Object
+  (SHA-256 `valueDigests`, `deviceKeyInfo`, `validityInfo` and an optional `status`) and `issuerAuth`
+  (a COSE_Sign1 with the certificate chain in `x5chain`), signing in the process (`sign`) or
+  elsewhere (`prepare`, `to_be_signed`, `attach_signature`). `IssuerSigned::verify` reads one back
+  and checks the signature, the MSO and every digest. Device authentication, presentation and
+  decoy digests are not built.
+- `komainu-jose` has the module `x509`: `certificate_signing_request` makes a PKCS#10 CSR for an
+  ES256 key, and `validate_chain` checks a `CertificateChain` against `TrustAnchors` (signatures,
+  names, validity at a given time, CA constraints, critical extensions) and, with
+  `CertificateProfile::MdocDocumentSigner`, the Document Signer profile of ISO/IEC 18013-5
+  Annex B.1.4. Revocation is not checked. The feature `test-util` adds `x509::test_util::TestCa`,
+  which issues test certificates at run time (not for production). `CertificateChain` has the new
+  methods `leaf_subject` and `leaf_issuer` (RFC 4514 strings).
+- `StatusReference::to_cbor` of `komainu-status-list` makes the `status` of an mdoc MSO
+  (draft-ietf-oauth-status-list-21 §6.3).
+- `komainu-vci` has the feature `mso-mdoc`: the Credential Endpoint issues `mso_mdoc` Credentials
+  (`MdocSigner`, `MdocSigning`, `CredentialData::mdoc` and `mdoc_namespace`,
+  `CredentialEndpointBuilder::mdoc_signer` and `mdoc_validity`, 365 days by default). The device key
+  is the key of the `jwt` proof (P-256), the signing algorithm of the configuration must list -7 or -9
+  (ES256), and the MSO carries a Token Status List reference when `status_list` is set. A `Pending`
+  answer, the Deferred Credential Endpoint and the `notification_id` work for `mso_mdoc` too. The
+  crate `komainu-mdoc` is re-exported as `komainu_vci::mdoc`.
+- Keys and certificates for signing Credentials: `CredentialKeyService` (in `komainu-application`)
+  makes an ES256 key inside the store (sealed with the `KeySealer`), returns the CSR, and attaches
+  the certificate chain that your CA (for mdoc, the IACA) issued after validating it against the
+  trust anchors of `CredentialKeyConfig`. The usage is `mdoc` or `sd-jwt-vc` (an SD-JWT VC signed
+  with an `x5c` header). `CredentialKeyService::current` picks the active key with the latest
+  `notBefore`. The migration `0020_credential_signing_keys` adds the table, and the audit events
+  are `credential_key.created`, `credential_key.certificate_attached` and `credential_key.revoked`.
+  `UnitOfWork` has the new method `credential_signing_keys`, which returns the new port
+  `CredentialSigningKeyRepository` (implemented by `komainu-adapter-postgres` and `komainu-testkit`;
+  see the conformance suite).
+- `komainu`: `KomainuBuilder::credential_keys` builds the `CredentialKeyService` (it needs a
+  `KeySealer`, independent of `[signing]`), and `StoreCredentialSigner::mdoc` and `sd_jwt_vc`
+  sign Credentials with the stored keys. The feature `mso-mdoc` enables the `mso-mdoc` feature of
+  `komainu-vci`, and `test-util` the one of `komainu-jose`. `komainu::jose` re-exports
+  `komainu-jose`. The example `mdoc_issuance` issues an mdoc with a test CA.
+- `komainu credential-key create|attach-cert|list|revoke` and the section `[credential_keys]`
+  (`mdoc_trust_anchors`, `sd_jwt_vc_trust_anchors`: PEM files) of `komainu-server`. See
+  [Getting started](docs/getting-started.md).
 - The `komainu-cose` crate: CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) with
   deterministic encoding, COSE_Sign1 with ES256 and COSE_Key for P-256
   ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052),
@@ -272,6 +315,7 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `BuildError::MissingKeySealer` now reads "a key sealer is required when signing or credential keys are enabled; call KomainuBuilder::key_sealer", because `KomainuBuilder::credential_keys` needs a key sealer too.
 - Breaking: `GrantType`, `TokenEndpointAuthMethod`, `GrantOrigin`, `AuthorizationDetailStage` and
   `AuthorizationDetailContext` are no longer `Copy` (they have new values that hold a name). Use
   `.clone()`. `GrantType::PreAuthorizedCode`, `GrantType::Extension` and

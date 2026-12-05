@@ -8,7 +8,7 @@ use komainu_jose::VerifyingKey;
 use komainu_resource_server::Authenticated;
 
 use super::data::{CredentialDataError, CredentialDataRequest, CredentialIssuance};
-use super::endpoint::{Inner, Rejected, error, internal, no_store, pending_response};
+use super::endpoint::{Inner, Rejected, check_data, error, internal, no_store, pending_response};
 use super::request::{self, MAX_BODY_BYTES, Selector};
 use super::store::{IdHash, PendingIssuance};
 
@@ -76,6 +76,8 @@ impl Inner {
             }
             Err(e @ CredentialDataError::Unavailable(_)) => return Err(internal(&e)),
         };
+
+        check_data(configuration, &data)?;
 
         let context = self.status_context(
             &data,

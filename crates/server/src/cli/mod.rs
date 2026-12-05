@@ -2,6 +2,7 @@
 
 mod access_token;
 mod client;
+pub(crate) mod credential_key;
 mod issuer;
 pub(crate) mod key;
 mod output;
@@ -47,6 +48,9 @@ pub enum Command {
     /// Manage the authorization server's signing keys.
     #[command(subcommand)]
     Key(key::KeyCommand),
+    /// Manage the keys and certificates that sign Credentials (mdoc and SD-JWT VC).
+    #[command(subcommand)]
+    CredentialKey(credential_key::CredentialKeyCommand),
     /// Manage initial access tokens for dynamic client registration.
     #[command(subcommand)]
     AccessToken(access_token::AccessTokenCommand),

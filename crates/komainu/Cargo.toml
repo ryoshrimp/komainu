@@ -21,11 +21,15 @@ vci = [
     "komainu-vci/credential-offer",
     "komainu-vci/qr",
 ]
+mso-mdoc = ["vci", "komainu-vci/mso-mdoc"]
+# `komainu::jose::x509::test_util` (a throwaway CA) for tests and examples.
+test-util = ["komainu-jose/test-util"]
 status-list = ["vci", "komainu-vci/status-list", "dep:komainu-status-list", "komainu-status-list/axum"]
 
 [dependencies]
 komainu-domain.workspace = true
 komainu-application.workspace = true
+komainu-jose.workspace = true
 komainu-http = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 komainu-resource-server = { workspace = true, optional = true }
@@ -52,6 +56,14 @@ required-features = ["http", "std"]
 name = "pre_authorized_offer"
 required-features = ["http", "std", "vci"]
 
+[[example]]
+name = "mdoc_issuance"
+required-features = ["http", "std", "mso-mdoc", "test-util"]
+
+[[test]]
+name = "credential_keys"
+required-features = ["http", "std", "mso-mdoc", "test-util"]
+
 [[test]]
 name = "pre_authorized_flow"
 required-features = ["http", "std", "vci"]
@@ -66,11 +78,11 @@ required-features = ["http", "std"]
 
 [dev-dependencies]
 komainu-testkit.workspace = true
-komainu-jose.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 tower.workspace = true
 http-body-util.workspace = true
 time.workspace = true
+base64.workspace = true
 serde_json.workspace = true
 
 [lints]

@@ -2148,6 +2148,7 @@ name = "komainu"
 version = "0.1.0-alpha.4"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "http-body-util",
  "komainu-adapter-postgres",
  "komainu-adapter-reqwest",
@@ -2174,6 +2175,7 @@ dependencies = [
  "komainu-adapter-std",
  "komainu-application",
  "komainu-domain",
+ "komainu-jose",
  "komainu-testkit",
  "serde_json",
  "sqlx",
@@ -2227,6 +2229,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "time",
+ "tracing",
  "uuid",
 ]
 
@@ -2292,6 +2295,8 @@ dependencies = [
  "ddd-toolkit",
  "jsonwebtoken",
  "p256",
+ "p384",
+ "p521",
  "pkcs8",
  "proptest",
  "rand 0.10.4",
@@ -2304,6 +2309,19 @@ dependencies = [
  "time",
  "x509-cert",
  "zeroize",
+]
+
+[[package]]
+name = "komainu-mdoc"
+version = "0.1.0-alpha.4"
+dependencies = [
+ "komainu-cose",
+ "komainu-jose",
+ "proptest",
+ "rand 0.10.4",
+ "sha2",
+ "thiserror",
+ "time",
 ]
 
 [[package]]
@@ -2414,7 +2432,9 @@ dependencies = [
  "base64 0.23.1",
  "hmac",
  "http-body-util",
+ "komainu-cose",
  "komainu-jose",
+ "komainu-mdoc",
  "komainu-resource-server",
  "komainu-sd-jwt",
  "komainu-status-list",
@@ -2777,6 +2797,20 @@ dependencies = [
  "ecdsa",
  "elliptic-curve",
  "fiat-crypto",
+ "primefield",
+ "primeorder",
+ "sha2",
+]
+
+[[package]]
+name = "p521"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ad64cc32c2dc466317c12ee5853e61f159f9eab1fe7efade0395dc2e7b43449"
+dependencies = [
+ "base16ct",
+ "ecdsa",
+ "elliptic-curve",
  "primefield",
  "primeorder",
  "sha2",
@@ -5431,6 +5465,8 @@ checksum = "e9f58ad685a2945c7c063f5d69b5c27105d75bb85c740380d8fc64e79a098417"
 dependencies = [
  "const-oid",
  "der",
+ "sha1",
+ "signature",
  "spki",
  "tls_codec",
 ]

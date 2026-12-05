@@ -4,6 +4,7 @@
 pub mod dpop;
 pub mod jws;
 pub mod jwt;
+pub mod x509;
 
 mod algorithm;
 mod b64;

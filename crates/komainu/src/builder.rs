@@ -7,11 +7,11 @@ use komainu_application::port::{CredentialDatasets, CredentialDetailsPolicy};
 use komainu_application::{
     AdminService, ApplicationConfig, ApplicationConfigError, AssertionSubjectResolver,
     AuthorizationDetailsPolicy, AuthorizationService, BuiltinAuthenticator, Clock,
-    ConfiguredAuthorizationDetailsPolicy, Dependencies, ExtensionClientAuth, ExtensionGrant,
-    JwksFetcher, JwksResolver, KeySealer, MaintenanceService, MappingTableSubjectResolver,
-    MetadataDocumentFetcher, PasswordHasher, PreAuthorizationService, RegistrationService,
-    ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService, UnitOfWorkFactory,
-    validate_extensions,
+    ConfiguredAuthorizationDetailsPolicy, CredentialKeyConfig, CredentialKeyService, Dependencies,
+    ExtensionClientAuth, ExtensionGrant, JwksFetcher, JwksResolver, KeySealer, MaintenanceService,
+    MappingTableSubjectResolver, MetadataDocumentFetcher, PasswordHasher, PreAuthorizationService,
+    RegistrationService, ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService,
+    UnitOfWorkFactory, validate_extensions,
 };
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
@@ -28,6 +28,7 @@ pub struct Komainu {
     registration: RegistrationService,
     pre_authorization: PreAuthorizationService,
     signing_keys: Option<Arc<SigningKeyService>>,
+    credential_keys: Option<CredentialKeyService>,
     #[cfg(feature = "http")]
     state: AppState,
 }
@@ -74,6 +75,13 @@ impl Komainu {
     /// `rotate_due` at startup and periodically to create and retire keys.
     pub fn signing_keys(&self) -> Option<&Arc<SigningKeyService>> {
         self.signing_keys.as_ref()
+    }
+
+    /// The issuer key store, when `KomainuBuilder::credential_keys` was called. It holds the
+    /// keys and X.509 certificates for mdoc and SD-JWT VC issuance; see
+    /// [`StoreCredentialSigner`](crate::StoreCredentialSigner).
+    pub fn credential_keys(&self) -> Option<&CredentialKeyService> {
+        self.credential_keys.as_ref()
     }
 
     /// The router with the authorization server endpoints. Every call returns a new router
@@ -150,6 +158,7 @@ pub struct KomainuBuilder {
     authorization_details: Option<Arc<dyn AuthorizationDetailsPolicy>>,
     credential_datasets: Option<Arc<dyn CredentialDatasets>>,
     key_sealer: Option<Arc<dyn KeySealer>>,
+    credential_keys: Option<CredentialKeyConfig>,
     extension_grants: Vec<Arc<dyn ExtensionGrant>>,
     extension_client_auths: Vec<Arc<dyn ExtensionClientAuth>>,
     #[cfg(feature = "http")]
@@ -291,6 +300,15 @@ impl KomainuBuilder {
     /// ignored otherwise.
     pub fn key_sealer(mut self, sealer: Arc<dyn KeySealer>) -> Self {
         self.key_sealer = Some(sealer);
+        self
+    }
+
+    /// Enables the issuer key store: keys with X.509 certificates for mdoc and SD-JWT VC
+    /// issuance, available from [`Komainu::credential_keys`]. Needs
+    /// [`key_sealer`](Self::key_sealer), whether or not `signing` is set
+    /// ([`BuildError::MissingKeySealer`]).
+    pub fn credential_keys(mut self, config: CredentialKeyConfig) -> Self {
+        self.credential_keys = Some(config);
         self
     }
 
@@ -467,6 +485,23 @@ impl KomainuBuilder {
             return Err(BuildError::MissingMetadataDocumentFetcher);
         }
 
+        let credential_keys = match self.credential_keys {
+            Some(config) => {
+                let sealer = self
+                    .key_sealer
+                    .clone()
+                    .ok_or(BuildError::MissingKeySealer)?;
+                Some(CredentialKeyService::new(
+                    store.clone(),
+                    sealer,
+                    clock.clone(),
+                    random.clone(),
+                    config,
+                ))
+            }
+            None => None,
+        };
+
         let signing_keys = match &application_config.signing {
             Some(signing) => {
                 let sealer = self.key_sealer.ok_or(BuildError::MissingKeySealer)?;
@@ -533,6 +568,7 @@ impl KomainuBuilder {
             registration,
             pre_authorization,
             signing_keys,
+            credential_keys,
             #[cfg(feature = "http")]
             state,
         })
@@ -563,8 +599,12 @@ pub enum BuildError {
     /// with it, the default is `ApplicationConfig::new(http_config.public_base_url())`.
     #[error("an application configuration is required; call KomainuBuilder::application_config")]
     MissingApplicationConfig,
-    /// `ApplicationConfig::signing` is set but no key sealer was given.
-    #[error("a key sealer is required when signing is enabled; call KomainuBuilder::key_sealer")]
+    /// `ApplicationConfig::signing` is set or `KomainuBuilder::credential_keys` was called, but
+    /// no key sealer was given.
+    #[error(
+        "a key sealer is required when signing or credential keys are enabled; \
+         call KomainuBuilder::key_sealer"
+    )]
     MissingKeySealer,
     /// `ApplicationConfig::client_metadata_document` is enabled but there is no fetcher: the
     /// `reqwest` feature is off and [`KomainuBuilder::with_metadata_document_fetcher`] was not

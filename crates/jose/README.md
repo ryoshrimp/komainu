@@ -46,9 +46,20 @@ fn main() -> Result<(), komainu_jose::JoseError> {
 - JWS JSON Serialization, unencoded payloads (RFC 7797), nested JWTs
 - Private keys as JWK
 - Fetching or trusting keys named by `jku`, `x5u`, `jwk` or `x5c` headers (they are ignored when
-  verifying), and validating certificate chains
+  verifying)
 - Key storage, rotation, `jwks_uri` endpoints, HTTP access of any kind
 - Reading headers before verification
+
+## X.509 (`x509`)
+
+The `x509` module makes a PKCS#10 certificate signing request for an ES256 key
+(`certificate_signing_request`) and checks a `CertificateChain` against `TrustAnchors` at a given time
+(`validate_chain`): signatures (ECDSA with SHA-256, SHA-384 or SHA-512 by a P-256, P-384 or P-521
+key, RSASSA-PKCS1-v1_5 by an RSA key of 2048 bits or more), names, validity, CA constraints and
+critical extensions (the main points of RFC 5280 §6). `CertificateProfile::MdocDocumentSigner`
+also checks the Document Signer profile of ISO/IEC 18013-5 Annex B.1.4. Revocation (CRL, OCSP) is
+not checked and nothing does I/O. With the feature `test-util`, `x509::test_util::TestCa` issues test
+certificates at run time; it is not for production use.
 
 ## Fuzzing
 

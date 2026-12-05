@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use time::OffsetDateTime;
 use x509_cert::Certificate;
 use x509_cert::der::{Decode, Encode};
 
@@ -17,6 +18,10 @@ use crate::key::VerifyingKey;
 pub struct CertificateChain {
     certificates: Vec<Vec<u8>>,
     leaf_key: VerifyingKey,
+    not_before: OffsetDateTime,
+    not_after: OffsetDateTime,
+    subject: String,
+    issuer: String,
 }
 
 impl CertificateChain {
@@ -43,9 +48,17 @@ impl CertificateChain {
             .to_der()
             .map_err(|_| JoseError::InvalidCertificate("der"))?;
         let leaf_key = VerifyingKey::from_spki_der(&spki)?;
+        let (not_before, not_after) =
+            crate::x509::validity_of(&leaf).ok_or(JoseError::InvalidCertificate("validity"))?;
+        let subject = leaf.tbs_certificate().subject().to_string();
+        let issuer = leaf.tbs_certificate().issuer().to_string();
         Ok(Self {
             certificates,
             leaf_key,
+            not_before,
+            not_after,
+            subject,
+            issuer,
         })
     }
 
@@ -89,6 +102,26 @@ impl CertificateChain {
     /// The public key of the first certificate.
     pub fn leaf_key(&self) -> &VerifyingKey {
         &self.leaf_key
+    }
+
+    /// The `notBefore` of the first certificate.
+    pub fn not_before(&self) -> OffsetDateTime {
+        self.not_before
+    }
+
+    /// The `notAfter` of the first certificate.
+    pub fn not_after(&self) -> OffsetDateTime {
+        self.not_after
+    }
+
+    /// The subject of the first certificate, as an RFC 4514 string.
+    pub fn leaf_subject(&self) -> &str {
+        &self.subject
+    }
+
+    /// The issuer of the first certificate, as an RFC 4514 string.
+    pub fn leaf_issuer(&self) -> &str {
+        &self.issuer
     }
 }
 

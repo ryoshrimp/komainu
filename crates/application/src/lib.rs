@@ -15,6 +15,7 @@ pub mod capabilities;
 pub mod client_metadata;
 pub mod config;
 pub mod context;
+pub mod credential_key;
 pub mod deps;
 mod dpop;
 pub mod ids;
@@ -51,6 +52,10 @@ pub use config::{
     RegistrationMode, RegistrationPolicy, ScopeDefinition,
 };
 pub use context::RequestContext;
+pub use credential_key::{
+    CreatedCredentialKey, CredentialKeyConfig, CredentialKeyError, CredentialKeyService,
+    CredentialKeySummary, CurrentCredentialKey,
+};
 pub use deps::Dependencies;
 pub use ids::{new_opaque_token, new_uuid_v7};
 pub use maintenance::{MaintenanceService, PurgeReport};

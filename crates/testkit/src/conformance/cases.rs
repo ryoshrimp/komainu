@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 39] = [
+pub(super) static CASES: [StoreCase; 42] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -85,6 +85,9 @@ pub(super) static CASES: [StoreCase; 39] = [
     case!(signing_key_uncommitted_insert_is_invisible),
     case!(authorization_code_exists_with_challenge),
     case!(pre_authorized_code_roundtrip_and_purge),
+    case!(credential_signing_key_roundtrip_and_order),
+    case!(credential_signing_key_duplicate_kid_is_conflict),
+    case!(credential_signing_key_set_certificate_and_delete),
 ];
 
 async fn seed_client_in(uow: &mut dyn UnitOfWork, id: &str) -> CaseResult {
@@ -2105,6 +2108,115 @@ async fn signing_key_roundtrip_and_order(store: Store) -> CaseResult {
         keys[0].clone(),
     ];
     ensure_eq!(listed, expected, "signing_keys().list");
+    Ok(())
+}
+
+async fn credential_signing_key_roundtrip_and_order(store: Store) -> CaseResult {
+    // Inserted out of order; `B`, `a` and `b` share `created_at`, so `kid` breaks the tie in
+    // byte order (`B` < `a` < `b`), independent of the DB collation.
+    let keys = [
+        credential_key("c", 20, Some(credential_certificate(5, 50))),
+        credential_key("b", 10, None),
+        credential_key("a", 10, Some(credential_certificate(1, 2))),
+        credential_key("B", 10, None),
+    ];
+    let mut uow = store.begin().await?;
+    for key in &keys {
+        uow.credential_signing_keys().insert(key).await?;
+    }
+    uow.commit().await?;
+    let mut uow = store.begin().await?;
+    let expected = vec![
+        keys[3].clone(),
+        keys[2].clone(),
+        keys[1].clone(),
+        keys[0].clone(),
+    ];
+    ensure_eq!(
+        uow.credential_signing_keys().list().await?,
+        expected,
+        "credential_signing_keys().list"
+    );
+    ensure_eq!(
+        uow.credential_signing_keys()
+            .get(&credential_kid("c"))
+            .await?,
+        Some(keys[0].clone()),
+        "credential_signing_keys().get"
+    );
+    ensure_eq!(
+        uow.credential_signing_keys()
+            .get(&credential_kid("zz"))
+            .await?,
+        None,
+        "get of a missing key"
+    );
+    Ok(())
+}
+
+async fn credential_signing_key_duplicate_kid_is_conflict(store: Store) -> CaseResult {
+    let mut uow = store.begin().await?;
+    uow.credential_signing_keys()
+        .insert(&credential_key("a", 1, None))
+        .await?;
+    let result = uow
+        .credential_signing_keys()
+        .insert(&credential_key("a", 2, None))
+        .await;
+    ensure!(
+        matches!(result, Err(StoreError::Conflict)),
+        "duplicate kid: expected Conflict, got {result:?}"
+    );
+    Ok(())
+}
+
+async fn credential_signing_key_set_certificate_and_delete(store: Store) -> CaseResult {
+    let mut uow = store.begin().await?;
+    uow.credential_signing_keys()
+        .insert(&credential_key("a", 1, None))
+        .await?;
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    let certificate = credential_certificate(10, 20);
+    ensure!(
+        uow.credential_signing_keys()
+            .set_certificate(&credential_kid("a"), &certificate)
+            .await?,
+        "set_certificate of an existing key returned false"
+    );
+    ensure!(
+        !uow.credential_signing_keys()
+            .set_certificate(&credential_kid("zz"), &certificate)
+            .await?,
+        "set_certificate of a missing key returned true"
+    );
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.credential_signing_keys()
+            .get(&credential_kid("a"))
+            .await?,
+        Some(credential_key("a", 1, Some(certificate))),
+        "key after set_certificate"
+    );
+    ensure!(
+        uow.credential_signing_keys()
+            .delete(&credential_kid("a"))
+            .await?,
+        "delete of an existing key returned false"
+    );
+    ensure!(
+        !uow.credential_signing_keys()
+            .delete(&credential_kid("a"))
+            .await?,
+        "second delete returned true"
+    );
+    ensure!(
+        uow.credential_signing_keys().list().await?.is_empty(),
+        "list after delete is not empty"
+    );
     Ok(())
 }
 

@@ -35,6 +35,7 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document-03) | [client-id-metadata-document.md](client-id-metadata-document.md) | Authorization server | #80, #89, #90, #126, #127, #128, #129 |
 | MCP authorization (version 2026-07-28) | [mcp-authorization.md](mcp-authorization.md) | Authorization server and resource server | #104, #105, #127 |
 | OpenID for Verifiable Credential Issuance 1.0 | [oid4vci.md](oid4vci.md) | Credential issuer | #36 |
+| ISO/IEC 18013-5, mdoc (issuer side) | [iso18013-5.md](iso18013-5.md) | Issuer | — |
 
 Not covered: the JOSE specifications (RFC 7515 to RFC 7519) and the JWT BCP (RFC 8725), which
 `komainu-jose` builds on. Issue #137 tracks a checklist for them.

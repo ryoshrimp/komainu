@@ -11,6 +11,7 @@ mod authorization_request;
 mod client;
 mod codec;
 mod consent;
+mod credential_signing_key;
 mod deferred_error;
 mod error;
 mod grant;
@@ -209,6 +210,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0019_pre_authorized_codes.sql").into_sql_str(),
         false,
     );
+    let credential_signing_keys = Migration::new(
+        20,
+        Cow::Borrowed("credential_signing_keys"),
+        MigrationType::Simple,
+        include_str!("../migrations/0020_credential_signing_keys.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -229,6 +237,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         dpop,
         pushed_authorization_requests,
         pre_authorized_codes,
+        credential_signing_keys,
     ])
     .run(pool)
     .await

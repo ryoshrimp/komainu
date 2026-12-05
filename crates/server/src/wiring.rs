@@ -15,7 +15,8 @@ use komainu::application::{
 use komainu::domain::{AuthorizationDetailType, GrantType, ScopeToken, TokenEndpointAuthMethod};
 use komainu::http::{ContentSecurityPolicy, HttpConfig, MetadataConfig};
 use komainu::{
-    AesGcmKeySealer, KeySealer, Komainu, SigningAlgorithm, SigningConfig, SigningPolicy,
+    AesGcmKeySealer, CredentialKeyConfig, KeySealer, Komainu, SigningAlgorithm, SigningConfig,
+    SigningPolicy,
 };
 
 use crate::config::{
@@ -41,6 +42,9 @@ pub struct Settings {
     pub key_sealer: Option<Arc<dyn KeySealer>>,
     /// How often the signing keys are rotated (`signing.rotation_interval_secs`).
     pub rotation_interval: Duration,
+    /// The `[credential_keys]` section; its files are read by `CredentialKeysSection::load` only
+    /// by the `credential-key` commands.
+    pub credential_keys: crate::config::CredentialKeysSection,
     /// Fetches client ID metadata documents; `Some` exactly when
     /// `client_metadata_document.enabled`. Its body limit is `max_document_bytes`. Replace it
     /// before [`services`] to inject another fetcher (tests do).
@@ -134,6 +138,7 @@ impl Settings {
             session,
             oauth,
             signing,
+            credential_keys,
             dpop,
             clients,
             registration,
@@ -259,6 +264,7 @@ impl Settings {
             log,
             key_sealer,
             rotation_interval: Duration::from_secs(signing.rotation_interval_secs),
+            credential_keys,
             metadata_document_fetcher,
             metadata: metadata_config(&metadata)?,
         })
@@ -292,6 +298,7 @@ pub fn services(
     key_sealer: Option<Arc<dyn KeySealer>>,
     metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
     metadata: MetadataConfig,
+    credential_keys: Option<CredentialKeyConfig>,
 ) -> anyhow::Result<Services> {
     let mut builder = Komainu::builder()
         .store(store)
@@ -303,6 +310,9 @@ pub fn services(
     }
     if let Some(fetcher) = metadata_document_fetcher {
         builder = builder.with_metadata_document_fetcher(fetcher);
+    }
+    if let Some(config) = credential_keys {
+        builder = builder.credential_keys(config);
     }
     let komainu = builder.build()?;
     Ok(Services { komainu })

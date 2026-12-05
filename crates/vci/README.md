@@ -169,7 +169,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 # }
 ```
 
-Supported: issuance of `dc+sd-jwt` with the `jwt` key proof, one Credential or a batch up to the `batch_size` of the metadata, immediately or deferred (see below), and notifications. Not supported: encryption of the request and the response (§10), `mso_mdoc` (the endpoint cannot be built when the metadata has one), and the other proof types. A configuration is allowed by the `scope` of the access token or by an `openid_credential` element of its `authorization_details` (the authorization server needs `KomainuBuilder::credential_datasets` for the latter).
+Supported: issuance of `dc+sd-jwt` and (feature `mso-mdoc`, below) `mso_mdoc` with the `jwt` key proof, one Credential or a batch up to the `batch_size` of the metadata, immediately or deferred (see below), and notifications. Not supported: encryption of the request and the response (§10) and the other proof types. A configuration is allowed by the `scope` of the access token or by an `openid_credential` element of its `authorization_details` (the authorization server needs `KomainuBuilder::credential_datasets` for the latter).
 
 ## Deferred Credential Endpoint and Notification Endpoint
 
@@ -247,6 +247,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 #     demo::run().unwrap();
 # }
 ```
+
+## mdoc (`mso_mdoc`)
+
+With the feature `mso-mdoc` (it enables `credential-endpoint`; `komainu-mdoc` is re-exported as `komainu_vci::mdoc`), the endpoint issues `mso_mdoc` Credentials (Appendix A.2): an `IssuerSigned` of ISO/IEC 18013-5, CBOR encoded and then base64url encoded. Give the builder an `MdocSigner` (`CredentialEndpointBuilder::mdoc_signer`; `begin()` fixes a Document Signer certificate chain and its ES256 key for one Credential) and return the elements of each name space from your `CredentialDataSource` with `CredentialData::mdoc()` and `mdoc_namespace(name_space, elements)`. The configuration needs `key_binding` with ES256 proofs and a signing algorithm of -7 or -9. The proof key becomes the `deviceKey` of the Mobile Security Object, and `validFrom` and `validUntil` come from `CredentialData::not_before` and `expires_at` (default `mdoc_validity`, 365 days, never beyond the certificate's `notAfter`). With the feature `status-list`, the MSO also gets a `status`. A `Pending` answer, the Deferred Credential Endpoint and the `notification_id` work as for `dc+sd-jwt`; the deferred `deviceKey` is the proof key kept in the `IssuanceStore`. The checklist is [docs/security/iso18013-5.md](https://github.com/ryoshrimp/komainu/blob/main/docs/security/iso18013-5.md).
 
 ## Credential Offer
 

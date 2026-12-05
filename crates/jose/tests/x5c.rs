@@ -36,6 +36,13 @@ fn header(token: &str) -> String {
 }
 
 #[test]
+fn leaf_names_are_rfc4514_strings() {
+    let chain = chain();
+    assert_eq!(chain.leaf_subject(), "CN=komainu test leaf");
+    assert_eq!(chain.leaf_issuer(), "CN=komainu test CA");
+}
+
+#[test]
 fn from_der_keeps_bytes_and_order() {
     let chain = chain();
     assert_eq!(chain.certificates(), &[der(LEAF_PEM), der(CA_PEM)]);

@@ -123,6 +123,12 @@ pub enum AuditKind {
     SigningKeyDeleted,
     /// A signing key was revoked (deleted on request).
     SigningKeyRevoked,
+    /// An issuer (credential) signing key was created.
+    CredentialKeyCreated,
+    /// A certificate was attached to an issuer signing key.
+    CredentialKeyCertificateAttached,
+    /// An issuer signing key was revoked (deleted on request).
+    CredentialKeyRevoked,
 }
 
 impl AuditKind {
@@ -175,6 +181,9 @@ impl AuditKind {
             Self::SigningKeyRetired => "signing_key.retired",
             Self::SigningKeyDeleted => "signing_key.deleted",
             Self::SigningKeyRevoked => "signing_key.revoked",
+            Self::CredentialKeyCreated => "credential_key.created",
+            Self::CredentialKeyCertificateAttached => "credential_key.certificate_attached",
+            Self::CredentialKeyRevoked => "credential_key.revoked",
         }
     }
 }

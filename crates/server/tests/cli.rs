@@ -51,6 +51,7 @@ impl Env {
             settings.key_sealer,
             settings.metadata_document_fetcher,
             settings.metadata,
+            None,
         )
         .unwrap()
     }

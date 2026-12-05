@@ -14,6 +14,8 @@
 //! | `reqwest` (default) | [`adapter_reqwest`]: SSRF-safe fetchers of `jwks_uri` and client ID metadata documents; the builder's default fetchers |
 //! | `vci` | `vci`: `komainu-vci` (Credential Issuer metadata, Nonce Endpoint, Credential Endpoint for SD-JWT VC, the Deferred Credential and Notification Endpoints, and the Credential Offer with its QR code), with its features `credential-endpoint`, `credential-offer` and `qr`; with `postgres`, its `PostgresIssuanceStore` |
 //! | `status-list` | `status_list`: `komainu-status-list` (Token Status List, draft-ietf-oauth-status-list-21), and `CredentialEndpointBuilder::status_list` of `vci`; with `postgres`, its `PostgresStore` |
+//! | `mso-mdoc` | `mso_mdoc` Credentials (ISO/IEC 18013-5 mdoc): `komainu-vci/mso-mdoc`, with `vci`; `StoreCredentialSigner::mdoc` |
+//! | `test-util` | [`jose`]`::x509::test_util`: a throwaway CA for tests and examples |
 //!
 //! The router is built for axum 0.8; add `axum = "0.8"` to your own dependencies to merge or
 //! nest it. komainu does not re-export axum.
@@ -64,9 +66,12 @@
 //! ```
 
 mod builder;
+#[cfg(feature = "vci")]
+mod credential_signer;
 
 pub use komainu_application as application;
 pub use komainu_domain as domain;
+pub use komainu_jose as jose;
 
 #[cfg(feature = "std")]
 pub use komainu_adapter_std as adapter_std;
@@ -91,13 +96,17 @@ pub use komainu_status_list as status_list;
 
 pub use komainu_application::{
     ApplicationConfigError, ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest,
-    CredentialNames, ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision,
-    GrantRejection, IssuerStateRequest, KeySealer, PreAuthorizationError, PreAuthorizationService,
-    PreAuthorizedCodeIssued, PreAuthorizedCodeRequest, PresentedClientCredentials, RevokeOutcome,
-    RotationReport, SealError, SigningConfig, SigningConfigError, SigningKeyError,
-    SigningKeyService, SigningKeySummary, TxCodeSpec,
+    CreatedCredentialKey, CredentialKeyConfig, CredentialKeyError, CredentialKeyService,
+    CredentialKeySummary, CredentialNames, ExtensionClientAuth, ExtensionGrant,
+    ExtensionGrantRequest, GrantDecision, GrantRejection, IssuerStateRequest, KeySealer,
+    PreAuthorizationError, PreAuthorizationService, PreAuthorizedCodeIssued,
+    PreAuthorizedCodeRequest, PresentedClientCredentials, RevokeOutcome, RotationReport, SealError,
+    SigningConfig, SigningConfigError, SigningKeyError, SigningKeyService, SigningKeySummary,
+    TxCodeSpec,
 };
-pub use komainu_domain::{ExtensionName, SigningAlgorithm, SigningPolicy};
+pub use komainu_domain::{
+    CredentialKeyStatus, CredentialKeyUsage, ExtensionName, SigningAlgorithm, SigningPolicy,
+};
 
 /// The characters of a `tx_code`.
 ///
@@ -110,6 +119,9 @@ pub use komainu_domain::TxCodeInputMode;
 pub use komainu_adapter_std::AesGcmKeySealer;
 
 pub use builder::{BuildError, Komainu, KomainuBuilder};
+
+#[cfg(feature = "vci")]
+pub use credential_signer::StoreCredentialSigner;
 
 #[cfg(all(doctest, feature = "http"))]
 mod compile_fail;

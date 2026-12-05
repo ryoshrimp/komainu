@@ -166,14 +166,27 @@ pub struct CredentialData {
     pub(crate) expires_at: Option<OffsetDateTime>,
     pub(crate) not_before: Option<OffsetDateTime>,
     pub(crate) status: Option<Map<String, Value>>,
+    /// `(name space, element identifier, value)` in the order given.
+    #[cfg(feature = "mso-mdoc")]
+    pub(crate) mdoc: Vec<(String, String, komainu_cose::cbor::Value)>,
 }
 
 impl std::fmt::Debug for CredentialData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CredentialData")
+        let mut debug = f.debug_struct("CredentialData");
+        debug
             .field("claims", &self.claims.keys().collect::<Vec<_>>())
-            .field("disclosable", &self.disclosable.len())
-            .finish_non_exhaustive()
+            .field("disclosable", &self.disclosable.len());
+        #[cfg(feature = "mso-mdoc")]
+        debug.field(
+            "mdoc",
+            &self
+                .mdoc
+                .iter()
+                .map(|(ns, id, _)| format!("{ns}/{id}"))
+                .collect::<Vec<_>>(),
+        );
+        debug.finish_non_exhaustive()
     }
 }
 
@@ -189,7 +202,39 @@ impl CredentialData {
             expires_at: None,
             not_before: None,
             status: None,
+            #[cfg(feature = "mso-mdoc")]
+            mdoc: Vec::new(),
         }
+    }
+
+    /// Data with no JSON claims, for an `mso_mdoc` Credential built from
+    /// [`mdoc_namespace`](Self::mdoc_namespace) alone.
+    #[cfg(feature = "mso-mdoc")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+    pub fn mdoc() -> Self {
+        Self::new(Map::new())
+    }
+
+    /// Adds the data elements of a name space (mdoc), in the order given. May be called more
+    /// than once, also for the same name space.
+    ///
+    /// An `mso_mdoc` Credential needs at least one element, and a `dc+sd-jwt` Credential must
+    /// have none; either mismatch makes the request fail with a 500. `Debug` shows the
+    /// identifiers only.
+    #[cfg(feature = "mso-mdoc")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+    pub fn mdoc_namespace(
+        mut self,
+        name_space: impl Into<String>,
+        elements: impl IntoIterator<Item = (String, komainu_cose::cbor::Value)>,
+    ) -> Self {
+        let name_space = name_space.into();
+        self.mdoc.extend(
+            elements
+                .into_iter()
+                .map(|(id, value)| (name_space.clone(), id, value)),
+        );
+        self
     }
 
     /// Makes the claim at a JSON Pointer (RFC 6901, for example `/family_name`) selectively

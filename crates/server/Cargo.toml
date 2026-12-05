@@ -41,7 +41,7 @@ url.workspace = true
 reqwest = { workspace = true, features = ["cookies"] }
 testcontainers-modules.workspace = true
 komainu-testkit.workspace = true
-komainu-jose.workspace = true
+komainu-jose = { workspace = true, features = ["test-util"] }
 sqlx.workspace = true
 
 [lints]

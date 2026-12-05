@@ -439,6 +439,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
         settings.key_sealer,
         settings.metadata_document_fetcher,
         settings.metadata,
+        None,
     )
     .unwrap();
     let verify = |token: String| {

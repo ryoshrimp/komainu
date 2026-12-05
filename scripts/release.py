@@ -13,6 +13,7 @@ ORDER = (
     "komainu-jose",
     "komainu-cose",
     "komainu-status-list",
+    "komainu-mdoc",
     "komainu-sd-jwt",
     "komainu-domain",
     "komainu-application",

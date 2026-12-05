@@ -245,6 +245,44 @@ curl http://localhost:8080/jwks
 names an algorithm that is not in `signing.algorithms`, and when the `KID` is malformed. An unknown
 `KID` exits with code 3.
 
+## Issuer keys for mdoc and SD-JWT VC (optional)
+
+A Credential Issuer signs mdoc (`mso_mdoc`) Credentials, and SD-JWT VCs with an `x5c` header, with a
+key that has an X.509 certificate from a CA you trust. komainu keeps these keys in the store: it
+makes the key and gives you a certificate signing request (CSR), you have your CA (for mdoc, the
+IACA of ISO/IEC 18013-5) issue the certificate, and komainu checks the chain and attaches it. The
+keys are sealed with the key encryption key of the previous section, so `signing.encryption_key`
+must be set (this also turns on the authorization server's own signing keys). komainu does not
+check revocation, and it does not rotate these keys.
+
+Name the CA certificates a chain must end in, as PEM files, under `[credential_keys]`:
+
+```toml
+[credential_keys]
+mdoc_trust_anchors = "/etc/komainu/iaca.pem"       # IACA certificates
+sd_jwt_vc_trust_anchors = ""                       # CA certificates for SD-JWT VC; empty: not set
+```
+
+```sh
+komainu credential-key create --usage mdoc --subject "CN=Example Document Signer,O=Example,C=JP"
+# kid: ...  followed by the CSR as PEM. Have the CA issue a certificate from it.
+komainu credential-key attach-cert KID --chain chain.pem   # the leaf first; `-` reads standard input
+komainu credential-key list
+komainu credential-key revoke KID                          # delete a key
+```
+
+`create` and `list` take `--format json`. For `--usage mdoc` the certificate must follow the
+Document Signer profile of ISO/IEC 18013-5 Annex B.1.4, and it must be issued by the IACA directly
+(for example, `countryName` equals the IACA's and the validity is at most 457 days). `attach-cert`
+refuses a certificate that does not hold the key, does not chain to a trust anchor or breaks the
+profile, and the key is used for signing once the certificate is valid. The status of a key is
+`pending_certificate`, `not_yet_valid`, `active` or `expired`, and the key with the latest
+`notBefore` among the active ones signs. `komainu credential-key` exits with code 2 when
+`signing.encryption_key` is empty, the trust anchors of the usage are not set, the subject is
+malformed or the certificate is refused, and with code 3 for an unknown `KID`. `komainu serve` does
+not issue Credentials; see [crates/komainu/examples/mdoc_issuance.rs](../crates/komainu/examples/mdoc_issuance.rs)
+for a library setup.
+
 ## JWT access tokens
 
 By default the access token is an opaque string that only komainu can check. A client can get an

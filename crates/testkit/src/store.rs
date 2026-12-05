@@ -30,6 +30,8 @@ pub struct InMemoryState {
     pub used_assertions: BTreeMap<(AssertionKind, String, String), OffsetDateTime>,
     /// Keyed by `kid`.
     pub signing_keys: BTreeMap<String, ServerSigningKey>,
+    /// Keyed by `kid`.
+    pub credential_signing_keys: BTreeMap<String, CredentialSigningKey>,
     pub audit_events: Vec<AuditEvent>,
 }
 
@@ -184,6 +186,9 @@ impl UnitOfWork for InMemoryUnitOfWork {
         self
     }
     fn signing_keys(&mut self) -> &mut dyn SigningKeyRepository {
+        self
+    }
+    fn credential_signing_keys(&mut self) -> &mut dyn CredentialSigningKeyRepository {
         self
     }
     fn purge(&mut self) -> &mut dyn PurgeRepository {
@@ -1033,6 +1038,65 @@ impl SigningKeyRepository for InMemoryUnitOfWork {
         ready(Ok(self
             .working
             .signing_keys
+            .remove(kid.as_inner())
+            .is_some()))
+    }
+}
+
+impl CredentialSigningKeyRepository for InMemoryUnitOfWork {
+    fn list(&mut self) -> BoxFuture<'_, Result<Vec<CredentialSigningKey>, StoreError>> {
+        let mut keys: Vec<_> = self
+            .working
+            .credential_signing_keys
+            .values()
+            .cloned()
+            .collect();
+        keys.sort_by(|a, b| {
+            (a.created_at(), a.kid().as_inner()).cmp(&(b.created_at(), b.kid().as_inner()))
+        });
+        ready(Ok(keys))
+    }
+
+    fn get(
+        &mut self,
+        kid: &SigningKeyId,
+    ) -> BoxFuture<'_, Result<Option<CredentialSigningKey>, StoreError>> {
+        ready(Ok(self
+            .working
+            .credential_signing_keys
+            .get(kid.as_inner())
+            .cloned()))
+    }
+
+    fn insert(&mut self, key: &CredentialSigningKey) -> BoxFuture<'_, Result<(), StoreError>> {
+        ready(insert_unique(
+            &mut self.working.credential_signing_keys,
+            key.kid().as_inner().clone(),
+            key.clone(),
+        ))
+    }
+
+    fn set_certificate(
+        &mut self,
+        kid: &SigningKeyId,
+        certificate: &CredentialCertificate,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let found = match self.working.credential_signing_keys.get_mut(kid.as_inner()) {
+            Some(stored) => {
+                let mut record = stored.to_record();
+                record.certificate = Some(certificate.clone());
+                *stored = CredentialSigningKey::from_record(record);
+                true
+            }
+            None => false,
+        };
+        ready(Ok(found))
+    }
+
+    fn delete(&mut self, kid: &SigningKeyId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        ready(Ok(self
+            .working
+            .credential_signing_keys
             .remove(kid.as_inner())
             .is_some()))
     }

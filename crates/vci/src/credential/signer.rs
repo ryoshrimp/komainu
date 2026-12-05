@@ -72,3 +72,73 @@ impl SignerError {
         Self(source.into())
     }
 }
+
+/// Signs the `issuerAuth` of an mdoc (ISO/IEC 18013-5 section 9.1.2.4). ES256 only.
+#[cfg(feature = "mso-mdoc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+pub trait MdocSigner: Send + Sync + 'static {
+    /// Starts the signing of one Credential, fixing a certificate chain and its key as a pair.
+    ///
+    /// # Errors
+    ///
+    /// [`SignerError`] when no key is available. Its `Display` is logged.
+    fn begin<'a>(&'a self) -> BoxFuture<'a, Result<Box<dyn MdocSigning>, SignerError>>;
+}
+
+/// The signing of one mdoc: a certificate chain and the key of its first certificate.
+#[cfg(feature = "mso-mdoc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+pub trait MdocSigning: Send + Sync {
+    /// The certificate chain, the leaf first. The key of the leaf is the signing key.
+    fn certificate_chain(&self) -> &CertificateChain;
+
+    /// Signs the COSE `Sig_structure` with ES256 and returns the 64 bytes `r || s`.
+    ///
+    /// # Errors
+    ///
+    /// [`SignerError`] when signing failed. Its `Display` is logged.
+    fn sign<'a>(&'a self, to_be_signed: &'a [u8]) -> BoxFuture<'a, Result<Vec<u8>, SignerError>>;
+}
+
+#[cfg(feature = "mso-mdoc")]
+struct KeySigning {
+    key: SigningKey,
+    chain: CertificateChain,
+}
+
+#[cfg(feature = "mso-mdoc")]
+impl MdocSigning for KeySigning {
+    fn certificate_chain(&self) -> &CertificateChain {
+        &self.chain
+    }
+
+    fn sign<'a>(&'a self, to_be_signed: &'a [u8]) -> BoxFuture<'a, Result<Vec<u8>, SignerError>> {
+        Box::pin(async move {
+            self.key
+                .sign_message(to_be_signed)
+                .map_err(SignerError::new)
+        })
+    }
+}
+
+/// Signs with the ES256 key and the chain given to [`KeySigner::with_x5c`]. `begin` fails
+/// without either.
+#[cfg(feature = "mso-mdoc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+impl MdocSigner for KeySigner {
+    fn begin<'a>(&'a self) -> BoxFuture<'a, Result<Box<dyn MdocSigning>, SignerError>> {
+        Box::pin(async move {
+            match &self.x5c {
+                Some(chain) if self.key.algorithm() == komainu_jose::Algorithm::Es256 => {
+                    Ok(Box::new(KeySigning {
+                        key: self.key.clone(),
+                        chain: chain.clone(),
+                    }) as Box<dyn MdocSigning>)
+                }
+                _ => Err(SignerError::new(
+                    "KeySigner needs an ES256 key and an x5c chain for mdoc",
+                )),
+            }
+        })
+    }
+}

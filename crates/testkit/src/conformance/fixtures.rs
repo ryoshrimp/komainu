@@ -225,3 +225,32 @@ pub(super) fn signing_key_with(
 pub(super) fn signing_key_id(s: &str) -> SigningKeyId {
     SigningKeyId::try_new(s.to_owned()).unwrap()
 }
+
+pub(super) fn credential_certificate(not_before: i64, not_after: i64) -> CredentialCertificate {
+    CredentialCertificate {
+        chain: vec![vec![1, 2, 3], vec![4, 5]],
+        not_before: t(not_before),
+        not_after: t(not_after),
+    }
+}
+
+/// A 43-character kid (the `credential_signing_keys` table requires it) that sorts like `s`.
+pub(super) fn credential_kid(s: &str) -> SigningKeyId {
+    signing_key_id(&format!("{s:A<43}"))
+}
+
+pub(super) fn credential_key(
+    kid: &str,
+    created: i64,
+    certificate: Option<CredentialCertificate>,
+) -> CredentialSigningKey {
+    CredentialSigningKey::from_record(CredentialSigningKeyRecord {
+        kid: credential_kid(kid),
+        usage: CredentialKeyUsage::Mdoc,
+        algorithm: SigningAlgorithm::Es256,
+        sealed_private_key: SealedPrivateKey::new(vec![1, 2, 3, 4]).unwrap(),
+        public_jwk: PublicJwk::try_new(format!(r#"{{"kid":"{kid}"}}"#)).unwrap(),
+        certificate,
+        created_at: t(created),
+    })
+}

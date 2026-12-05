@@ -63,6 +63,7 @@ jobs:
       - run: cargo clippy -p komainu-resource-server --all-targets --all-features -- -D warnings
       - run: cargo clippy -p komainu-vci --no-default-features --features credential-offer --all-targets -- -D warnings
       - run: cargo clippy -p komainu --all-targets --features vci -- -D warnings
+      - run: cargo clippy -p komainu --all-targets --all-features -- -D warnings
       - name: komainu-resource-server without features depends on neither reqwest nor komainu-jose
         run: |
           deps=$(cargo tree -p komainu-resource-server -e normal --prefix none)
@@ -155,6 +156,7 @@ jobs:
       - run: cargo test -p komainu-vci --features status-list
       - run: cargo test -p komainu-vci --features credential-offer,qr
       - run: cargo test -p komainu --features vci
+      - run: cargo test -p komainu --features mso-mdoc,test-util
       - run: cargo check -p komainu --features status-list
       - run: cargo check -p komainu-vci --features postgres
 
