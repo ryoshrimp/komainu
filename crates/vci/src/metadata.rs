@@ -375,7 +375,7 @@ impl CredentialIssuerMetadataBuilder {
 }
 
 /// `segment` appended to the path of `issuer`.
-fn endpoint_url(issuer: &Url, segment: &str) -> Url {
+pub(crate) fn endpoint_url(issuer: &Url, segment: &str) -> Url {
     let mut url = issuer.clone();
     let path = if issuer.path().ends_with('/') {
         format!("{}{segment}", issuer.path())

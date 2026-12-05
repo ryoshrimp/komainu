@@ -15,7 +15,12 @@ http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server"]
 postgres = ["dep:komainu-adapter-postgres", "komainu-status-list?/postgres"]
 std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]
-vci = ["dep:komainu-vci", "komainu-vci/credential-endpoint"]
+vci = [
+    "dep:komainu-vci",
+    "komainu-vci/credential-endpoint",
+    "komainu-vci/credential-offer",
+    "komainu-vci/qr",
+]
 status-list = ["vci", "komainu-vci/status-list", "dep:komainu-status-list", "komainu-status-list/axum"]
 
 [dependencies]
