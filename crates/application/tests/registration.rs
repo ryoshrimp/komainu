@@ -297,10 +297,9 @@ fn unsupported_values_are_invalid_client_metadata() {
             json!({ "grant_types": ["authorization_code", "urn:ietf:params:oauth:grant-type:jwt-bearer"] }),
         ),
     ));
-    // Extension and pre-authorized_code names are not registered yet.
+    // Extension names are not registered (pre-authorized_code: see its own test).
     for extra in [
         json!({ "grant_types": ["authorization_code", "urn:example:grant"] }),
-        json!({ "grant_types": ["urn:ietf:params:oauth:grant-type:pre-authorized_code"] }),
         json!({ "token_endpoint_auth_method": "attest_jwt_client_auth" }),
     ] {
         assert_metadata_error(register(&service, with(extra)));
@@ -970,6 +969,54 @@ mod software_statement {
         );
         assert_eq!(rejection_reasons(&fx), vec!["software_statement_invalid"]);
     }
+}
+
+#[test]
+fn pre_authorized_code_needs_credential_datasets() {
+    use komainu_application::{
+        BoxFuture, CredentialDatasetError, CredentialDatasetRequest, CredentialDatasets,
+    };
+    use std::sync::Arc;
+
+    struct Datasets;
+    impl CredentialDatasets for Datasets {
+        fn credential_configuration_ids(&self) -> Vec<String> {
+            vec!["identity_sd_jwt".to_owned()]
+        }
+
+        fn credential_identifiers<'a>(
+            &'a self,
+            _request: CredentialDatasetRequest<'a>,
+        ) -> BoxFuture<'a, Result<Vec<String>, CredentialDatasetError>> {
+            Box::pin(async { Ok(vec!["ds-1".to_owned()]) })
+        }
+    }
+
+    let body = json!({
+        "grant_types": ["urn:ietf:params:oauth:grant-type:pre-authorized_code"],
+        "response_types": []
+    });
+    let (_fx, service) = open_fixture();
+    assert_metadata_error(register(&service, body.clone()));
+
+    let config = config().with_registration(RegistrationPolicy::new(RegistrationMode::Open));
+    let fx = Fixture::with_env(
+        komainu_testkit::TestEnv::new(config).with_credential_datasets(Arc::new(Datasets)),
+    );
+    let service = RegistrationService::new(fx.env.deps.clone());
+    let info = register(&service, body).unwrap();
+    assert_eq!(
+        info.body["grant_types"],
+        json!(["urn:ietf:params:oauth:grant-type:pre-authorized_code"])
+    );
+    // `response_types` follows the grant types: `["code"]` needs `authorization_code`.
+    assert_metadata_error(register(
+        &service,
+        json!({
+            "grant_types": ["urn:ietf:params:oauth:grant-type:pre-authorized_code"],
+            "response_types": ["code"]
+        }),
+    ));
 }
 
 #[test]

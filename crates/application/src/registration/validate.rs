@@ -49,7 +49,9 @@ pub(super) fn validate(
             for item in items {
                 let grant = GrantType::parse_builtin(&item)
                     .or_else(|e| match item.parse() {
-                        Ok(grant @ GrantType::Extension(_)) => Ok(grant),
+                        Ok(grant @ (GrantType::Extension(_) | GrantType::PreAuthorizedCode)) => {
+                            Ok(grant)
+                        }
                         _ => Err(e),
                     })
                     .map_err(domain_error)?;
