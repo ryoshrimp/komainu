@@ -2151,6 +2151,7 @@ dependencies = [
  "komainu-http",
  "komainu-resource-server",
  "komainu-testkit",
+ "komainu-vci",
  "serde_json",
  "thiserror",
  "time",
@@ -2383,6 +2384,8 @@ dependencies = [
  "hmac",
  "http-body-util",
  "komainu-jose",
+ "komainu-resource-server",
+ "komainu-sd-jwt",
  "rand 0.10.4",
  "serde",
  "serde_json",
@@ -2391,6 +2394,7 @@ dependencies = [
  "time",
  "tokio",
  "tower",
+ "tracing",
  "url",
 ]
 
@@ -2885,9 +2889,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkcs1"

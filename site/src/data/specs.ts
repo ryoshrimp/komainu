@@ -538,11 +538,11 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'A verifiable credential is a digital document, such as a driver\'s license or a diploma, that a person keeps in a wallet app. A credential issuer is the service that hands it out. Before the wallet asks for anything, it has to know which credentials the issuer offers, in which formats, and where to ask. This spec has the issuer publish a JSON document for that, then lets the wallet request the credential with an access token from an authorization server.',
-            'komainu has the first part, plus two pieces of the second. The komainu-vci crate builds that metadata document, checks it against the spec, and serves it at the well-known URL that follows from the issuer identifier (a path in the identifier comes after /.well-known/openid-credential-issuer). It also serves the Nonce endpoint, where a wallet gets a fresh c_nonce, and verifies the jwt key proof that a wallet signs with that nonce, which gives you the key to bind the credential to. It cannot issue a credential yet: the Credential endpoint and the rest of the flow are tracked in an issue, and the checklist lists each missing piece.',
+            'komainu has the first part, and most of the second for SD-JWT VC. The komainu-vci crate builds that metadata document, checks it against the spec, and serves it at the well-known URL that follows from the issuer identifier (a path in the identifier comes after /.well-known/openid-credential-issuer). It also serves the Nonce endpoint, where a wallet gets a fresh c_nonce, and verifies the jwt key proof that a wallet signs with that nonce, which gives you the key to bind the credential to. It also has the Credential endpoint, which checks the access token, verifies the key proofs and issues SD-JWT VC credentials immediately, one or a batch, with the claims coming from your own code. It cannot do deferred issuance, notifications or encryption yet, and komainu-server does not serve it: it is a library. The checklist lists each missing piece.',
           ],
           ja: [
             'Verifiable Credential は、運転免許証や卒業証書のようなデジタル文書で、利用者がウォレットアプリに保管します。Credential Issuer は、それを発行するサービスです。ウォレットは何かをリクエストする前に、Credential Issuerがどの Credential をどの形式で提供し、どこに依頼すればよいかを知る必要があります。この仕様では、Credential Issuerがそのための JSON ドキュメントを公開し、そのあとウォレットが認可サーバーのアクセストークンで Credential をリクエストします。',
-            'komainu が対応しているのは前半と、後半の一部です。komainu-vci クレートがメタデータのドキュメントを組み立てて仕様に沿っているかを検査し、Credential Issuer の識別子から決まる well-known の URL（識別子にパスがあれば、/.well-known/openid-credential-issuer のあとにパスが続きます）で配信します。あわせて、ウォレットが新しい c_nonce を受け取る Nonce エンドポイントを配信し、ウォレットがその nonce を入れて署名した jwt 形式の鍵の証明（key proof）を検証して、Credential を結びつける鍵を取り出します。Credential の発行はまだできません。Credential エンドポイントなどの残りは Issue で管理しており、チェックリストに足りない部分を 1 つずつ載せています。',
+            'komainu が対応しているのは前半と、SD-JWT VC に限った後半の大部分です。komainu-vci クレートがメタデータのドキュメントを組み立てて仕様に沿っているかを検査し、Credential Issuer の識別子から決まる well-known の URL（識別子にパスがあれば、/.well-known/openid-credential-issuer のあとにパスが続きます）で配信します。あわせて、ウォレットが新しい c_nonce を受け取る Nonce エンドポイントを配信し、ウォレットがその nonce を入れて署名した jwt 形式の鍵の証明（key proof）を検証して、Credential を結びつける鍵を取り出します。さらに Credential エンドポイントがあり、アクセストークンを確認し、鍵の証明を検証して、SD-JWT VC の Credential をその場で（1 つまたはまとめて）発行します。クレームは利用者側のコードが渡します。遅延発行、通知、暗号化はまだできず、komainu-server では配信しないライブラリーとしての提供です。足りない部分はチェックリストに 1 つずつ載せています。',
           ],
         },
         related: ['rfc9728', 'rfc8414'],
@@ -623,17 +623,17 @@ export const specGroups: SpecGroup[] = [
         urls: ['https://datatracker.ietf.org/doc/html/draft-ietf-oauth-sd-jwt-vc-28'],
         title: { en: 'SD-JWT-based Verifiable Credentials (SD-JWT VC)', ja: 'SD-JWT-based Verifiable Credentials (SD-JWT VC)' },
         summary: {
-          en: 'A credential format built on SD-JWT, with a type (vct) and a way to find the issuer\'s key. komainu issues it as a library. An Internet-Draft.',
-          ja: 'SD-JWT を土台にしたクレデンシャルの形式で、種類（vct）と、発行者の鍵を見つける方法を定めています。komainu は発行側をライブラリーとして提供しています。現時点では Internet-Draft です。',
+          en: 'A credential format built on SD-JWT, with a type (vct) and a way to find the issuer\'s key. komainu issues it, as a library and through the Credential endpoint of komainu-vci. An Internet-Draft.',
+          ja: 'SD-JWT を土台にしたクレデンシャルの形式で、種類（vct）と、発行者の鍵を見つける方法を定めています。komainu は発行側をライブラリーと komainu-vci の Credential エンドポイントで提供しています。現時点では Internet-Draft です。',
         },
         plain: {
           en: [
             'SD-JWT says how to hide claims one by one, but not what a credential looks like. SD-JWT VC adds that: a type name (vct) that tells a verifier what kind of credential it holds, a fixed JOSE type (dc+sd-jwt), a list of claims that must never be hidden, and two ways for a verifier to find the issuer\'s key: an x5c certificate chain in the header, or a JWT VC Issuer Metadata document at /.well-known/jwt-vc-issuer.',
-            'komainu covers the issuer side as libraries: komainu-sd-jwt builds and signs the credential and refuses to hide the claims that must stay visible, komainu-jose writes the x5c header, and komainu-vci publishes the issuer metadata. They are not part of the authorization server yet, and Type Metadata and status lists are not made. The draft is with the RFC Editor and may still change, so the checklist is for draft-28 only.',
+            'komainu covers the issuer side as libraries: komainu-sd-jwt builds and signs the credential and refuses to hide the claims that must stay visible, komainu-jose writes the x5c header, and komainu-vci publishes the issuer metadata and its Credential endpoint issues the credential immediately. These are libraries that you wire in yourself (komainu-server does not serve them), and Type Metadata and status lists are not made. The draft is with the RFC Editor and may still change, so the checklist is for draft-28 only.',
           ],
           ja: [
             'SD-JWT はクレームを 1 つずつ隠す方法を定めていますが、クレデンシャルがどんな形かは定めていません。SD-JWT VC がそれを補います。検証者がクレデンシャルの種類を知るための型名（vct）、固定の JOSE の型（dc+sd-jwt）、隠してはいけないクレームの一覧、そして検証者が発行者の鍵を見つける 2 つの方法（ヘッダーの x5c 証明書チェーン、または /.well-known/jwt-vc-issuer の JWT VC Issuer Metadata）です。',
-            'komainu は発行側をライブラリーとして提供しています。komainu-sd-jwt がクレデンシャルを作って署名し、隠してはいけないクレームを隠そうとすると拒否します。komainu-jose が x5c ヘッダーを書き、komainu-vci が発行者のメタデータを公開します。いずれもまだ認可サーバーには組み込んでおらず、Type Metadata とステータスリストは作りません。このドラフトは RFC Editor 待ちの段階で、内容が変わる可能性があるため、チェックリストは draft-28 のみを対象にしています。',
+            'komainu は発行側をライブラリーとして提供しています。komainu-sd-jwt がクレデンシャルを作って署名し、隠してはいけないクレームを隠そうとすると拒否します。komainu-jose が x5c ヘッダーを書き、komainu-vci が発行者のメタデータを公開し、その Credential エンドポイントがクレデンシャルをその場で発行します。いずれも利用者が自分のアプリに組み込むライブラリーで（komainu-server は配信しません）、Type Metadata とステータスリストは作りません。このドラフトは RFC Editor 待ちの段階で、内容が変わる可能性があるため、チェックリストは draft-28 のみを対象にしています。',
           ],
         },
         related: ['rfc9901', 'oid4vci', 'rfc7800'],

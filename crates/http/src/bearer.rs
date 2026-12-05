@@ -46,6 +46,16 @@ impl TokenVerifier for TokenServiceVerifier {
                     Some(subject) => verified.with_subject(subject.as_inner().clone()),
                     None => verified,
                 };
+                let verified = if info.authorization_details.is_empty() {
+                    verified
+                } else {
+                    verified.with_authorization_details(
+                        info.authorization_details
+                            .iter()
+                            .map(|d| d.as_object().clone())
+                            .collect(),
+                    )
+                };
                 match info.dpop_jkt {
                     Some(jkt) => {
                         verified.with_confirmation(Confirmation::Jkt(jkt.as_str().to_owned()))

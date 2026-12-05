@@ -485,3 +485,44 @@ async fn bad_cnf_makes_the_token_invalid() {
         assert!(verify(&v).await.is_none(), "{cnf}");
     }
 }
+
+// ---- authorization_details ----
+
+#[tokio::test]
+async fn authorization_details_are_read_in_order() {
+    let (_a, v, _) = setup(with(|v| {
+        v["authorization_details"] = json!([{"type": "b"}, {"type": "a", "x": 1}]);
+    }))
+    .await;
+    let token = verify(&v).await.unwrap();
+    let types: Vec<_> = token
+        .authorization_details
+        .iter()
+        .map(|d| &d["type"])
+        .collect();
+    assert_eq!(types, [&json!("b"), &json!("a")]);
+    let (_a, v, _) = setup(with(|v| v["authorization_details"] = json!([]))).await;
+    assert!(verify(&v).await.unwrap().authorization_details.is_empty());
+}
+
+#[tokio::test]
+async fn absent_authorization_details_are_empty() {
+    let (_a, v, _) = setup(active()).await;
+    assert!(verify(&v).await.unwrap().authorization_details.is_empty());
+}
+
+#[tokio::test]
+async fn authorization_details_that_are_not_an_array_make_the_token_invalid() {
+    for value in [json!(null), json!("x"), json!({"type": "a"}), json!(1)] {
+        let (_a, v, _) = setup(with(|v| v["authorization_details"] = value.clone())).await;
+        assert!(verify(&v).await.is_none(), "{value}");
+    }
+}
+
+#[tokio::test]
+async fn a_non_object_authorization_detail_makes_the_token_invalid() {
+    for value in [json!([{"type": "a"}, "x"]), json!([null]), json!([[]])] {
+        let (_a, v, _) = setup(with(|v| v["authorization_details"] = value.clone())).await;
+        assert!(verify(&v).await.is_none(), "{value}");
+    }
+}

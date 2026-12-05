@@ -63,9 +63,16 @@ pub struct CredentialIssuerMetadata {
         skip_serializing_if = "Option::is_none"
     )]
     nonce_endpoint: Option<Url>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    batch_credential_issuance: Option<BatchCredentialIssuance>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     display: Vec<IssuerDisplay>,
     credential_configurations_supported: Configurations,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+struct BatchCredentialIssuance {
+    batch_size: u32,
 }
 
 fn serialize_url<S: Serializer>(url: &Url, s: S) -> Result<S::Ok, S::Error> {
@@ -134,6 +141,7 @@ impl CredentialIssuerMetadata {
             authorization_servers: Vec::new(),
             display: Vec::new(),
             configurations: Vec::new(),
+            batch_size: None,
         }
     }
 
@@ -149,8 +157,9 @@ impl CredentialIssuerMetadata {
 
     /// `{credential_issuer}/credential`.
     ///
-    /// This crate does not serve the Credential endpoint yet, so a request to this URL gets no
-    /// answer from it (a 404 unless the embedding application provides one).
+    /// With the `credential-endpoint` feature, serve it with `CredentialEndpoint::router`.
+    /// Without the feature, this crate does not answer at this URL (a 404 unless the embedding
+    /// application provides one).
     pub fn credential_endpoint(&self) -> &Url {
         &self.credential_endpoint
     }
@@ -161,6 +170,11 @@ impl CredentialIssuerMetadata {
     /// Serve it with [`NonceIssuer::router`](crate::NonceIssuer::router).
     pub fn nonce_endpoint(&self) -> Option<&Url> {
         self.nonce_endpoint.as_ref()
+    }
+
+    /// `batch_credential_issuance.batch_size`, if declared.
+    pub fn batch_size(&self) -> Option<u32> {
+        self.batch_credential_issuance.map(|b| b.batch_size)
     }
 
     /// The ids of the configurations in the order they were added.
@@ -262,6 +276,7 @@ pub struct CredentialIssuerMetadataBuilder {
     authorization_servers: Vec<String>,
     display: Vec<IssuerDisplay>,
     configurations: Vec<(String, CredentialConfiguration)>,
+    batch_size: Option<u32>,
 }
 
 impl CredentialIssuerMetadataBuilder {
@@ -292,9 +307,16 @@ impl CredentialIssuerMetadataBuilder {
         self
     }
 
+    /// Declares batch issuance (OID4VCI 1.0 section 12.2.4): a Credential Request may carry up
+    /// to `batch_size` proofs. Must be 2 or more.
+    pub fn batch_size(mut self, batch_size: u32) -> Self {
+        self.batch_size = Some(batch_size);
+        self
+    }
+
     /// Checks everything and returns the metadata, or the first error found: the issuer, the
     /// authorization servers in order, the issuer's display, the presence of a configuration, then
-    /// each configuration in order (its id, then its own checks).
+    /// each configuration in order (its id, then its own checks), then the batch size.
     ///
     /// # Errors
     ///
@@ -331,6 +353,9 @@ impl CredentialIssuerMetadataBuilder {
                     source,
                 })?;
         }
+        if self.batch_size.is_some_and(|n| n < 2) {
+            return Err(MetadataError::InvalidBatchSize);
+        }
         let has_key_binding = self
             .configurations
             .iter()
@@ -338,6 +363,9 @@ impl CredentialIssuerMetadataBuilder {
         Ok(CredentialIssuerMetadata {
             credential_endpoint: endpoint_url(&issuer, "credential"),
             nonce_endpoint: has_key_binding.then(|| endpoint_url(&issuer, "nonce")),
+            batch_credential_issuance: self
+                .batch_size
+                .map(|batch_size| BatchCredentialIssuance { batch_size }),
             credential_issuer: self.credential_issuer,
             authorization_servers: self.authorization_servers,
             display: self.display,

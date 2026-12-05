@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 
+use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
 use crate::{BearerToken, Confirmation};
@@ -25,7 +26,8 @@ pub trait TokenVerifier: Send + Sync + 'static {
 }
 
 /// What a valid token stands for. Build it with [`VerifiedToken::new`],
-/// [`VerifiedToken::with_subject`] and [`VerifiedToken::with_confirmation`].
+/// [`VerifiedToken::with_subject`], [`VerifiedToken::with_confirmation`] and
+/// [`VerifiedToken::with_authorization_details`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct VerifiedToken {
@@ -43,6 +45,9 @@ pub struct VerifiedToken {
     /// The sender constraint (the `cnf` claim). `None` for a Bearer token.
     /// [`BearerLayer`](crate::BearerLayer) answers `401 invalid_token` to a token that has one.
     pub confirmation: Option<Confirmation>,
+    /// The `authorization_details` of the token (RFC 9396), in the order the authorization
+    /// server gave them. Empty when the token has none.
+    pub authorization_details: Vec<Map<String, Value>>,
 }
 
 impl VerifiedToken {
@@ -60,6 +65,7 @@ impl VerifiedToken {
             audiences,
             expires_at,
             confirmation: None,
+            authorization_details: Vec::new(),
         }
     }
 
@@ -74,6 +80,25 @@ impl VerifiedToken {
     pub fn with_confirmation(mut self, confirmation: Confirmation) -> Self {
         self.confirmation = Some(confirmation);
         self
+    }
+
+    /// Sets the authorization details.
+    pub fn with_authorization_details(mut self, details: Vec<Map<String, Value>>) -> Self {
+        self.authorization_details = details;
+        self
+    }
+}
+
+/// Reads the `authorization_details` member. Absent is empty; anything but an array of objects
+/// is `None` (the token is then rejected). The contents of the objects are not checked.
+#[cfg(any(feature = "jwt", feature = "introspection"))]
+pub(crate) fn parse_authorization_details(
+    value: Option<&Value>,
+) -> Option<Vec<Map<String, Value>>> {
+    match value {
+        None => Some(Vec::new()),
+        Some(Value::Array(items)) => items.iter().map(|item| item.as_object().cloned()).collect(),
+        Some(_) => None,
     }
 }
 

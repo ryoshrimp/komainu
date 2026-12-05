@@ -22,6 +22,26 @@ a breaking change bumps the minor version.
   `VerifyingKey::from_p256_coordinates` and `VerifyingKey::from_p256_sec1` convert a P-256 key
   from and to its coordinates or SEC1 encoding
   ([#38](https://github.com/ryoshrimp/komainu/issues/38)).
+- `komainu-vci` has the Credential Endpoint (OpenID4VCI 1.0 §8) behind the feature
+  `credential-endpoint`: `CredentialEndpoint` answers `POST {credential_issuer}/credential` behind a
+  `BearerLayer`, checks the `jwt` key proofs (one Credential for each key, up to `batch_size`),
+  and issues `dc+sd-jwt` Credentials immediately. You give it a `CredentialDataSource` for the
+  claims and a `CredentialSigner` (`KeySigner` for a key in memory, optionally with `x5c`). A
+  configuration is allowed by the `scope` of the token or by an `openid_credential` element of its
+  `authorization_details`. Deferred and Notification Endpoints, encryption and `mso_mdoc` are not
+  supported. `CredentialIssuerMetadataBuilder::batch_size` publishes
+  `batch_credential_issuance`. The checklist is [docs/security/oid4vci.md](docs/security/oid4vci.md)
+  ([#36](https://github.com/ryoshrimp/komainu/issues/36)).
+- `komainu-resource-server`: `VerifiedToken::authorization_details` (with
+  `VerifiedToken::with_authorization_details`), filled by `JwtVerifier` and `IntrospectionVerifier`.
+- The authorization server supports `authorization_details` of type `openid_credential`
+  (OpenID4VCI §5.1.1, §6.2): the port `CredentialDatasets` (in `komainu::application::port`),
+  `KomainuBuilder::credential_datasets`, and `AuthorizationDetailsPolicy::enrich`, which puts
+  `credential_identifiers` in the token response, the JWT access token and the introspection
+  answer. `BuildError::AuthorizationDetailsTypeConflict` is a new variant when the type is defined
+  twice. `komainu-server` does not use it.
+- `komainu`: the feature `vci` re-exports `komainu-vci` as `komainu::vci`, with its feature
+  `credential-endpoint`.
 - `komainu-jose` can sign a JWS with its public key in the `jwk` header (`SignOptions::embed_jwk`)
   and verify one with that key (`jws::verify_embedded_jwk`, which returns `EmbeddedKeyVerified`).
   It rejects `x5c`, `x5u` and `jku`, private key parameters in `jwk`, and a key that does not
@@ -57,8 +77,7 @@ a breaking change bumps the minor version.
   `nonce_endpoint` when a configuration has `key_binding`. `ProofVerifier` checks the `jwt` proof of a
   Credential Request (Appendix F.1: `typ`, algorithm, the `jwk` header, `aud`, `iss`, `iat`, and the
   `c_nonce`) and returns the key to bind the credential to; it always requires a nonce. The crate
-  depends on no komainu crate other than `komainu-jose`. There is no Credential endpoint yet, so komainu cannot issue
-  credentials, and the metadata must not be published in production until it exists. The checklist is
+  depends on no komainu crate other than `komainu-jose` (without the feature `credential-endpoint`). The checklist is
   [docs/security/oid4vci.md](docs/security/oid4vci.md).
 - The `cnf` claim (RFC 7800) and JWK Thumbprint URI (RFC 9278), as parts for DPoP
   ([#32](https://github.com/ryoshrimp/komainu/issues/32)). `komainu-jose` has `JwkThumbprint`,

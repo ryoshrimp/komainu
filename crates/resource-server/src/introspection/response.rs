@@ -2,6 +2,7 @@
 
 use crate::confirmation::parse_cnf;
 use crate::scope::parse_scope;
+use crate::verifier::parse_authorization_details;
 use crate::{Confirmation, VerifiedToken};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -87,7 +88,9 @@ pub(crate) fn to_verified(
     if dpop && !matches!(confirmation, Some(Confirmation::Jkt(_))) {
         return None;
     }
-    let mut token = VerifiedToken::new(client_id, scopes, audiences, expires_at);
+    let authorization_details = parse_authorization_details(members.get("authorization_details"))?;
+    let mut token = VerifiedToken::new(client_id, scopes, audiences, expires_at)
+        .with_authorization_details(authorization_details);
     if let Some(sub) = subject {
         token = token.with_subject(sub);
     }

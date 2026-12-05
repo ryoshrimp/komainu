@@ -6,6 +6,7 @@ use std::pin::Pin;
 mod authenticator;
 mod authorization_details;
 mod clock;
+mod credential_datasets;
 mod jwks;
 mod metadata_document;
 mod password;
@@ -17,11 +18,14 @@ mod subject;
 
 pub use authenticator::{AuthenticationOutcome, LoginCredentials, ResourceOwnerAuthenticator};
 pub use authorization_details::{
-    AuthorizationDetailContext, AuthorizationDetailRejection, AuthorizationDetailStage,
-    AuthorizationDetailTypeDefinition, AuthorizationDetailsPolicy,
-    ConfiguredAuthorizationDetailsPolicy,
+    AuthorizationDetailContext, AuthorizationDetailEnrichContext, AuthorizationDetailEnrichError,
+    AuthorizationDetailRejection, AuthorizationDetailStage, AuthorizationDetailTypeDefinition,
+    AuthorizationDetailsPolicy, ConfiguredAuthorizationDetailsPolicy,
 };
 pub use clock::Clock;
+pub use credential_datasets::{
+    CredentialDatasetError, CredentialDatasetRequest, CredentialDatasets, CredentialDetailsPolicy,
+};
 pub use jwks::{JwksFetchError, JwksFetcher};
 pub use metadata_document::{
     FetchedMetadataDocument, MetadataDocumentFetchError, MetadataDocumentFetcher,

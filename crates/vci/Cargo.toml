@@ -1,6 +1,6 @@
 [package]
 name = "komainu-vci"
-description = "Credential Issuer support for komainu: OpenID for Verifiable Credential Issuance 1.0 Credential Issuer metadata, Nonce Endpoint and key proof verification"
+description = "Credential Issuer support for komainu: OpenID for Verifiable Credential Issuance 1.0 Credential Issuer metadata, Nonce Endpoint, key proof verification and Credential Endpoint"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,10 +8,19 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["openid4vci", "verifiable-credentials", "oauth2", "sd-jwt", "mdoc"]
 categories = ["authentication", "web-programming::http-server"]
+exclude = ["tests/fixtures/"]
 
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# Credential endpoint (OID4VCI section 8): signer and endpoint.
+credential-endpoint = [
+    "dep:komainu-resource-server",
+    "dep:komainu-sd-jwt",
+    "dep:tracing",
+]
 
 [dependencies]
 axum.workspace = true
@@ -25,6 +34,9 @@ sha2.workspace = true
 rand.workspace = true
 base64.workspace = true
 time.workspace = true
+komainu-resource-server = { workspace = true, optional = true, default-features = false }
+komainu-sd-jwt = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }
@@ -33,3 +45,7 @@ http-body-util.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "credential"
+required-features = ["credential-endpoint"]

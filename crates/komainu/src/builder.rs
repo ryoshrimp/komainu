@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use komainu_application::client_metadata::ClientMetadataDocumentResolver;
+use komainu_application::port::{CredentialDatasets, CredentialDetailsPolicy};
 use komainu_application::{
     AdminService, ApplicationConfig, ApplicationConfigError, AssertionSubjectResolver,
     AuthorizationDetailsPolicy, AuthorizationService, BuiltinAuthenticator, Clock,
@@ -139,6 +140,7 @@ pub struct KomainuBuilder {
     metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
     subject_resolver: Option<Arc<dyn AssertionSubjectResolver>>,
     authorization_details: Option<Arc<dyn AuthorizationDetailsPolicy>>,
+    credential_datasets: Option<Arc<dyn CredentialDatasets>>,
     key_sealer: Option<Arc<dyn KeySealer>>,
     #[cfg(feature = "http")]
     http_config: Option<HttpConfig>,
@@ -233,6 +235,29 @@ impl KomainuBuilder {
         policy: Arc<dyn AuthorizationDetailsPolicy>,
     ) -> Self {
         self.authorization_details = Some(policy);
+        self
+    }
+
+    /// Enables the `openid_credential` authorization details type (OID4VCI 1.0 section 5.1.1)
+    /// and puts `credential_identifiers` from `datasets` into token responses, JWT access
+    /// tokens and introspection responses.
+    ///
+    /// The policy in use (the one from [`authorization_details_policy`](Self::authorization_details_policy)
+    /// or the default) is wrapped, so it must not support `openid_credential` itself
+    /// ([`BuildError::AuthorizationDetailsTypeConflict`]). `openid_credential` appears in
+    /// `authorization_details_types_supported`. Elements are accepted in authorization requests
+    /// only, not in `client_credentials` or jwt-bearer token requests.
+    ///
+    /// A wallet client must be registered with `openid_credential` among its allowed
+    /// authorization details types and, when it sends `locations`, with the Credential Issuer
+    /// identifier in `access_token_audiences`.
+    ///
+    /// `credential_identifiers` make the access token larger: with up to 10 elements of 10
+    /// identifiers of 64 bytes each, a JWT access token can reach about 9 KB. The default token
+    /// length limit of the `komainu-resource-server` JWT and introspection verifiers is 8192
+    /// bytes, so raise it there when you use many elements and identifiers.
+    pub fn credential_datasets(mut self, datasets: Arc<dyn CredentialDatasets>) -> Self {
+        self.credential_datasets = Some(datasets);
         self
     }
 
@@ -340,6 +365,24 @@ impl KomainuBuilder {
                 application_config.authorization_details_types.clone(),
             ))
         });
+        let authorization_details: Arc<dyn AuthorizationDetailsPolicy> =
+            match self.credential_datasets {
+                None => authorization_details,
+                Some(datasets) => {
+                    let own = CredentialDetailsPolicy::OPENID_CREDENTIAL;
+                    if authorization_details
+                        .supported_types()
+                        .iter()
+                        .any(|t| t.as_str() == own)
+                    {
+                        return Err(BuildError::AuthorizationDetailsTypeConflict(own.to_owned()));
+                    }
+                    Arc::new(CredentialDetailsPolicy::new(
+                        authorization_details,
+                        datasets,
+                    ))
+                }
+            };
         let supported_types = authorization_details.supported_types();
         let allowed_types = [
             &application_config
@@ -495,6 +538,11 @@ pub enum BuildError {
     /// `AuthorizationDetailsPolicy` does not support. Holds the `type`.
     #[error("allowed_authorization_details_types names an unsupported type: {0}")]
     UnsupportedAuthorizationDetailsType(String),
+    /// `credential_datasets` was given, and the authorization details policy (or
+    /// `authorization_details_types` in the configuration) also supports the
+    /// `openid_credential` type. Holds the type.
+    #[error("authorization details type {0} is defined twice")]
+    AuthorizationDetailsTypeConflict(String),
     /// `MetadataConfig::signed_metadata` is on but `ApplicationConfig::signing` is `None`.
     #[cfg(feature = "http")]
     #[error("signed metadata requires signing; set ApplicationConfig::signing")]

@@ -12,6 +12,7 @@
 //! | `postgres` (default) | [`adapter_postgres`]: the PostgreSQL store |
 //! | `http` (default) | [`http`]: the axum router and the screens; [`Komainu::router`]; [`resource_server`]: Bearer token helpers and protected resource metadata (without the `jwt` and `introspection` verifiers) |
 //! | `reqwest` (default) | [`adapter_reqwest`]: SSRF-safe fetchers of `jwks_uri` and client ID metadata documents; the builder's default fetchers |
+//! | `vci` | `vci`: `komainu-vci` (Credential Issuer metadata, Nonce Endpoint and Credential Endpoint for SD-JWT VC), with its feature `credential-endpoint` |
 //!
 //! The router is built for axum 0.8; add `axum = "0.8"` to your own dependencies to merge or
 //! nest it. komainu does not re-export axum.
@@ -80,6 +81,9 @@ pub use komainu_http as http;
 
 #[cfg(feature = "http")]
 pub use komainu_resource_server as resource_server;
+
+#[cfg(feature = "vci")]
+pub use komainu_vci as vci;
 
 pub use komainu_application::{
     ApplicationConfigError, KeySealer, RevokeOutcome, RotationReport, SealError, SigningConfig,

@@ -1,4 +1,6 @@
-use komainu_domain::{AuthorizationDetail, AuthorizationDetailType, ClientId, GrantType};
+use komainu_domain::{AuthorizationDetail, AuthorizationDetailType, ClientId, GrantType, Subject};
+
+use super::BoxFuture;
 
 /// Where an `authorization_details` element is being validated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +47,35 @@ impl AuthorizationDetailRejection {
     }
 }
 
+/// The context of [`AuthorizationDetailsPolicy::enrich`].
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct AuthorizationDetailEnrichContext<'a> {
+    /// The client the token is issued to.
+    pub client_id: &'a ClientId,
+    /// The resource owner of the grant. `None` for a grant without a resource owner.
+    pub subject: Option<&'a Subject>,
+}
+
+impl<'a> AuthorizationDetailEnrichContext<'a> {
+    /// Creates a context, so that a custom [`AuthorizationDetailsPolicy`] can be unit tested.
+    pub fn new(client_id: &'a ClientId, subject: Option<&'a Subject>) -> Self {
+        Self { client_id, subject }
+    }
+}
+
+/// Why an element could not be completed by [`AuthorizationDetailsPolicy::enrich`].
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum AuthorizationDetailEnrichError {
+    /// The element cannot be issued (`invalid_authorization_details`).
+    #[error("the authorization details element was rejected")]
+    Rejected,
+    /// The element could not be completed (`server_error`). `Display` is logged.
+    #[error("completing an authorization details element failed: {0}")]
+    Failed(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
 /// Validates and describes `authorization_details` elements (RFC 9396) per `type`.
 pub trait AuthorizationDetailsPolicy: Send + Sync + 'static {
     /// The `type` values this server supports. Used for the authorization server metadata and
@@ -69,6 +100,27 @@ pub trait AuthorizationDetailsPolicy: Send + Sync + 'static {
 
     /// A one-line description for the consent screen. `None`: no description.
     fn describe(&self, detail: &AuthorizationDetail) -> Option<String>;
+
+    /// Completes an element of a token about to be issued, for example by adding members that
+    /// the authorization server decides (OID4VCI `credential_identifiers`). Called once per
+    /// element, after narrowing, on every token issuance with `authorization_details`. The
+    /// returned element goes to the token response and the access token, not to the grant.
+    ///
+    /// The default returns the element unchanged.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthorizationDetailEnrichError::Rejected`] makes the token request fail with
+    /// `invalid_authorization_details`, [`AuthorizationDetailEnrichError::Failed`] with
+    /// `server_error`.
+    fn enrich<'a>(
+        &'a self,
+        detail: &'a AuthorizationDetail,
+        ctx: AuthorizationDetailEnrichContext<'a>,
+    ) -> BoxFuture<'a, Result<AuthorizationDetail, AuthorizationDetailEnrichError>> {
+        let _ = ctx;
+        Box::pin(async move { Ok(detail.clone()) })
+    }
 }
 
 /// A `type` the server supports, with its consent-screen description.

@@ -15,6 +15,7 @@ http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server"]
 postgres = ["dep:komainu-adapter-postgres"]
 std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]
+vci = ["dep:komainu-vci", "komainu-vci/credential-endpoint"]
 
 [dependencies]
 komainu-domain.workspace = true
@@ -25,6 +26,7 @@ komainu-resource-server = { workspace = true, optional = true }
 komainu-adapter-postgres = { workspace = true, optional = true }
 komainu-adapter-std = { workspace = true, optional = true }
 komainu-adapter-reqwest = { workspace = true, optional = true }
+komainu-vci = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [[example]]
@@ -41,6 +43,10 @@ required-features = ["http", "std"]
 
 [[test]]
 name = "resource_server"
+required-features = ["http", "std"]
+
+[[test]]
+name = "credential_datasets"
 required-features = ["http", "std"]
 
 [dev-dependencies]

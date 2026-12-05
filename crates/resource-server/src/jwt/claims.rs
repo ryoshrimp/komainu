@@ -2,6 +2,7 @@
 
 use crate::VerifiedToken;
 use crate::confirmation::parse_cnf;
+use crate::verifier::parse_authorization_details;
 use komainu_jose::VerifyingKey;
 use komainu_jose::jwt::{Audience, Decoded};
 use serde::{Deserialize, Deserializer};
@@ -16,6 +17,9 @@ pub(crate) struct AccessTokenClaims {
     /// Absent is `None`; `null` is `Some(Value::Null)` (which makes the token invalid).
     #[serde(default, deserialize_with = "present")]
     cnf: Option<Value>,
+    /// Absent is `None`; `null` is `Some(Value::Null)` (which makes the token invalid).
+    #[serde(default, deserialize_with = "present")]
+    authorization_details: Option<Value>,
 }
 
 fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
@@ -54,7 +58,9 @@ pub(crate) fn to_verified(decoded: Decoded<AccessTokenClaims>) -> Option<Verifie
         None => None,
         Some(value) => Some(parse_cnf(value, Some(jwk_thumbprint)).ok()?),
     };
-    let mut token = VerifiedToken::new(custom.client_id, scopes, audiences, exp);
+    let authorization_details = parse_authorization_details(custom.authorization_details.as_ref())?;
+    let mut token = VerifiedToken::new(custom.client_id, scopes, audiences, exp)
+        .with_authorization_details(authorization_details);
     if let Some(confirmation) = confirmation {
         token = token.with_confirmation(confirmation);
     }

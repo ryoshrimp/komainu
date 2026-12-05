@@ -80,11 +80,17 @@ Grants and endpoints:
   `komainu-resource-server` reads `cnf` into `VerifiedToken::confirmation`. `BearerLayer` answers
   `401 invalid_token` to a token that has `cnf`, because it does not accept a sender-constrained
   token as a Bearer token. The authorization server does not issue such tokens yet (DPoP, #32)
-- Credential Issuer metadata ([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §12.2): the `komainu-vci` crate builds and checks the
-  JSON document (Credential configurations for `dc+sd-jwt` and `mso_mdoc`, their claims and
-  display) and an axum `Router` that serves it at `/.well-known/openid-credential-issuer` plus the
-  issuer's path. There is no Credential endpoint yet, so komainu cannot issue credentials; do not
-  publish this metadata in production until it exists
+- Credential Issuer metadata and the Credential Endpoint ([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §8, §12.2): the
+  `komainu-vci` crate builds and checks the metadata (Credential configurations for `dc+sd-jwt`
+  and `mso_mdoc`, their claims and display, `batch_size`) and serves it with an axum `Router`.
+  With its feature `credential-endpoint` (the `vci` feature of `komainu`), `CredentialEndpoint`
+  issues SD-JWT VCs immediately: access token check with `BearerLayer`, `jwt` key proof, one
+  Credential or a batch, claims from your `CredentialDataSource`, signing with a
+  `CredentialSigner`. The authorization server accepts `authorization_details` of type
+  `openid_credential` and returns `credential_identifiers` when you give
+  `KomainuBuilder::credential_datasets`. A library only: `komainu-server` does not serve it. The
+  Deferred Credential Endpoint, the Notification Endpoint, encryption, `mso_mdoc`
+  and the Pre-Authorized Code grant are not supported
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
   also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
   `private_key_jwt`, the jwt-bearer grant and the signing algorithms, and `registration_endpoint`
@@ -156,9 +162,8 @@ Grants and endpoints:
 - SD-JWT VC issuance ([draft-ietf-oauth-sd-jwt-vc-28](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-sd-jwt-vc-28)) in `komainu_sd_jwt::vc`: `vct` and the
   SD-JWT VC claims through typed setters, claims that must not be selectively disclosable
   refused, `typ: dc+sd-jwt`, and an `x5c` certificate chain in the header (`komainu-jose`). JWT VC
-  Issuer Metadata (`/.well-known/jwt-vc-issuer`) is in `komainu-vci`. Libraries only; the
-  authorization server does not use them yet, and Type Metadata and Token Status Lists are not
-  made
+  Issuer Metadata (`/.well-known/jwt-vc-issuer`) is in `komainu-vci`, whose Credential Endpoint
+  issues SD-JWT VCs with it. Type Metadata and Token Status Lists are not made
 
 Operations:
 
@@ -516,7 +521,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-adapter-reqwest` | `ReqwestJwksFetcher` and `ReqwestMetadataDocumentFetcher`, which fetch client `jwks_uri` and client ID metadata documents |
 | `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
-| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`) with its own `Router`; depends only on `komainu-jose`; no Credential endpoint yet |
+| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`) with its own `Router`; with the feature `credential-endpoint`, the Credential Endpoint (immediate issuance of `dc+sd-jwt`); depends only on `komainu-jose` (plus `komainu-resource-server` and `komainu-sd-jwt` with that feature) |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
 | `komainu-jose` | JWS, JWK and JWT with RS256 and ES256; JWK Thumbprint types, JWK Thumbprint URI (RFC 9278) and the `cnf` claim (RFC 7800) |

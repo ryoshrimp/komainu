@@ -9,8 +9,9 @@ draft-28 only. The draft is with the RFC Editor and may change before it is publ
 the page is to be checked again then.
 
 komainu covers the Issuer side as a library: `komainu_sd_jwt::vc` builds and signs the credential,
-`komainu-jose` writes the `x5c` header, and `komainu-vci` publishes JWT VC Issuer Metadata. None of
-it is part of the authorization server yet. The caller decides the claims, the times, the
+`komainu-jose` writes the `x5c` header, and `komainu-vci` publishes JWT VC Issuer Metadata and
+issues the credential at its Credential Endpoint. None of it is part of the authorization server
+binary. The caller decides the claims, the times, the
 certificate chain and the transport. komainu does not make or serve Type Metadata (§5 and §6); `vct_integrity` takes a value the caller computed.
 
 - Checked on: 2026-12-02, against the code at the commit that adds this file.
