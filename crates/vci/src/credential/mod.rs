@@ -1,6 +1,7 @@
 //! The Credential endpoint (OID4VCI 1.0 section 8).
 
 mod data;
+mod deferred;
 mod endpoint;
 mod notification;
 mod request;

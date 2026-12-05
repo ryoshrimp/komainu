@@ -33,14 +33,12 @@ impl IdHash {
     }
 
     /// The hash of the ASCII string of an id.
-    #[allow(dead_code)] // used by the endpoints (T2)
     pub(crate) fn of(id: &str) -> Self {
         Self(Sha256::digest(id.as_bytes()).into())
     }
 
     /// A new id of 256 random bits (43 characters of base64url) and its hash. `None` when the
     /// OS gives no random bytes.
-    #[allow(dead_code)] // used by the endpoints (T2)
     pub(crate) fn new_id() -> Option<(String, Self)> {
         let mut bytes = [0u8; ID_BYTES];
         SysRng.try_fill_bytes(&mut bytes).ok()?;

@@ -89,3 +89,26 @@ fn single_member<'a>(object: &'a Map<String, Value>, name: &str) -> Option<&'a V
         None
     }
 }
+
+/// Steps 4 to 6 of a Deferred Credential Request: a JSON object, no response encryption, and the
+/// `transaction_id` string.
+pub(crate) fn parse_deferred(body: &[u8]) -> Result<String, ErrorCode> {
+    let Ok(Value::Object(mut members)) = serde_json::from_slice::<Value>(body) else {
+        return Err("invalid_credential_request");
+    };
+    if members.contains_key("credential_response_encryption") {
+        return Err("invalid_encryption_parameters");
+    }
+    match members.remove("transaction_id") {
+        Some(Value::String(id)) => Ok(id),
+        _ => Err("invalid_credential_request"),
+    }
+}
+
+/// `id` has the shape of a `transaction_id` or `notification_id`: 43 characters of base64url.
+pub(crate) fn is_id(id: &str) -> bool {
+    id.len() == 43
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}

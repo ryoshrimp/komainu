@@ -69,3 +69,7 @@ required-features = ["status-list"]
 [[test]]
 name = "offer"
 required-features = ["credential-offer", "qr"]
+
+[[test]]
+name = "deferred"
+required-features = ["credential-endpoint"]

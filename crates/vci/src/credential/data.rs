@@ -86,7 +86,6 @@ impl Pending {
     }
 
     /// `interval` in whole seconds: rounded up, at least 1.
-    #[allow(dead_code)] // used by the endpoints (T2)
     pub(crate) fn interval_secs(&self) -> u64 {
         self.interval
             .as_secs()

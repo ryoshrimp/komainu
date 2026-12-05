@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use axum::Router;
 use axum::body::Body;
@@ -21,7 +21,8 @@ use komainu_vci::status_list::{
 use komainu_vci::{
     BearerLayer, BoxFuture, Clock, CredentialConfiguration, CredentialData, CredentialDataError,
     CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
-    CredentialIssuerMetadata, CredentialSigner, KeySigner, NonceIssuer, NonceKey, VerifiedToken,
+    CredentialIssuerMetadata, CredentialSigner, InMemoryIssuanceStore, KeySigner, NonceIssuer,
+    NonceKey, Pending, VerifiedToken,
 };
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -437,4 +438,118 @@ async fn a_failure_in_a_batch_is_a_500_and_keeps_the_first_entry_valid() {
         .unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].status, Status::VALID);
+}
+
+/// Answers `Pending` to the Credential Request and the claims (with `status` when
+/// `with_status`) afterwards.
+struct DeferData {
+    with_status: bool,
+    first: AtomicBool,
+}
+
+impl CredentialDataSource for DeferData {
+    fn credential_data<'a>(
+        &'a self,
+        request: &'a CredentialDataRequest<'a>,
+    ) -> BoxFuture<'a, Result<CredentialIssuance, CredentialDataError>> {
+        Box::pin(async move {
+            if !request.deferred && self.first.swap(false, Ordering::SeqCst) {
+                return Ok(Pending::new(std::time::Duration::from_secs(1)).into());
+            }
+            Data {
+                with_status: self.with_status,
+            }
+            .credential_data(request)
+            .await
+        })
+    }
+}
+
+fn deferred_harness(with_status: bool) -> Harness {
+    let metadata = CredentialIssuerMetadata::builder(ISSUER)
+        .credential_configuration(
+            "pid",
+            CredentialConfiguration::sd_jwt_vc("https://issuer.example/pid")
+                .scope("pid")
+                .key_binding(["ES256"]),
+        )
+        .batch_size(3)
+        .deferred_credential_endpoint()
+        .build()
+        .unwrap();
+    let manager = manager(Arc::new(MemoryStore::new()));
+    let signer: Arc<dyn CredentialSigner> = Arc::new(KeySigner::new(key()));
+    let data = DeferData {
+        with_status,
+        first: AtomicBool::new(true),
+    };
+    let endpoint = CredentialEndpoint::builder(&metadata, nonces(), signer, Arc::new(data))
+        .clock(Arc::new(FixedClock))
+        .status_list(manager.clone())
+        .issuance_store(Arc::new(InMemoryIssuanceStore::new()))
+        .build()
+        .unwrap();
+    let bearer = BearerLayer::new(
+        BearerConfig::new(format!("{ISSUER}/credential")).unwrap(),
+        Arc::new(Tokens),
+    );
+    Harness {
+        app: endpoint.router(bearer),
+        manager,
+    }
+}
+
+async fn start(h: &Harness) -> String {
+    let res = send(h, "scope", &request(2)).await;
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+    let body: Value = serde_json::from_slice(&body_bytes(res).await).unwrap();
+    body["transaction_id"].as_str().unwrap().to_owned()
+}
+
+async fn deferred(h: &Harness, id: &str) -> Response<Body> {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/deferred_credential")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, "Bearer scope")
+        .body(Body::from(json!({ "transaction_id": id }).to_string()))
+        .unwrap();
+    h.app.clone().oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_deferred_credential_gets_status_references_and_pending_none() {
+    let h = deferred_harness(false);
+    let id = start(&h).await;
+    // Pending allocates nothing.
+    assert!(
+        h.manager
+            .find(&EntryQuery::new().client_id("wallet"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let refs = references(deferred(&h, &id).await).await;
+    assert_eq!(refs.len(), 2);
+    for (list, idx) in &refs {
+        let entry = h.manager.entry(list, *idx).await.unwrap().unwrap();
+        assert_eq!(entry.context.client_id, "wallet");
+        assert_eq!(entry.context.subject.as_deref(), Some("user-1"));
+        assert_eq!(entry.context.credential_configuration_id, "pid");
+        assert_eq!(entry.context.issued_at, at(NOW));
+    }
+}
+
+#[tokio::test]
+async fn deferred_data_with_its_own_status_is_a_500_and_allocates_nothing() {
+    let h = deferred_harness(true);
+    let id = start(&h).await;
+    assert_empty_500(deferred(&h, &id).await).await;
+    assert!(
+        h.manager
+            .find(&EntryQuery::new().client_id("wallet"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
