@@ -111,6 +111,8 @@ impl CredentialData {
     }
 
     /// The `status` claim as it is (for example a Token Status List reference).
+    ///
+    /// Setting it while the endpoint has a `status_list` makes the request fail with a 500.
     pub fn status(mut self, status: Map<String, Value>) -> Self {
         self.status = Some(status);
         self
