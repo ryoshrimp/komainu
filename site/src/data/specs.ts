@@ -629,14 +629,36 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'SD-JWT says how to hide claims one by one, but not what a credential looks like. SD-JWT VC adds that: a type name (vct) that tells a verifier what kind of credential it holds, a fixed JOSE type (dc+sd-jwt), a list of claims that must never be hidden, and two ways for a verifier to find the issuer\'s key: an x5c certificate chain in the header, or a JWT VC Issuer Metadata document at /.well-known/jwt-vc-issuer.',
-            'komainu covers the issuer side as libraries: komainu-sd-jwt builds and signs the credential and refuses to hide the claims that must stay visible, komainu-jose writes the x5c header, and komainu-vci publishes the issuer metadata and its Credential endpoint issues the credential immediately. These are libraries that you wire in yourself (komainu-server does not serve them), and Type Metadata and status lists are not made. The draft is with the RFC Editor and may still change, so the checklist is for draft-28 only.',
+            'komainu covers the issuer side as libraries: komainu-sd-jwt builds and signs the credential and refuses to hide the claims that must stay visible, komainu-jose writes the x5c header, and komainu-vci publishes the issuer metadata and its Credential endpoint issues the credential immediately. These are libraries that you wire in yourself (komainu-server does not serve them), and Type Metadata is not made (status lists are made by komainu-status-list, see the Token Status List checklist). The draft is with the RFC Editor and may still change, so the checklist is for draft-28 only.',
           ],
           ja: [
             'SD-JWT はクレームを 1 つずつ隠す方法を定めていますが、クレデンシャルがどんな形かは定めていません。SD-JWT VC がそれを補います。検証者がクレデンシャルの種類を知るための型名（vct）、固定の JOSE の型（dc+sd-jwt）、隠してはいけないクレームの一覧、そして検証者が発行者の鍵を見つける 2 つの方法（ヘッダーの x5c 証明書チェーン、または /.well-known/jwt-vc-issuer の JWT VC Issuer Metadata）です。',
-            'komainu は発行側をライブラリーとして提供しています。komainu-sd-jwt がクレデンシャルを作って署名し、隠してはいけないクレームを隠そうとすると拒否します。komainu-jose が x5c ヘッダーを書き、komainu-vci が発行者のメタデータを公開し、その Credential エンドポイントがクレデンシャルをその場で発行します。いずれも利用者が自分のアプリに組み込むライブラリーで（komainu-server は配信しません）、Type Metadata とステータスリストは作りません。このドラフトは RFC Editor 待ちの段階で、内容が変わる可能性があるため、チェックリストは draft-28 のみを対象にしています。',
+            'komainu は発行側をライブラリーとして提供しています。komainu-sd-jwt がクレデンシャルを作って署名し、隠してはいけないクレームを隠そうとすると拒否します。komainu-jose が x5c ヘッダーを書き、komainu-vci が発行者のメタデータを公開し、その Credential エンドポイントがクレデンシャルをその場で発行します。いずれも利用者が自分のアプリに組み込むライブラリーで（komainu-server は配信しません）、Type Metadata は作りません（ステータスリストは komainu-status-list が作ります。Token Status List のチェックリストを見てください）。このドラフトは RFC Editor 待ちの段階で、内容が変わる可能性があるため、チェックリストは draft-28 のみを対象にしています。',
           ],
         },
-        related: ['rfc9901', 'oid4vci', 'rfc7800'],
+        related: ['rfc9901', 'oid4vci', 'rfc7800', 'status-list'],
+        guides: [],
+      },
+      {
+        id: 'status-list',
+        numbers: ['Token Status List draft-21'],
+        urls: ['https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21'],
+        title: { en: 'Token Status List', ja: 'Token Status List' },
+        summary: {
+          en: 'A compact, compressed list that holds the status (valid, revoked, suspended) of many tokens, and how to publish it as a signed JWT or CWT. komainu is the issuing side: it allocates the entries, changes the statuses and serves the tokens. An Internet-Draft.',
+          ja: '大量のトークンの状態（有効、失効、一時停止）を圧縮した 1 つのリストに持たせ、署名付きの JWT か CWT として公開する方法を定めています。komainu は発行側で、エントリーの割り当て、状態の変更、トークンの配信を提供しています。現時点では Internet-Draft です。',
+        },
+        plain: {
+          en: [
+            'Revoking a credential means telling every verifier. A Status List does it with one small file: each credential gets a position (an index) in a long list of bits, and the list says whether that position is valid, revoked or suspended. The list is compressed, signed as a Status List Token (a JWT or a CWT), and fetched from a URL that the credential carries in its status claim. Because many credentials share the list, a verifier that asks for it does not tell the issuer which credential it is checking.',
+            'komainu-status-list covers the issuing side as a library: it encodes the list, signs the token, hands out random indexes without reusing them, keeps the statuses in memory or Postgres, and serves the tokens and the aggregation with an axum Router. With the status-list feature, the Credential endpoint of komainu-vci puts a status reference into every credential it issues. There is no HTTP API to change a status, and komainu does not check the status of a credential (the verifier side). The draft is still in progress, so the checklist is for draft-21 only.',
+          ],
+          ja: [
+            'クレデンシャルを失効させるには、すべての検証者にそれを伝えなければなりません。Status List は小さな 1 つのファイルでそれを行います。クレデンシャルごとに長いビット列の中の位置（インデックス）を割り当て、その位置が有効か、失効か、一時停止かをリストが示します。リストは圧縮され、Status List Token（JWT か CWT）として署名され、クレデンシャルの status クレームにある URL から取得されます。多くのクレデンシャルが 1 つのリストを共有するため、リストを取りに来た検証者がどのクレデンシャルを確かめているかは発行者に伝わりません。',
+            'komainu-status-list は発行側をライブラリーとして提供しています。リストを符号化し、トークンに署名し、再利用しないランダムなインデックスを割り当て、状態をメモリか Postgres に保存し、axum の Router でトークンと Aggregation を配信します。feature status-list を使うと、komainu-vci の Credential エンドポイントが発行するすべてのクレデンシャルに status の参照が入ります。状態を変える HTTP の API はなく、komainu はクレデンシャルの状態の確認（検証者側）をしません。このドラフトはまだ作業中で変わる可能性があるため、チェックリストは draft-21 のみを対象にしています。',
+          ],
+        },
+        related: ['sd-jwt-vc', 'rfc9052', 'oid4vci'],
         guides: [],
       },
     ],

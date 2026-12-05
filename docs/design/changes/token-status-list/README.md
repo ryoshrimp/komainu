@@ -1,6 +1,6 @@
 # Token Status List 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-05
 - 関連: [#37](https://github.com/ryoshrimp/komainu/issues/37)、[draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21)、[changes/credential-endpoint](../credential-endpoint/README.md)、[changes/sd-jwt-vc](../sd-jwt-vc/README.md)、[changes/cbor-cose](../cbor-cose/README.md)
 
@@ -323,7 +323,7 @@ cargo test --doc --workspace --features pg-tests
 - 内容: draft-21 の MUST、SHOULD、RECOMMENDED ごとの準拠表（満たす、該当なし、理由、テスト名）。`CompressionLayer` で gzip をかける例。
   sd-jwt-vc.md の行は「Met」にし、`komainu-status-list` の JWT を指す。設計書の状態を「実装済み」にする。
 - 完了条件: 準拠表に、draft-21 の §4〜§7、§9、§11〜§13 の BCP 14 キーワード（MUST、MUST NOT、REQUIRED、SHALL、SHALL NOT、SHOULD、SHOULD NOT、RECOMMENDED、NOT RECOMMENDED、MAY、OPTIONAL）を含む文が 1 文 1 行で並ぶ。
-  §8（Verifier 側）の文も 1 文 1 行で挙げ「Not applicable」にする。§10（IANA）と §14 以降は対象外。表の行数と、本文からキーワードを含む文を数えた数が一致することを PR に書く。サイトのビルドとリンク検査が通る。
+  §8 の文も 1 文 1 行で挙げる。Verifier（Relying Party）向けの文は「Not applicable」にし、Status Provider 向けの文（§8.1、§8.2、§8.4 の提供側）は実装を判定して Met などにする。§10（IANA）と §14 以降は対象外。表の行数と、本文からキーワードを含む文を数えた数が一致することを PR に書く。サイトのビルドとリンク検査が通る。
 - 検証: 共通の検証と `cd site && npm ci && npm run build && npm run check:links`
 
 ## 7. 未決事項

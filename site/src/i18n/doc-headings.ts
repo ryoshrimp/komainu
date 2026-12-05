@@ -60,6 +60,9 @@ const ja: Record<string, string> = {
   '§4.13: forwarded headers': '§4.13: Forwarded ヘッダー',
   'Audience restriction': 'audience の制限',
 
+  // docs/security/status-list.md
+  'Compressing the response (§8.2)': 'レスポンスの圧縮（§8.2）',
+
   // docs/security/rfc7800.md、rfc9278.md
   'What komainu reads': 'komainu が読む内容',
   'Not read: §3.3 and §3.4': '読まない項目: §3.3 と §3.4',

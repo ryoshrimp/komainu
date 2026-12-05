@@ -29,6 +29,8 @@ fn main() -> Result<(), komainu_vci::MetadataError> {
 }
 ```
 
+With the feature `status-list` (which enables `credential-endpoint` and depends on `komainu-status-list`), `CredentialEndpointBuilder::status_list` takes a `StatusListManager`. Every Credential of an issuance, each one of a batch, then gets its own Token Status List entry, and its `status.status_list` (`idx` and `uri`) is written into the Credential.
+
 This crate is separate from the authorization server crates and depends only on `komainu-jose` among the komainu crates: the Credential Issuer and the authorization server can be in different processes. Call `authorization_server` for every authorization server that issues access tokens for the issuer. It must be called whenever the issuer of the authorization server differs from the `credential_issuer`. When you never call it, `authorization_servers` is left out of the metadata, and a wallet treats the identifier of the Credential Issuer as the issuer of the authorization server.
 
 ## Nonce Endpoint and key proofs

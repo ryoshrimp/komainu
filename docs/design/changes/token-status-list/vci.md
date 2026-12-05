@@ -1,5 +1,7 @@
 # komainu-vci と komainu の feature status-list
 
+- 状態: 実装済み
+- 最終更新: 2026-12-05
 - 責務: Credential Endpoint が発行する Credential ごとに Status List のインデックスを割り当て、`status` を書き、文脈を記録する。
   状態の更新とトークンの配布は `komainu-status-list` に任せる。
 - 配置: `crates/vci/`、`crates/komainu/`

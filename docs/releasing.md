@@ -1,25 +1,28 @@
 # Releasing to crates.io
 
-komainu is published as fourteen crates. They depend on each other, so they are published in this
+komainu is published as fifteen crates. They depend on each other, so they are published in this
 order (the order is encoded in `scripts/release.py`):
 
 1. `komainu-jose`
 2. `komainu-cose`
-3. `komainu-sd-jwt`
-4. `komainu-domain`
-5. `komainu-application`
-6. `komainu-adapter-std`
-7. `komainu-adapter-reqwest`
-8. `komainu-testkit`
-9. `komainu-adapter-postgres`
-10. `komainu-resource-server`
-11. `komainu-vci`
-12. `komainu-http`
-13. `komainu`
-14. `komainu-server`
+3. `komainu-status-list`
+4. `komainu-sd-jwt`
+5. `komainu-domain`
+6. `komainu-application`
+7. `komainu-adapter-std`
+8. `komainu-adapter-reqwest`
+9. `komainu-testkit`
+10. `komainu-adapter-postgres`
+11. `komainu-resource-server`
+12. `komainu-vci`
+13. `komainu-http`
+14. `komainu`
+15. `komainu-server`
 
 `komainu-jose` does not depend on the other crates, so it goes first.
-`komainu-cose` and `komainu-sd-jwt` depend only on `komainu-jose`, so they follow right after.
+`komainu-cose` and `komainu-sd-jwt` depend only on `komainu-jose`, and `komainu-status-list` depends
+only on `komainu-jose` and `komainu-cose`, so they follow right after (`komainu-status-list` after
+`komainu-cose`).
 
 `komainu-testkit` comes before `komainu-adapter-postgres` and `komainu-http` because
 `komainu-adapter-postgres`, `komainu-http`, `komainu` and `komainu-server` all have a versioned
@@ -54,7 +57,7 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
 
 1. Create the GitHub `crates-io` deployment environment. Restrict deployment branches to `main`;
    enable required reviewers if your plan supports it.
-2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the fourteen
+2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the fifteen
    crates above and add the same GitHub publisher:
 
    | Field | Value |
@@ -71,7 +74,7 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
 
    As described above, `komainu-sd-jwt` and `komainu-vci` are new crates, so publish them
    manually with a token at the next release, before you set up Trusted Publishing for them.
-   `komainu-cose` needs the same procedure at the next release.
+   `komainu-cose` and `komainu-status-list` need the same procedure at the next release.
 3. Do not add a `CARGO_REGISTRY_TOKEN` secret; there is intentionally no fallback to a long-lived
    token.
 

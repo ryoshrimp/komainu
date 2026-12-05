@@ -11,6 +11,29 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- The `komainu-status-list` crate: Token Status List
+  ([draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21))
+  for the Status Issuer and the Status Provider. `StatusList` packs 1, 2, 4 or 8 bits per status
+  and encodes it (ZLIB, base64url); `build_jwt` and `build_cwt` make the Status List Token (JWT and
+  CWT, signed with a `StatusListSigner` such as `KeySigner`); `StatusListManager` allocates random
+  indexes without reuse, opens and closes lists, changes statuses (`set_status`), finds entries by
+  their context and caches the tokens until `ttl`. Storage is `MemoryStore` or, with the feature
+  `postgres`, `PostgresStore` (its own migration history table). With the feature `axum`,
+  `StatusListManager::router` serves `GET {base}/status-lists/{list_id}` (JWT or CWT by `Accept`, CORS)
+  and the Aggregation `GET {base}/status-lists`. Historical requests (`time`) answer `501`, the response
+  is not compressed (see the gzip example in the checklist), and there is no HTTP API to change a
+  status. The checklist is [docs/security/status-list.md](docs/security/status-list.md)
+  ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
+- `komainu-vci` has the feature `status-list`: `CredentialEndpointBuilder::status_list` takes a
+  `StatusListManager` (the crate `komainu-status-list` is re-exported as the module
+  `komainu_vci::status_list`), and the Credential Endpoint gives every Credential (each one of a
+  batch) its own Status List entry, writes `status.status_list` (`idx` and `uri`) and records who
+  it was issued to, so that the application can revoke it later
+  ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
+- `komainu`: the feature `status-list` re-exports `komainu-status-list` as `komainu::status_list`
+  and enables the `status-list` feature of `komainu-vci`. With the feature `postgres` it also
+  enables `PostgresStore`
+  ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
 - The `komainu-cose` crate: CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) with
   deterministic encoding, COSE_Sign1 with ES256 and COSE_Key for P-256
   ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052),

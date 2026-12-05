@@ -1,5 +1,7 @@
 # komainu-status-list
 
+- 状態: 実装済み
+- 最終更新: 2026-12-05
 - 責務: Token Status List（draft-ietf-oauth-status-list-21）の Status Issuer と Status Provider。
   Verifier 側の取得と検証はしない。
 - 配置: `crates/status-list/`
