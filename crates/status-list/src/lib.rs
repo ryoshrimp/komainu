@@ -3,11 +3,25 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod encoding;
+mod error;
+mod manager;
+mod memory;
 mod signer;
 mod status;
+mod store;
 mod token;
 
 pub use encoding::{Bits, EncodingError, MAX_LEN, StatusList};
+pub use error::{ConfigError, StatusListError};
+pub use manager::{
+    Clock, SignedToken, StatusListConfig, StatusListManager, StatusListManagerBuilder,
+    StatusReference, SystemClock,
+};
+pub use memory::MemoryStore;
 pub use signer::{BoxFuture, KeySigner, SignerError, StatusListSigner};
 pub use status::Status;
+pub use store::{
+    Allocation, Entry, EntryContext, EntryQuery, ListId, ListInfo, NewList, SetOutcome, Snapshot,
+    StatusListStore, StoreError,
+};
 pub use token::{TokenClaims, TokenError, TokenFormat, build_cwt, build_jwt};

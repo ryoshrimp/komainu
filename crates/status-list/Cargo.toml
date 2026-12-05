@@ -24,15 +24,18 @@ pg-tests = ["postgres", "axum"]
 
 [dependencies]
 base64.workspace = true
+bytes.workspace = true
 komainu-cose.workspace = true
 komainu-jose.workspace = true
 miniz_oxide.workspace = true
+rand.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 time.workspace = true
+url.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true
