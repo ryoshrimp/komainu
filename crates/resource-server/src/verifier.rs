@@ -91,6 +91,7 @@ impl VerifiedToken {
 
 /// Reads the `authorization_details` member. Absent is empty; anything but an array of objects
 /// is `None` (the token is then rejected). The contents of the objects are not checked.
+#[cfg(any(feature = "jwt", feature = "introspection"))]
 pub(crate) fn parse_authorization_details(
     value: Option<&Value>,
 ) -> Option<Vec<Map<String, Value>>> {
