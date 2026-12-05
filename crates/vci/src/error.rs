@@ -38,6 +38,9 @@ pub enum MetadataError {
         #[source]
         source: ConfigurationError,
     },
+    /// `batch_size` is less than 2.
+    #[error("batch_size must be 2 or more")]
+    InvalidBatchSize,
 }
 
 /// Why a `CredentialConfiguration` is not acceptable.

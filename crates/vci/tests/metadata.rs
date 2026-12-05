@@ -619,3 +619,36 @@ async fn f7_nonce_endpoint_serves() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
+
+#[test]
+fn f8_batch_size() {
+    let with = |n: u32, bound: bool| {
+        let configuration = if bound {
+            sd_jwt().key_binding(["ES256"])
+        } else {
+            sd_jwt()
+        };
+        CredentialIssuerMetadata::builder("https://issuer.example")
+            .credential_configuration("c", configuration)
+            .batch_size(n)
+            .build()
+    };
+    let json = |m: &CredentialIssuerMetadata| serde_json::to_string(m).unwrap();
+
+    let m = with(5, true).unwrap();
+    assert_eq!(m.batch_size(), Some(5));
+    assert!(json(&m).contains(
+        r#""nonce_endpoint":"https://issuer.example/nonce","batch_credential_issuance":{"batch_size":5},"#
+    ));
+    let m = with(5, false).unwrap();
+    assert!(json(&m).contains(
+        r#""credential_endpoint":"https://issuer.example/credential","batch_credential_issuance":{"batch_size":5},"#
+    ));
+    for n in [0, 1] {
+        assert_eq!(with(n, true).unwrap_err(), MetadataError::InvalidBatchSize);
+    }
+
+    let none = minimal("https://issuer.example").unwrap();
+    assert_eq!(none.batch_size(), None);
+    assert!(!json(&none).contains("batch_credential_issuance"));
+}

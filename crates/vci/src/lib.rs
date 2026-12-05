@@ -4,6 +4,8 @@
 
 mod claims;
 mod configuration;
+#[cfg(feature = "credential-endpoint")]
+mod credential;
 mod display;
 mod error;
 mod jwt_vc_issuer;
@@ -13,12 +15,21 @@ mod proof;
 
 pub use claims::{ClaimDescription, ClaimPathElement};
 pub use configuration::{CredentialConfiguration, CredentialSigningAlg};
+#[cfg(feature = "credential-endpoint")]
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
+pub use credential::{CredentialSigner, KeySigner, SignerError};
 pub use display::{ClaimDisplay, CredentialDisplay, IssuerDisplay, Logo};
 pub use error::{
     ConfigurationError, DisplayError, IssuerMetadataError, MetadataError, NonceError, ProofError,
 };
 pub use jwt_vc_issuer::JwtVcIssuerMetadata;
 pub use komainu_jose::VerifyingKey;
+#[cfg(feature = "credential-endpoint")]
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
+pub use komainu_jose::{CertificateChain, SigningKey};
+#[cfg(feature = "credential-endpoint")]
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
+pub use komainu_resource_server::BoxFuture;
 pub use metadata::{CredentialIssuerMetadata, CredentialIssuerMetadataBuilder};
 pub use nonce::{NonceIssuer, NonceKey};
 pub use proof::{ProofContext, ProofVerifier, VerifiedProof};

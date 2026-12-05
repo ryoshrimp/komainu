@@ -2383,6 +2383,8 @@ dependencies = [
  "hmac",
  "http-body-util",
  "komainu-jose",
+ "komainu-resource-server",
+ "komainu-sd-jwt",
  "rand 0.10.4",
  "serde",
  "serde_json",
@@ -2391,6 +2393,7 @@ dependencies = [
  "time",
  "tokio",
  "tower",
+ "tracing",
  "url",
 ]
 
