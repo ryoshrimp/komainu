@@ -147,6 +147,9 @@ Grants and endpoints:
   `[client_metadata_document]` sets `access_token_format = "jwt"`. See
   [JWT access tokens](#jwt-access-tokens)
 - A library API to verify access tokens (`TokenService::verify_access_token`)
+- CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) and COSE ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052), [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)) in the `komainu-cose` crate.
+  It is a library to use on its own; the authorization server does not use it yet. It is a
+  building block for mdoc ([#38](https://github.com/ryoshrimp/komainu/issues/38))
 - SD-JWT issuance ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) in the `komainu-sd-jwt` crate.
   It is a library to use on its own; the authorization server does not use it yet. It has no
   Holder or Verifier side
@@ -517,6 +520,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
 | `komainu-jose` | JWS, JWK and JWT with RS256 and ES256; JWK Thumbprint types, JWK Thumbprint URI (RFC 9278) and the `cnf` claim (RFC 7800) |
+| `komainu-cose` | CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) with deterministic encoding, COSE_Sign1 with ES256 and COSE_Key for P-256 ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052), [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)); a building block for mdoc |
 | `komainu-sd-jwt` | SD-JWT ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) issuance: Disclosures, decoy digests, `cnf`, signing with `komainu-jose` or an external signer; SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) in the `vc` module |
 
 ## Development

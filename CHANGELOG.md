@@ -11,6 +11,17 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- The `komainu-cose` crate: CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) with
+  deterministic encoding, COSE_Sign1 with ES256 and COSE_Key for P-256
+  ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052),
+  [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)). It is a library only: the authorization
+  server does not use it yet. It is a building block for mdoc
+  ([#38](https://github.com/ryoshrimp/komainu/issues/38)).
+- `komainu-jose` has new functions for COSE: `SigningKey::sign_message` and
+  `VerifyingKey::verify_message` sign and verify raw bytes, and `VerifyingKey::p256_coordinates`,
+  `VerifyingKey::from_p256_coordinates` and `VerifyingKey::from_p256_sec1` convert a P-256 key
+  from and to its coordinates or SEC1 encoding
+  ([#38](https://github.com/ryoshrimp/komainu/issues/38)).
 - `komainu-jose` can sign a JWS with its public key in the `jwk` header (`SignOptions::embed_jwk`)
   and verify one with that key (`jws::verify_embedded_jwk`, which returns `EmbeddedKeyVerified`).
   It rejects `x5c`, `x5u` and `jku`, private key parameters in `jwk`, and a key that does not

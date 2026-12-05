@@ -59,7 +59,7 @@ komainu を crates.io に公開し、利用者が自分のバイナリ crate で
 | testkit | `StaticJwksFetcher`、`StaticMetadataDocumentFetcher` | 取得を固定の応答で置き換える部品。呼ばれた回数も数える |
 | testkit | `conformance::run_store_conformance`、`conformance::store_cases`、`StoreCase`、`CaseFailure` | store 実装の適合性テスト |
 
-crate の依存は、`komainu-jose`（JOSE）と domain が土台で、application は domain と `komainu-jose` に依存する。adapter と `komainu-resource-server`（JWT の検証には `komainu-jose` を使う）がその上にあり、`komainu-http` は application と `komainu-resource-server` に依存する。facade `komainu` と `komainu-server` が最上位で、どの crate からも依存されない。`komainu-testkit` は application に依存する。
+crate の依存は、`komainu-jose`（JOSE）と domain が土台で、application は domain と `komainu-jose` に依存する。adapter と `komainu-resource-server`（JWT の検証には `komainu-jose` を使う）がその上にあり、`komainu-http` は application と `komainu-resource-server` に依存する。facade `komainu` と `komainu-server` が最上位で、どの crate からも依存されない。`komainu-testkit` は application に依存する。`komainu-cose`（CBOR と COSE）は `komainu-jose` だけに依存し、今はどの crate からも依存されない。
 
 feature は次のとおりである。既定ではすべてが有効である。
 
@@ -171,7 +171,7 @@ crate の名前は、実装の技術名（`adapter-postgres`、`adapter-std`、`
 
 ### 4.6 公開の順序の検証
 
-- `scripts/release.py` は、公開の順序 `ORDER`（`komainu-jose`、`komainu-sd-jwt`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-reqwest`、`komainu-testkit`、`komainu-adapter-postgres`、`komainu-resource-server`、`komainu-vci`、`komainu-http`、`komainu`、`komainu-server`）を持つ。
+- `scripts/release.py` は、公開の順序 `ORDER`（`komainu-jose`、`komainu-cose`、`komainu-sd-jwt`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-reqwest`、`komainu-testkit`、`komainu-adapter-postgres`、`komainu-resource-server`、`komainu-vci`、`komainu-http`、`komainu`、`komainu-server`）を持つ。
 - `komainu-testkit` を `komainu-adapter-postgres`、`komainu-http`、`komainu`、`komainu-server` より前に置く。この 4 つは `komainu-testkit` をバージョンつきの dev-dependency に持ち、`cargo publish -p` はそれをレジストリから解決するためである（`docs/releasing.md`）。
 - `komainu-application` は `komainu-testkit` を、バージョンを書かないパスだけの dev-dependency として持つ。testkit が application に依存していて循環するためである。この依存は順序の検査の対象にしない。
 - `check_order` は `cargo metadata --no-deps --format-version 1 --locked`（`load_packages`）の結果と `ORDER` を、cargo や crates.io を呼ぶ前に照合する。見つける問題は、`ORDER` にない crate、未知の crate、重複、公開しない crate が `ORDER` にあること、依存する crate より前に置かれていること、の 5 種類である。
