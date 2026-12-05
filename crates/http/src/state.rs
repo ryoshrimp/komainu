@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use komainu_application::{
-    AuthorizationService, CachedJwtSigner, CredentialNames, PushedAuthorizationService,
-    RegistrationMode, RegistrationService, SigningKeyService, TokenService,
+    AttestationChallenges, AuthorizationService, CachedJwtSigner, CredentialNames,
+    PushedAuthorizationService, RegistrationMode, RegistrationService, SigningKeyService,
+    TokenService,
 };
 
 use crate::csp::ContentSecurityPolicy;
@@ -179,6 +180,7 @@ pub struct AppState {
     pub(crate) metadata: Arc<AuthorizationServerMetadata>,
     pub(crate) signing_keys: Option<Arc<SigningKeyService>>,
     pub(crate) registration: Option<RegistrationService>,
+    pub(crate) attestation_challenges: Option<AttestationChallenges>,
     pub(crate) metadata_config: Arc<MetadataConfig>,
     pub(crate) metadata_signer: Option<Arc<CachedJwtSigner>>,
     /// Header and form parameter names of the registered extension client authentications.
@@ -223,6 +225,7 @@ impl AppState {
             metadata: Arc::new(metadata),
             signing_keys: None,
             registration: None,
+            attestation_challenges: None,
             metadata_config: Arc::new(MetadataConfig::new()),
             metadata_signer: None,
         })
@@ -297,6 +300,13 @@ impl AppState {
                 .map(|algorithm| Arc::new(CachedJwtSigner::new(service.clone(), *algorithm))),
             _ => None,
         };
+    }
+
+    /// Serves `POST /challenge` with `challenges`. Without it the route does not exist.
+    #[must_use]
+    pub fn with_attestation_challenges(mut self, challenges: AttestationChallenges) -> Self {
+        self.attestation_challenges = Some(challenges);
+        self
     }
 
     /// Passes the registration service. The registration endpoints then work, and unless the

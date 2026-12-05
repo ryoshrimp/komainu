@@ -1,69 +1,34 @@
 //! DPoP (RFC 9449) support of the token endpoint: the stateless server-provided nonce.
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
 use time::OffsetDateTime;
 
 use crate::config::DpopNonceConfig;
+use crate::hmac_token;
 
 const CONTEXT: &[u8] = b"komainu-dpop-nonce\0";
-const TAG_LEN: usize = 16;
-/// How far in the future a nonce's timestamp may be (clock skew between instances).
-const FUTURE_SKEW_SECS: i64 = 5;
-
-fn mac(config: &DpopNonceConfig, ts: &[u8; 8]) -> Hmac<Sha256> {
-    // HMAC accepts keys of any length, so `new_from_slice` cannot fail.
-    let mut mac = config
-        .secret()
-        .expose(Hmac::<Sha256>::new_from_slice)
-        .expect("HMAC accepts any key length");
-    mac.update(CONTEXT);
-    mac.update(ts);
-    mac
-}
 
 /// Issues `base64url(ts || tag)`, where `tag` is the first 16 bytes of
 /// `HMAC-SHA256(secret, "komainu-dpop-nonce\0" || ts)`.
 pub(crate) fn issue_nonce(config: &DpopNonceConfig, now: OffsetDateTime) -> String {
-    let ts = u64::try_from(now.unix_timestamp())
-        .unwrap_or(0)
-        .to_be_bytes();
-    let tag = mac(config, &ts).finalize().into_bytes();
-    let mut raw = Vec::with_capacity(8 + TAG_LEN);
-    raw.extend_from_slice(&ts);
-    raw.extend_from_slice(&tag[..TAG_LEN]);
-    URL_SAFE_NO_PAD.encode(raw)
+    config
+        .secret()
+        .expose(|secret| hmac_token::issue(secret, CONTEXT, now))
 }
 
 /// Accepts a nonce whose tag matches (constant-time) and whose timestamp is within
 /// `[now - lifetime, now + 5s]`.
 pub(crate) fn verify_nonce(config: &DpopNonceConfig, value: &str, now: OffsetDateTime) -> bool {
-    let Ok(raw) = URL_SAFE_NO_PAD.decode(value) else {
-        return false;
-    };
-    if raw.len() != 8 + TAG_LEN {
-        return false;
-    }
-    let (ts_bytes, tag) = raw.split_at(8);
-    let Ok(ts_bytes) = <[u8; 8]>::try_from(ts_bytes) else {
-        return false;
-    };
-    if mac(config, &ts_bytes).verify_truncated_left(tag).is_err() {
-        return false;
-    }
-    let Ok(ts) = i64::try_from(u64::from_be_bytes(ts_bytes)) else {
-        return false;
-    };
-    let now = now.unix_timestamp();
-    let lifetime = i64::try_from(config.lifetime().as_secs()).unwrap_or(i64::MAX);
-    now.saturating_sub(lifetime) <= ts && ts <= now.saturating_add(FUTURE_SKEW_SECS)
+    config
+        .secret()
+        .expose(|secret| hmac_token::verify(secret, CONTEXT, value, now, config.lifetime()))
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
     use super::*;
     use crate::config::{DpopNonceSecret, DpopPolicy};
@@ -88,6 +53,16 @@ mod tests {
         let n = issue_nonce(&c, at(1_000_000));
         assert!(verify_nonce(&c, &n, at(1_000_000)));
         assert!(verify_nonce(&c, &n, at(1_000_300)));
+    }
+
+    #[test]
+    fn nonce_format_is_pinned() {
+        // Computed from the specification (HMAC-SHA256 over the context and the timestamp),
+        // so a refactor cannot silently invalidate nonces already handed out.
+        assert_eq!(
+            issue_nonce(&config(1), at(1_000_000)),
+            "AAAAAAAPQkAIoawccFtJN7lzZIOjs8kP"
+        );
     }
 
     #[test]

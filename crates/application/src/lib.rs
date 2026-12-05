@@ -12,12 +12,14 @@ pub mod authentication;
 pub mod authorization;
 mod authorization_details;
 pub mod capabilities;
+pub mod client_attestation;
 pub mod client_metadata;
 pub mod config;
 pub mod context;
 pub mod credential_key;
 pub mod deps;
 mod dpop;
+mod hmac_token;
 pub mod ids;
 pub mod maintenance;
 pub mod port;
@@ -46,6 +48,10 @@ pub use authorization::{
 };
 pub use authorization_details::InvalidDetailsReason;
 pub use capabilities::{RESERVED_METADATA_MEMBERS, ResponseMode, ResponseType, ServerCapabilities};
+pub use client_attestation::{
+    AttestationChallengeConfig, AttestationChallenges, ChallengeConfigError, ChallengeSecret,
+    InvalidChallengeSecret,
+};
 pub use config::{
     ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, DpopNonceConfig,
     DpopNonceSecret, DpopPolicy, DpopPolicyError, HostPattern, InvalidNonceSecret,
