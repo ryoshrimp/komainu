@@ -137,7 +137,7 @@ impl PreAuthorizedCode {
 - 束縛と `tx_code` を使い回しの判定より先に見るのは、コードだけを知る第三者（束縛と違うクライアント、`tx_code` を知らない者）に正規のグラントを失効させないため。束縛のないコードで `tx_code` もないものは、コードを知る登録済みクライアントなら誰でも失効を起こせる（認可コードと同じ）。
 - `tx_code` の比較は SHA-256 のハッシュどうしを `subtle` で定数時間で比べる（`TokenHash::ct_eq` と同じ）。
 - イベント: `Issued`、`Redeemed { grant_id }`、`Replayed { grant_id }`、`TxCodeFailed { failures }`、`Locked`。監査は application がイベントから作る。
-- `GrantOrigin::PreAuthorizedCode { code_hash: TokenHash }` と `GrantOrigin::Extension { grant_type: ExtensionName }`（§2.2）を足し、`Grant::from_pre_authorized_code(id, client_id, subject, authorization_details, now)` を足す（`scope` は空、`resources` は空、`issuer_state` は `None`）。
+- `GrantOrigin::PreAuthorizedCode { code_hash: TokenHash }` と `GrantOrigin::Extension { grant_type: ExtensionName }`（§2.2）を足し、`Grant::from_pre_authorized_code(id, code_hash, client_id, subject, authorization_details, now)`（`code_hash: TokenHash` は `GrantOrigin::PreAuthorizedCode` に入れる） を足す（`scope` は空、`resources` は空、`issuer_state` は `None`）。
 
 ## 2. 拡張ポイントの公開（#151）
 
@@ -547,9 +547,12 @@ ALTER TABLE grants DROP CONSTRAINT grants_origin_check;
 ALTER TABLE grants ADD CONSTRAINT grants_origin_check
     CHECK (origin IN ('authorization_code', 'client_credentials', 'jwt_bearer',
                       'pre_authorized_code', 'extension'));
-ALTER TABLE grants ADD CONSTRAINT grants_origin_code_hash_check
-    CHECK (origin <> 'pre_authorized_code' OR origin_code_hash IS NOT NULL);
-ALTER TABLE grants ADD CONSTRAINT grants_origin_grant_type_check
+-- 0001 の表の名前なし CHECK（Postgres の名前は grants_check）を広げる。
+-- 列の CHECK grants_origin_code_hash_check（長さ 32）は残す。
+ALTER TABLE grants DROP CONSTRAINT grants_check;
+ALTER TABLE grants ADD CONSTRAINT grants_origin_code_hash_required_check
+    CHECK (origin NOT IN ('authorization_code', 'pre_authorized_code') OR origin_code_hash IS NOT NULL);
+ALTER TABLE grants ADD CONSTRAINT grants_origin_grant_type_match_check
     CHECK ((origin = 'extension') = (origin_grant_type IS NOT NULL));
 
 -- Clients: extension authentication methods (any registered name).
@@ -565,6 +568,7 @@ ALTER TABLE clients ADD CONSTRAINT clients_keys_check CHECK (
 );
 ```
 
+- 実際の制約の名前は 0018 まで当てた DB で確かめたもの（列に付いた名前なしの CHECK は `<表>_<列>_check`、表に付いたものは `<表>_check`）。マイグレーションのファイルを正とする。
 - 制約の名前と `clients` のその他の CHECK（`client_type`・`secret_hash` と `auth_method` の関係を縛るものがあれば）は、実装時に `0001`〜`0018` を確かめて同じ手順（DROP して ADD）で差し替え、§1.1 の「拡張の認証方式のクライアント」の表（confidential、`secret_hash` なし）を満たす形にする。登録済みの拡張の名前かどうかは DB では見ない（application が見る）。
 - `GrantOrigin` の読み書き（`crates/adapter-postgres/src/grant.rs`）に `pre_authorized_code`（`origin_code_hash`）と `extension`（`origin_grant_type`）を足す。
 
