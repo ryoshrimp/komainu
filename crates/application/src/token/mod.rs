@@ -35,7 +35,9 @@ use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
 use crate::port::{
-    AssertionKind, AuthorizationDetailStage, RecordOutcome, StoreError, UnitOfWork, UsedAssertion,
+    AssertionKind, AuthorizationDetailEnrichContext, AuthorizationDetailEnrichError,
+    AuthorizationDetailStage, AuthorizationDetailsPolicy, RecordOutcome, StoreError, UnitOfWork,
+    UsedAssertion,
 };
 use crate::signing::{SigningKeyError, SigningKeyService};
 use crate::support::{
@@ -140,6 +142,39 @@ fn check_assertion_client(
         return Err("method_not_allowed".into());
     }
     Ok(client)
+}
+
+/// Completes the elements to issue with [`AuthorizationDetailsPolicy::enrich`], keeping their
+/// order. The returned elements go to the tokens, never to the grant.
+async fn enrich_details(
+    details: AuthorizationDetails,
+    policy: &dyn AuthorizationDetailsPolicy,
+    ctx: AuthorizationDetailEnrichContext<'_>,
+) -> Result<AuthorizationDetails, TokenError> {
+    if details.is_empty() {
+        return Ok(details);
+    }
+    let mut enriched = Vec::new();
+    for detail in details.iter() {
+        let element = match policy.enrich(detail, ctx).await {
+            Ok(element) => element,
+            Err(AuthorizationDetailEnrichError::Rejected) => {
+                return Err(TokenError::InvalidAuthorizationDetails(
+                    InvalidDetailsReason::Rejected,
+                ));
+            }
+            Err(AuthorizationDetailEnrichError::Failed(e)) => {
+                return Err(TokenError::Server(StoreError::Other(e.to_string())));
+            }
+        };
+        if element.detail_type() != detail.detail_type() {
+            return Err(TokenError::Server(StoreError::Other(
+                "authorization details policy changed the type of an element".to_owned(),
+            )));
+        }
+        enriched.push(element);
+    }
+    Ok(AuthorizationDetails::from_details(enriched))
 }
 
 fn domain_failure(error: komainu_domain::DomainError) -> TokenError {
@@ -1034,9 +1069,16 @@ impl TokenService {
             deps.authorization_details.as_ref(),
         )
         .map_err(TokenError::InvalidAuthorizationDetails)?;
+        // The grant keeps the elements of the code; the tokens get the completed ones.
+        let issued_details = enrich_details(
+            details,
+            deps.authorization_details.as_ref(),
+            AuthorizationDetailEnrichContext::new(client.id(), Some(code.subject())),
+        )
+        .await?;
         let audiences = resolve_audiences(
             &request.resources,
-            &details.locations(),
+            &issued_details.locations(),
             code.resources(),
             client.access_token_audiences(),
             client.access_token_format() == AccessTokenFormat::Jwt,
@@ -1051,7 +1093,7 @@ impl TokenService {
                 uow,
                 client,
                 &grant,
-                (grant.scope().clone(), audiences, details),
+                (grant.scope().clone(), audiences, issued_details),
                 true,
                 IssueAt {
                     now,
@@ -1095,12 +1137,18 @@ impl TokenService {
         );
         uow.grants().insert(&grant).await?;
         uow.clients().mark_used(client.id(), now).await?;
+        let issued_details = enrich_details(
+            details,
+            deps.authorization_details.as_ref(),
+            AuthorizationDetailEnrichContext::new(client.id(), None),
+        )
+        .await?;
         let response = self
             .issue_tokens(
                 uow,
                 client,
                 &grant,
-                (scope, audiences, details),
+                (scope, audiences, issued_details),
                 false,
                 IssueAt {
                     now,
@@ -1170,10 +1218,11 @@ impl TokenService {
         };
         let now = deps.clock.now();
         let grant_id = GrantId::new(new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()));
+        let subject = Subject::from(verified.user_id);
         let grant = Grant::for_jwt_bearer(
             grant_id,
             client.id().clone(),
-            Subject::from(verified.user_id),
+            subject.clone(),
             scope.clone(),
             audiences.clone(),
             details.clone(),
@@ -1181,12 +1230,18 @@ impl TokenService {
         );
         uow.grants().insert(&grant).await?;
         uow.clients().mark_used(client.id(), now).await?;
+        let issued_details = enrich_details(
+            details,
+            deps.authorization_details.as_ref(),
+            AuthorizationDetailEnrichContext::new(client.id(), Some(&subject)),
+        )
+        .await?;
         let response = self
             .issue_tokens(
                 uow,
                 client,
                 &grant,
-                (scope, audiences, details),
+                (scope, audiences, issued_details),
                 false,
                 IssueAt {
                     now,
@@ -1342,9 +1397,16 @@ impl TokenService {
             deps.authorization_details.as_ref(),
         )
         .map_err(TokenError::InvalidAuthorizationDetails)?;
+        // The grant is not updated: the elements are completed again on every issuance.
+        let issued_details = enrich_details(
+            details,
+            deps.authorization_details.as_ref(),
+            AuthorizationDetailEnrichContext::new(client.id(), grant.subject()),
+        )
+        .await?;
         let audiences = resolve_audiences(
             &request.resources,
-            &details.locations(),
+            &issued_details.locations(),
             grant.resources(),
             client.access_token_audiences(),
             client.access_token_format() == AccessTokenFormat::Jwt,
@@ -1354,7 +1416,7 @@ impl TokenService {
                 uow,
                 client,
                 &grant,
-                (scope, audiences, details),
+                (scope, audiences, issued_details),
                 true,
                 IssueAt {
                     now,

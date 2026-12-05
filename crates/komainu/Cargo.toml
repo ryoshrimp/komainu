@@ -43,6 +43,10 @@ required-features = ["http", "std"]
 name = "resource_server"
 required-features = ["http", "std"]
 
+[[test]]
+name = "credential_datasets"
+required-features = ["http", "std"]
+
 [dev-dependencies]
 komainu-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
