@@ -246,7 +246,7 @@ policy = match self.credential_datasets {
 - `validate`: 正しい要素が通る。§3.1 の 1〜4 のそれぞれで拒否される。
 - `contains`: 同じ ID と `claims` なし／等しい `claims` は `true`。違う ID、違う `claims`、`locations` が広がる、は `false`。
 - `describe` が `Credential: identity_sd_jwt`。`supported_types` が内側の型と `openid_credential`。
-- `enrich`: 識別子が入る。`NoDataset`・空 → `Rejected`。`Unavailable` → `Failed`。101 個、空文字列、256 バイト、制御文字、重複 → `Failed`。`subject: None` → `Rejected`。
+- `enrich`: 識別子が入る。`NoDataset`・空 → `Rejected`。`Unavailable` → `Failed`。11 個、空文字列、65 バイト、制御文字、重複 → `Failed`。`subject: None` → `Rejected`。
 - 内側の型の要素は内側の `validate`、`contains`、`describe`、`enrich` に渡る。
 
 `crates/komainu/tests/credential_datasets.rs`（新規。AS の組み立てと HTTP のやりとりは `crates/komainu/tests/resource_server.rs` に合わせ、同じ feature 条件（`crates/komainu/Cargo.toml` に `[[test]] name = "credential_datasets"`、`required-features = ["http", "std"]`）にする。テスト用の `CredentialDatasets` は固定の識別子を返し、呼び出し回数と結果を切り替えられるものにする）:
