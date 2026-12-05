@@ -353,7 +353,7 @@ CREATE INDEX komainu_status_list_entries_nonzero ON komainu_status_list_entries 
   （行がなければ `Closed`）→ `INSERT ... ON CONFLICT DO NOTHING`（0 行ならロールバックして `Taken`）→ コミットして `Allocated { used }`。
   `UPDATE` の行ロックで同じリストへの割り当ては直列になり、`used` は記録の数と一致する。
 - `set_status` は `UPDATE ... SET status = $3 WHERE list_id = $1 AND idx = $2 AND status <> 1 RETURNING 1`。0 行なら同じキーで
-  `SELECT status` し、行がなければ `NotAllocated`、あれば `Final`。
+  `SELECT status` し、その値が 1（INVALID）なら `Final`、それ以外（行がない、または UPDATE の後に並行して割り当てられた）なら `NotAllocated`。
 - `snapshot` は `komainu_status_lists` の行と `SELECT idx, status ... WHERE list_id = $1 AND status <> 0`。
 - `u32` と `INTEGER` の変換で範囲外（データの破損）は `StoreError`。
 

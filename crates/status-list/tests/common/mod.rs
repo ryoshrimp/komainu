@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
 pub mod conformance;
+#[cfg(feature = "pg-tests")]
+pub mod postgres;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

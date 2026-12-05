@@ -6,6 +6,8 @@ mod encoding;
 mod error;
 mod manager;
 mod memory;
+#[cfg(feature = "postgres")]
+mod postgres;
 #[cfg(feature = "axum")]
 mod router;
 mod signer;
@@ -20,6 +22,9 @@ pub use manager::{
     StatusReference, SystemClock,
 };
 pub use memory::MemoryStore;
+#[cfg(feature = "postgres")]
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres")))]
+pub use postgres::PostgresStore;
 pub use signer::{BoxFuture, KeySigner, SignerError, StatusListSigner};
 pub use status::Status;
 pub use store::{

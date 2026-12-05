@@ -2381,6 +2381,8 @@ dependencies = [
  "miniz_oxide",
  "rand 0.10.4",
  "serde_json",
+ "sqlx",
+ "testcontainers-modules",
  "thiserror",
  "time",
  "tokio",
