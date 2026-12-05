@@ -19,7 +19,8 @@ pub(crate) trait GrantHandler: Send + Sync {
     /// gets `unsupported_grant_type` (decided before client authentication).
     fn is_available(&self, config: &ApplicationConfig) -> bool;
     /// Called after client authentication and the `client.supports_grant` check. `dpop` is the
-    /// thumbprint of the verified DPoP proof key, if the request had a proof.
+    /// thumbprint of the verified DPoP proof key, if the request had a proof. `instance_key` is the
+    /// client instance key an extension client authentication proved, if any.
     #[expect(
         clippy::too_many_arguments,
         reason = "one argument per input of a grant"
@@ -33,6 +34,7 @@ pub(crate) trait GrantHandler: Send + Sync {
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
         dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>>;
 }
 
@@ -128,8 +130,9 @@ impl GrantHandler for AuthorizationCodeGrant {
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
         dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.authorization_code(ctx, uow, client, request, signers, dpop))
+        Box::pin(service.authorization_code(ctx, uow, client, request, signers, dpop, instance_key))
     }
 }
 
@@ -149,8 +152,9 @@ impl GrantHandler for ClientCredentialsGrant {
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
         dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.client_credentials(ctx, uow, client, request, signers, dpop))
+        Box::pin(service.client_credentials(ctx, uow, client, request, signers, dpop, instance_key))
     }
 }
 
@@ -170,8 +174,9 @@ impl GrantHandler for RefreshTokenGrant {
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
         dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.refresh_token(ctx, uow, client, request, signers, dpop))
+        Box::pin(service.refresh_token(ctx, uow, client, request, signers, dpop, instance_key))
     }
 }
 
@@ -191,8 +196,9 @@ impl GrantHandler for JwtBearerGrant {
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
         dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.jwt_bearer(ctx, uow, client, request, signers, dpop))
+        Box::pin(service.jwt_bearer(ctx, uow, client, request, signers, dpop, instance_key))
     }
 }
 
@@ -213,8 +219,17 @@ impl GrantHandler for PreAuthorizedCodeGrant {
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
         dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.pre_authorized_code(ctx, uow, client, request, signers, dpop))
+        Box::pin(service.pre_authorized_code(
+            ctx,
+            uow,
+            client,
+            request,
+            signers,
+            dpop,
+            instance_key,
+        ))
     }
 }
 

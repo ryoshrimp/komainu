@@ -7,9 +7,9 @@ use std::sync::Arc;
 use common::*;
 use komainu_application::port::BoxFuture;
 use komainu_application::{
-    ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest, ClientAuthentication,
-    CredentialNames, ExtensionClientAuth, PresentedClientCredentials, TokenError, TokenRequest,
-    validate_extensions,
+    ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest, ClientAuthVerified,
+    ClientAuthentication, CredentialNames, ExtensionClientAuth, PresentedClientCredentials,
+    TokenError, TokenRequest, validate_extensions,
 };
 use komainu_domain::{ClientUpdate, GrantType, TokenEndpointAuthMethod};
 use komainu_testkit::TestEnv;
@@ -42,7 +42,7 @@ impl ExtensionClientAuth for Attest {
     fn verify<'a>(
         &'a self,
         request: ClientAuthRequest<'a>,
-    ) -> BoxFuture<'a, Result<(), ClientAuthRejection>> {
+    ) -> BoxFuture<'a, Result<ClientAuthVerified, ClientAuthRejection>> {
         Box::pin(async move {
             SEEN.lock()
                 .unwrap()
@@ -53,7 +53,7 @@ impl ExtensionClientAuth for Attest {
                 .or_else(|| request.presented.parameter("attestation"))
                 .unwrap_or_default();
             match value.split(':').nth(1) {
-                Some("ok") => Ok(()),
+                Some("ok") => Ok(ClientAuthVerified::new()),
                 Some("boom") => Err(ClientAuthRejection::Failed("down".into())),
                 _ => Err(ClientAuthRejection::Invalid { reason: "bad" }),
             }
@@ -225,8 +225,8 @@ impl ExtensionClientAuth for Named {
     fn verify<'a>(
         &'a self,
         _: ClientAuthRequest<'a>,
-    ) -> BoxFuture<'a, Result<(), ClientAuthRejection>> {
-        Box::pin(async { Ok(()) })
+    ) -> BoxFuture<'a, Result<ClientAuthVerified, ClientAuthRejection>> {
+        Box::pin(async { Ok(ClientAuthVerified::new()) })
     }
 }
 

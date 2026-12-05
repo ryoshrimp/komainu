@@ -79,6 +79,8 @@ pub(crate) struct IssueAt<'a> {
     pub access_jkt: Option<&'a komainu_domain::Jkt>,
     /// The key the refresh token is bound to (DPoP, public clients only).
     pub refresh_jkt: Option<&'a komainu_domain::Jkt>,
+    /// The client instance key the refresh token is bound to (extension client authentication).
+    pub instance_jkt: Option<&'a komainu_domain::Jkt>,
 }
 
 #[cfg(test)]

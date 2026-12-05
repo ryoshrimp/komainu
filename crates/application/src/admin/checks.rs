@@ -25,10 +25,9 @@ pub(crate) fn check_enabled(
 ) -> Result<(), AdminError> {
     let config = &deps.config;
     if let Some(method @ TokenEndpointAuthMethod::Extension(name)) = auth_method
-        && !deps
-            .extension_client_auths
-            .iter()
-            .any(|e| e.method() == name.as_str())
+        && !deps.extension_client_auths.iter().any(|e| {
+            e.method() == name.as_str() || e.additional_methods().iter().any(|m| m == name.as_str())
+        })
         && let Some(e) = unregistered(TokenEndpointAuthMethod::parse_builtin(method.as_str()))
     {
         return Err(e);

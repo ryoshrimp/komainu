@@ -8,6 +8,43 @@ use crate::port::AuthorizationDetailsPolicy;
 use crate::token::ExtensionAuth;
 use crate::token::{AuthMethodRegistry, GrantRegistry};
 
+/// The member names the authorization server metadata of komainu can contain (RFC 8414 and the
+/// other specifications it implements, `signed_metadata` included). The members an
+/// `ExtensionClientAuth::metadata` adds must not be among them.
+pub const RESERVED_METADATA_MEMBERS: &[&str] = &[
+    "issuer",
+    "jwks_uri",
+    "registration_endpoint",
+    "authorization_endpoint",
+    "token_endpoint",
+    "revocation_endpoint",
+    "introspection_endpoint",
+    "pushed_authorization_request_endpoint",
+    "require_pushed_authorization_requests",
+    "response_types_supported",
+    "response_modes_supported",
+    "grant_types_supported",
+    "token_endpoint_auth_methods_supported",
+    "revocation_endpoint_auth_methods_supported",
+    "token_endpoint_auth_signing_alg_values_supported",
+    "revocation_endpoint_auth_signing_alg_values_supported",
+    "introspection_endpoint_auth_methods_supported",
+    "introspection_endpoint_auth_signing_alg_values_supported",
+    "introspection_signing_alg_values_supported",
+    "code_challenge_methods_supported",
+    "authorization_response_iss_parameter_supported",
+    "dpop_signing_alg_values_supported",
+    "scopes_supported",
+    "authorization_details_types_supported",
+    "client_id_metadata_document_supported",
+    "pre-authorized_grant_anonymous_access_supported",
+    "service_documentation",
+    "ui_locales_supported",
+    "op_policy_uri",
+    "op_tos_uri",
+    "signed_metadata",
+];
+
 /// What this authorization server supports, independent of URLs.
 ///
 /// Every list is in a fixed order and has no duplicates. The grant type and client
@@ -100,10 +137,11 @@ impl ServerCapabilities {
     ) -> Self {
         self.grant_types.extend(grant_types);
         for auth in auths {
-            let method = auth.method();
-            self.token_endpoint_auth_methods.push(method.clone());
-            self.revocation_endpoint_auth_methods.push(method.clone());
-            self.introspection_endpoint_auth_methods.push(method);
+            for method in auth.advertised() {
+                self.token_endpoint_auth_methods.push(method.clone());
+                self.revocation_endpoint_auth_methods.push(method.clone());
+                self.introspection_endpoint_auth_methods.push(method);
+            }
             for alg in auth.inner.signing_alg_values() {
                 let builtin = self
                     .token_endpoint_auth_signing_algs

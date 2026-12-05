@@ -217,6 +217,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0020_credential_signing_keys.sql").into_sql_str(),
         false,
     );
+    let extension_client_authentication = Migration::new(
+        21,
+        Cow::Borrowed("extension_client_authentication"),
+        MigrationType::Simple,
+        include_str!("../migrations/0021_extension_client_authentication.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -238,6 +245,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         pushed_authorization_requests,
         pre_authorized_codes,
         credential_signing_keys,
+        extension_client_authentication,
     ])
     .run(pool)
     .await

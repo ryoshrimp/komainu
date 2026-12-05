@@ -839,6 +839,7 @@ mod authorization_details {
 mod extensions {
     use std::sync::Arc;
 
+    use komainu::application::ClientAuthVerified;
     use komainu::application::port::BoxFuture;
     use komainu::{
         BuildError, ClientAuthRejection, ClientAuthRequest, CredentialNames, ExtensionClientAuth,
@@ -874,8 +875,8 @@ mod extensions {
         fn verify<'a>(
             &'a self,
             _: ClientAuthRequest<'a>,
-        ) -> BoxFuture<'a, Result<(), ClientAuthRejection>> {
-            Box::pin(async { Ok(()) })
+        ) -> BoxFuture<'a, Result<ClientAuthVerified, ClientAuthRejection>> {
+            Box::pin(async { Ok(ClientAuthVerified::new()) })
         }
     }
 
@@ -956,8 +957,8 @@ mod extensions {
         fn verify<'a>(
             &'a self,
             _: ClientAuthRequest<'a>,
-        ) -> BoxFuture<'a, Result<(), ClientAuthRejection>> {
-            Box::pin(async { Ok(()) })
+        ) -> BoxFuture<'a, Result<ClientAuthVerified, ClientAuthRejection>> {
+            Box::pin(async { Ok(ClientAuthVerified::new()) })
         }
     }
 

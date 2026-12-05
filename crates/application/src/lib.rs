@@ -45,7 +45,7 @@ pub use authorization::{
     PushedAuthorizationService, ScopeView, StartResult,
 };
 pub use authorization_details::InvalidDetailsReason;
-pub use capabilities::{ResponseMode, ResponseType, ServerCapabilities};
+pub use capabilities::{RESERVED_METADATA_MEMBERS, ResponseMode, ResponseType, ServerCapabilities};
 pub use config::{
     ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, DpopNonceConfig,
     DpopNonceSecret, DpopPolicy, DpopPolicyError, HostPattern, InvalidNonceSecret,
@@ -74,7 +74,7 @@ pub use signing::{
 };
 pub use token::{
     AccessTokenInfo, ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest,
-    ClientAuthentication, CredentialNames, ExtensionClientAuth, ExtensionGrant,
+    ClientAuthVerified, ClientAuthentication, CredentialNames, ExtensionClientAuth, ExtensionGrant,
     ExtensionGrantRequest, GrantDecision, GrantRejection, IntrospectedToken, Introspection,
     IntrospectionError, IntrospectionRequest, InvalidExtension, InvalidTargetReason,
     PresentedClientCredentials, RevocationError, RevocationRequest, SignedIntrospection,

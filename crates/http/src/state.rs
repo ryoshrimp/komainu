@@ -207,7 +207,8 @@ impl AppState {
                 public_base_url: config.public_base_url().to_owned(),
             });
         }
-        let metadata = AuthorizationServerMetadata::new(&config, &token.server_capabilities());
+        let mut metadata = AuthorizationServerMetadata::new(&config, &token.server_capabilities());
+        metadata.extensions = token.extension_metadata(config.public_base_url());
         let extension_credential_names = token.extension_credential_names();
         Ok(Self {
             extension_credential_names,

@@ -9,7 +9,7 @@ use crate::context::RequestContext;
 use crate::ids::new_opaque_token;
 use crate::port::StoreError;
 use crate::support::{AuditEventExt, append_all, audit_event};
-use crate::token::{ClientAuthentication, Endpoint, TokenError, TokenService};
+use crate::token::{AuthenticatedClient, ClientAuthentication, Endpoint, TokenError, TokenService};
 
 /// Handles `POST /par`.
 #[derive(Clone)]
@@ -29,6 +29,7 @@ pub struct PushedAuthorizationResponse {
 
 /// Errors of `POST /par`.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum PushedAuthorizationError {
     /// 400 with an authorization error code (RFC 9126 §2.3).
     #[error("{}", code.as_str())]
@@ -42,6 +43,12 @@ pub enum PushedAuthorizationError {
     /// Same meaning as [`TokenError::TemporarilyUnavailable`] (503).
     #[error("temporarily_unavailable")]
     TemporarilyUnavailable,
+    /// Same meaning as [`TokenError::UseAttestationChallenge`] (400).
+    #[error("use_attestation_challenge")]
+    UseAttestationChallenge { challenge: String },
+    /// Same meaning as [`TokenError::UseFreshAttestation`] (400).
+    #[error("use_fresh_attestation")]
+    UseFreshAttestation,
     /// 500; logged by the HTTP layer, not shown to the client.
     #[error("store error: {0}")]
     Server(StoreError),
@@ -55,6 +62,8 @@ impl PushedAuthorizationError {
             Self::Rejected { code, .. } => code.as_str(),
             Self::InvalidClient { .. } => "invalid_client",
             Self::TemporarilyUnavailable => "temporarily_unavailable",
+            Self::UseAttestationChallenge { .. } => "use_attestation_challenge",
+            Self::UseFreshAttestation => "use_fresh_attestation",
             Self::Server(_) => "server_error",
         }
     }
@@ -67,6 +76,10 @@ impl PushedAuthorizationError {
             }
             TokenError::InvalidRequest => Self::invalid_request("The request is malformed."),
             TokenError::TemporarilyUnavailable => Self::TemporarilyUnavailable,
+            TokenError::UseAttestationChallenge { challenge } => {
+                Self::UseAttestationChallenge { challenge }
+            }
+            TokenError::UseFreshAttestation => Self::UseFreshAttestation,
             TokenError::Server(e) => Self::Server(e),
             _ => Self::Server(StoreError::Other(
                 "unexpected client authentication error".to_owned(),
@@ -113,9 +126,11 @@ impl PushedAuthorizationService {
         params: AuthorizeParams,
     ) -> Result<PushedAuthorizationResponse, PushedAuthorizationError> {
         let deps = &self.authorization.deps;
-        let (mut uow, client) = self
+        let AuthenticatedClient {
+            mut uow, client, ..
+        } = self
             .token
-            .authenticate_client(ctx, &auth, Endpoint::PushedAuthorization)
+            .authenticate_client(ctx, &auth, Endpoint::PushedAuthorization, None)
             .await
             .map_err(PushedAuthorizationError::from_authentication)?;
         if params.request_uri.is_some() {

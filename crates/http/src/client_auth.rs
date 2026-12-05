@@ -134,6 +134,10 @@ pub(crate) fn client_authentication_with_extensions(
 ) -> Result<ClientAuthentication, TokenError> {
     let mut present_headers = Vec::new();
     for name in &names.headers {
+        // A credential header that appears twice is ambiguous: reject it outright.
+        if headers.get_all(name.as_str()).iter().nth(1).is_some() {
+            return Err(TokenError::InvalidRequest);
+        }
         if let Some(value) = headers.get(name.as_str()).and_then(|v| v.to_str().ok()) {
             present_headers.push((name.to_ascii_lowercase(), value.to_owned()));
         }

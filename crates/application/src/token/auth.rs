@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use komainu_domain::{Client, TokenEndpointAuthMethod};
+use komainu_domain::{Client, Jkt, TokenEndpointAuthMethod};
 use komainu_jose::Algorithm;
 
 use super::extension::{ExtensionAuth, ExtensionClientAuth};
@@ -13,6 +13,15 @@ use crate::port::{BoxFuture, UnitOfWork};
 
 /// The request's unit of work and the authenticated client.
 pub(crate) type Authenticated = (Box<dyn UnitOfWork>, Client);
+
+/// What `authenticate_client` returns.
+pub(crate) struct AuthenticatedClient {
+    pub(crate) uow: Box<dyn UnitOfWork>,
+    pub(crate) client: Client,
+    /// The key an extension client authentication proved for the client instance. `None` for
+    /// the built-in methods.
+    pub(crate) instance_key: Option<Jkt>,
+}
 
 /// How the client presented its credentials. `None` when it presented none.
 pub(crate) fn presented_method(auth: &ClientAuthentication) -> Option<TokenEndpointAuthMethod> {

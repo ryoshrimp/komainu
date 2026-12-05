@@ -108,18 +108,8 @@ async fn introspect_inner(
             return failure(&IntrospectionError::TemporarilyUnavailable);
         }
         Err(TokenError::Server(source)) => return failure(&IntrospectionError::Server(source)),
-        // client_authentication only returns the variants above; anything else is a malformed request.
-        Err(
-            TokenError::InvalidRequest
-            | TokenError::InvalidGrant
-            | TokenError::UnauthorizedClient
-            | TokenError::UnsupportedGrantType
-            | TokenError::InvalidScope
-            | TokenError::InvalidTarget(_)
-            | TokenError::InvalidAuthorizationDetails(_)
-            | TokenError::InvalidDpopProof
-            | TokenError::UseDpopNonce,
-        ) => return failure(&IntrospectionError::InvalidRequest),
+        // client_authentication only returns the variants above; anything else (the enum is non-exhaustive) is a malformed request.
+        Err(_) => return failure(&IntrospectionError::InvalidRequest),
     };
     if wants_jwt(headers) {
         return match state
