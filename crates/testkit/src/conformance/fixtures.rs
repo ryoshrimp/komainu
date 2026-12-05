@@ -244,9 +244,18 @@ pub(super) fn credential_key(
     created: i64,
     certificate: Option<CredentialCertificate>,
 ) -> CredentialSigningKey {
+    credential_key_for(kid, CredentialKeyUsage::Mdoc, created, certificate)
+}
+
+pub(super) fn credential_key_for(
+    kid: &str,
+    usage: CredentialKeyUsage,
+    created: i64,
+    certificate: Option<CredentialCertificate>,
+) -> CredentialSigningKey {
     CredentialSigningKey::from_record(CredentialSigningKeyRecord {
         kid: credential_kid(kid),
-        usage: CredentialKeyUsage::Mdoc,
+        usage,
         algorithm: SigningAlgorithm::Es256,
         sealed_private_key: SealedPrivateKey::new(vec![1, 2, 3, 4]).unwrap(),
         public_jwk: PublicJwk::try_new(format!(r#"{{"kid":"{kid}"}}"#)).unwrap(),

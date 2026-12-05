@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 42] = [
+pub(super) static CASES: [StoreCase; 43] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -88,6 +88,7 @@ pub(super) static CASES: [StoreCase; 42] = [
     case!(credential_signing_key_roundtrip_and_order),
     case!(credential_signing_key_duplicate_kid_is_conflict),
     case!(credential_signing_key_set_certificate_and_delete),
+    case!(credential_signing_key_request_encryption_roundtrip),
 ];
 
 async fn seed_client_in(uow: &mut dyn UnitOfWork, id: &str) -> CaseResult {
@@ -2231,6 +2232,29 @@ async fn credential_signing_key_set_certificate_and_delete(store: Store) -> Case
     ensure!(
         uow.credential_signing_keys().list().await?.is_empty(),
         "list after delete is not empty"
+    );
+    Ok(())
+}
+
+async fn credential_signing_key_request_encryption_roundtrip(store: Store) -> CaseResult {
+    // A `request-encryption` key has no certificate and is stored and read back as it is.
+    let key = credential_key_for("e", CredentialKeyUsage::RequestEncryption, 5, None);
+    let mut uow = store.begin().await?;
+    uow.credential_signing_keys().insert(&key).await?;
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.credential_signing_keys().list().await?,
+        vec![key.clone()],
+        "list of a request-encryption key"
+    );
+    ensure_eq!(
+        uow.credential_signing_keys()
+            .get(&credential_kid("e"))
+            .await?,
+        Some(key),
+        "get of a request-encryption key"
     );
     Ok(())
 }

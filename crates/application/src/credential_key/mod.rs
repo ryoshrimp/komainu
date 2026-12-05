@@ -14,7 +14,7 @@ use komainu_domain::{
 use komainu_jose::x509::{
     CertificateProfile, X509Error, certificate_signing_request, validate_chain,
 };
-use komainu_jose::{CertificateChain, SigningKey};
+use komainu_jose::{CertificateChain, DecryptionKey, KeyManagementAlgorithm, Kid, SigningKey};
 use serde::Serialize;
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
@@ -74,6 +74,8 @@ pub struct CurrentCredentialKey {
 #[derive(Default)]
 struct Slot {
     keys: HashMap<CredentialKeyUsage, Loaded>,
+    /// The `request-encryption` keys.
+    decryption: Option<LoadedDecryption>,
     /// Bumped by a clear, so a load that started before it does not store what it read.
     generation: u64,
 }
@@ -83,6 +85,12 @@ struct Loaded {
     loaded_at: OffsetDateTime,
     not_after: OffsetDateTime,
     current: CurrentCredentialKey,
+}
+
+#[derive(Clone)]
+struct LoadedDecryption {
+    loaded_at: OffsetDateTime,
+    keys: Vec<DecryptionKey>,
 }
 
 /// Issuer keys: no automatic creation or rotation, an operator creates, attaches and revokes.
@@ -148,6 +156,9 @@ impl CredentialKeyService {
         subject: &str,
         actor: AuditActor,
     ) -> Result<CreatedCredentialKey, CredentialKeyError> {
+        if !usage.has_certificate() {
+            return Err(CredentialKeyError::UnsupportedUsage(usage));
+        }
         let generated = SigningKey::generate_es256()?.with_thumbprint_kid();
         let csr = certificate_signing_request(&generated, subject).map_err(|e| match e {
             X509Error::InvalidName(m) => CredentialKeyError::InvalidSubject(m),
@@ -183,6 +194,86 @@ impl CredentialKeyService {
         })
     }
 
+    /// Makes a P-256 key that decrypts Credential Requests (`request-encryption`), stores it
+    /// sealed and returns its `kid` (the JWK thumbprint). It needs no certificate and is used at
+    /// once.
+    pub async fn create_request_encryption_key(
+        &self,
+        actor: AuditActor,
+    ) -> Result<String, CredentialKeyError> {
+        let usage = CredentialKeyUsage::RequestEncryption;
+        let generated =
+            DecryptionKey::generate_p256(KeyManagementAlgorithm::EcdhEs)?.with_thumbprint_kid();
+        let kid = generated
+            .kid()
+            .map(|k| k.as_inner().to_owned())
+            .ok_or_else(|| CredentialKeyError::Crypto("generated key has no kid".to_owned()))?;
+        let sealed = self.sealer.seal(&generated.to_pkcs8_der()?, &aad(&kid))?;
+        let key = CredentialSigningKey::new(CredentialSigningKeyRecord {
+            kid: SigningKeyId::try_new(kid.clone())?,
+            usage,
+            algorithm: SigningAlgorithm::Es256,
+            sealed_private_key: sealed,
+            public_jwk: PublicJwk::try_new(generated.public_jwk().to_string())?,
+            certificate: None,
+            created_at: self.clock.now(),
+        })?;
+
+        let mut uow = self.store.begin().await?;
+        uow.credential_signing_keys().insert(&key).await?;
+        let event = self
+            .event(AuditKind::CredentialKeyCreated, actor)
+            .detail("kid", kid.clone())
+            .detail("usage", usage.as_str());
+        append_all(uow.as_mut(), vec![event]).await?;
+        uow.commit().await?;
+        self.clear_cache();
+        Ok(kid)
+    }
+
+    /// Every `request-encryption` key, newest first, as `ECDH-ES` decryption keys with their
+    /// `kid` set. Cached for 60 seconds.
+    pub async fn decryption_keys(&self) -> Result<Vec<DecryptionKey>, CredentialKeyError> {
+        let now = self.clock.now();
+        let generation = {
+            let slot = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(loaded) = &slot.decryption {
+                let age = now - loaded.loaded_at;
+                if !age.is_negative() && age < CACHE_TTL {
+                    return Ok(loaded.keys.clone());
+                }
+            }
+            slot.generation
+        };
+
+        let rows = {
+            let mut uow = self.store.begin().await?;
+            uow.credential_signing_keys().list().await?
+        };
+        // `list` is oldest first.
+        let mut keys = Vec::new();
+        for row in rows
+            .iter()
+            .rev()
+            .filter(|k| k.usage() == CredentialKeyUsage::RequestEncryption)
+        {
+            let kid = row.kid().as_inner();
+            let der = self.sealer.open(row.sealed_private_key(), &aad(kid))?;
+            keys.push(
+                DecryptionKey::from_pkcs8_der(&der, KeyManagementAlgorithm::EcdhEs)?
+                    .with_kid(Kid::try_new(kid.clone())?),
+            );
+        }
+        let mut slot = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.generation == generation {
+            slot.decryption = Some(LoadedDecryption {
+                loaded_at: now,
+                keys: keys.clone(),
+            });
+        }
+        Ok(keys)
+    }
+
     /// Validates the PEM chain issued for key `kid` against the trust anchors of its usage
     /// and stores it. The leaf may become valid in the future.
     pub async fn attach_certificate(
@@ -203,6 +294,9 @@ impl CredentialKeyService {
             .get(&kid_id)
             .await?
             .ok_or(CredentialKeyError::NotFound)?;
+        if !key.usage().has_certificate() {
+            return Err(CredentialKeyError::CertificateNotUsed);
+        }
         if chain.leaf_key().thumbprint() != kid {
             return Err(CredentialKeyError::CertificateKeyMismatch);
         }
@@ -214,6 +308,10 @@ impl CredentialKeyService {
         let profile = match usage {
             CredentialKeyUsage::Mdoc => CertificateProfile::MdocDocumentSigner,
             CredentialKeyUsage::SdJwtVc => CertificateProfile::Basic,
+            // Not reached: `has_certificate()` was checked above. Kept for exhaustiveness.
+            CredentialKeyUsage::RequestEncryption => {
+                return Err(CredentialKeyError::CertificateNotUsed);
+            }
         };
         // A certificate that is not valid yet is checked as of its `notBefore`, so it can be
         // attached in advance (the whole chain must be valid then).
@@ -287,6 +385,9 @@ impl CredentialKeyService {
         &self,
         usage: CredentialKeyUsage,
     ) -> Result<CurrentCredentialKey, CredentialKeyError> {
+        if !usage.has_certificate() {
+            return Err(CredentialKeyError::UnsupportedUsage(usage));
+        }
         let now = self.clock.now();
         let generation = {
             let slot = self.cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -340,6 +441,7 @@ impl CredentialKeyService {
     fn clear_cache(&self) {
         let mut slot = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         slot.keys.clear();
+        slot.decryption = None;
         slot.generation += 1;
     }
 

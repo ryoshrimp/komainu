@@ -11,6 +11,13 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `CredentialKeyUsage::RequestEncryption` (`request-encryption`): an issuer key that decrypts VCI
+  Credential Requests. It is a P-256 key with no certificate, active from creation.
+  `CredentialKeyService::create_request_encryption_key` makes one and `decryption_keys` returns
+  them all, newest first, as `ECDH-ES` `DecryptionKey`s (cached for 60 seconds). `create` and
+  `current` with this usage fail with `CredentialKeyError::UnsupportedUsage`, and
+  `attach_certificate` with `CertificateNotUsed`. The migration `0022` allows the usage in
+  `credential_signing_keys` and keeps a certificate off its rows.
 - `komainu-jose` has the module `jwe`: JWE Compact Serialization (RFC 7516) with `encrypt`,
   `decrypt`, `decrypt_with_any` and `peek_header`. The key management algorithms are `ECDH-ES`,
   `ECDH-ES+A128KW` and `ECDH-ES+A256KW` on P-256 and `RSA-OAEP-256`; the content encryption
@@ -377,6 +384,10 @@ a breaking change bumps the minor version.
   `credential-offer` nor `credential-endpoint` is on (it is the same type as `komainu_resource_server::BoxFuture`).
 - `komainu_jose::JoseError` has a new variant, `DecryptionFailed` (the type is `#[non_exhaustive]`,
   so adding it is compatible).
+- Breaking (new value; `CredentialKeyUsage` is exhaustive): `CredentialKeyUsage::RequestEncryption`.
+  An exhaustive `match` on this enum no longer compiles. `CredentialKeyError` is
+  `#[non_exhaustive]`, so its new variants `UnsupportedUsage` and `CertificateNotUsed` are
+  compatible.
 - `BuildError::MissingKeySealer` now reads "a key sealer is required when signing or credential keys are enabled; call KomainuBuilder::key_sealer", because `KomainuBuilder::credential_keys` needs a key sealer too.
 - Breaking: `GrantType`, `TokenEndpointAuthMethod`, `GrantOrigin`, `AuthorizationDetailStage` and
   `AuthorizationDetailContext` are no longer `Copy` (they have new values that hold a name). Use

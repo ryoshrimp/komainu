@@ -63,3 +63,49 @@ async fn create_attach_current_revoke() {
         Err(CredentialKeyError::NotFound)
     ));
 }
+
+/// create_request_encryption_key and decryption_keys through PostgreSQL, and the CHECK that
+/// keeps a certificate off a `request-encryption` row.
+#[tokio::test]
+async fn request_encryption_key_and_its_constraints() {
+    let db = common::start().await;
+    let now = Date::from_calendar_date(2026, Month::January, 1)
+        .unwrap()
+        .midnight()
+        .assume_utc();
+    let service = CredentialKeyService::new(
+        Arc::new(db.factory.clone()),
+        Arc::new(TestKeySealer),
+        Arc::new(FixedClock::new(now)),
+        Arc::new(OsSecureRandom),
+        CredentialKeyConfig::default(),
+    );
+    let kid = service
+        .create_request_encryption_key(AuditActor::Admin)
+        .await
+        .unwrap();
+    let keys = service.decryption_keys().await.unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].kid().unwrap().as_inner(), &kid);
+    let listed = service.list().await.unwrap();
+    assert_eq!(listed[0].usage, CredentialKeyUsage::RequestEncryption);
+    assert_eq!(listed[0].status, CredentialKeyStatus::Active);
+
+    let update = sqlx::query(
+        "UPDATE credential_signing_keys SET certificate_chain = ARRAY['\\x01'::bytea], \
+         not_before = now(), not_after = now() + interval '1 day' WHERE kid = $1",
+    )
+    .bind(&kid)
+    .execute(&db.pool)
+    .await;
+    let error = update.expect_err("a certificate on a request-encryption row");
+    assert_eq!(
+        error
+            .as_database_error()
+            .and_then(|e| e.constraint())
+            .map(str::to_owned)
+            .as_deref(),
+        Some("credential_signing_keys_request_encryption_no_cert")
+    );
+    service.revoke(&kid, AuditActor::Admin).await.unwrap();
+}

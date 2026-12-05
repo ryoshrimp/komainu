@@ -18,7 +18,7 @@ async fn in_memory_store_passes() {
 }
 
 #[test]
-fn forty_two_cases_with_the_documented_names() {
+fn forty_three_cases_with_the_documented_names() {
     let names: Vec<_> = store_cases().iter().map(|case| case.name).collect();
     assert_eq!(
         names,
@@ -65,6 +65,7 @@ fn forty_two_cases_with_the_documented_names() {
             "credential_signing_key_roundtrip_and_order",
             "credential_signing_key_duplicate_kid_is_conflict",
             "credential_signing_key_set_certificate_and_delete",
+            "credential_signing_key_request_encryption_roundtrip",
         ]
     );
 }
