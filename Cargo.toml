@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/jose",
+    "crates/cose",
     "crates/sd-jwt",
     "crates/domain",
     "crates/application",
@@ -15,7 +16,7 @@ members = [
     "crates/komainu",
     "crates/server",
 ]
-exclude = ["crates/jose/fuzz"]
+exclude = ["crates/jose/fuzz", "crates/cose/fuzz"]
 
 [workspace.package]
 version = "0.1.0-alpha.4"
@@ -26,6 +27,7 @@ repository = "https://github.com/ryoshrimp/komainu"
 [workspace.dependencies]
 # Internal crates
 komainu-jose = { path = "crates/jose", version = "0.1.0-alpha.4" }
+komainu-cose = { path = "crates/cose", version = "0.1.0-alpha.4" }
 komainu-sd-jwt = { path = "crates/sd-jwt", version = "0.1.0-alpha.4" }
 komainu-domain = { path = "crates/domain", version = "0.1.0-alpha.4" }
 komainu-application = { path = "crates/application", version = "0.1.0-alpha.4" }
