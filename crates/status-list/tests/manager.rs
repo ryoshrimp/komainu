@@ -251,6 +251,25 @@ async fn uris_and_reference() {
 }
 
 #[test]
+fn reference_to_cbor() {
+    let r = komainu_status_list::StatusReference {
+        list_id: ListId::parse(&"a".repeat(22)).unwrap(),
+        idx: 5,
+        uri: "https://x.example/s/1".to_owned(),
+    };
+    let mut expected = vec![0xa1, 0x6b];
+    expected.extend_from_slice(b"status_list");
+    expected.extend_from_slice(&[0xa2, 0x63]);
+    expected.extend_from_slice(b"idx");
+    expected.push(0x05);
+    expected.extend_from_slice(&[0x63]);
+    expected.extend_from_slice(b"uri");
+    expected.push(0x60 + 21);
+    expected.extend_from_slice(b"https://x.example/s/1");
+    assert_eq!(r.to_cbor().to_vec().unwrap(), expected);
+}
+
+#[test]
 fn config_errors() {
     let build = |c: StatusListConfig| {
         StatusListManager::builder(c, Arc::new(MemoryStore::new()), signer())

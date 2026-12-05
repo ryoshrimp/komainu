@@ -157,6 +157,20 @@ impl StatusReference {
         );
         map
     }
+
+    /// `{"status_list": {"idx": <idx>, "uri": <uri>}}` as CBOR, for the `status` claim of
+    /// an mdoc MSO (draft-21 §6.3).
+    #[must_use]
+    pub fn to_cbor(&self) -> komainu_cose::cbor::Value {
+        use komainu_cose::cbor::Value;
+        Value::Map(vec![(
+            Value::from("status_list"),
+            Value::Map(vec![
+                (Value::from("idx"), Value::from(self.idx)),
+                (Value::from("uri"), Value::from(self.uri.as_str())),
+            ]),
+        )])
+    }
 }
 
 /// A signed Status List Token.
