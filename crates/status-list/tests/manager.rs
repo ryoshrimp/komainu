@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -329,4 +331,161 @@ async fn concurrent_allocation_has_no_duplicates() {
         assert!(seen.insert((r.list_id, r.idx)));
     }
     assert_eq!(seen.len(), 64);
+}
+
+const NOW: i64 = 1_765_000_000;
+
+fn spy_manager(
+    config: StatusListConfig,
+) -> (
+    StatusListManager,
+    Arc<common::SpyStore>,
+    Arc<common::TestClock>,
+) {
+    let store = Arc::new(common::SpyStore::default());
+    let clock = Arc::new(common::TestClock::new(NOW));
+    let m = StatusListManager::builder(config, store.clone(), signer())
+        .clock(clock.clone())
+        .build()
+        .unwrap();
+    (m, store, clock)
+}
+
+fn jwt_payload(jwt: &[u8]) -> serde_json::Value {
+    use base64::Engine as _;
+    let part = std::str::from_utf8(jwt).unwrap().split('.').nth(1).unwrap();
+    serde_json::from_slice(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(part)
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn token_reflects_status_and_claims() {
+    use komainu_status_list::TokenFormat;
+    let (m, _, _) = spy_manager(config().bits(Bits::Two).list_size(16).open_lists(1));
+    let r = m.allocate(ctx("a")).await.unwrap();
+    m.set_status(&r.list_id, r.idx, Status::SUSPENDED)
+        .await
+        .unwrap();
+    let token = m
+        .token(&r.list_id, TokenFormat::Jwt)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(token.issued_at.unix_timestamp(), NOW);
+    assert_eq!(token.cache_until.unix_timestamp(), NOW + 300);
+    let p = jwt_payload(&token.body);
+    assert_eq!(p["sub"], r.uri);
+    assert_eq!(p["iat"], NOW);
+    assert_eq!(p["exp"], NOW + 24 * 60 * 60);
+    assert_eq!(p["ttl"], 300);
+    assert_eq!(p["status_list"]["aggregation_uri"], m.aggregation_uri());
+    let list = komainu_status_list::StatusList::from_lst(
+        Bits::Two,
+        p["status_list"]["lst"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(list.get(r.idx), Some(Status::SUSPENDED));
+
+    assert!(
+        m.token(&ListId::random(), TokenFormat::Jwt)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let cwt = m
+        .token(&r.list_id, TokenFormat::Cwt)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cwt.format, TokenFormat::Cwt);
+}
+
+#[tokio::test]
+async fn token_is_cached_until_invalidated_or_expired() {
+    use komainu_status_list::TokenFormat::{Cwt, Jwt};
+    let (m, store, clock) = spy_manager(config().list_size(16).open_lists(1));
+    let r = m.allocate(ctx("a")).await.unwrap();
+    let snapshots = || store.snapshots.load(Ordering::SeqCst);
+
+    let first = m.token(&r.list_id, Jwt).await.unwrap().unwrap();
+    let second = m.token(&r.list_id, Jwt).await.unwrap().unwrap();
+    assert_eq!(snapshots(), 1);
+    assert_eq!(first.body, second.body);
+    // Each format is cached on its own.
+    m.token(&r.list_id, Cwt).await.unwrap();
+    m.token(&r.list_id, Cwt).await.unwrap();
+    assert_eq!(snapshots(), 2);
+
+    // `set_status` drops both formats of that list.
+    m.set_status(&r.list_id, r.idx, Status::INVALID)
+        .await
+        .unwrap();
+    m.token(&r.list_id, Jwt).await.unwrap();
+    m.token(&r.list_id, Cwt).await.unwrap();
+    assert_eq!(snapshots(), 4);
+
+    // Still valid one second before the ttl, gone at the ttl.
+    clock.advance(299);
+    m.token(&r.list_id, Jwt).await.unwrap();
+    assert_eq!(snapshots(), 4);
+    clock.advance(1);
+    let renewed = m.token(&r.list_id, Jwt).await.unwrap().unwrap();
+    assert_eq!(snapshots(), 5);
+    assert_eq!(renewed.issued_at.unix_timestamp(), NOW + 300);
+}
+
+/// N-3: run with `cargo test --release -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore = "timing; run by hand in release mode"]
+async fn token_generation_time() {
+    use komainu_status_list::TokenFormat;
+    let (m, _, _) = spy_manager(config());
+    let r = m.allocate(ctx("a")).await.unwrap();
+    m.set_status(&r.list_id, r.idx, Status::INVALID)
+        .await
+        .unwrap();
+    let start = std::time::Instant::now();
+    m.token(&r.list_id, TokenFormat::Jwt)
+        .await
+        .unwrap()
+        .unwrap();
+    println!("token generation: {:?}", start.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn token_built_from_an_older_snapshot_is_not_cached() {
+    use komainu_status_list::TokenFormat::Jwt;
+    let (m, store, _) = spy_manager(config().list_size(16).open_lists(1));
+    let r = m.allocate(ctx("a")).await.unwrap();
+    // `set_status` completes after `token` has read its snapshot.
+    let (m2, id, idx) = (m.clone(), r.list_id.clone(), r.idx);
+    // The hook runs on a runtime thread, which waits on `join` while another thread drives
+    // `set_status` with `Handle::block_on`. This works only because `MemoryStore` needs none of
+    // the runtime's drivers (IO, timers), so nothing depends on the blocked thread.
+    *store.after_snapshot.lock().unwrap() = Some(Box::new(move || {
+        let handle = tokio::runtime::Handle::current();
+        let done = std::thread::spawn(move || {
+            handle
+                .block_on(m2.set_status(&id, idx, Status::INVALID))
+                .unwrap();
+        });
+        done.join().unwrap();
+    }));
+    let stale = m.token(&r.list_id, Jwt).await.unwrap().unwrap();
+    let before = store.snapshots.load(Ordering::SeqCst);
+    let fresh = m.token(&r.list_id, Jwt).await.unwrap().unwrap();
+    assert_eq!(store.snapshots.load(Ordering::SeqCst), before + 1);
+    let lst = |t: &komainu_status_list::SignedToken| {
+        let l = jwt_payload(&t.body)["status_list"]["lst"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        komainu_status_list::StatusList::from_lst(Bits::One, &l).unwrap()
+    };
+    assert_eq!(lst(&stale).get(r.idx), Some(Status::VALID));
+    assert_eq!(lst(&fresh).get(r.idx), Some(Status::INVALID));
 }

@@ -1,13 +1,14 @@
 //! The Status Issuer: allocation, updates and lookups.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rand::RngExt as _;
 use time::OffsetDateTime;
 use url::Url;
 
-use crate::encoding::{Bits, MAX_LEN};
+use crate::encoding::{Bits, MAX_LEN, StatusList};
 use crate::error::{ConfigError, StatusListError};
 use crate::signer::StatusListSigner;
 use crate::status::Status;
@@ -15,7 +16,7 @@ use crate::store::{
     Allocation, Entry, EntryContext, EntryQuery, ListId, ListInfo, NewList, SetOutcome,
     StatusListStore,
 };
-use crate::token::TokenFormat;
+use crate::token::{TokenClaims, TokenError, TokenFormat, build_cwt, build_jwt};
 
 /// The most entries [`StatusListManager::find`] returns.
 const FIND_LIMIT: u32 = 1000;
@@ -190,9 +191,17 @@ struct Inner {
     /// The base URL without a trailing `/`.
     base: String,
     store: Arc<dyn StatusListStore>,
-    #[expect(dead_code, reason = "used by `token`")]
     signer: Arc<dyn StatusListSigner>,
     clock: Arc<dyn Clock>,
+    /// Signed tokens until their `cache_until`. Concurrent builds of the same token are not deduplicated.
+    cache: Mutex<TokenCache>,
+}
+
+#[derive(Default)]
+struct TokenCache {
+    /// Bumped by every status update, so a token built from an older snapshot is not cached.
+    generation: u64,
+    tokens: HashMap<(ListId, TokenFormat), SignedToken>,
 }
 
 impl StatusListManager {
@@ -324,7 +333,12 @@ impl StatusListManager {
             return Err(StatusListError::StatusTooLarge);
         }
         match store.set_status(id, idx, status).await? {
-            SetOutcome::Updated => Ok(()),
+            SetOutcome::Updated => {
+                let mut cache = self.inner.cache.lock().unwrap_or_else(|e| e.into_inner());
+                cache.generation += 1;
+                cache.tokens.retain(|(list, _), _| list != id);
+                Ok(())
+            }
             SetOutcome::Final => Err(StatusListError::Final),
             SetOutcome::NotAllocated => Err(StatusListError::NotAllocated),
         }
@@ -349,6 +363,90 @@ impl StatusListManager {
             return Ok(Vec::new());
         }
         Ok(self.inner.store.find(query, FIND_LIMIT).await?)
+    }
+
+    /// The path of the base URL without a trailing `/`: empty for the root.
+    #[cfg(feature = "axum")]
+    pub(crate) fn base_path(&self) -> String {
+        self.inner
+            .config
+            .base_url
+            .path()
+            .trim_end_matches('/')
+            .to_owned()
+    }
+
+    /// The current time of the manager's clock.
+    #[cfg(feature = "axum")]
+    pub(crate) fn now(&self) -> OffsetDateTime {
+        self.inner.clock.now()
+    }
+
+    /// The signed Status List Token of a list, from the cache until its `cache_until`.
+    /// `None` for an unknown list.
+    ///
+    /// # Errors
+    ///
+    /// [`StatusListError::Store`], [`StatusListError::Token`] or [`StatusListError::Encoding`]
+    /// (the stored data is inconsistent).
+    pub async fn token(
+        &self,
+        id: &ListId,
+        format: TokenFormat,
+    ) -> Result<Option<SignedToken>, StatusListError> {
+        let inner = &self.inner;
+        let now = inner.clock.now();
+        let generation = {
+            let cache = inner.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(hit) = cache.tokens.get(&(id.clone(), format))
+                && now < hit.cache_until
+            {
+                return Ok(Some(hit.clone()));
+            }
+            cache.generation
+        };
+        let Some(snapshot) = inner.store.snapshot(id).await? else {
+            return Ok(None);
+        };
+        let mut list = StatusList::new(snapshot.bits, snapshot.size)?;
+        for (idx, status) in snapshot.statuses {
+            list.set(idx, status)?;
+        }
+        let issued_at = now.replace_nanosecond(0).unwrap_or(now);
+        let secs = |d: Duration| {
+            time::Duration::try_from(Duration::from_secs(d.as_secs()))
+                .ok()
+                .and_then(|d| issued_at.checked_add(d))
+                .ok_or(TokenError::Encoding("time"))
+        };
+        let cache_until = secs(inner.config.ttl)?;
+        let uri = self.uri(id);
+        let aggregation_uri = self.aggregation_uri();
+        let claims = TokenClaims {
+            uri: &uri,
+            issued_at,
+            expires_at: secs(inner.config.validity)?,
+            ttl: inner.config.ttl,
+            list: &list,
+            aggregation_uri: Some(&aggregation_uri),
+        };
+        let body = match format {
+            TokenFormat::Jwt => bytes::Bytes::from(build_jwt(&claims, &*inner.signer).await?),
+            TokenFormat::Cwt => bytes::Bytes::from(build_cwt(&claims, &*inner.signer).await?),
+        };
+        let token = SignedToken {
+            format,
+            body,
+            issued_at,
+            cache_until,
+        };
+        {
+            let mut cache = inner.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.generation == generation {
+                cache.tokens.insert((id.clone(), format), token.clone());
+            }
+        }
+        Ok(Some(token))
     }
 
     /// The URIs of all lists, closed ones included, oldest first.
@@ -404,6 +502,7 @@ impl StatusListManagerBuilder {
                 store: self.store,
                 signer: self.signer,
                 clock: self.clock,
+                cache: Mutex::default(),
             }),
         })
     }

@@ -2372,8 +2372,10 @@ dependencies = [
 name = "komainu-status-list"
 version = "0.1.0-alpha.4"
 dependencies = [
+ "axum",
  "base64 0.23.1",
  "bytes",
+ "http-body-util",
  "komainu-cose",
  "komainu-jose",
  "miniz_oxide",
@@ -2382,6 +2384,8 @@ dependencies = [
  "thiserror",
  "time",
  "tokio",
+ "tower",
+ "tracing",
  "url",
 ]
 

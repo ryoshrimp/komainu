@@ -6,6 +6,8 @@ mod encoding;
 mod error;
 mod manager;
 mod memory;
+#[cfg(feature = "axum")]
+mod router;
 mod signer;
 mod status;
 mod store;
