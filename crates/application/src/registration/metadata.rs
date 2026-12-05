@@ -139,7 +139,7 @@ pub(super) fn client_information(
     );
     let grants: Vec<&str> = client.grant_types().iter().map(GrantType::as_str).collect();
     body.insert("grant_types".to_owned(), json!(grants));
-    let response_types: &[&str] = if client.supports_grant(GrantType::AuthorizationCode) {
+    let response_types: &[&str] = if client.supports_grant(&GrantType::AuthorizationCode) {
         &["code"]
     } else {
         &[]

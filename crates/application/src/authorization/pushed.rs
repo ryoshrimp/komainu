@@ -164,6 +164,7 @@ impl PushedAuthorizationService {
                 request_uri_hash: token.hash(),
                 client_id: client.id().clone(),
                 parameters: params.to_pairs(),
+                issuer_state: None,
             },
             deps.clock.now(),
             ttl,

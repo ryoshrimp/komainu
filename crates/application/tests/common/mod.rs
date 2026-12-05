@@ -89,7 +89,7 @@ pub fn scopes(s: &str) -> ScopeSet {
 }
 
 pub fn grants(list: &[GrantType]) -> BTreeSet<GrantType> {
-    list.iter().copied().collect()
+    list.iter().cloned().collect()
 }
 
 /// Registration input of a confidential client using `client_secret_basic`.

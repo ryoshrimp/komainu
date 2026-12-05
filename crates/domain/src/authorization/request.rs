@@ -6,8 +6,8 @@ use time::{Duration, OffsetDateTime};
 use super::event::AuthorizationRequestEvent;
 use crate::error::DomainError;
 use crate::{
-    AuthorizationDetails, AuthorizationRequestId, ClientId, Jkt, OpaqueToken, PkceChallenge,
-    RedirectUri, ResourceUri, ScopeSet, State, Subject, TokenHash,
+    AuthorizationDetails, AuthorizationRequestId, ClientId, IssuerState, Jkt, OpaqueToken,
+    PkceChallenge, RedirectUri, ResourceUri, ScopeSet, State, Subject, TokenHash,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -60,6 +60,8 @@ pub struct NewAuthorizationRequest {
     pub authorization_details: AuthorizationDetails,
     /// RFC 9449 `dpop_jkt`: the key the authorization code is bound to.
     pub dpop_jkt: Option<Jkt>,
+    /// OID4VCI `issuer_state`, already accepted by the application.
+    pub issuer_state: Option<IssuerState>,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -83,6 +85,7 @@ pub struct AuthorizationRequest {
     resources: Vec<ResourceUri>,
     authorization_details: AuthorizationDetails,
     dpop_jkt: Option<Jkt>,
+    issuer_state: Option<IssuerState>,
     state: Option<State>,
     csrf_token_hash: TokenHash,
     pkce: PkceChallenge,
@@ -106,6 +109,7 @@ pub struct AuthorizationRequestRecord {
     pub resources: Vec<ResourceUri>,
     pub authorization_details: AuthorizationDetails,
     pub dpop_jkt: Option<Jkt>,
+    pub issuer_state: Option<IssuerState>,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -131,6 +135,7 @@ impl AuthorizationRequest {
             resources: new.resources,
             authorization_details: new.authorization_details,
             dpop_jkt: new.dpop_jkt,
+            issuer_state: new.issuer_state,
             state: new.state,
             csrf_token_hash: new.csrf_token_hash,
             pkce: new.pkce,
@@ -177,6 +182,10 @@ impl AuthorizationRequest {
 
     pub fn dpop_jkt(&self) -> Option<&Jkt> {
         self.dpop_jkt.as_ref()
+    }
+
+    pub fn issuer_state(&self) -> Option<&IssuerState> {
+        self.issuer_state.as_ref()
     }
 
     pub fn state(&self) -> Option<&State> {
@@ -273,6 +282,7 @@ impl AuthorizationRequest {
             resources: self.resources.clone(),
             authorization_details: self.authorization_details.clone(),
             dpop_jkt: self.dpop_jkt.clone(),
+            issuer_state: self.issuer_state.clone(),
             state: self.state.clone(),
             csrf_token_hash: self.csrf_token_hash,
             pkce: self.pkce.clone(),
@@ -295,6 +305,7 @@ impl AuthorizationRequest {
             resources: record.resources,
             authorization_details: record.authorization_details,
             dpop_jkt: record.dpop_jkt,
+            issuer_state: record.issuer_state,
             state: record.state,
             csrf_token_hash: record.csrf_token_hash,
             pkce: record.pkce,
@@ -340,6 +351,7 @@ pub(super) mod tests {
                 resources: Vec::new(),
                 authorization_details: AuthorizationDetails::none(),
                 dpop_jkt: None,
+                issuer_state: None,
                 state: Some(State::try_new("xyz".to_owned()).unwrap()),
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),
@@ -458,6 +470,7 @@ pub(super) mod tests {
                 resources: Vec::new(),
                 authorization_details: AuthorizationDetails::none(),
                 dpop_jkt: None,
+                issuer_state: None,
                 state: None,
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),

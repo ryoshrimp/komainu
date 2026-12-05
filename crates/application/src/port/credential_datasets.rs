@@ -388,10 +388,10 @@ mod tests {
     #[test]
     fn validate_accepts_a_good_element_and_rejects_bad_ones() {
         let request = AuthorizationDetailStage::AuthorizationRequest;
-        assert!(valid(credential(json!({})), request));
+        assert!(valid(credential(json!({})), request.clone()));
         assert!(valid(
             credential(json!({"claims": [{"path": ["a"]}]})),
-            request
+            request.clone()
         ));
         for stage in [
             AuthorizationDetailStage::TokenRequest {
@@ -403,23 +403,35 @@ mod tests {
         ] {
             assert!(!valid(credential(json!({})), stage));
         }
-        assert!(!valid(json!({"type": "openid_credential"}), request));
+        assert!(!valid(
+            json!({"type": "openid_credential"}),
+            request.clone()
+        ));
         assert!(!valid(
             json!({"type": "openid_credential", "credential_configuration_id": 1}),
-            request
+            request.clone()
         ));
         assert!(!valid(
             json!({"type": "openid_credential", "credential_configuration_id": "unknown"}),
-            request
+            request.clone()
         ));
         assert!(!valid(
             credential(json!({"credential_identifiers": ["a"]})),
-            request
+            request.clone()
         ));
-        assert!(!valid(credential(json!({"format": "dc+sd-jwt"})), request));
-        assert!(!valid(credential(json!({"claims": []})), request));
-        assert!(!valid(credential(json!({"claims": {"a": 1}})), request));
-        assert!(!valid(credential(json!({"claims": ["a"]})), request));
+        assert!(!valid(
+            credential(json!({"format": "dc+sd-jwt"})),
+            request.clone()
+        ));
+        assert!(!valid(credential(json!({"claims": []})), request.clone()));
+        assert!(!valid(
+            credential(json!({"claims": {"a": 1}})),
+            request.clone()
+        ));
+        assert!(!valid(
+            credential(json!({"claims": ["a"]})),
+            request.clone()
+        ));
     }
 
     #[test]

@@ -67,10 +67,10 @@ impl AuthMethodRegistry {
         }
     }
 
-    pub(crate) fn find(&self, method: TokenEndpointAuthMethod) -> Option<&dyn ClientAuthMethod> {
+    pub(crate) fn find(&self, method: &TokenEndpointAuthMethod) -> Option<&dyn ClientAuthMethod> {
         self.methods
             .iter()
-            .find(|m| m.method() == method)
+            .find(|m| m.method() == *method)
             .map(|m| &**m)
     }
 
@@ -102,7 +102,7 @@ impl AuthMethodRegistry {
         reason = "only the tests use it; authentication goes through `find`"
     )]
     pub(crate) fn is_registered(&self, method: TokenEndpointAuthMethod) -> bool {
-        self.find(method).is_some()
+        self.find(&method).is_some()
     }
 }
 

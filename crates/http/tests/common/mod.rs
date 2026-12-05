@@ -165,7 +165,7 @@ pub fn confidential(grants: &[GrantType]) -> RegisterClient {
         client_type: ClientType::Confidential,
         auth_method: TokenEndpointAuthMethod::ClientSecretBasic,
         redirect_uris: vec![RedirectUri::try_new(REDIRECT.to_owned()).unwrap()],
-        grant_types: grants.iter().copied().collect(),
+        grant_types: grants.iter().cloned().collect(),
         allowed_scopes: ScopeSet::parse("read write").unwrap(),
         default_scopes: ScopeSet::parse("read").unwrap(),
         skip_consent: false,

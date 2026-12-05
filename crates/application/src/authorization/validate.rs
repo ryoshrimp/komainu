@@ -152,7 +152,7 @@ pub(crate) async fn validate_request(
                 ));
             }
         }
-        if !client.supports_grant(GrantType::AuthorizationCode)
+        if !client.supports_grant(&GrantType::AuthorizationCode)
             || (client.client_type() == ClientType::Public && !deps.config.allow_public_clients)
         {
             return Err(fail(

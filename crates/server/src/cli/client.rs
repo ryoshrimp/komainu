@@ -292,7 +292,10 @@ fn resource_uris(values: &[String]) -> Result<Vec<ResourceUri>, Exit> {
 }
 
 fn grant_types(values: &[String]) -> Result<BTreeSet<GrantType>, Exit> {
-    values.iter().map(|value| parse(value)).collect()
+    values
+        .iter()
+        .map(|value| GrantType::parse_builtin(value).map_err(Exit::usage))
+        .collect()
 }
 
 pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exit> {
@@ -301,7 +304,9 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
         ClientCommand::Create(args) => {
             let client_type: ClientType = parse(&args.client_type)?;
             let auth_method = match &args.auth_method {
-                Some(value) => parse(value)?,
+                Some(value) => {
+                    TokenEndpointAuthMethod::parse_builtin(value).map_err(Exit::usage)?
+                }
                 None => match client_type {
                     ClientType::Confidential => TokenEndpointAuthMethod::ClientSecretBasic,
                     ClientType::Public => TokenEndpointAuthMethod::None,
@@ -398,7 +403,11 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 allowed_scopes: args.scope.as_deref().map(scopes).transpose()?,
                 default_scopes: args.default_scope.as_deref().map(scopes).transpose()?,
                 skip_consent: args.skip_consent,
-                auth_method: args.auth_method.as_deref().map(parse).transpose()?,
+                auth_method: args
+                    .auth_method
+                    .as_deref()
+                    .map(|v| TokenEndpointAuthMethod::parse_builtin(v).map_err(Exit::usage))
+                    .transpose()?,
                 keys: client_keys(args.jwks_file.as_ref(), args.jwks_uri.as_ref())?,
                 allowed_origins: if args.clear_allowed_origins {
                     Some(Vec::new())

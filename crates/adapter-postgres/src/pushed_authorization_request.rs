@@ -5,7 +5,9 @@ use komainu_domain::*;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
 
-use crate::codec::{col, hash_from_db, hash_to_db, valid};
+use crate::codec::{
+    col, hash_from_db, hash_to_db, issuer_state_from_db, issuer_state_to_db, valid,
+};
 use crate::error::map_sqlx;
 use crate::uow::PgUnitOfWork;
 
@@ -23,6 +25,10 @@ fn from_row(row: &PgRow) -> Result<PushedAuthorizationRequest, StoreError> {
                 "pushed_authorization_requests.client_id",
             )?,
             parameters,
+            issuer_state: issuer_state_from_db(
+                col(row, "issuer_state")?,
+                "pushed_authorization_requests.issuer_state",
+            )?,
             created_at: col(row, "created_at")?,
             expires_at: col(row, "expires_at")?,
         },
@@ -38,11 +44,12 @@ impl PushedAuthorizationRequestRepository for PgUnitOfWork {
         Box::pin(async move {
             sqlx::query(
                 "INSERT INTO pushed_authorization_requests (request_uri_hash, client_id, \
-                 parameters, created_at, expires_at) VALUES ($1, $2, $3, $4, $5)",
+                 parameters, issuer_state, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)",
             )
             .bind(hash_to_db(&r.request_uri_hash))
             .bind(r.client_id.as_inner())
             .bind(Json(r.parameters))
+            .bind(issuer_state_to_db(&r.issuer_state))
             .bind(r.created_at)
             .bind(r.expires_at)
             .execute(&mut *self.tx)
@@ -60,7 +67,7 @@ impl PushedAuthorizationRequestRepository for PgUnitOfWork {
         Box::pin(async move {
             let row = sqlx::query(
                 "DELETE FROM pushed_authorization_requests WHERE request_uri_hash = $1 \
-                 RETURNING request_uri_hash, client_id, parameters, created_at, expires_at",
+                 RETURNING request_uri_hash, client_id, parameters, issuer_state, created_at, expires_at",
             )
             .bind(hash_to_db(&hash))
             .fetch_optional(&mut *self.tx)

@@ -37,14 +37,14 @@ pub struct AuthorizationServerMetadata {
     pub require_pushed_authorization_requests: bool,
     pub response_types_supported: Vec<&'static str>,
     pub response_modes_supported: Vec<&'static str>,
-    pub grant_types_supported: Vec<&'static str>,
-    pub token_endpoint_auth_methods_supported: Vec<&'static str>,
-    pub revocation_endpoint_auth_methods_supported: Vec<&'static str>,
+    pub grant_types_supported: Vec<String>,
+    pub token_endpoint_auth_methods_supported: Vec<String>,
+    pub revocation_endpoint_auth_methods_supported: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub token_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub revocation_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
-    pub introspection_endpoint_auth_methods_supported: Vec<&'static str>,
+    pub introspection_endpoint_auth_methods_supported: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub introspection_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
     /// RFC 9701 §7. The `[signing]` algorithms; empty (and omitted) when signing is off.
@@ -108,17 +108,17 @@ impl AuthorizationServerMetadata {
             grant_types_supported: capabilities
                 .grant_types
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             token_endpoint_auth_methods_supported: capabilities
                 .token_endpoint_auth_methods
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             revocation_endpoint_auth_methods_supported: capabilities
                 .revocation_endpoint_auth_methods
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             token_endpoint_auth_signing_alg_values_supported: capabilities
                 .token_endpoint_auth_signing_algs
@@ -133,7 +133,7 @@ impl AuthorizationServerMetadata {
             introspection_endpoint_auth_methods_supported: capabilities
                 .introspection_endpoint_auth_methods
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             introspection_endpoint_auth_signing_alg_values_supported: capabilities
                 .introspection_endpoint_auth_signing_algs

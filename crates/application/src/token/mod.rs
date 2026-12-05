@@ -306,7 +306,7 @@ impl TokenService {
         let (mut uow, client) = self
             .authenticate_client(ctx, &auth, Endpoint::Token)
             .await?;
-        if !client.supports_grant(grant_type) {
+        if !client.supports_grant(&grant_type) {
             return Err(TokenError::UnauthorizedClient);
         }
         if client.dpop_bound_access_tokens() && dpop.is_none() {
@@ -654,7 +654,7 @@ impl TokenService {
                 basic_attempted: false,
             });
         };
-        let Some(handler) = self.auth_methods.find(method) else {
+        let Some(handler) = self.auth_methods.find(&method) else {
             let presented = match auth {
                 ClientAuthentication::Basic { client_id, .. }
                 | ClientAuthentication::Post { client_id, .. }
@@ -752,7 +752,7 @@ impl TokenService {
     async fn fail_authentication(
         &self,
         ctx: &RequestContext,
-        method: &'static str,
+        method: &str,
         presented: Option<&str>,
         reason: Option<&'static str>,
     ) -> Result<(), StoreError> {
@@ -1465,7 +1465,7 @@ impl TokenService {
         uow.access_tokens().insert(&record).await?;
         let mut refresh_token = None;
         if refresh
-            && client.supports_grant(GrantType::RefreshToken)
+            && client.supports_grant(&GrantType::RefreshToken)
             && self.grants.is_registered(GrantType::RefreshToken)
         {
             let token = new_opaque_token(deps.random.as_ref());

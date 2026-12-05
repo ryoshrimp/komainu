@@ -196,7 +196,7 @@ pub(crate) fn interpret(
         .into_iter()
         .map(|uri| RedirectUri::try_new(uri).map_err(invalid))
         .collect::<Result<Vec<_>, _>>()?;
-    let grant_list: Vec<GrantType> = grant_types.iter().copied().collect();
+    let grant_list: Vec<GrantType> = grant_types.iter().cloned().collect();
     Client::check_redirect_uris(
         client_type,
         &grant_list,

@@ -251,7 +251,7 @@ fn validate_rules() {
         TokenEndpointAuthMethod::ClientSecretPost,
         TokenEndpointAuthMethod::PrivateKeyJwt,
     ];
-    let cfg = config().with_disabled_auth_methods(all.into());
+    let cfg = config().with_disabled_auth_methods(all.clone().into());
     assert_eq!(cfg.validate(), Err(ApplicationConfigError::NoAuthMethod));
     // Another method keeps the server usable.
     assert_eq!(
@@ -266,7 +266,7 @@ fn validate_rules() {
     // The first violation wins.
     let cfg = config()
         .with_disabled_grant_types(grants(&[GrantType::AuthorizationCode]))
-        .with_disabled_auth_methods(all.into());
+        .with_disabled_auth_methods(all.clone().into());
     assert_eq!(
         cfg.validate(),
         Err(ApplicationConfigError::AuthorizationCodeDisabled)
@@ -277,7 +277,7 @@ fn validate_rules() {
 fn admin_reports_the_first_disabled_grant_in_set_order() {
     let fx = Fixture::new();
     let disabled = grants(&[GrantType::ClientCredentials, GrantType::RefreshToken]);
-    let first = *disabled.iter().next().unwrap();
+    let first = disabled.iter().next().unwrap().clone();
     let (_, admin) = with_config(&fx, config().with_disabled_grant_types(disabled));
     let err = block_on(admin.register_client(&ctx(), confidential(&ALL_GRANTS))).unwrap_err();
     assert!(matches!(err, AdminError::GrantTypeDisabled(g) if g == first));

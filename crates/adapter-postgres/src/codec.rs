@@ -2,8 +2,8 @@
 
 use komainu_application::StoreError;
 use komainu_domain::{
-    AuthorizationDetailType, AuthorizationDetails, DomainError, Jkt, ResourceUri, ScopeSet,
-    ScopeToken, TokenHash,
+    AuthorizationDetailType, AuthorizationDetails, DomainError, IssuerState, Jkt, ResourceUri,
+    ScopeSet, ScopeToken, TokenHash,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Decode, Row, Type};
@@ -81,6 +81,19 @@ pub(crate) fn jkt_to_db(jkt: &Option<Jkt>) -> Option<&str> {
 pub(crate) fn jkt_from_db(value: Option<String>, column: &str) -> Result<Option<Jkt>, StoreError> {
     value
         .map(|v| Jkt::parse(&v).map_err(|_| corrupted(column)))
+        .transpose()
+}
+
+pub(crate) fn issuer_state_to_db(value: &Option<IssuerState>) -> Option<&str> {
+    value.as_ref().map(IssuerState::as_str)
+}
+
+pub(crate) fn issuer_state_from_db(
+    value: Option<String>,
+    column: &str,
+) -> Result<Option<IssuerState>, StoreError> {
+    value
+        .map(|v| valid(IssuerState::new(v), column))
         .transpose()
 }
 

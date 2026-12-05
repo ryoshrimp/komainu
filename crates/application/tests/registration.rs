@@ -297,6 +297,14 @@ fn unsupported_values_are_invalid_client_metadata() {
             json!({ "grant_types": ["authorization_code", "urn:ietf:params:oauth:grant-type:jwt-bearer"] }),
         ),
     ));
+    // Extension and pre-authorized_code names are not registered yet.
+    for extra in [
+        json!({ "grant_types": ["authorization_code", "urn:example:grant"] }),
+        json!({ "grant_types": ["urn:ietf:params:oauth:grant-type:pre-authorized_code"] }),
+        json!({ "token_endpoint_auth_method": "attest_jwt_client_auth" }),
+    ] {
+        assert_metadata_error(register(&service, with(extra)));
+    }
     // jwks and jwks_uri together.
     assert_metadata_error(register(
         &service,

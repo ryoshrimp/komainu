@@ -182,13 +182,13 @@ impl RegistrationService {
         .map_err(validate::domain_error)?;
         let (new, mut metadata) = validate::validate(deps, &members, &id)?;
         set_statement(&mut metadata, statement);
-        checks::check_enabled(deps, Some(new.auth_method), Some(&new.grant_types))?;
+        checks::check_enabled(deps, Some(&new.auth_method), Some(&new.grant_types))?;
         checks::check_public_allowed(deps, new.client_type)?;
         checks::check_scopes(deps, &new.allowed_scopes)?;
         checks::check_keys(deps, new.keys.as_ref())?;
 
         let secret = matches!(
-            new.auth_method,
+            &new.auth_method,
             TokenEndpointAuthMethod::ClientSecretBasic | TokenEndpointAuthMethod::ClientSecretPost
         )
         .then(|| new_opaque_token(deps.random.as_ref()));
@@ -303,7 +303,7 @@ impl RegistrationService {
 
         let (new, mut metadata) = validate::validate(deps, &members, &id)?;
         set_statement(&mut metadata, statement);
-        checks::check_enabled(deps, Some(new.auth_method), Some(&new.grant_types))?;
+        checks::check_enabled(deps, Some(&new.auth_method), Some(&new.grant_types))?;
         checks::check_public_allowed(deps, new.client_type)?;
         checks::check_scopes(deps, &new.allowed_scopes)?;
         checks::check_keys(deps, new.keys.as_ref())?;

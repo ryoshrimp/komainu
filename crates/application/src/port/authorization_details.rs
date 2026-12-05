@@ -3,7 +3,7 @@ use komainu_domain::{AuthorizationDetail, AuthorizationDetailType, ClientId, Gra
 use super::BoxFuture;
 
 /// Where an `authorization_details` element is being validated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AuthorizationDetailStage {
     /// The authorization request.
@@ -16,7 +16,7 @@ pub enum AuthorizationDetailStage {
 }
 
 /// The context of a validation.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct AuthorizationDetailContext<'a> {
     /// The client making the request.

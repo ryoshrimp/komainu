@@ -332,6 +332,7 @@ impl AuthorizationService {
                 resources,
                 authorization_details,
                 dpop_jkt,
+                issuer_state: None,
                 state,
                 csrf_token_hash: csrf.hash(),
                 pkce,

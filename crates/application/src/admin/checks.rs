@@ -14,21 +14,21 @@ use crate::deps::Dependencies;
 /// The auth method and grant types must not be in `disabled_auth_methods` / `disabled_grant_types`.
 pub(crate) fn check_enabled(
     deps: &Dependencies,
-    auth_method: Option<TokenEndpointAuthMethod>,
+    auth_method: Option<&TokenEndpointAuthMethod>,
     grant_types: Option<&BTreeSet<GrantType>>,
 ) -> Result<(), AdminError> {
     let config = &deps.config;
     if let Some(method) = auth_method
-        && config.disabled_auth_methods.contains(&method)
+        && config.disabled_auth_methods.contains(method)
     {
-        return Err(AdminError::AuthMethodDisabled(method));
+        return Err(AdminError::AuthMethodDisabled(method.clone()));
     }
     if let Some(grant) = grant_types
         .into_iter()
         .flatten()
         .find(|g| config.disabled_grant_types.contains(g))
     {
-        return Err(AdminError::GrantTypeDisabled(*grant));
+        return Err(AdminError::GrantTypeDisabled(grant.clone()));
     }
     Ok(())
 }

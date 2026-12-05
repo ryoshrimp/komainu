@@ -201,6 +201,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0018_pushed_authorization_requests.sql").into_sql_str(),
         false,
     );
+    let pre_authorized_codes = Migration::new(
+        19,
+        Cow::Borrowed("pre_authorized_codes"),
+        MigrationType::Simple,
+        include_str!("../migrations/0019_pre_authorized_codes.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -220,6 +227,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         rich_authorization_requests,
         dpop,
         pushed_authorization_requests,
+        pre_authorized_codes,
     ])
     .run(pool)
     .await

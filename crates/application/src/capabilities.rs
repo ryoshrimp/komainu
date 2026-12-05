@@ -64,8 +64,8 @@ impl ServerCapabilities {
             token_endpoint_auth_methods: methods.clone(),
             introspection_endpoint_auth_methods: methods
                 .iter()
-                .copied()
-                .filter(|m| *m != TokenEndpointAuthMethod::None)
+                .filter(|m| **m != TokenEndpointAuthMethod::None)
+                .cloned()
                 .collect(),
             revocation_endpoint_auth_methods: methods,
             code_challenge_methods: vec![CodeChallengeMethod::S256],
