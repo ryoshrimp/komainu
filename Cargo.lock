@@ -2222,6 +2222,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "komainu-cose"
+version = "0.1.0-alpha.4"
+dependencies = [
+ "komainu-jose",
+ "proptest",
+ "thiserror",
+]
+
+[[package]]
 name = "komainu-domain"
 version = "0.1.0-alpha.4"
 dependencies = [

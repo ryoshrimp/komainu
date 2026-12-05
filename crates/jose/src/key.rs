@@ -235,8 +235,12 @@ impl SigningKey {
         }
     }
 
-    /// Signs `message` (the JWS signing input) with the algorithm of the key.
-    pub(crate) fn sign_raw(&self, message: &[u8]) -> Result<Vec<u8>, JoseError> {
+    /// Signs `message` with the algorithm of the key: RS256 (RSASSA-PKCS1-v1_5 with SHA-256)
+    /// or ES256 (ECDSA P-256 with SHA-256, the 64-byte `r || s` form).
+    ///
+    /// `message` is hashed by this function. Use it for formats other than JWS, such as the
+    /// COSE `Sig_structure`; for a JWS use `jws::sign`.
+    pub fn sign_message(&self, message: &[u8]) -> Result<Vec<u8>, JoseError> {
         match &self.inner {
             SigningInner::Rsa(k) => k
                 .pkcs1v15_sign::<Sha256>(message)
@@ -325,8 +329,9 @@ impl VerifyingKey {
         }
     }
 
-    /// Verifies `signature` over `message` (the JWS signing input).
-    pub(crate) fn verify_raw(&self, message: &[u8], signature: &[u8]) -> Result<(), JoseError> {
+    /// Verifies `signature` over `message` with the algorithm of the key (see
+    /// `SigningKey::sign_message`). Fails with `JoseError::InvalidSignature`.
+    pub fn verify_message(&self, message: &[u8], signature: &[u8]) -> Result<(), JoseError> {
         match &self.inner {
             VerifyingInner::Rsa(k) => {
                 if signature.len() != k.size() {
@@ -343,6 +348,53 @@ impl VerifyingKey {
                     .map_err(|_| JoseError::InvalidSignature)
             }
         }
+    }
+
+    /// The affine coordinates `(x, y)` of a P-256 key, each 32 bytes big-endian.
+    /// `None` for an RSA key.
+    pub fn p256_coordinates(&self) -> Option<([u8; 32], [u8; 32])> {
+        let VerifyingInner::Ec(k) = &self.inner else {
+            return None;
+        };
+        let point = k.to_sec1_point(false);
+        let bytes = point.as_bytes();
+        // An uncompressed point is `04 || x || y`.
+        Some((
+            bytes[1..33]
+                .try_into()
+                .expect("an uncompressed P-256 point is 65 bytes"),
+            bytes[33..65]
+                .try_into()
+                .expect("an uncompressed P-256 point is 65 bytes"),
+        ))
+    }
+
+    /// A P-256 key from its affine coordinates, each 32 bytes big-endian. The key has no kid.
+    /// Fails with `JoseError::InvalidKey` unless both are 32 bytes and the point is on the curve
+    /// (and not the identity).
+    pub fn from_p256_coordinates(x: &[u8], y: &[u8]) -> Result<Self, JoseError> {
+        if x.len() != 32 || y.len() != 32 {
+            return Err(JoseError::InvalidKey("p256 point"));
+        }
+        let mut sec1 = [0x04; 65];
+        sec1[1..33].copy_from_slice(x);
+        sec1[33..].copy_from_slice(y);
+        Self::from_p256_sec1(&sec1)
+    }
+
+    /// A P-256 key from a SEC1 encoded point: 33 bytes compressed (`02` or `03` then x) or
+    /// 65 bytes uncompressed (`04`, x, y). The key has no kid. Fails with `JoseError::InvalidKey`.
+    pub fn from_p256_sec1(bytes: &[u8]) -> Result<Self, JoseError> {
+        // The identity encodes as the single byte `00`, which the length check rejects too.
+        if bytes.len() != 33 && bytes.len() != 65 {
+            return Err(JoseError::InvalidKey("p256 point"));
+        }
+        let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(bytes)
+            .map_err(|_| JoseError::InvalidKey("p256 point"))?;
+        Ok(Self {
+            inner: VerifyingInner::Ec(key),
+            kid: None,
+        })
     }
 }
 
@@ -364,10 +416,10 @@ mod tests {
     }
 
     fn assert_signs(key: &SigningKey, public: &VerifyingKey) {
-        let signature = key.sign_raw(b"message").unwrap();
-        assert_eq!(public.verify_raw(b"message", &signature), Ok(()));
+        let signature = key.sign_message(b"message").unwrap();
+        assert_eq!(public.verify_message(b"message", &signature), Ok(()));
         assert_eq!(
-            public.verify_raw(b"other", &signature),
+            public.verify_message(b"other", &signature),
             Err(JoseError::InvalidSignature)
         );
     }
@@ -424,8 +476,8 @@ mod tests {
             assert_eq!(public_from_pem, public);
             assert_eq!(public_from_der, public);
 
-            let signature = key.sign_raw(b"m").unwrap();
-            assert_eq!(public_from_pem.verify_raw(b"m", &signature), Ok(()));
+            let signature = key.sign_message(b"m").unwrap();
+            assert_eq!(public_from_pem.verify_message(b"m", &signature), Ok(()));
             assert_signs(&from_pem, &public_from_der);
             assert_signs(&from_der, &public_from_pem);
             assert_eq!(from_pem.algorithm(), key.algorithm());
@@ -550,19 +602,19 @@ mod tests {
     fn signature_of_the_wrong_length_is_invalid() {
         for key in [private(RSA_PEM).unwrap(), private(ES_PEM).unwrap()] {
             let public = key.verifying_key();
-            let mut signature = key.sign_raw(b"m").unwrap();
+            let mut signature = key.sign_message(b"m").unwrap();
             signature.pop();
             assert_eq!(
-                public.verify_raw(b"m", &signature),
+                public.verify_message(b"m", &signature),
                 Err(JoseError::InvalidSignature)
             );
             signature.extend([0, 0]);
             assert_eq!(
-                public.verify_raw(b"m", &signature),
+                public.verify_message(b"m", &signature),
                 Err(JoseError::InvalidSignature)
             );
             assert_eq!(
-                public.verify_raw(b"m", &[]),
+                public.verify_message(b"m", &[]),
                 Err(JoseError::InvalidSignature)
             );
         }
@@ -571,11 +623,84 @@ mod tests {
     #[test]
     fn es256_signature_is_64_bytes_and_rejects_zero_scalars() {
         let key = private(ES_PEM).unwrap();
-        assert_eq!(key.sign_raw(b"m").unwrap().len(), 64);
+        assert_eq!(key.sign_message(b"m").unwrap().len(), 64);
         assert_eq!(
-            key.verifying_key().verify_raw(b"m", &[0; 64]),
+            key.verifying_key().verify_message(b"m", &[0; 64]),
             Err(JoseError::InvalidSignature)
         );
+    }
+
+    #[test]
+    fn sign_message_round_trips_and_rejects_other_messages() {
+        for pem in [ES_PEM, RSA_PEM] {
+            let key = private(pem).unwrap();
+            let public = key.verifying_key();
+            let signature = key.sign_message(b"m").unwrap();
+            assert_eq!(public.verify_message(b"m", &signature), Ok(()));
+            assert_eq!(
+                public.verify_message(b"other", &signature),
+                Err(JoseError::InvalidSignature)
+            );
+        }
+        let es = private(ES_PEM).unwrap();
+        assert_eq!(es.sign_message(b"m").unwrap().len(), 64);
+    }
+
+    #[test]
+    fn p256_coordinates_round_trip() {
+        let public = VerifyingKey::from_spki_pem(ES_PUB_PEM).unwrap();
+        let (x, y) = public.p256_coordinates().unwrap();
+        let rebuilt = VerifyingKey::from_p256_coordinates(&x, &y).unwrap();
+        assert_eq!(rebuilt, public);
+        assert_eq!(
+            rebuilt.to_spki_der().unwrap(),
+            public.to_spki_der().unwrap()
+        );
+        assert!(rebuilt.kid().is_none());
+        let rsa = VerifyingKey::from_spki_pem(RSA_PUB_PEM).unwrap();
+        assert_eq!(rsa.p256_coordinates(), None);
+    }
+
+    #[test]
+    fn rejects_invalid_p256_coordinates() {
+        let point = JoseError::InvalidKey("p256 point");
+        let public = VerifyingKey::from_spki_pem(ES_PUB_PEM).unwrap();
+        let (x, y) = public.p256_coordinates().unwrap();
+        let mut bad_y = y;
+        bad_y[31] ^= 1;
+        assert_eq!(
+            VerifyingKey::from_p256_coordinates(&x, &bad_y).err(),
+            Some(point.clone())
+        );
+        assert_eq!(
+            VerifyingKey::from_p256_coordinates(&x[1..], &y).err(),
+            Some(point.clone())
+        );
+        assert_eq!(
+            VerifyingKey::from_p256_coordinates(&[0; 32], &[0; 32]).err(),
+            Some(point)
+        );
+    }
+
+    #[test]
+    fn p256_sec1_accepts_compressed_and_uncompressed() {
+        let public = VerifyingKey::from_spki_pem(ES_PUB_PEM).unwrap();
+        let VerifyingInner::Ec(k) = &public.inner else {
+            panic!("not ec");
+        };
+        let compressed = k.to_sec1_point(true);
+        let uncompressed = k.to_sec1_point(false);
+        assert_eq!(compressed.as_bytes().len(), 33);
+        assert_eq!(uncompressed.as_bytes().len(), 65);
+        for bytes in [compressed.as_bytes(), uncompressed.as_bytes()] {
+            assert_eq!(VerifyingKey::from_p256_sec1(bytes).unwrap(), public);
+        }
+        for len in [0, 1, 32, 34, 64, 66] {
+            assert_eq!(
+                VerifyingKey::from_p256_sec1(&vec![2; len]).err(),
+                Some(JoseError::InvalidKey("p256 point"))
+            );
+        }
     }
 
     #[test]

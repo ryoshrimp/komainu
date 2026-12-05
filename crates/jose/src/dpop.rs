@@ -150,7 +150,7 @@ pub fn verify_proof(proof: &str, validation: &DpopValidation<'_>) -> Result<Dpop
     }
 
     let signing_input = &proof[..segments.header_b64.len() + 1 + segments.payload_b64.len()];
-    key.verify_raw(signing_input.as_bytes(), &segments.signature)
+    key.verify_message(signing_input.as_bytes(), &segments.signature)
         .map_err(|_| DpopError::InvalidSignature)?;
 
     let claims =
@@ -313,7 +313,7 @@ mod tests {
             b64::encode(header.to_string()),
             b64::encode(payload.to_string())
         );
-        let sig = key.sign_raw(input.as_bytes()).unwrap();
+        let sig = key.sign_message(input.as_bytes()).unwrap();
         format!("{input}.{}", b64::encode(sig))
     }
 
@@ -399,7 +399,7 @@ mod tests {
             b64::encode("[]"),
             b64::encode(claims().to_string())
         );
-        let sig = b64::encode(key.sign_raw(input.as_bytes()).unwrap());
+        let sig = b64::encode(key.sign_message(input.as_bytes()).unwrap());
         assert_eq!(
             verify_proof(&format!("{input}.{sig}"), &validation()).unwrap_err(),
             DpopError::Malformed

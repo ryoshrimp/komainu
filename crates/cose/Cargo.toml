@@ -1,0 +1,21 @@
+[package]
+name = "komainu-cose"
+description = "A small CBOR (RFC 8949) and COSE (RFC 9052, RFC 9053) implementation for komainu: COSE_Sign1 with ES256 and COSE_Key"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["cbor", "cose", "mdoc", "signature", "verifiable-credentials"]
+categories = ["cryptography", "encoding"]
+exclude = ["fuzz/", "tests/fixtures/"]
+
+[dependencies]
+komainu-jose.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
