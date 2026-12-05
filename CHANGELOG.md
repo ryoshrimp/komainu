@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `StoreRequestDecryptionKeys` (feature `vci`): the `request-encryption` keys of the issuer key
+  store as a `DecryptionKeySource`, for `RequestEncryption::new`. `komainu credential-key create
+  --usage request-encryption` makes such a key; it takes no `--subject` and prints only the `kid`
+  (`{"kid": ...}` with `--format json`).
 - `CredentialKeyUsage::RequestEncryption` (`request-encryption`): an issuer key that decrypts VCI
   Credential Requests. It is a P-256 key with no certificate, active from creation.
   `CredentialKeyService::create_request_encryption_key` makes one and `decryption_keys` returns
@@ -376,6 +380,9 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `komainu credential-key create` without `--subject` for `mdoc` or `sd-jwt-vc` now fails with
+  `error: --subject is required for <usage>` (exit code 2) from the command, not with the usage
+  message of the argument parser.
 - **Breaking:** `komainu-vci`: `CredentialIssuerMetadata` is no longer `Eq` (it is still
   `PartialEq`) and no longer implements `IntoResponse`, because the keys of the request encryption
   are read asynchronously. `router()` serves `document()`. `Serialize` leaves out

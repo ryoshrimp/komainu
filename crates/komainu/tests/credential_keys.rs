@@ -20,12 +20,12 @@ use komainu::vci::mdoc::{IssuerSigned, Value};
 use komainu::vci::{
     BearerLayer, CredentialConfiguration, CredentialData, CredentialDataError,
     CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
-    CredentialIssuerMetadata, CredentialSigner, MdocSigner, NonceIssuer, NonceKey, SigningKey,
-    VerifiedToken,
+    CredentialIssuerMetadata, CredentialSigner, MdocSigner, NonceIssuer, NonceKey,
+    RequestEncryption, SigningKey, VerifiedToken,
 };
 use komainu::{
     BuildError, CredentialKeyConfig, CredentialKeyStatus, CredentialKeyUsage, Komainu,
-    StoreCredentialSigner,
+    StoreCredentialSigner, StoreRequestDecryptionKeys,
 };
 use komainu_testkit::{InMemoryUnitOfWorkFactory, TestKeySealer};
 use serde_json::{Value as Json, json};
@@ -278,4 +278,54 @@ fn credential_keys_without_a_sealer_is_reported() {
         .err()
         .unwrap();
     assert!(matches!(error, BuildError::MissingKeySealer));
+}
+
+#[tokio::test]
+async fn the_store_publishes_the_request_encryption_keys_in_the_metadata() {
+    let komainu = Komainu::builder()
+        .store(InMemoryUnitOfWorkFactory::new())
+        .http_config(HttpConfig::new_insecure(ISSUER).unwrap())
+        .key_sealer(Arc::new(TestKeySealer))
+        .credential_keys(CredentialKeyConfig::default())
+        .build()
+        .unwrap();
+    let keys = komainu.credential_keys().unwrap().clone();
+    let first = keys
+        .create_request_encryption_key(AuditActor::Admin)
+        .await
+        .unwrap();
+    let second = keys
+        .create_request_encryption_key(AuditActor::Admin)
+        .await
+        .unwrap();
+
+    let metadata = CredentialIssuerMetadata::builder(ISSUER)
+        .credential_configuration(
+            "pid",
+            CredentialConfiguration::sd_jwt_vc("https://issuer.example/pid").scope("pid"),
+        )
+        .credential_request_encryption(RequestEncryption::new(Arc::new(
+            StoreRequestDecryptionKeys::new(keys.clone()),
+        )))
+        .build()
+        .unwrap();
+    let document = metadata.document().await.unwrap();
+    let jwks = document["credential_request_encryption"]["jwks"]["keys"]
+        .as_array()
+        .unwrap();
+    let kids: Vec<&str> = jwks.iter().map(|k| k["kid"].as_str().unwrap()).collect();
+    assert_eq!(kids, [second.as_str(), first.as_str()]);
+    assert!(
+        jwks.iter()
+            .all(|k| k["use"] == "enc" && k["alg"] == "ECDH-ES" && k.get("d").is_none())
+    );
+
+    // A revoked key leaves the metadata at once.
+    keys.revoke(&second, AuditActor::Admin).await.unwrap();
+    let document = metadata.document().await.unwrap();
+    let jwks = document["credential_request_encryption"]["jwks"]["keys"]
+        .as_array()
+        .unwrap();
+    assert_eq!(jwks.len(), 1);
+    assert_eq!(jwks[0]["kid"], first.as_str());
 }

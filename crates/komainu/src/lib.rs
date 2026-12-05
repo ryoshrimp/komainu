@@ -68,6 +68,8 @@
 mod builder;
 #[cfg(feature = "vci")]
 mod credential_signer;
+#[cfg(feature = "vci")]
+mod request_decryption;
 
 pub use komainu_application as application;
 pub use komainu_domain as domain;
@@ -123,6 +125,9 @@ pub use builder::{BuildError, Komainu, KomainuBuilder};
 
 #[cfg(feature = "vci")]
 pub use credential_signer::StoreCredentialSigner;
+
+#[cfg(feature = "vci")]
+pub use request_decryption::StoreRequestDecryptionKeys;
 
 #[cfg(all(doctest, feature = "http"))]
 mod compile_fail;

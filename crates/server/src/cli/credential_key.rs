@@ -16,6 +16,9 @@ pub enum Usage {
     /// The issuer key of an SD-JWT VC.
     #[value(name = "sd-jwt-vc")]
     SdJwtVc,
+    /// The key that decrypts Credential Requests (no certificate).
+    #[value(name = "request-encryption")]
+    RequestEncryption,
 }
 
 impl From<Usage> for CredentialKeyUsage {
@@ -23,19 +26,21 @@ impl From<Usage> for CredentialKeyUsage {
         match usage {
             Usage::Mdoc => Self::Mdoc,
             Usage::SdJwtVc => Self::SdJwtVc,
+            Usage::RequestEncryption => Self::RequestEncryption,
         }
     }
 }
 
 #[derive(Debug, Subcommand)]
 pub enum CredentialKeyCommand {
-    /// Make a key and print its certificate signing request.
+    /// Make a key. For `mdoc` and `sd-jwt-vc`, print its certificate signing request.
     Create {
         #[arg(long, value_enum)]
         usage: Usage,
         /// Subject of the certificate, an RFC 4514 string (for example `CN=DS,O=Example,C=JP`).
+        /// Required for `mdoc` and `sd-jwt-vc`, and not used with `request-encryption`.
         #[arg(long)]
-        subject: String,
+        subject: Option<String>,
         #[arg(long, value_enum, default_value = "text")]
         format: OutputFormat,
     },
@@ -66,7 +71,9 @@ fn exit(error: CredentialKeyError) -> Exit {
         CredentialKeyError::TrustAnchorsNotConfigured(_)
         | CredentialKeyError::InvalidSubject(_)
         | CredentialKeyError::CertificateKeyMismatch
-        | CredentialKeyError::CertificateRejected(_) => Exit::usage(error),
+        | CredentialKeyError::CertificateRejected(_)
+        | CredentialKeyError::UnsupportedUsage(_)
+        | CredentialKeyError::CertificateNotUsed => Exit::usage(error),
         CredentialKeyError::NotFound => Exit::new(3, error),
         error => Exit::runtime(error),
     }
@@ -112,6 +119,26 @@ pub(crate) async fn run(
             subject,
             format,
         } => {
+            if matches!(usage, Usage::RequestEncryption) {
+                if subject.is_some() {
+                    return Err(Exit::usage("--subject is not used with request-encryption"));
+                }
+                let kid = service
+                    .create_request_encryption_key(AuditActor::Admin)
+                    .await
+                    .map_err(exit)?;
+                match format {
+                    OutputFormat::Text => println!("kid: {kid}"),
+                    OutputFormat::Json => println!("{}", to_json(&json!({ "kid": kid }))?),
+                }
+                return Ok(());
+            }
+            let Some(subject) = subject else {
+                return Err(Exit::usage(format!(
+                    "--subject is required for {}",
+                    CredentialKeyUsage::from(usage)
+                )));
+            };
             let created = service
                 .create(usage.into(), &subject, AuditActor::Admin)
                 .await
