@@ -20,11 +20,13 @@ hmac.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 # Path only: dev-dependencies without a version are dropped when packaging, which breaks the
 # application <-> testkit cycle.
 komainu-testkit = { path = "../testkit" }
+komainu-jose = { workspace = true, features = ["test-util"] }
 p256.workspace = true
 
 [lints]

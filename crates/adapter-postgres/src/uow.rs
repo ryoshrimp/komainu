@@ -3,11 +3,11 @@
 use komainu_application::{
     AccessTokenRepository, AuditLogRepository, AuthorizationCodeRepository,
     AuthorizationRequestRepository, BoxFuture, ClientRepository, ConsentRepository,
-    DeferredAuthorizationErrorRepository, GrantRepository, InitialAccessTokenRepository,
-    LoginSessionRepository, PreAuthorizedCodeRepository, PurgeRepository,
-    PushedAuthorizationRequestRepository, RefreshTokenRepository, SigningKeyRepository, StoreError,
-    SubjectMappingRepository, TrustedIssuerRepository, UnitOfWork, UnitOfWorkFactory,
-    UsedAssertionRepository, UserRepository,
+    CredentialSigningKeyRepository, DeferredAuthorizationErrorRepository, GrantRepository,
+    InitialAccessTokenRepository, LoginSessionRepository, PreAuthorizedCodeRepository,
+    PurgeRepository, PushedAuthorizationRequestRepository, RefreshTokenRepository,
+    SigningKeyRepository, StoreError, SubjectMappingRepository, TrustedIssuerRepository,
+    UnitOfWork, UnitOfWorkFactory, UsedAssertionRepository, UserRepository,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -102,6 +102,9 @@ impl UnitOfWork for PgUnitOfWork {
         self
     }
     fn signing_keys(&mut self) -> &mut dyn SigningKeyRepository {
+        self
+    }
+    fn credential_signing_keys(&mut self) -> &mut dyn CredentialSigningKeyRepository {
         self
     }
     fn purge(&mut self) -> &mut dyn PurgeRepository {

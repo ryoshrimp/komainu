@@ -18,7 +18,7 @@ async fn in_memory_store_passes() {
 }
 
 #[test]
-fn thirty_nine_cases_with_the_documented_names() {
+fn forty_two_cases_with_the_documented_names() {
     let names: Vec<_> = store_cases().iter().map(|case| case.name).collect();
     assert_eq!(
         names,
@@ -62,6 +62,9 @@ fn thirty_nine_cases_with_the_documented_names() {
             "signing_key_uncommitted_insert_is_invisible",
             "authorization_code_exists_with_challenge",
             "pre_authorized_code_roundtrip_and_purge",
+            "credential_signing_key_roundtrip_and_order",
+            "credential_signing_key_duplicate_kid_is_conflict",
+            "credential_signing_key_set_certificate_and_delete",
         ]
     );
 }
@@ -167,6 +170,9 @@ impl UnitOfWork for BrokenUow {
     }
     fn signing_keys(&mut self) -> &mut dyn SigningKeyRepository {
         self.inner.signing_keys()
+    }
+    fn credential_signing_keys(&mut self) -> &mut dyn CredentialSigningKeyRepository {
+        self.inner.credential_signing_keys()
     }
     fn purge(&mut self) -> &mut dyn PurgeRepository {
         self.inner.purge()

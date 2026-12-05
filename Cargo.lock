@@ -2174,6 +2174,7 @@ dependencies = [
  "komainu-adapter-std",
  "komainu-application",
  "komainu-domain",
+ "komainu-jose",
  "komainu-testkit",
  "serde_json",
  "sqlx",
@@ -2227,6 +2228,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "time",
+ "tracing",
  "uuid",
 ]
 

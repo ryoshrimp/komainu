@@ -4,10 +4,11 @@
 
 use komainu_domain::{
     AccessToken, AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, Client, ClientId,
-    CodeChallenge, Consent, DeferredAuthorizationError, ExternalSubject, Grant, GrantId,
-    InitialAccessToken, InitialAccessTokenId, IssuerId, LoginSession, PreAuthorizedCode,
-    PushedAuthorizationRequest, RefreshToken, ServerSigningKey, SigningKeyId, Subject,
-    SubjectMapping, TokenHash, TrustedIssuer, User, UserId, Username,
+    CodeChallenge, Consent, CredentialCertificate, CredentialSigningKey,
+    DeferredAuthorizationError, ExternalSubject, Grant, GrantId, InitialAccessToken,
+    InitialAccessTokenId, IssuerId, LoginSession, PreAuthorizedCode, PushedAuthorizationRequest,
+    RefreshToken, ServerSigningKey, SigningKeyId, Subject, SubjectMapping, TokenHash,
+    TrustedIssuer, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -322,6 +323,26 @@ pub trait UsedAssertionRepository: Send {
         &mut self,
         assertion: &UsedAssertion,
     ) -> BoxFuture<'_, Result<RecordOutcome, StoreError>>;
+}
+
+/// Issuer keys with certificates.
+pub trait CredentialSigningKeyRepository: Send {
+    /// In ascending `created_at`, `kid` order.
+    fn list(&mut self) -> BoxFuture<'_, Result<Vec<CredentialSigningKey>, StoreError>>;
+    fn get(
+        &mut self,
+        kid: &SigningKeyId,
+    ) -> BoxFuture<'_, Result<Option<CredentialSigningKey>, StoreError>>;
+    /// A duplicate `kid` is `Conflict`.
+    fn insert(&mut self, key: &CredentialSigningKey) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// Replaces only the certificate. `false` if there is no such row.
+    fn set_certificate(
+        &mut self,
+        kid: &SigningKeyId,
+        certificate: &CredentialCertificate,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+    /// `false` if there is no such row.
+    fn delete(&mut self, kid: &SigningKeyId) -> BoxFuture<'_, Result<bool, StoreError>>;
 }
 
 pub trait SigningKeyRepository: Send {

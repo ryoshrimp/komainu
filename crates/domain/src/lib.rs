@@ -5,6 +5,7 @@
 
 pub mod authorization;
 pub mod client;
+pub mod credential_key;
 pub mod error;
 pub mod identity;
 pub mod issuer;
@@ -14,6 +15,7 @@ pub mod token;
 
 pub use authorization::*;
 pub use client::*;
+pub use credential_key::*;
 pub use ddd_toolkit::AggregateRoot;
 pub use ddd_toolkit::secret::Secret;
 pub use error::DomainError;
