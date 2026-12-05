@@ -1,6 +1,6 @@
 # mdoc の MSO の生成と発行者証明書 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-05
 - 関連: Issue #38（mdoc の発行）、#35（ロードマップ M2）、ISO/IEC 18013-5:2021（§8.3.2.1.2.2 IssuerSigned、§9.1.2 Issuer data authentication、Annex B 証明書プロファイル）、[OpenID4VCI 1.0 Appendix A.2](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)、[draft-ietf-oauth-status-list-21 §6.3](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list/)、[RFC 5280](https://www.rfc-editor.org/rfc/rfc5280)、[RFC 2986](https://www.rfc-editor.org/rfc/rfc2986)、CBOR と COSE の設計書 [`changes/cbor-cose`](../cbor-cose/README.md)、Credential エンドポイントの設計書 [`changes/credential-endpoint`](../credential-endpoint/README.md)、Token Status List の設計書 [`changes/token-status-list`](../token-status-list/README.md)、鍵の設計書 [`keys`](../../keys/README.md)
 
@@ -168,6 +168,8 @@ pub mod x509 {
         pub fn from_pem(pem: &str) -> Result<Self, X509Error>;
         pub fn from_der(certificates: &[Vec<u8>]) -> Result<Self, X509Error>;
         pub fn len(&self) -> usize;
+        /// 常に `false`（空の集合は作れない）。
+        pub fn is_empty(&self) -> bool;
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,7 +244,7 @@ pub mod test_util {
 
 ファサードは `komainu-jose` を dev-dependency から通常の依存に移し、`pub use komainu_jose as jose;` を足す。そのうえで feature `test-util = ["komainu-jose/test-util"]` を足し、`komainu` の例と結合テスト、サーバーのテストはそれを使う。`komainu-mdoc` と `komainu-vci` のテストは、dev-dependencies の `komainu-jose = { workspace = true, features = ["test-util"] }` で使う。
 
-- `CertificateChain`（既存）に `pub fn not_before(&self) -> OffsetDateTime` と `pub fn not_after(&self) -> OffsetDateTime`（葉）を足す。
+- `CertificateChain`（既存）に `pub fn not_before(&self) -> OffsetDateTime` と `pub fn not_after(&self) -> OffsetDateTime`（葉）を足す。実装では、さらに `pub fn leaf_subject(&self) -> &str` と `pub fn leaf_issuer(&self) -> &str`（葉の主体者名と発行者名、RFC 4514）も足した（鍵の一覧の `subject`、`issuer` に使う。`ValidatedChain::subject` と `issuer` は `String` を返す）。
 - `Profile` の第 2 要素の文言は §5.1 の表のとおりで、テストはこの文言で照合する。
 
 ### 4.2 `komainu-mdoc` の公開 API
@@ -328,6 +330,7 @@ pub enum MdocError {
     #[error("invalid mdoc structure: {0}")]              Malformed(&'static str),
     #[error("digest mismatch for {0}/{1}")]              DigestMismatch(String, u32),
     #[error("doctype mismatch")]                          DocTypeMismatch,
+    #[error("the random number generator failed")]        Random,
     #[error(transparent)]                                 Cose(#[from] CoseError),
     #[error(transparent)]                                 Cbor(#[from] CborError),
 }
@@ -362,7 +365,7 @@ impl StatusReference {
 
 ### 4.4 `komainu-vci`
 
-feature `mso-mdoc = ["credential-endpoint", "dep:komainu-mdoc", "dep:komainu-cose"]`。`komainu_vci::mdoc` で `komainu-mdoc` を再エクスポートする。
+feature `mso-mdoc = ["credential-endpoint", "dep:komainu-mdoc", "dep:komainu-cose"]`。`komainu_vci::mdoc` で `komainu-mdoc` を再エクスポートする（`pub use komainu_mdoc as mdoc`）。
 
 ```rust
 /// mdoc の `issuerAuth` の署名器。ES256 だけ。
@@ -399,6 +402,7 @@ pub enum CredentialEndpointError { // 追加
     MdocSignerMissing(String),          // "mso_mdoc configuration {0} needs an mdoc signer"
     MdocKeyBindingRequired(String),     // "mso_mdoc configuration {0} must require key binding"
     MdocProofAlgorithmNotSupported(String), // "mso_mdoc configuration {0} may only accept ES256 proofs"
+    // 署名アルゴリズムに -7 も -9 もない構成は、新しいエラーではなく既存の `SigningAlgorithmNotSupported`（`MdocKeyBindingRequired` の後に検査する）
     InvalidMdocValidity,                // "mdoc validity must be positive"
 }
 ```
@@ -412,6 +416,8 @@ pub enum CredentialEndpointError { // 追加
 | `disclosable`、`subject`、`status` | 使う | あれば 500 |
 | `expires_at`、`not_before` | `exp`、`nbf` | `validUntil`、`validFrom`（F-14） |
 
+実装では、識別子（要素名）の重複や空、`mso_mdoc` の構成なのに要素が 0 の `CredentialData` はどれも 500 になる（`MdocError` の `DuplicateElement`、`EmptyName`、`Empty` を `internal()` に落とす）。
+
 mdoc の Credential に `status` を付けられるのは `status_list` を設定したエンドポイントだけにする（自前の status を CBOR で渡す口は作らない。必要になったら足す）。`CredentialData` の `Debug` は、mdoc の要素も名前空間と要素名だけを出し、値を出さない。
 
 `mdoc_namespace` だけのデータのために `CredentialData::new(Map::new())` を使う（`CredentialData::mdoc()` という空のデータを作る関数を足す）。
@@ -421,10 +427,12 @@ mdoc の Credential に `status` を付けられるのは `status_list` を設�
 domain（`komainu_domain::credential_key`）:
 
 ```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum CredentialKeyUsage { Mdoc, SdJwtVc }      // "mdoc" | "sd-jwt-vc"（as_str / FromStr）
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CredentialKeyStatus { PendingCertificate, NotYetValid, Active, Expired } // snake_case の文字列
 
 pub struct CredentialCertificate {
@@ -445,6 +453,7 @@ pub struct CredentialSigningKeyRecord {
 
 pub struct CredentialSigningKey { /* record を検査して持つ */ }
 impl CredentialSigningKey {
+    /// 保存済みの行から検査なしで作る（`from_record`）、行に戻す（`to_record`）もある。
     pub fn new(record: CredentialSigningKeyRecord) -> Result<Self, DomainError>; // ES256 以外、空や 11 枚以上のチェーン、not_before >= not_after は拒む
     pub fn status(&self, now: OffsetDateTime) -> CredentialKeyStatus;
     /// 署名に使う鍵（F-11）。
@@ -498,6 +507,7 @@ pub struct CredentialKeySummary {
     pub not_before: Option<OffsetDateTime>, pub not_after: Option<OffsetDateTime>,
     pub subject: Option<String>, pub issuer: Option<String>,
 }
+// 時刻は RFC 3339 の文字列で直列化する（`created_at`、`not_before`、`not_after`。`None` は null）。
 #[derive(Clone)]
 pub struct CurrentCredentialKey { pub key: komainu_jose::SigningKey /* kid つき */, pub chain: CertificateChain }
 
@@ -669,7 +679,7 @@ sd_jwt_vc_trust_anchors = ""   # CA 証明書の PEM ファイルのパス
   1. `signer.begin()`（失敗は 500）。
   2. 葉の `not_before`・`not_after` を読む。`now` が外なら 500。
   3. ValidityInfo を F-14 で決める。
-  4. `status_list` があれば `manager.allocate(context)` → `reference.to_cbor()` を `status` にする。
+  4. `status_list` があれば `manager.allocate(context)` → `reference.to_cbor()` を `status` にする。実装では、割り当ては `begin()` と有効期間の確認（2、3）の後に遅延で行う（失敗した発行で Status List の枠を使わないため）。
   5. proof の鍵の `p256_coordinates` から kid のない `VerifyingKey` を作り直し、`CoseKey::from_verifying_key` で deviceKey にする（`from_verifying_key` は kid を写すため）。
   6. `IssuerSignedBuilder` → `prepare(chain)` → `signing.sign(to_be_signed)` → `attach_signature`（失敗は 500）。
   7. `base64url（パディングなし）(issuer_signed.to_vec())`。
@@ -715,8 +725,8 @@ sd_jwt_vc_trust_anchors = ""   # CA 証明書の PEM ファイルのパス
 
 - `KomainuBuilder::credential_keys(config)` があるとき、`build()` が `CredentialKeyService` を作る（`key_sealer` がなければ `MissingKeySealer`）。署名（`signing`）の有効・無効とは独立。
 - サーバーの CLI は、`signing.encryption_key` から `AesGcmKeySealer` を作り、`[credential_keys]` の PEM ファイルを読んで `CredentialKeyConfig` を作る。サブコマンドの出力は §4.8。
-- 例 `mdoc_issuance.rs`（feature `mso-mdoc` と `test-util`）: `TestCa` で IACA と DS をその場で作り、`KeySigner::with_x5c` で `mso_mdoc` の構成（`org.iso.18013.5.1.mDL`）から発行する。ストアの経路は結合テスト（`crates/komainu/tests/`）で、インメモリのストアに `create` → `TestCa::issue_csr` → `attach_certificate` し、`StoreCredentialSigner::mdoc` で同じ構成を通す。
-- ファサードは `CredentialKeyConfig`、`CredentialKeyService`、`CredentialKeyUsage`、`CredentialKeyStatus`、`CredentialKeySummary`、`CreatedCredentialKey`、`CredentialKeyError` を再エクスポートし（`SigningKeyService` と同じ場所）、`komainu::jose::x509::TrustAnchors` を使えるようにする（`komainu-jose` を通常の依存にして `pub use komainu_jose as jose;`。サーバーは jose に直接依存しない）。例は `Cargo.toml` の `[[example]] name = "mdoc_issuance"` に `required-features = ["mso-mdoc", "test-util"]` を付ける。
+- 例 `mdoc_issuance.rs`（feature `http`、`std`、`mso-mdoc`、`test-util`）: `TestCa` で IACA と DS をその場で作り、`KeySigner::with_x5c` で `mso_mdoc` の構成（`org.iso.18013.5.1.mDL`）から発行する。ストアの経路は結合テスト（`crates/komainu/tests/`）で、インメモリのストアに `create` → `TestCa::issue_csr` → `attach_certificate` し、`StoreCredentialSigner::mdoc` で同じ構成を通す。
+- ファサードは `CredentialKeyConfig`、`CredentialKeyService`、`CredentialKeyUsage`、`CredentialKeyStatus`、`CredentialKeySummary`、`CreatedCredentialKey`、`CredentialKeyError` を再エクスポートし（`SigningKeyService` と同じ場所）、`komainu::jose::x509::TrustAnchors` を使えるようにする（`komainu-jose` を通常の依存にして `pub use komainu_jose as jose;`。サーバーは jose に直接依存しない）。例は `Cargo.toml` の `[[example]] name = "mdoc_issuance"` に `required-features = ["http", "std", "mso-mdoc", "test-util"]` を付ける（結合テスト `credential_keys` も同じ）。CI（`.github/workflows/ci.yml`）には `cargo test -p komainu --features mso-mdoc,test-util` と `cargo clippy -p komainu --all-targets --all-features -- -D warnings` を足した。
 
 #### 受け入れ条件
 

@@ -91,7 +91,16 @@ Grants and endpoints:
   `postgres`). The authorization server accepts `authorization_details` of type
   `openid_credential` and returns `credential_identifiers` when you give
   `KomainuBuilder::credential_datasets`. A library only: `komainu-server` does not serve it.
-  Encryption and `mso_mdoc` are not supported
+  Encryption is not supported
+- mdoc issuance (ISO/IEC 18013-5, issuer side; checklist
+  [docs/security/iso18013-5.md](docs/security/iso18013-5.md)): the `komainu-mdoc` crate builds
+  `IssuerSigned` (items, MSO, `issuerAuth`), and with the feature `mso-mdoc` the Credential Endpoint
+  issues `mso_mdoc` Credentials, immediately or deferred, with a Token Status List reference in
+  the MSO. The signing key (Document Signer) lives in the store: `komainu credential-key create` makes it and prints a CSR,
+  and `attach-cert` attaches the certificate your IACA issued after checking the chain and the
+  Annex B.1.4 profile (see [Getting started](docs/getting-started.md)). The same keys can sign
+  SD-JWT VCs with `x5c`. A library: `komainu-server` does not serve the endpoint. No device
+  authentication or presentation, no certificate revocation checks
 - The Pre-Authorized Code grant and the Credential Offer (OpenID4VCI 1.0 §3.5, §4, §6.1, checklist
   [docs/security/oid4vci.md](docs/security/oid4vci.md)): `Komainu::pre_authorization()` issues a
   code (with an optional `tx_code`), the authorization server redeems it at the token endpoint, and
@@ -166,8 +175,8 @@ Grants and endpoints:
   [JWT access tokens](#jwt-access-tokens)
 - A library API to verify access tokens (`TokenService::verify_access_token`)
 - CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) and COSE ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052), [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)) in the `komainu-cose` crate.
-  It is a library to use on its own; the authorization server does not use it yet. It is a
-  building block for mdoc ([#38](https://github.com/ryoshrimp/komainu/issues/38))
+  It is a library to use on its own, and the building block of `komainu-mdoc`
+  ([#38](https://github.com/ryoshrimp/komainu/issues/38))
 - SD-JWT issuance ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) in the `komainu-sd-jwt` crate.
   It is a library to use on its own; the authorization server does not use it yet. It has no
   Holder or Verifier side
@@ -541,11 +550,12 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-adapter-reqwest` | `ReqwestJwksFetcher` and `ReqwestMetadataDocumentFetcher`, which fetch client `jwks_uri` and client ID metadata documents |
 | `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
-| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`) with its own `Router`; with the feature `credential-endpoint`, the Credential Endpoint (immediate issuance of `dc+sd-jwt`); with `credential-offer`, the Credential Offer endpoint and store; with `qr`, `qr_svg`; with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` (plus `komainu-resource-server` and `komainu-sd-jwt` with that feature, and `komainu-status-list` with the feature `status-list`) |
+| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`) with its own `Router`; with the feature `credential-endpoint`, the Credential Endpoint (immediate issuance of `dc+sd-jwt`, and `mso_mdoc` with the feature `mso-mdoc`); with `credential-offer`, the Credential Offer endpoint and store; with `qr`, `qr_svg`; with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` (plus `komainu-resource-server` and `komainu-sd-jwt` with that feature, and `komainu-status-list` with the feature `status-list`) |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
-| `komainu-jose` | JWS, JWK and JWT with RS256 and ES256; JWK Thumbprint types, JWK Thumbprint URI (RFC 9278) and the `cnf` claim (RFC 7800) |
-| `komainu-cose` | CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) with deterministic encoding, COSE_Sign1 with ES256 and COSE_Key for P-256 ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052), [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)); a building block for mdoc |
+| `komainu-jose` | JWS, JWK and JWT with RS256 and ES256; JWK Thumbprint types, JWK Thumbprint URI (RFC 9278) and the `cnf` claim (RFC 7800); `x509`: CSRs and certificate chain validation, including the mdoc Document Signer profile of ISO/IEC 18013-5 Annex B.1.4 |
+| `komainu-cose` | CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) with deterministic encoding, COSE_Sign1 with ES256 and COSE_Key for P-256 ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052), [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)); the building block of `komainu-mdoc` |
+| `komainu-mdoc` | mdoc (ISO/IEC 18013-5) issuer side: `IssuerSignedItem`s, the Mobile Security Object, `issuerAuth` and `IssuerSigned`, signed in the process or by an external signer, and read back with checks; depends on `komainu-cose` and `komainu-jose` |
 | `komainu-sd-jwt` | SD-JWT ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) issuance: Disclosures, decoy digests, `cnf`, signing with `komainu-jose` or an external signer; SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) in the `vc` module |
 | `komainu-status-list` | Token Status List (draft-ietf-oauth-status-list-21) for the Status Issuer and the Status Provider: Status List encoding, Status List Tokens (JWT and CWT), index allocation, status updates, `MemoryStore` and (feature `postgres`) `PostgresStore`, and (feature `axum`) a `Router` for the tokens and the Aggregation; depends only on `komainu-jose` and `komainu-cose` |
 

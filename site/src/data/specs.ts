@@ -538,14 +538,14 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'A verifiable credential is a digital document, such as a driver\'s license or a diploma, that a person keeps in a wallet app. A credential issuer is the service that hands it out. Before the wallet asks for anything, it has to know which credentials the issuer offers, in which formats, and where to ask. This spec has the issuer publish a JSON document for that, then lets the wallet request the credential with an access token from an authorization server.',
-            'komainu has the first part, and most of the second for SD-JWT VC. The komainu-vci crate builds that metadata document, checks it against the spec, and serves it at the well-known URL that follows from the issuer identifier (a path in the identifier comes after /.well-known/openid-credential-issuer). It also serves the Nonce endpoint, where a wallet gets a fresh c_nonce, and verifies the jwt key proof that a wallet signs with that nonce, which gives you the key to bind the credential to. It also has the Credential endpoint, which checks the access token, verifies the key proofs and issues SD-JWT VC credentials, one or a batch, with the claims coming from your own code, immediately or later: when your code says the claims are not ready, the endpoint answers with a transaction id and the wallet collects the credential at the Deferred Credential endpoint. A Notification endpoint tells your code whether the wallet accepted, failed to store or deleted a credential. For the start of the flow it builds the credential offer (the JSON a wallet scans as a QR code or a link), serves it by reference and draws the QR code, and the authorization server accepts the pre-authorized code grant (with a transaction code the user types) and the issuer_state of an authorization request. Anonymous wallets (a token request without a client_id) are not accepted. It cannot do encryption yet, and komainu-server does not serve these parts: they are libraries. The checklist lists each missing piece.',
+            'komainu has the first part, and most of the second for SD-JWT VC and mdoc. The komainu-vci crate builds that metadata document, checks it against the spec, and serves it at the well-known URL that follows from the issuer identifier (a path in the identifier comes after /.well-known/openid-credential-issuer). It also serves the Nonce endpoint, where a wallet gets a fresh c_nonce, and verifies the jwt key proof that a wallet signs with that nonce, which gives you the key to bind the credential to. It also has the Credential endpoint, which checks the access token, verifies the key proofs and issues SD-JWT VC and mdoc (mso_mdoc) credentials, one or a batch, with the claims coming from your own code, immediately or later: when your code says the claims are not ready, the endpoint answers with a transaction id and the wallet collects the credential at the Deferred Credential endpoint. A Notification endpoint tells your code whether the wallet accepted, failed to store or deleted a credential. For the start of the flow it builds the credential offer (the JSON a wallet scans as a QR code or a link), serves it by reference and draws the QR code, and the authorization server accepts the pre-authorized code grant (with a transaction code the user types) and the issuer_state of an authorization request. Anonymous wallets (a token request without a client_id) are not accepted. It cannot do encryption yet, and komainu-server does not serve these parts: they are libraries. The checklist lists each missing piece.',
           ],
           ja: [
             'Verifiable Credential は、運転免許証や卒業証書のようなデジタル文書で、利用者がウォレットアプリに保管します。Credential Issuer は、それを発行するサービスです。ウォレットは何かをリクエストする前に、Credential Issuerがどの Credential をどの形式で提供し、どこに依頼すればよいかを知る必要があります。この仕様では、Credential Issuerがそのための JSON ドキュメントを公開し、そのあとウォレットが認可サーバーのアクセストークンで Credential をリクエストします。',
-            'komainu が対応しているのは前半と、SD-JWT VC に限った後半の大部分です。komainu-vci クレートがメタデータのドキュメントを組み立てて仕様に沿っているかを検査し、Credential Issuer の識別子から決まる well-known の URL（識別子にパスがあれば、/.well-known/openid-credential-issuer のあとにパスが続きます）で配信します。あわせて、ウォレットが新しい c_nonce を受け取る Nonce エンドポイントを配信し、ウォレットがその nonce を入れて署名した jwt 形式の鍵の証明（key proof）を検証して、Credential を結びつける鍵を取り出します。さらに Credential エンドポイントがあり、アクセストークンを確認し、鍵の証明を検証して、SD-JWT VC の Credential を（1 つまたはまとめて）発行します。クレームは利用者側のコードが渡し、その場で発行することも、後で発行することもできます。クレームがまだ用意できないときは、エンドポイントがトランザクション ID を返し、ウォレットは Deferred Credential エンドポイントで Credential を受け取ります。Notification エンドポイントは、ウォレットが Credential を受け取れたか、保存に失敗したか、削除したかを利用者側のコードに知らせます。開始の部分では、Credential Offer（ウォレットが QR コードやリンクで読み取る JSON）を組み立て、参照渡しで配信し、QR コードも描きます。認可サーバーは、Pre-Authorized Code グラント（利用者が入力するトランザクションコードつき）と、認可リクエストの issuer_state を受け付けます。クライアント ID のない匿名のウォレット（トークン要求に client_id がないもの）は受け付けません。暗号化はまだできず、これらは komainu-server では配信しない、ライブラリーとしての提供です。足りない部分はチェックリストに 1 つずつ載せています。',
+            'komainu が対応しているのは前半と、SD-JWT VC と mdoc に限った後半の大部分です。komainu-vci クレートがメタデータのドキュメントを組み立てて仕様に沿っているかを検査し、Credential Issuer の識別子から決まる well-known の URL（識別子にパスがあれば、/.well-known/openid-credential-issuer のあとにパスが続きます）で配信します。あわせて、ウォレットが新しい c_nonce を受け取る Nonce エンドポイントを配信し、ウォレットがその nonce を入れて署名した jwt 形式の鍵の証明（key proof）を検証して、Credential を結びつける鍵を取り出します。さらに Credential エンドポイントがあり、アクセストークンを確認し、鍵の証明を検証して、SD-JWT VC と mdoc（mso_mdoc）の Credential を（1 つまたはまとめて）発行します。クレームは利用者側のコードが渡し、その場で発行することも、後で発行することもできます。クレームがまだ用意できないときは、エンドポイントがトランザクション ID を返し、ウォレットは Deferred Credential エンドポイントで Credential を受け取ります。Notification エンドポイントは、ウォレットが Credential を受け取れたか、保存に失敗したか、削除したかを利用者側のコードに知らせます。開始の部分では、Credential Offer（ウォレットが QR コードやリンクで読み取る JSON）を組み立て、参照渡しで配信し、QR コードも描きます。認可サーバーは、Pre-Authorized Code グラント（利用者が入力するトランザクションコードつき）と、認可リクエストの issuer_state を受け付けます。クライアント ID のない匿名のウォレット（トークン要求に client_id がないもの）は受け付けません。暗号化はまだできず、これらは komainu-server では配信しない、ライブラリーとしての提供です。足りない部分はチェックリストに 1 つずつ載せています。',
           ],
         },
-        related: ['rfc9728', 'rfc8414'],
+        related: ['rfc9728', 'rfc8414', 'iso18013-5'],
         guides: [],
       },
       {
@@ -560,11 +560,11 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'CBOR stores numbers, text, byte strings, lists and key-value maps as bytes instead of text, so the data is small and quick to read. Because several byte sequences can mean the same value, a format that is signed has to say which one is used. CBOR has a deterministic encoding for this: the shortest form of every number, and map keys in a fixed order.',
-            'komainu has this in the komainu-cose crate, as the building block for mdoc credentials. It writes the deterministic encoding and reads strictly: it refuses trailing bytes, invalid text, repeated map keys and nesting that is too deep, and it does not trust a length before it has checked it against the input. It supports no floating-point numbers and no indefinite-length items. The crate is not part of the authorization server yet.',
+            'komainu has this in the komainu-cose crate, as the building block for mdoc credentials (komainu-mdoc builds on it). It writes the deterministic encoding and reads strictly: it refuses trailing bytes, invalid text, repeated map keys and nesting that is too deep, and it does not trust a length before it has checked it against the input. It supports no floating-point numbers and no indefinite-length items.',
           ],
           ja: [
             'CBOR は、数値、テキスト、バイト列、リスト、キーと値のマップを、文字ではなくバイトで表します。データが小さく、読み取りも速くなります。同じ値を表すバイト列が複数あり得るので、署名する形式では、どれを使うかを決めておく必要があります。CBOR には、そのための決定的エンコーディングがあります。数値は最も短い形で書き、マップのキーは決まった順に並べます。',
-            'komainu は、この機能を komainu-cose crate に持っています。mdoc クレデンシャルの土台です。決定的エンコーディングで書き出し、読み取りは厳密です。末尾の余分なバイト、不正なテキスト、重複したマップのキー、深すぎる入れ子を拒み、長さの宣言も入力と照らし合わせてから信用します。浮動小数点数と不定長の項目には対応していません。この crate は、まだ認可サーバーには組み込んでいません。',
+            'komainu は、この機能を komainu-cose crate に持っています。mdoc クレデンシャルの土台で、komainu-mdoc がこれを使っています。決定的エンコーディングで書き出し、読み取りは厳密です。末尾の余分なバイト、不正なテキスト、重複したマップのキー、深すぎる入れ子を拒み、長さの宣言も入力と照らし合わせてから信用します。浮動小数点数と不定長の項目には対応していません。',
           ],
         },
         related: ['rfc9052'],
@@ -582,14 +582,14 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'COSE does for CBOR what JOSE (JWS and JWK) does for JSON. RFC 9052 defines the structures: a signed message (COSE_Sign1 is the one with a single signature) with protected and unprotected headers, and a key (COSE_Key). RFC 9053 defines the algorithms and the key types that go in them. The mdoc format of ISO/IEC 18013-5, a mobile driving licence for example, uses a COSE_Sign1 for the issuer\'s signature and a COSE_Key for the holder\'s key.',
-            'komainu has the part that mdoc needs, in the komainu-cose crate: signing and verifying a COSE_Sign1 with ES256 (with detached payloads, external data and an x5chain header), and reading and writing a P-256 public key as a COSE_Key. It does not support the other message types, algorithms and key types, and it does not validate certificate chains: the caller chooses the key to verify with. Keys come from komainu-jose. The crate is not part of the authorization server yet.',
+            'komainu has the part that mdoc needs, in the komainu-cose crate: signing and verifying a COSE_Sign1 with ES256 (with detached payloads, external data and an x5chain header), and reading and writing a P-256 public key as a COSE_Key. It does not support the other message types, algorithms and key types, and it does not validate certificate chains itself: the caller chooses the key to verify with. Keys come from komainu-jose, and komainu-jose validates the certificate chain that komainu-mdoc puts in the x5chain header.',
           ],
           ja: [
             'COSE は、JOSE（JWS と JWK）が JSON に対して行うことを、CBOR に対して行うものです。RFC 9052 が構造を定め、保護ヘッダーと非保護ヘッダーを持つ署名付きメッセージ（署名が 1 つのものが COSE_Sign1）と、鍵（COSE_Key）を表します。RFC 9053 が、そこで使うアルゴリズムと鍵の種類を定めます。モバイル運転免許証などに使う ISO/IEC 18013-5 の mdoc は、発行者の署名に COSE_Sign1 を、ホルダーの鍵に COSE_Key を使います。',
-            'komainu は、mdoc に必要な部分を komainu-cose crate に持っています。ES256 での COSE_Sign1 の署名と検証（detached payload、外部データ、x5chain ヘッダーに対応）と、P-256 の公開鍵の COSE_Key としての読み書きです。そのほかのメッセージの種類、アルゴリズム、鍵の種類には対応しておらず、証明書チェーンの検証もしません。検証に使う鍵は呼び出し側が選びます。鍵は komainu-jose のものを使います。この crate は、まだ認可サーバーには組み込んでいません。',
+            'komainu は、mdoc に必要な部分を komainu-cose crate に持っています。ES256 での COSE_Sign1 の署名と検証（detached payload、外部データ、x5chain ヘッダーに対応）と、P-256 の公開鍵の COSE_Key としての読み書きです。そのほかのメッセージの種類、アルゴリズム、鍵の種類には対応しておらず、証明書チェーン自体の検証もしません。検証に使う鍵は呼び出し側が選びます。鍵は komainu-jose のものを使い、x5chain の証明書チェーンの検証は komainu-jose が行います。',
           ],
         },
-        related: ['rfc8949', 'rfc9901'],
+        related: ['rfc8949', 'rfc9901', 'iso18013-5'],
         guides: [],
       },
       {
@@ -640,6 +640,28 @@ export const specGroups: SpecGroup[] = [
         guides: [],
       },
       {
+        id: 'iso18013-5',
+        numbers: ['ISO/IEC 18013-5'],
+        urls: ['https://www.iso.org/standard/69084.html'],
+        title: { en: 'Mobile driving licence (mDL) application: mdoc', ja: 'Mobile driving licence (mDL) application: mdoc' },
+        summary: {
+          en: 'The mdoc credential format of a mobile driving licence, signed by the issuer with a certificate. komainu issues it (Issuer side) as a library and through the Credential endpoint of komainu-vci. A paid ISO standard.',
+          ja: 'モバイル運転免許証の mdoc というクレデンシャルの形式で、発行者が証明書つきの鍵で署名します。komainu は発行側をライブラリーと komainu-vci の Credential エンドポイントで提供しています。ISO の有償の規格です。',
+        },
+        plain: {
+          en: [
+            'An mdoc is the credential of ISO/IEC 18013-5, used for mobile driving licences. Each data element is wrapped as an IssuerSignedItem with a random salt, and the issuer signs a Mobile Security Object (MSO) that holds a hash of every item, the holder\'s device key and the validity period. A verifier recomputes the hashes of the items the holder shows and checks the signature, so the holder can reveal elements one by one. The signing key (the Document Signer) has an X.509 certificate issued by the issuing authority\'s CA (the IACA), and a verifier trusts the IACA, not the key.',
+            'komainu covers the issuer side. The komainu-mdoc crate builds the items, the MSO and the signed IssuerSigned, and the Credential endpoint of komainu-vci issues them for the mso_mdoc format, with a Token Status List reference in the MSO. komainu-jose checks the Document Signer certificate against the Annex B.1.4 profile when you attach it, and the signing key store makes the key, gives you a certificate signing request and attaches the certificate your CA issued (komainu credential-key). Device authentication, presenting an mdoc, and revocation checking of certificates are not done. The standard is sold by ISO, so the checklist cites the sections it uses and the points that matter to an issuer.',
+          ],
+          ja: [
+            'mdoc は、モバイル運転免許証などに使う ISO/IEC 18013-5 のクレデンシャルです。データ要素は、ランダムなソルトを加えた IssuerSignedItem として包まれ、発行者は、すべての要素のハッシュ値、ホルダーのデバイス鍵、有効期間を持つ Mobile Security Object（MSO）に署名します。検証者は、ホルダーが見せた要素のハッシュ値を計算し直して署名を確かめるので、ホルダーは要素を 1 つずつ選んで開示できます。署名の鍵（Document Signer）には、発行機関の CA（IACA）が発行した X.509 証明書があり、検証者は鍵ではなく IACA を信頼します。',
+            'komainu が対応するのは発行者の側です。komainu-mdoc crate が要素、MSO、署名つきの IssuerSigned を組み立て、komainu-vci の Credential エンドポイントが mso_mdoc の形式でそれを発行します。MSO には Token Status List の参照も入ります。komainu-jose は、Document Signer の証明書を取り付けるときに Annex B.1.4 のプロファイルを検査し、署名鍵のストアは、鍵を作り、証明書署名要求（CSR）を出し、CA が発行した証明書を取り付けます（komainu credential-key）。デバイス認証、mdoc の提示、証明書の失効の確認は行いません。規格は ISO の有償なので、チェックリストには、使う節と発行者にとって大事な点だけを挙げています。',
+          ],
+        },
+        related: ['oid4vci', 'rfc9052', 'status-list', 'sd-jwt-vc'],
+        guides: [],
+      },
+      {
         id: 'status-list',
         numbers: ['Token Status List draft-21'],
         urls: ['https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21'],
@@ -651,14 +673,14 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'Revoking a credential means telling every verifier. A Status List does it with one small file: each credential gets a position (an index) in a long list of bits, and the list says whether that position is valid, revoked or suspended. The list is compressed, signed as a Status List Token (a JWT or a CWT), and fetched from a URL that the credential carries in its status claim. Because many credentials share the list, a verifier that asks for it does not tell the issuer which credential it is checking.',
-            'komainu-status-list covers the issuing side as a library: it encodes the list, signs the token, hands out random indexes without reusing them, keeps the statuses in memory or Postgres, and serves the tokens and the aggregation with an axum Router. With the status-list feature, the Credential endpoint of komainu-vci puts a status reference into every credential it issues. There is no HTTP API to change a status, and komainu does not check the status of a credential (the verifier side). The draft is still in progress, so the checklist is for draft-21 only.',
+            'komainu-status-list covers the issuing side as a library: it encodes the list, signs the token, hands out random indexes without reusing them, keeps the statuses in memory or Postgres, and serves the tokens and the aggregation with an axum Router. With the status-list feature, the Credential endpoint of komainu-vci puts a status reference into every credential it issues, in the status claim of an SD-JWT VC and in the status of the MSO of an mdoc. There is no HTTP API to change a status, and komainu does not check the status of a credential (the verifier side). The draft is still in progress, so the checklist is for draft-21 only.',
           ],
           ja: [
             'クレデンシャルを失効させるには、すべての検証者にそれを伝えなければなりません。Status List は小さな 1 つのファイルでそれを行います。クレデンシャルごとに長いビット列の中の位置（インデックス）を割り当て、その位置が有効か、失効か、一時停止かをリストが示します。リストは圧縮され、Status List Token（JWT か CWT）として署名され、クレデンシャルの status クレームにある URL から取得されます。多くのクレデンシャルが 1 つのリストを共有するため、リストを取りに来た検証者がどのクレデンシャルを確かめているかは発行者に伝わりません。',
-            'komainu-status-list は発行側をライブラリーとして提供しています。リストを符号化し、トークンに署名し、再利用しないランダムなインデックスを割り当て、状態をメモリか Postgres に保存し、axum の Router でトークンと Aggregation を配信します。feature status-list を使うと、komainu-vci の Credential エンドポイントが発行するすべてのクレデンシャルに status の参照が入ります。状態を変える HTTP の API はなく、komainu はクレデンシャルの状態の確認（検証者側）をしません。このドラフトはまだ作業中で変わる可能性があるため、チェックリストは draft-21 のみを対象にしています。',
+            'komainu-status-list は発行側をライブラリーとして提供しています。リストを符号化し、トークンに署名し、再利用しないランダムなインデックスを割り当て、状態をメモリか Postgres に保存し、axum の Router でトークンと Aggregation を配信します。feature status-list を使うと、komainu-vci の Credential エンドポイントが発行するすべてのクレデンシャルに status の参照が入ります（SD-JWT VC は status クレーム、mdoc は MSO の status）。状態を変える HTTP の API はなく、komainu はクレデンシャルの状態の確認（検証者側）をしません。このドラフトはまだ作業中で変わる可能性があるため、チェックリストは draft-21 のみを対象にしています。',
           ],
         },
-        related: ['sd-jwt-vc', 'rfc9052', 'oid4vci'],
+        related: ['sd-jwt-vc', 'iso18013-5', 'oid4vci'],
         guides: [],
       },
     ],

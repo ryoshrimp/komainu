@@ -153,7 +153,7 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 
 ### 4.10 ライブラリの組み込み
 
-`KomainuBuilder::key_sealer(...)` で `KeySealer` を渡す。`build()` は `application_config.validate()` を呼び、失敗は `BuildError::InvalidConfig`（`invalid application configuration: {0}`）になる。署名が有効で封印の実装がないと `BuildError::MissingKeySealer`（`a key sealer is required when signing is enabled; call KomainuBuilder::key_sealer`）になる。`KeySealer`、`SigningKeyService` などは再エクスポートされ、`AesGcmKeySealer` は `std` の機能で使える。
+`KomainuBuilder::key_sealer(...)` で `KeySealer` を渡す。`build()` は `application_config.validate()` を呼び、失敗は `BuildError::InvalidConfig`（`invalid application configuration: {0}`）になる。署名が有効、または `credential_keys` を呼んだのに封印の実装がないと `BuildError::MissingKeySealer`（`a key sealer is required when signing or credential keys are enabled; call KomainuBuilder::key_sealer`）になる。`KeySealer`、`SigningKeyService` などは再エクスポートされ、`AesGcmKeySealer` は `std` の機能で使える。
 
 ### 4.11 グラント種別とクライアント認証方式のレジストリ
 
