@@ -3,6 +3,7 @@
 mod access_jwt;
 mod auth;
 mod error;
+mod extension;
 mod grant;
 mod request;
 mod target;
@@ -19,6 +20,12 @@ use komainu_jose::{JwkSet, jwt};
 
 pub use error::{
     IntrospectionError, InvalidDetailsReason, InvalidTargetReason, RevocationError, TokenError,
+};
+pub(crate) use extension::ExtensionAuth;
+pub use extension::{
+    ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest, CredentialNames,
+    ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision, GrantRejection,
+    InvalidExtension, PresentedClientCredentials, validate_extensions,
 };
 pub use request::{
     AccessTokenInfo, ClientAuthentication, IntrospectedToken, Introspection, IntrospectionRequest,
@@ -81,6 +88,18 @@ pub(crate) enum Endpoint {
 }
 
 impl Endpoint {
+    /// The endpoint's URL under `issuer` (no trailing `/`). Used for the `aud` of a client
+    /// assertion and handed to extension client authentication.
+    pub(crate) fn url(self, issuer: &str) -> String {
+        let path = match self {
+            Self::Token => "token",
+            Self::Revocation => "revoke",
+            Self::Introspection => "introspect",
+            Self::PushedAuthorization => "par",
+        };
+        format!("{issuer}/{path}")
+    }
+
     /// `/par` registers a metadata document client that is not stored yet, as `/authorize`
     /// does; the other endpoints never do.
     fn resolve_endpoint(self) -> ResolveEndpoint {
@@ -215,8 +234,11 @@ async fn find_active_access(
 
 impl TokenService {
     pub fn new(deps: Dependencies) -> Self {
-        let grants = Arc::new(GrantRegistry::builtin(&deps.config));
-        let auth_methods = Arc::new(AuthMethodRegistry::builtin(&deps.config));
+        let grants =
+            Arc::new(GrantRegistry::builtin(&deps.config).with_extensions(&deps.extension_grants));
+        let auth_methods = Arc::new(
+            AuthMethodRegistry::builtin(&deps.config).with_extensions(&deps.extension_client_auths),
+        );
         Self {
             deps,
             grants,
@@ -228,6 +250,10 @@ impl TokenService {
     /// and the `authorization_details` policy this service was built with.
     pub fn server_capabilities(&self) -> crate::ServerCapabilities {
         crate::ServerCapabilities::new(&self.deps.config, self.deps.authorization_details.as_ref())
+            .with_extensions(
+                self.grants.extension_grant_types(),
+                self.auth_methods.extensions(),
+            )
     }
 
     /// The server-provided nonce to send as `DPoP-Nonce`, or `None` when nonces are not used.
@@ -335,7 +361,12 @@ impl TokenService {
                 reason,
             } => return Err(self.finish_replay(ctx, uow, events, grant_id, reason).await),
             Step::Rejected { audit } => {
-                return Err(self.finish_rejected(ctx, uow, *audit).await);
+                return Err(self
+                    .finish_rejected(ctx, uow, *audit, TokenError::InvalidGrant)
+                    .await);
+            }
+            Step::Refused { audit, error } => {
+                return Err(self.finish_rejected(ctx, uow, *audit, error).await);
             }
         };
         let mut event = audit
@@ -648,6 +679,9 @@ impl TokenService {
         auth: &ClientAuthentication,
         endpoint: Endpoint,
     ) -> Result<(Box<dyn UnitOfWork>, Client), TokenError> {
+        if let ClientAuthentication::Extension(presented) = auth {
+            return self.authenticate_extension(ctx, presented, endpoint).await;
+        }
         let Some(method) = presented_method(auth) else {
             self.fail_authentication(ctx, "missing", None, None).await?;
             return Err(TokenError::InvalidClient {
@@ -660,7 +694,7 @@ impl TokenService {
                 | ClientAuthentication::Post { client_id, .. }
                 | ClientAuthentication::PublicId { client_id } => Some(client_id.as_str()),
                 ClientAuthentication::Assertion { client_id, .. } => client_id.as_deref(),
-                ClientAuthentication::None => None,
+                ClientAuthentication::Extension(_) | ClientAuthentication::None => None,
             };
             self.fail_authentication(ctx, method.as_str(), presented, Some("method_disabled"))
                 .await?;
@@ -682,7 +716,9 @@ impl TokenService {
     ) -> Result<(Box<dyn UnitOfWork>, Client), TokenError> {
         let deps = &self.deps;
         let (method, presented, secret, basic) = match auth {
-            ClientAuthentication::Assertion { .. } | ClientAuthentication::None => {
+            ClientAuthentication::Assertion { .. }
+            | ClientAuthentication::Extension(_)
+            | ClientAuthentication::None => {
                 unreachable!("not a secret or public client authentication")
             }
             ClientAuthentication::Basic { client_id, secret } => {
@@ -890,15 +926,11 @@ impl TokenService {
             None => return Err("invalid_jwks".into()),
         };
         let now = deps.clock.now();
-        let token_endpoint = format!("{issuer}/token");
-        let revocation_endpoint = format!("{issuer}/revoke");
-        let introspection_endpoint = format!("{issuer}/introspect");
-        let par_endpoint = format!("{issuer}/par");
+        let token_endpoint = Endpoint::Token.url(issuer);
+        let this_endpoint = endpoint.url(issuer);
         let audiences = match endpoint {
             Endpoint::Token => vec![issuer, &token_endpoint],
-            Endpoint::Revocation => vec![issuer, &token_endpoint, &revocation_endpoint],
-            Endpoint::Introspection => vec![issuer, &token_endpoint, &introspection_endpoint],
-            Endpoint::PushedAuthorization => vec![issuer, &token_endpoint, &par_endpoint],
+            _ => vec![issuer, &token_endpoint, &this_endpoint],
         };
         let expected = Expected {
             issuer: &iss,
@@ -995,6 +1027,7 @@ impl TokenService {
         _ctx: &RequestContext,
         uow: Box<dyn UnitOfWork>,
         audit: AuditEvent,
+        error: TokenError,
     ) -> TokenError {
         drop(uow);
         let result: Result<(), StoreError> = async {
@@ -1004,7 +1037,7 @@ impl TokenService {
         }
         .await;
         match result {
-            Ok(()) => TokenError::InvalidGrant,
+            Ok(()) => error,
             Err(e) => TokenError::Server(e),
         }
     }
@@ -1624,6 +1657,11 @@ pub(crate) enum Step {
     },
     /// A jwt-bearer assertion was rejected: commit only the audit, then fail.
     Rejected { audit: Box<AuditEvent> },
+    /// An extension grant refused the request: commit only the audit, then fail with `error`.
+    Refused {
+        audit: Box<AuditEvent>,
+        error: TokenError,
+    },
     /// Replay detected: revoke the grant and commit `events`, then fail.
     Replay {
         events: Vec<AuditEvent>,

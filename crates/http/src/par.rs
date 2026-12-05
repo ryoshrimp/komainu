@@ -9,7 +9,7 @@ use komainu_application::{
 };
 use serde::Serialize;
 
-use crate::client_auth::client_authentication;
+use crate::client_auth::client_authentication_with_extensions;
 use crate::cors;
 use crate::form::{is_form_content_type, split_client_credentials};
 use crate::metrics::count_pushed_authorization_request;
@@ -92,7 +92,12 @@ async fn par_inner(
     let Some(credentials) = credentials else {
         return (malformed(), None);
     };
-    let authentication = match client_authentication(headers, credentials) {
+    let authentication = match client_authentication_with_extensions(
+        headers,
+        credentials,
+        &rest,
+        &state.extension_credential_names,
+    ) {
         Ok(authentication) => authentication,
         Err(error) => return (failure(&authentication_failure(error)), None),
     };

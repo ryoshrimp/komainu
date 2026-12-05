@@ -29,7 +29,6 @@
 
 - 鍵暗号化鍵の交換（既存の暗号文の再暗号化）。交換したいときは鍵をすべて失効させて作り直す（§4.9、§6 の #91）
 - 外部の KMS / HSM の実装（`KeySealer` port を差し替えれば対応できる形にはしてある）（#150）
-- 拡張ポイント（`GrantHandler`、`ClientAuthMethod`）のライブラリ利用者への公開。`pub(crate)` に留める（#151）
 - 暗号化（JWE）（#145）、EdDSA / RS384 / RS512 / PS* / ES384 / ES512 / HS*、`alg: none`、JWS JSON Serialization、RFC 7797、ネストした JWT
 - 秘密鍵の JWK の読み書き、`jku` / `x5u` / `jwk` / `x5c` ヘッダーの信頼（無視する）
 - 外部の JWT と JWKS を受け入れるときの `komainu-jose` の扱いの見直し（#98）
@@ -163,6 +162,13 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 - `ServerCapabilities` は両レジストリから `grant_types`、トークンと失効の認証方式、`*_auth_signing_algs` を作る。
 - ドメインの `GrantType` と `TokenEndpointAuthMethod` の enum は、クライアントの保存と管理が使うので残す。
 
+#### 拡張は公開 trait で登録する
+
+- `GrantHandler` と `ClientAuthMethod` は `pub(crate)` のままにする。ライブラリ利用者には、判断だけを返す狭い公開 trait の `ExtensionGrant` と `ExtensionClientAuth` を開く（#151）。トークンの発行と保存、DPoP、リフレッシュトークン、監査は今までどおりサーバーが行う。
+- 登録は `KomainuBuilder::grant_handler` と `client_auth_method` で行う。登録したものは内部のアダプターが `GrantHandler` と `ClientAuthMethod` を実装して、組み込みと同じレジストリに並ぶ。メタデータの一覧、DCR と管理の受け付けは、組み込みか登録済みの拡張名かを見る。
+- 名前が組み込みと衝突する、絶対 URI でない、重複する、資格情報の名前が衝突するときは、`build()` が `BuildError::InvalidExtension` で失敗する。
+- 詳しい契約は [Credential Offer と Pre-Authorized Code の設計](../changes/credential-offer-pre-authorized-code/authorization-server.md) の §2 にある。
+
 #### 無効にした方式の振る舞い
 
 - 設定は `[oauth]` の `disabled_grant_types`（`client_credentials`、`refresh_token`、`urn:ietf:params:oauth:grant-type:jwt-bearer`）と `disabled_auth_methods`（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、`none`）で、既定は空である。
@@ -259,6 +265,12 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 - 理由: 秘密鍵を平文で DB に置く設定を作らない。
 - 出どころ: #27、PR #49
 
+### #151: 狭い公開 trait で開く
+
+- 決めたこと: 内部の `GrantHandler` / `ClientAuthMethod` は公開しない。判断だけを返す `ExtensionGrant` と `ExtensionClientAuth` を公開し、同じレジストリに載せる。
+- 理由: 内部の trait を公開すると、トークンの発行と保存、DPoP、監査まで利用者に約束することになる。判断だけに絞れば、約束する範囲が小さく、発行の規則をサーバーに残せる。
+- 出どころ: #151
+
 ### 鍵の失効は行の削除にする
 
 - 決めたこと: `revoke` は行を削除する。猶予をおいて退役させたいときは `rotate_now` を使う。
@@ -328,6 +340,6 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 | 鍵暗号化鍵を、発行済みの JWT を無効にせずに交換できるようにする | #91 |
 | 外部の JWT と JWKS を受け入れるときの `komainu-jose` の扱いを見直す。含むもの: 小数の NumericDate を拒むこと（U2）、`kid` のない JWS が候補の鍵を順にすべて試し、候補数に上限がないこと（U3）、外部の JWKS に `kid` の規則を破る鍵が一つでもあると JWKS 全体が `InvalidKey("kid")` で失敗すること（U6） | #98 |
 | 外部の KMS / HSM の `KeySealer` を用意するかを決める | #150 |
-| `GrantHandler` と `ClientAuthMethod` をライブラリ利用者へ公開するかを決める | #151 |
+| ~~`GrantHandler` と `ClientAuthMethod` をライブラリ利用者へ公開するかを決める~~ 解決: 狭い公開 trait で開いた（§4.11、§5） | #151 |
 | JAR / JARM などの署名の利用 | #41 |
 | JWE（暗号化）への対応。[tokens §6](../tokens/README.md#6-未対応と今後) の項目と同じで、`komainu-jose` に JWE がない | #145 |

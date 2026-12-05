@@ -200,6 +200,34 @@ impl Grant {
         )
     }
 
+    /// The grant an extension grant type (registered by the library user) issues.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the other origin constructors"
+    )]
+    pub fn for_extension(
+        id: GrantId,
+        client_id: ClientId,
+        grant_type: ExtensionName,
+        subject: Option<Subject>,
+        scope: ScopeSet,
+        resources: Vec<ResourceUri>,
+        authorization_details: AuthorizationDetails,
+        now: OffsetDateTime,
+    ) -> Grant {
+        Self::create(
+            id,
+            client_id,
+            subject,
+            scope,
+            resources,
+            authorization_details,
+            None,
+            GrantOrigin::Extension { grant_type },
+            now,
+        )
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "private constructor shared by the origins"

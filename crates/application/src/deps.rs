@@ -8,6 +8,7 @@ use crate::port::{
     ResourceOwnerAuthenticator, SecureRandom, UnitOfWorkFactory,
 };
 use crate::signing::SigningKeyService;
+use crate::token::{ExtensionClientAuth, ExtensionGrant};
 
 /// Everything a use-case service needs, wired by the caller.
 #[derive(Clone)]
@@ -27,4 +28,8 @@ pub struct Dependencies {
     pub authorization_details: Arc<dyn AuthorizationDetailsPolicy>,
     /// `None` when signing keys are not configured.
     pub signing_keys: Option<Arc<SigningKeyService>>,
+    /// Grant types the library user registered, in registration order.
+    pub extension_grants: Vec<Arc<dyn ExtensionGrant>>,
+    /// Client authentication methods the library user registered, in registration order.
+    pub extension_client_auths: Vec<Arc<dyn ExtensionClientAuth>>,
 }

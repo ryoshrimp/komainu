@@ -103,6 +103,8 @@ pub enum AuditKind {
     SubjectMapped,
     SubjectUnmapped,
     AssertionRejected,
+    /// An extension grant refused a token request.
+    TokenRejected,
     /// A signing key was created.
     SigningKeyCreated,
     /// A pending signing key became active early.
@@ -155,6 +157,7 @@ impl AuditKind {
             Self::SubjectMapped => "issuer.subject_mapped",
             Self::SubjectUnmapped => "issuer.subject_unmapped",
             Self::AssertionRejected => "assertion.rejected",
+            Self::TokenRejected => "token.rejected",
             Self::SigningKeyCreated => "signing_key.created",
             Self::SigningKeyActivated => "signing_key.activated",
             Self::SigningKeyRetired => "signing_key.retired",

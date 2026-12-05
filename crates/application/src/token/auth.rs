@@ -1,8 +1,11 @@
 //! The client authentication methods of `/token` and `/revoke`, as registered handlers.
 
+use std::sync::Arc;
+
 use komainu_domain::{Client, TokenEndpointAuthMethod};
 use komainu_jose::Algorithm;
 
+use super::extension::{ExtensionAuth, ExtensionClientAuth};
 use super::{ClientAuthentication, Endpoint, TokenError, TokenService};
 use crate::config::ApplicationConfig;
 use crate::context::RequestContext;
@@ -18,7 +21,7 @@ pub(crate) fn presented_method(auth: &ClientAuthentication) -> Option<TokenEndpo
         ClientAuthentication::Post { .. } => Some(TokenEndpointAuthMethod::ClientSecretPost),
         ClientAuthentication::PublicId { .. } => Some(TokenEndpointAuthMethod::None),
         ClientAuthentication::Assertion { .. } => Some(TokenEndpointAuthMethod::PrivateKeyJwt),
-        ClientAuthentication::None => None,
+        ClientAuthentication::Extension(_) | ClientAuthentication::None => None,
     }
 }
 
@@ -47,6 +50,8 @@ pub(crate) trait ClientAuthMethod: Send + Sync {
 
 pub(crate) struct AuthMethodRegistry {
     methods: Vec<Box<dyn ClientAuthMethod>>,
+    /// Extension methods are chosen by `identify`, not by `presented_method`.
+    extensions: Vec<ExtensionAuth>,
 }
 
 impl AuthMethodRegistry {
@@ -64,9 +69,25 @@ impl AuthMethodRegistry {
                 .into_iter()
                 .filter(|m| !config.disabled_auth_methods.contains(&m.method()))
                 .collect(),
+            extensions: Vec::new(),
         }
     }
 
+    /// Adds the methods the library user registered.
+    pub(crate) fn with_extensions(mut self, methods: &[Arc<dyn ExtensionClientAuth>]) -> Self {
+        self.extensions = methods
+            .iter()
+            .filter_map(|m| ExtensionAuth::new(Arc::clone(m)))
+            .collect();
+        self
+    }
+
+    /// The registered extension methods, in registration order.
+    pub(crate) fn extensions(&self) -> &[ExtensionAuth] {
+        &self.extensions
+    }
+
+    /// Built-in methods only. Extensions are found with `extensions`.
     pub(crate) fn find(&self, method: &TokenEndpointAuthMethod) -> Option<&dyn ClientAuthMethod> {
         self.methods
             .iter()
@@ -76,6 +97,7 @@ impl AuthMethodRegistry {
 
     /// Registered and available methods, in registration order.
     pub(crate) fn available(&self, config: &ApplicationConfig) -> Vec<TokenEndpointAuthMethod> {
+        // Built-in only: `ServerCapabilities::with_extensions` appends the extensions.
         self.methods
             .iter()
             .filter(|m| m.is_available(config))
@@ -102,7 +124,7 @@ impl AuthMethodRegistry {
         reason = "only the tests use it; authentication goes through `find`"
     )]
     pub(crate) fn is_registered(&self, method: TokenEndpointAuthMethod) -> bool {
-        self.find(&method).is_some()
+        self.find(&method).is_some() || self.extensions.iter().any(|e| e.method() == method)
     }
 }
 

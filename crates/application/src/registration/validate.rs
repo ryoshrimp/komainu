@@ -29,7 +29,12 @@ pub(super) fn validate(
 
     let auth_method = match string(members, "token_endpoint_auth_method")? {
         None => TokenEndpointAuthMethod::ClientSecretBasic,
-        Some(s) => TokenEndpointAuthMethod::parse_builtin(&s).map_err(domain_error)?,
+        Some(s) => TokenEndpointAuthMethod::parse_builtin(&s)
+            .or_else(|e| match s.parse() {
+                Ok(method @ TokenEndpointAuthMethod::Extension(_)) => Ok(method),
+                _ => Err(e),
+            })
+            .map_err(domain_error)?,
     };
     let client_type = if auth_method == TokenEndpointAuthMethod::None {
         ClientType::Public
@@ -42,7 +47,12 @@ pub(super) fn validate(
         Some(items) => {
             let mut set = BTreeSet::new();
             for item in items {
-                let grant = GrantType::parse_builtin(&item).map_err(domain_error)?;
+                let grant = GrantType::parse_builtin(&item)
+                    .or_else(|e| match item.parse() {
+                        Ok(grant @ GrantType::Extension(_)) => Ok(grant),
+                        _ => Err(e),
+                    })
+                    .map_err(domain_error)?;
                 if grant == GrantType::JwtBearer {
                     return Err(RegistrationError::metadata(format!(
                         "grant type is not supported: {item}"

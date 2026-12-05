@@ -63,8 +63,11 @@ pub use signing::{
     SigningKeyError, SigningKeyService, SigningKeySummary,
 };
 pub use token::{
-    AccessTokenInfo, ClientAuthentication, IntrospectedToken, Introspection, IntrospectionError,
-    IntrospectionRequest, InvalidTargetReason, RevocationError, RevocationRequest,
-    SignedIntrospection, TOKEN_INTROSPECTION_JWT_TYP, TokenError, TokenRequest, TokenResponse,
-    TokenService, TokenTypeHint,
+    AccessTokenInfo, ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest,
+    ClientAuthentication, CredentialNames, ExtensionClientAuth, ExtensionGrant,
+    ExtensionGrantRequest, GrantDecision, GrantRejection, IntrospectedToken, Introspection,
+    IntrospectionError, IntrospectionRequest, InvalidExtension, InvalidTargetReason,
+    PresentedClientCredentials, RevocationError, RevocationRequest, SignedIntrospection,
+    TOKEN_INTROSPECTION_JWT_TYP, TokenError, TokenRequest, TokenResponse, TokenService,
+    TokenTypeHint, validate_extensions,
 };

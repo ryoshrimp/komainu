@@ -90,10 +90,13 @@ pub use komainu_vci as vci;
 pub use komainu_status_list as status_list;
 
 pub use komainu_application::{
-    ApplicationConfigError, KeySealer, RevokeOutcome, RotationReport, SealError, SigningConfig,
-    SigningConfigError, SigningKeyError, SigningKeyService, SigningKeySummary,
+    ApplicationConfigError, ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest,
+    CredentialNames, ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision,
+    GrantRejection, KeySealer, PresentedClientCredentials, RevokeOutcome, RotationReport,
+    SealError, SigningConfig, SigningConfigError, SigningKeyError, SigningKeyService,
+    SigningKeySummary,
 };
-pub use komainu_domain::{SigningAlgorithm, SigningPolicy};
+pub use komainu_domain::{ExtensionName, SigningAlgorithm, SigningPolicy};
 
 #[cfg(feature = "std")]
 pub use komainu_adapter_std::AesGcmKeySealer;

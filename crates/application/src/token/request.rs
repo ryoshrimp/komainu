@@ -8,10 +8,12 @@ use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 use time::OffsetDateTime;
 
+use super::extension::PresentedClientCredentials;
 use crate::support::{collect_params, collect_repeated};
 
 /// Client credentials as presented to the token endpoint (parsed by the HTTP layer).
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum ClientAuthentication {
     /// `Authorization: Basic`, already URL-decoded.
     Basic {
@@ -31,6 +33,8 @@ pub enum ClientAuthentication {
         client_id: Option<String>,
         assertion: Secret<String>,
     },
+    /// Credentials of a method registered through `ExtensionClientAuth`.
+    Extension(PresentedClientCredentials),
     /// No credentials.
     None,
 }
@@ -55,6 +59,11 @@ pub struct TokenRequest {
     pub duplicated: Vec<&'static str>,
     /// The value of the `DPoP` header (RFC 9449), if the HTTP layer found exactly one.
     pub dpop_proof: Option<String>,
+    /// Every form parameter except `grant_type`, `client_id`, `client_secret`,
+    /// `client_assertion`, `client_assertion_type` and the credentials of extension client
+    /// authentication (see `without_extension_parameters`), in order. Not shown by `Debug`
+    /// except the names.
+    pub extension_parameters: Vec<(String, String)>,
 }
 
 impl TokenRequest {
@@ -69,6 +78,20 @@ impl TokenRequest {
     pub fn from_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Self {
         let pairs: Vec<(String, String)> = pairs.into_iter().collect();
         let resources = collect_repeated(&pairs, "resource");
+        let extension_parameters = pairs
+            .iter()
+            .filter(|(name, _)| {
+                !matches!(
+                    name.as_str(),
+                    "grant_type"
+                        | "client_id"
+                        | "client_secret"
+                        | "client_assertion"
+                        | "client_assertion_type"
+                )
+            })
+            .cloned()
+            .collect();
         let (
             [
                 grant_type,
@@ -106,7 +129,17 @@ impl TokenRequest {
             resources,
             duplicated,
             dpop_proof: None,
+            extension_parameters,
         }
+    }
+
+    /// Removes the named parameters from `extension_parameters`: the credentials of extension
+    /// client authentication are not for the grant.
+    #[must_use]
+    pub fn without_extension_parameters(mut self, names: &[String]) -> Self {
+        self.extension_parameters
+            .retain(|(name, _)| !names.contains(name));
+        self
     }
 }
 
@@ -139,6 +172,14 @@ impl fmt::Debug for TokenRequest {
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
             .field("dpop_proof", &Redacted(&self.dpop_proof))
+            .field(
+                "extension_parameters",
+                &self
+                    .extension_parameters
+                    .iter()
+                    .map(|(name, _)| name)
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }

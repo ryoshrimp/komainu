@@ -1,8 +1,11 @@
 //! The grant types of the token endpoint, as registered handlers.
 
+use std::sync::Arc;
+
 use komainu_domain::{Client, GrantType, Jkt};
 
 use super::access_jwt::AccessTokenSigners;
+use super::extension::{ExtensionGrant, ExtensionGrantAdapter};
 use super::{Step, TokenError, TokenRequest, TokenService};
 use crate::config::ApplicationConfig;
 use crate::context::RequestContext;
@@ -53,6 +56,26 @@ impl GrantRegistry {
                 .filter(|h| !config.disabled_grant_types.contains(&h.grant_type()))
                 .collect(),
         }
+    }
+
+    /// Adds the grants the library user registered, after the built-in ones.
+    pub(crate) fn with_extensions(mut self, grants: &[Arc<dyn ExtensionGrant>]) -> Self {
+        self.handlers.extend(
+            grants
+                .iter()
+                .filter_map(|g| ExtensionGrantAdapter::new(Arc::clone(g)))
+                .map(|a| Box::new(a) as Box<dyn GrantHandler>),
+        );
+        self
+    }
+
+    /// The registered extension grant types, in registration order.
+    pub(crate) fn extension_grant_types(&self) -> Vec<GrantType> {
+        self.handlers
+            .iter()
+            .map(|h| h.grant_type())
+            .filter(|t| matches!(t, GrantType::Extension(_)))
+            .collect()
     }
 
     /// Looks up by the `grant_type` parameter. `None` when unregistered or unavailable.

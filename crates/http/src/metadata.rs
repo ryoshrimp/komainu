@@ -41,12 +41,12 @@ pub struct AuthorizationServerMetadata {
     pub token_endpoint_auth_methods_supported: Vec<String>,
     pub revocation_endpoint_auth_methods_supported: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub token_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
+    pub token_endpoint_auth_signing_alg_values_supported: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub revocation_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
+    pub revocation_endpoint_auth_signing_alg_values_supported: Vec<String>,
     pub introspection_endpoint_auth_methods_supported: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub introspection_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
+    pub introspection_endpoint_auth_signing_alg_values_supported: Vec<String>,
     /// RFC 9701 §7. The `[signing]` algorithms; empty (and omitted) when signing is off.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub introspection_signing_alg_values_supported: Vec<&'static str>,
@@ -123,12 +123,14 @@ impl AuthorizationServerMetadata {
             token_endpoint_auth_signing_alg_values_supported: capabilities
                 .token_endpoint_auth_signing_algs
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
+                .chain(capabilities.extension_auth_signing_algs.iter().cloned())
                 .collect(),
             revocation_endpoint_auth_signing_alg_values_supported: capabilities
                 .revocation_endpoint_auth_signing_algs
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
+                .chain(capabilities.extension_auth_signing_algs.iter().cloned())
                 .collect(),
             introspection_endpoint_auth_methods_supported: capabilities
                 .introspection_endpoint_auth_methods
@@ -138,7 +140,8 @@ impl AuthorizationServerMetadata {
             introspection_endpoint_auth_signing_alg_values_supported: capabilities
                 .introspection_endpoint_auth_signing_algs
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
+                .chain(capabilities.extension_auth_signing_algs.iter().cloned())
                 .collect(),
             introspection_signing_alg_values_supported: Vec::new(),
             code_challenge_methods_supported: capabilities

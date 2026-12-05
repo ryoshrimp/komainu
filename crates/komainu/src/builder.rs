@@ -7,10 +7,10 @@ use komainu_application::port::{CredentialDatasets, CredentialDetailsPolicy};
 use komainu_application::{
     AdminService, ApplicationConfig, ApplicationConfigError, AssertionSubjectResolver,
     AuthorizationDetailsPolicy, AuthorizationService, BuiltinAuthenticator, Clock,
-    ConfiguredAuthorizationDetailsPolicy, Dependencies, JwksFetcher, JwksResolver, KeySealer,
-    MaintenanceService, MappingTableSubjectResolver, MetadataDocumentFetcher, PasswordHasher,
-    RegistrationService, ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService,
-    UnitOfWorkFactory,
+    ConfiguredAuthorizationDetailsPolicy, Dependencies, ExtensionClientAuth, ExtensionGrant,
+    JwksFetcher, JwksResolver, KeySealer, MaintenanceService, MappingTableSubjectResolver,
+    MetadataDocumentFetcher, PasswordHasher, RegistrationService, ResourceOwnerAuthenticator,
+    SecureRandom, SigningKeyService, TokenService, UnitOfWorkFactory, validate_extensions,
 };
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
@@ -142,6 +142,8 @@ pub struct KomainuBuilder {
     authorization_details: Option<Arc<dyn AuthorizationDetailsPolicy>>,
     credential_datasets: Option<Arc<dyn CredentialDatasets>>,
     key_sealer: Option<Arc<dyn KeySealer>>,
+    extension_grants: Vec<Arc<dyn ExtensionGrant>>,
+    extension_client_auths: Vec<Arc<dyn ExtensionClientAuth>>,
     #[cfg(feature = "http")]
     http_config: Option<HttpConfig>,
     #[cfg(feature = "http")]
@@ -213,6 +215,22 @@ impl KomainuBuilder {
         fetcher: Arc<dyn MetadataDocumentFetcher>,
     ) -> Self {
         self.metadata_document_fetcher = Some(fetcher);
+        self
+    }
+
+    /// Adds a grant type (RFC 6749 §4.5). Repeatable. [`Self::build`] fails with
+    /// [`BuildError::InvalidExtension`] if its name is not an absolute URI, is a built-in grant
+    /// type, or is registered twice.
+    pub fn grant_handler(mut self, grant: Arc<dyn ExtensionGrant>) -> Self {
+        self.extension_grants.push(grant);
+        self
+    }
+
+    /// Adds a client authentication method. Repeatable. [`Self::build`] fails with
+    /// [`BuildError::InvalidExtension`] if its name is a built-in method or registered twice, or
+    /// if its credential names collide with a built-in method or another extension.
+    pub fn client_auth_method(mut self, method: Arc<dyn ExtensionClientAuth>) -> Self {
+        self.extension_client_auths.push(method);
         self
     }
 
@@ -383,6 +401,12 @@ impl KomainuBuilder {
                     ))
                 }
             };
+        validate_extensions(&self.extension_grants, &self.extension_client_auths).map_err(|e| {
+            BuildError::InvalidExtension {
+                name: e.name,
+                reason: e.reason,
+            }
+        })?;
         let supported_types = authorization_details.supported_types();
         let allowed_types = [
             &application_config
@@ -464,6 +488,8 @@ impl KomainuBuilder {
             random,
             password_hasher,
             signing_keys: signing_keys.clone(),
+            extension_grants: self.extension_grants,
+            extension_client_auths: self.extension_client_auths,
             authenticator,
             config: Arc::new(application_config),
         };
@@ -506,6 +532,13 @@ impl KomainuBuilder {
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum BuildError {
+    /// An extension grant or client authentication method cannot be registered.
+    #[error("invalid extension {name}: {reason}")]
+    InvalidExtension {
+        /// The `grant_type` or `token_endpoint_auth_method` value.
+        name: String,
+        reason: &'static str,
+    },
     /// No store was given.
     #[error("a store is required; call KomainuBuilder::store")]
     MissingStore,

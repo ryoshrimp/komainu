@@ -47,6 +47,8 @@ impl TestEnv {
             subject_resolver: Arc::new(MappingTableSubjectResolver),
             authorization_details,
             signing_keys: None,
+            extension_grants: Vec::new(),
+            extension_client_auths: Vec::new(),
         };
         Self { deps, store, clock }
     }
@@ -85,6 +87,24 @@ impl TestEnv {
             self.deps.random.clone(),
             config,
         )));
+        self
+    }
+
+    /// Registers an extension grant. Build the services after this call.
+    pub fn with_extension_grant(
+        mut self,
+        grant: Arc<dyn komainu_application::ExtensionGrant>,
+    ) -> Self {
+        self.deps.extension_grants.push(grant);
+        self
+    }
+
+    /// Registers an extension client authentication method. Build the services after this call.
+    pub fn with_extension_client_auth(
+        mut self,
+        method: Arc<dyn komainu_application::ExtensionClientAuth>,
+    ) -> Self {
+        self.deps.extension_client_auths.push(method);
         self
     }
 

@@ -543,6 +543,25 @@ impl ApplicationConfig {
         {
             return Err(ApplicationConfigError::AuthorizationCodeDisabled);
         }
+        // Extensions are registered through `Dependencies`; a disabled list cannot name one.
+        if let Some(GrantType::Extension(name)) = self
+            .disabled_grant_types
+            .iter()
+            .find(|g| matches!(g, GrantType::Extension(_)))
+        {
+            return Err(ApplicationConfigError::UnknownGrantType(
+                name.as_str().to_owned(),
+            ));
+        }
+        if let Some(TokenEndpointAuthMethod::Extension(name)) = self
+            .disabled_auth_methods
+            .iter()
+            .find(|m| matches!(m, TokenEndpointAuthMethod::Extension(_)))
+        {
+            return Err(ApplicationConfigError::UnknownAuthMethod(
+                name.as_str().to_owned(),
+            ));
+        }
         if AuthMethodRegistry::builtin(self).available(self).is_empty() {
             return Err(ApplicationConfigError::NoAuthMethod);
         }
@@ -860,6 +879,13 @@ pub enum ApplicationConfigError {
     /// `disabled_grant_types` contains `AuthorizationCode`.
     #[error("authorization_code cannot be disabled")]
     AuthorizationCodeDisabled,
+    /// `disabled_grant_types` names an extension grant type. Extensions cannot be disabled by
+    /// configuration: do not register them.
+    #[error("disabled_grant_types names an extension grant type: {0}")]
+    UnknownGrantType(String),
+    /// `disabled_auth_methods` names an extension authentication method.
+    #[error("disabled_auth_methods names an extension authentication method: {0}")]
+    UnknownAuthMethod(String),
     /// Every client authentication method is disabled or unavailable.
     #[error("at least one client authentication method must stay enabled")]
     NoAuthMethod,
