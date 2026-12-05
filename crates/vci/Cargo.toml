@@ -1,6 +1,6 @@
 [package]
 name = "komainu-vci"
-description = "Credential Issuer support for komainu: OpenID for Verifiable Credential Issuance 1.0 Credential Issuer metadata, Nonce Endpoint, key proof verification and Credential Endpoint"
+description = "Credential Issuer support for komainu: OpenID for Verifiable Credential Issuance 1.0 Credential Issuer metadata, Nonce Endpoint, key proof verification, Credential Endpoint, Deferred Credential Endpoint and Notification Endpoint"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

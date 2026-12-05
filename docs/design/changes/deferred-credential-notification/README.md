@@ -1,6 +1,6 @@
 # Deferred Credential エンドポイントと Notification エンドポイント 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-05
 - 関連: [#36](https://github.com/ryoshrimp/komainu/issues/36)（OpenID4VCI）、[#35](https://github.com/ryoshrimp/komainu/issues/35)（M2）、[OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)（以下 OID4VCI）§8.3、§9、§11、§12.2.4、[RFC 6750 §3](https://www.rfc-editor.org/rfc/rfc6750#section-3)、設計書 [credential-endpoint](../credential-endpoint/README.md)、[token-status-list](../token-status-list/README.md)、[credential-offer-pre-authorized-code](../credential-offer-pre-authorized-code/README.md)
 
