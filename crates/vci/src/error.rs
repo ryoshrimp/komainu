@@ -174,3 +174,18 @@ impl ProofError {
         }
     }
 }
+
+/// Why a `CredentialEndpoint` could not be built.
+#[cfg(feature = "credential-endpoint")]
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum CredentialEndpointError {
+    /// A configuration has a format this endpoint cannot issue (`mso_mdoc`). Holds its id.
+    #[error("credential configuration {0:?} has a format this endpoint cannot issue")]
+    UnsupportedFormat(String),
+    /// The signer's algorithm is not in a configuration's
+    /// `credential_signing_alg_values_supported`. Holds the configuration id.
+    #[error("the signer's algorithm is not supported by credential configuration {0:?}")]
+    SigningAlgorithmNotSupported(String),
+}

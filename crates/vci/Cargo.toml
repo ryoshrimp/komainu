@@ -15,7 +15,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-# Credential endpoint (OID4VCI section 8): signer, and later the endpoint itself.
+# Credential endpoint (OID4VCI section 8): signer and endpoint.
 credential-endpoint = [
     "dep:komainu-resource-server",
     "dep:komainu-sd-jwt",
@@ -45,3 +45,7 @@ http-body-util.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "credential"
+required-features = ["credential-endpoint"]

@@ -157,8 +157,9 @@ impl CredentialIssuerMetadata {
 
     /// `{credential_issuer}/credential`.
     ///
-    /// This crate does not serve the Credential endpoint yet, so a request to this URL gets no
-    /// answer from it (a 404 unless the embedding application provides one).
+    /// With the `credential-endpoint` feature, serve it with `CredentialEndpoint::router`.
+    /// Without the feature, this crate does not answer at this URL (a 404 unless the embedding
+    /// application provides one).
     pub fn credential_endpoint(&self) -> &Url {
         &self.credential_endpoint
     }

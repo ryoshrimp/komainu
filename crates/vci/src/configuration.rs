@@ -121,6 +121,27 @@ impl CredentialConfiguration {
         self
     }
 
+    /// The `vct`, or `None` for `mso_mdoc`.
+    #[cfg(feature = "credential-endpoint")]
+    pub(crate) fn vct(&self) -> Option<&str> {
+        match &self.format {
+            Format::SdJwtVc { vct } => Some(vct),
+            Format::MsoMdoc { .. } => None,
+        }
+    }
+
+    /// The `scope`, if set.
+    #[cfg(feature = "credential-endpoint")]
+    pub(crate) fn scope_value(&self) -> Option<&str> {
+        self.scope.as_deref()
+    }
+
+    /// The values of `credential_signing_alg_values_supported`, if set.
+    #[cfg(feature = "credential-endpoint")]
+    pub(crate) fn signing_algs(&self) -> Option<&[CredentialSigningAlg]> {
+        self.signing_algs.as_deref()
+    }
+
     /// The algorithms given to `key_binding`, or `None` without key binding.
     pub(crate) fn proof_signing_algs(&self) -> Option<&[String]> {
         self.proof_signing_algs.as_deref()

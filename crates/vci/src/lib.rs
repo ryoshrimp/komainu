@@ -17,8 +17,14 @@ pub use claims::{ClaimDescription, ClaimPathElement};
 pub use configuration::{CredentialConfiguration, CredentialSigningAlg};
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
-pub use credential::{CredentialSigner, KeySigner, SignerError};
+pub use credential::{
+    CredentialData, CredentialDataError, CredentialDataRequest, CredentialDataSource,
+    CredentialEndpoint, CredentialEndpointBuilder, CredentialSigner, KeySigner, SignerError,
+};
 pub use display::{ClaimDisplay, CredentialDisplay, IssuerDisplay, Logo};
+#[cfg(feature = "credential-endpoint")]
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
+pub use error::CredentialEndpointError;
 pub use error::{
     ConfigurationError, DisplayError, IssuerMetadataError, MetadataError, NonceError, ProofError,
 };
@@ -29,7 +35,7 @@ pub use komainu_jose::VerifyingKey;
 pub use komainu_jose::{CertificateChain, SigningKey};
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
-pub use komainu_resource_server::BoxFuture;
+pub use komainu_resource_server::{BearerLayer, BoxFuture, Clock, SystemClock, VerifiedToken};
 pub use metadata::{CredentialIssuerMetadata, CredentialIssuerMetadataBuilder};
 pub use nonce::{NonceIssuer, NonceKey};
 pub use proof::{ProofContext, ProofVerifier, VerifiedProof};
