@@ -92,11 +92,19 @@ pub use komainu_status_list as status_list;
 pub use komainu_application::{
     ApplicationConfigError, ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest,
     CredentialNames, ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision,
-    GrantRejection, IssuerStateRequest, KeySealer, PresentedClientCredentials, RevokeOutcome,
+    GrantRejection, IssuerStateRequest, KeySealer, PreAuthorizationError, PreAuthorizationService,
+    PreAuthorizedCodeIssued, PreAuthorizedCodeRequest, PresentedClientCredentials, RevokeOutcome,
     RotationReport, SealError, SigningConfig, SigningConfigError, SigningKeyError,
-    SigningKeyService, SigningKeySummary,
+    SigningKeyService, SigningKeySummary, TxCodeSpec,
 };
 pub use komainu_domain::{ExtensionName, SigningAlgorithm, SigningPolicy};
+
+/// The characters of a `tx_code`.
+///
+/// This is a different type from `komainu::vci::TxCodeInputMode` of the Credential Offer
+/// crate. The two are not linked by types; convert between them by string (`as_str` and
+/// `FromStr`).
+pub use komainu_domain::TxCodeInputMode;
 
 #[cfg(feature = "std")]
 pub use komainu_adapter_std::AesGcmKeySealer;

@@ -34,11 +34,18 @@ fn token_request_debug_redacts_secrets() {
         ..TokenRequest::default()
     };
     let text = format!("{req:?}");
+    let offer = TokenRequest {
+        pre_authorized_code: Some("pac-secret".to_owned()),
+        tx_code: Some("tx-secret".to_owned()),
+        ..TokenRequest::default()
+    };
+    let offer = format!("{offer:?}");
+    assert!(!offer.contains("pac-secret") && !offer.contains("tx-secret"));
     assert_eq!(
         text,
         "TokenRequest { grant_type: Some(\"authorization_code\"), code: Some([REDACTED]), \
          redirect_uri: None, scope: None, refresh_token: Some([REDACTED]), code_verifier: Some([REDACTED]), \
-         assertion: None, authorization_details: None, resources: [], duplicated: [], dpop_proof: None, extension_parameters: [] }"
+         assertion: None, authorization_details: None, pre_authorized_code: None, tx_code: None, resources: [], duplicated: [], dpop_proof: None, extension_parameters: [] }"
     );
     assert!(
         !text.contains("abc123") && !text.contains("rt-xyz") && !text.contains(&"v".repeat(43))

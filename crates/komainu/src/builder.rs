@@ -9,8 +9,9 @@ use komainu_application::{
     AuthorizationDetailsPolicy, AuthorizationService, BuiltinAuthenticator, Clock,
     ConfiguredAuthorizationDetailsPolicy, Dependencies, ExtensionClientAuth, ExtensionGrant,
     JwksFetcher, JwksResolver, KeySealer, MaintenanceService, MappingTableSubjectResolver,
-    MetadataDocumentFetcher, PasswordHasher, RegistrationService, ResourceOwnerAuthenticator,
-    SecureRandom, SigningKeyService, TokenService, UnitOfWorkFactory, validate_extensions,
+    MetadataDocumentFetcher, PasswordHasher, PreAuthorizationService, RegistrationService,
+    ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService, UnitOfWorkFactory,
+    validate_extensions,
 };
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
@@ -25,6 +26,7 @@ pub struct Komainu {
     admin: AdminService,
     maintenance: MaintenanceService,
     registration: RegistrationService,
+    pre_authorization: PreAuthorizationService,
     signing_keys: Option<Arc<SigningKeyService>>,
     #[cfg(feature = "http")]
     state: AppState,
@@ -49,6 +51,12 @@ impl Komainu {
     /// Client and user administration.
     pub fn admin(&self) -> &AdminService {
         &self.admin
+    }
+
+    /// Issues pre-authorized codes (OID4VCI 1.0 §3.5). It fails with `NotEnabled` unless
+    /// `credential_datasets` was given and the grant type is not disabled.
+    pub fn pre_authorization(&self) -> &PreAuthorizationService {
+        &self.pre_authorization
     }
 
     /// Dynamic client registration (RFC 7591 / 7592). It does nothing unless
@@ -498,6 +506,7 @@ impl KomainuBuilder {
         let token = TokenService::new(deps.clone());
 
         let registration = RegistrationService::new(deps.clone());
+        let pre_authorization = PreAuthorizationService::new(deps.clone());
 
         #[cfg(feature = "http")]
         let state = {
@@ -522,6 +531,7 @@ impl KomainuBuilder {
             admin: AdminService::new(deps.clone()),
             maintenance: MaintenanceService::new(deps),
             registration,
+            pre_authorization,
             signing_keys,
             #[cfg(feature = "http")]
             state,

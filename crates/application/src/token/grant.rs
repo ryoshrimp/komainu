@@ -42,13 +42,14 @@ pub(crate) struct GrantRegistry {
 
 impl GrantRegistry {
     /// Registers every built-in handler in the order authorization_code,
-    /// client_credentials, refresh_token, jwt-bearer, except `config.disabled_grant_types`.
+    /// client_credentials, refresh_token, jwt-bearer, pre-authorized_code, except `config.disabled_grant_types`.
     pub(crate) fn builtin(config: &ApplicationConfig) -> Self {
         let handlers: Vec<Box<dyn GrantHandler>> = vec![
             Box::new(AuthorizationCodeGrant),
             Box::new(ClientCredentialsGrant),
             Box::new(RefreshTokenGrant),
             Box::new(JwtBearerGrant),
+            Box::new(PreAuthorizedCodeGrant),
         ];
         Self {
             handlers: handlers
@@ -109,6 +110,7 @@ struct AuthorizationCodeGrant;
 struct ClientCredentialsGrant;
 struct RefreshTokenGrant;
 struct JwtBearerGrant;
+struct PreAuthorizedCodeGrant;
 
 impl GrantHandler for AuthorizationCodeGrant {
     fn grant_type(&self) -> GrantType {
@@ -191,6 +193,28 @@ impl GrantHandler for JwtBearerGrant {
         dpop: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
         Box::pin(service.jwt_bearer(ctx, uow, client, request, signers, dpop))
+    }
+}
+
+impl GrantHandler for PreAuthorizedCodeGrant {
+    fn grant_type(&self) -> GrantType {
+        GrantType::PreAuthorizedCode
+    }
+    /// Only with `CredentialDatasets`: the grant exists to issue `openid_credential`.
+    fn is_available(&self, config: &ApplicationConfig) -> bool {
+        config.credential_datasets_present
+    }
+    fn handle<'a>(
+        &'a self,
+        service: &'a TokenService,
+        ctx: &'a RequestContext,
+        uow: &'a mut dyn UnitOfWork,
+        client: &'a Client,
+        request: &'a TokenRequest,
+        signers: &'a AccessTokenSigners,
+        dpop: Option<&'a Jkt>,
+    ) -> BoxFuture<'a, Result<Step, TokenError>> {
+        Box::pin(service.pre_authorized_code(ctx, uow, client, request, signers, dpop))
     }
 }
 

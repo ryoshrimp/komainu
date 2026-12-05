@@ -35,8 +35,8 @@ pub(crate) fn check_enabled(
     }
     for grant in grant_types.into_iter().flatten() {
         let registered = match grant {
-            // Accepted once the pre-authorized_code grant exists.
-            GrantType::PreAuthorizedCode => false,
+            // The grant exists only with `CredentialDatasets`.
+            GrantType::PreAuthorizedCode => deps.credential_datasets.is_some(),
             GrantType::Extension(name) => deps
                 .extension_grants
                 .iter()

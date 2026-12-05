@@ -9,11 +9,11 @@ mod request;
 mod target;
 
 use komainu_domain::{
-    AccessToken, AccessTokenFormat, AuthorizationDetails, Client, ClientId, ClientKeys,
-    ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantOrigin, GrantType, IssuerId,
-    IssuerState, Jkt, OpaqueToken, Origin, RedeemCodeError, RedirectUri, RefreshToken, ResourceUri,
-    RevocationReason, RotateRefreshTokenError, ScopeSet, Secret, Subject, TokenEndpointAuthMethod,
-    UserId,
+    AccessToken, AccessTokenFormat, AuthorizationDetail, AuthorizationDetails, Client, ClientId,
+    ClientKeys, ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantOrigin,
+    GrantType, IssuerId, IssuerState, Jkt, OpaqueToken, Origin, RedeemCodeError, RedeemOutcome,
+    RedirectUri, RefreshToken, ResourceUri, RevocationReason, RotateRefreshTokenError, ScopeSet,
+    Secret, Subject, TokenEndpointAuthMethod, UserId,
 };
 use komainu_jose::dpop::{DpopValidation, normalize_htu, verify_proof};
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
@@ -50,7 +50,7 @@ use crate::port::{
 use crate::signing::{SigningKeyError, SigningKeyService};
 use crate::support::{
     AuditEventExt, append_all, audit_event, code_events, details_types, grant_events,
-    refresh_events, truncate_chars,
+    pre_authorized_code_events, refresh_events, truncate_chars,
 };
 use komainu_domain::{ClientType, TokenHash};
 use std::sync::Arc;
@@ -380,6 +380,11 @@ impl TokenService {
             }
             Step::Refused { audit, error } => {
                 return Err(self.finish_rejected(ctx, uow, *audit, error).await);
+            }
+            Step::RejectedCommitted { audit } => {
+                append_all(uow.as_mut(), audit).await?;
+                uow.commit().await?;
+                return Err(TokenError::InvalidGrant);
             }
         };
         let mut event = audit
@@ -1154,6 +1159,134 @@ impl TokenService {
         Ok(self.issued(ctx, client, &grant, response))
     }
 
+    /// Pre-Authorized Code grant (OID4VCI 1.0 §3.5).
+    async fn pre_authorized_code(
+        &self,
+        ctx: &RequestContext,
+        uow: &mut dyn UnitOfWork,
+        client: &Client,
+        request: &TokenRequest,
+        signers: &AccessTokenSigners,
+        dpop: Option<&Jkt>,
+    ) -> Result<Step, TokenError> {
+        let deps = &self.deps;
+        let now = deps.clock.now();
+        let raw = request
+            .pre_authorized_code
+            .as_deref()
+            .ok_or(TokenError::InvalidRequest)?;
+        // These belong to other grants; `scope` and `authorization_details` are fixed by the offer.
+        if request.code.is_some()
+            || request.redirect_uri.is_some()
+            || request.code_verifier.is_some()
+            || request.refresh_token.is_some()
+            || request.assertion.is_some()
+            || request.scope.is_some()
+            || request.authorization_details.is_some()
+        {
+            return Err(TokenError::InvalidRequest);
+        }
+        let credential = client
+            .authorization_details_types()
+            .iter()
+            .any(|t| t.as_str() == "openid_credential");
+        if !credential {
+            return Err(TokenError::UnauthorizedClient);
+        }
+        let code_token = parse_token(raw).ok_or(TokenError::InvalidGrant)?;
+        let code_hash = code_token.hash();
+        let mut code = uow
+            .pre_authorized_codes()
+            .find_for_update(&code_hash)
+            .await?
+            .ok_or(TokenError::InvalidGrant)?;
+        let grant_id = GrantId::new(new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()));
+        match code.redeem(client.id(), request.tx_code.as_deref(), grant_id, now) {
+            RedeemOutcome::Redeemed => {}
+            RedeemOutcome::Replayed { grant_id } => {
+                return Ok(Step::Replay {
+                    events: pre_authorized_code_events(deps, ctx, &mut code),
+                    grant_id,
+                    reason: RevocationReason::CodeReplay,
+                });
+            }
+            RedeemOutcome::TxCodeMismatch { .. } => {
+                // The count must survive the rejection, so it is committed with the audit.
+                uow.pre_authorized_codes().update(&code).await?;
+                let mut audit = pre_authorized_code_events(deps, ctx, &mut code);
+                audit.push(
+                    audit_event(
+                        deps,
+                        ctx,
+                        AuditKind::TokenRejected,
+                        AuditOutcome::Failure,
+                        AuditActor::Client,
+                    )
+                    .client(client.id())
+                    .detail("grant_type", GrantType::PreAuthorizedCode.as_str())
+                    .detail("reason", "tx_code_mismatch"),
+                );
+                return Ok(Step::RejectedCommitted { audit });
+            }
+            RedeemOutcome::TxCodePresence => return Err(TokenError::InvalidRequest),
+            RedeemOutcome::Rejected => return Err(TokenError::InvalidGrant),
+        }
+        let subject = code.subject().clone();
+        let elements = code
+            .credential_configuration_ids()
+            .iter()
+            .map(|id| {
+                let mut object = serde_json::Map::new();
+                object.insert("type".to_owned(), "openid_credential".into());
+                object.insert("credential_configuration_id".to_owned(), id.clone().into());
+                AuthorizationDetail::from_object(object)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| TokenError::Server(StoreError::Other("invalid offered element".into())))?;
+        let details = AuthorizationDetails::from_details(elements);
+        let issued_details = enrich_details(
+            details.clone(),
+            deps.authorization_details.as_ref(),
+            AuthorizationDetailEnrichContext::new(client.id(), Some(&subject))
+                .with_grant_type(&GrantType::PreAuthorizedCode),
+        )
+        .await?;
+        let audiences = resolve_audiences(
+            &request.resources,
+            &issued_details.locations(),
+            &[],
+            client.access_token_audiences(),
+            client.access_token_format() == AccessTokenFormat::Jwt,
+        )?;
+        let grant = Grant::from_pre_authorized_code(
+            grant_id,
+            code_hash,
+            client.id().clone(),
+            subject,
+            details,
+            now,
+        );
+        // The grant goes first: the code references it.
+        uow.grants().insert(&grant).await?;
+        uow.pre_authorized_codes().update(&code).await?;
+        let response = self
+            .issue_tokens(
+                uow,
+                client,
+                &grant,
+                (ScopeSet::empty(), audiences, issued_details),
+                true,
+                IssueAt {
+                    now,
+                    signers,
+                    access_jkt: dpop,
+                    refresh_jkt: dpop.filter(|_| is_public(client)),
+                },
+            )
+            .await?;
+        Ok(self.issued(ctx, client, &grant, response))
+    }
+
     async fn client_credentials(
         &self,
         ctx: &RequestContext,
@@ -1681,6 +1814,9 @@ pub(crate) enum Step {
         audit: Box<AuditEvent>,
         error: TokenError,
     },
+    /// A wrong `tx_code`: the handler already updated the code, so commit that together with
+    /// `audit`, then fail with `invalid_grant`.
+    RejectedCommitted { audit: Vec<AuditEvent> },
     /// Replay detected: revoke the grant and commit `events`, then fail.
     Replay {
         events: Vec<AuditEvent>,

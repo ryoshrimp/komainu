@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use komainu_domain::{
     AggregateRoot, AuthorizationCode, AuthorizationCodeEvent, AuthorizationRequest,
     AuthorizationRequestEvent, Client, ClientEvent, ClientId, Consent, ConsentEvent, Grant,
-    GrantEvent, IssuerEvent, RefreshToken, RefreshTokenEvent, RevocationReason, Subject,
-    TrustedIssuer, User, UserEvent,
+    GrantEvent, IssuerEvent, PreAuthorizedCode, PreAuthorizedCodeEvent, RefreshToken,
+    RefreshTokenEvent, RevocationReason, Subject, TrustedIssuer, User, UserEvent,
 };
 
 use crate::audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
@@ -315,6 +315,79 @@ pub(crate) fn code_events(
             AuthorizationCodeEvent::Redeemed { .. } => None,
         })
         .collect()
+}
+
+/// `Redeemed` is folded into `token.issued`. The failure count of `tx_code` is audited
+/// as `pre_authorized_code.tx_code_failed`; a lock adds `locked`.
+pub(crate) fn pre_authorized_code_events(
+    deps: &Dependencies,
+    ctx: &RequestContext,
+    code: &mut PreAuthorizedCode,
+) -> Vec<AuditEvent> {
+    let mut events = Vec::new();
+    for event in code.pull_events() {
+        match event {
+            PreAuthorizedCodeEvent::Issued {
+                subject, client_id, ..
+            } => {
+                let audit = audit_event(
+                    deps,
+                    ctx,
+                    AuditKind::PreAuthorizedCodeIssued,
+                    AuditOutcome::Success,
+                    AuditActor::System,
+                )
+                .subject(&subject);
+                events.push(match client_id {
+                    Some(id) => audit.client(&id),
+                    None => audit,
+                });
+            }
+            PreAuthorizedCodeEvent::Replayed {
+                subject,
+                client_id,
+                grant_id,
+                ..
+            } => events.push(
+                audit_event(
+                    deps,
+                    ctx,
+                    AuditKind::PreAuthorizedCodeReplayed,
+                    AuditOutcome::Failure,
+                    AuditActor::Client,
+                )
+                .client(&client_id)
+                .subject(&subject)
+                .detail("grant_id", grant_id.as_inner().to_string()),
+            ),
+            PreAuthorizedCodeEvent::TxCodeFailed {
+                subject,
+                client_id,
+                failures,
+                ..
+            } => events.push(
+                audit_event(
+                    deps,
+                    ctx,
+                    AuditKind::PreAuthorizedCodeTxCodeFailed,
+                    AuditOutcome::Failure,
+                    AuditActor::Client,
+                )
+                .client(&client_id)
+                .subject(&subject)
+                .detail("failures", failures.to_string())
+                .detail("locked", "false"),
+            ),
+            PreAuthorizedCodeEvent::Locked { .. } => {
+                // Folded into the preceding `TxCodeFailed`.
+                if let Some(last) = events.pop() {
+                    events.push(last.detail("locked", "true"));
+                }
+            }
+            PreAuthorizedCodeEvent::Redeemed { .. } => {}
+        }
+    }
+    events
 }
 
 pub(crate) fn consent_events(

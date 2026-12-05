@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 38] = [
+pub(super) static CASES: [StoreCase; 39] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -84,6 +84,7 @@ pub(super) static CASES: [StoreCase; 38] = [
     case!(signing_key_update_schedule_and_delete),
     case!(signing_key_uncommitted_insert_is_invisible),
     case!(authorization_code_exists_with_challenge),
+    case!(pre_authorized_code_roundtrip_and_purge),
 ];
 
 async fn seed_client_in(uow: &mut dyn UnitOfWork, id: &str) -> CaseResult {
@@ -1352,6 +1353,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             deferred_authorization_errors: 1,
             pushed_authorization_requests: 1,
             authorization_codes: 1,
+            pre_authorized_codes: 0,
             access_tokens: 1,
             refresh_tokens: 1,
             login_sessions: 1,
@@ -2974,5 +2976,122 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         1,
         "audit events remaining after the client purge"
     );
+    Ok(())
+}
+
+/// Round trip of every status, the grant that `Redeemed` references must exist, and purging.
+async fn pre_authorized_code_roundtrip_and_purge(store: Store) -> CaseResult {
+    seed_client(&store, "a").await?;
+    let tx_code = TxCodeHash::new("12345678", TxCodeInputMode::Numeric, 8).unwrap();
+    let active = PreAuthorizedCodeRecord {
+        id: hash(1),
+        subject: subject("alice"),
+        client_id: Some(cid("a")),
+        credential_configuration_ids: vec!["identity".to_owned(), "mdl".to_owned()],
+        tx_code: Some(tx_code),
+        tx_code_failures: 0,
+        status: PreAuthorizedCodeStatus::Active,
+        issued_at: t(0),
+        expires_at: t(300),
+    };
+    let anonymous = PreAuthorizedCodeRecord {
+        id: hash(2),
+        client_id: None,
+        credential_configuration_ids: vec!["identity".to_owned()],
+        tx_code: None,
+        ..active.clone()
+    };
+    {
+        let mut uow = store.begin().await?;
+        uow.pre_authorized_codes()
+            .insert(&PreAuthorizedCode::from_record(active.clone()))
+            .await?;
+        uow.pre_authorized_codes()
+            .insert(&PreAuthorizedCode::from_record(anonymous.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    {
+        let mut uow = store.begin().await?;
+        let duplicate = uow
+            .pre_authorized_codes()
+            .insert(&PreAuthorizedCode::from_record(active.clone()))
+            .await;
+        ensure!(
+            matches!(duplicate, Err(StoreError::Conflict)),
+            "duplicate insert: expected Conflict, got {duplicate:?}"
+        );
+    }
+    let mut uow = store.begin().await?;
+    for expected in [&active, &anonymous] {
+        ensure_eq!(
+            uow.pre_authorized_codes()
+                .find_for_update(&expected.id)
+                .await?
+                .map(|c| c.to_record()),
+            Some(expected.clone()),
+            "pre_authorized_codes().find_for_update"
+        );
+    }
+    ensure!(
+        uow.pre_authorized_codes()
+            .find_for_update(&hash(9))
+            .await?
+            .is_none(),
+        "unknown code is found"
+    );
+    let locked = PreAuthorizedCodeRecord {
+        tx_code_failures: 5,
+        status: PreAuthorizedCodeStatus::Locked,
+        ..active.clone()
+    };
+    uow.pre_authorized_codes()
+        .update(&PreAuthorizedCode::from_record(locked.clone()))
+        .await?;
+    ensure_eq!(
+        uow.pre_authorized_codes()
+            .find_for_update(&active.id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(locked),
+        "pre_authorized_codes().find_for_update after Locked"
+    );
+    let redeemed = PreAuthorizedCodeRecord {
+        status: PreAuthorizedCodeStatus::Redeemed { grant_id: gid(1) },
+        ..anonymous.clone()
+    };
+    // The grant is inserted first: the code references it.
+    let missing_grant = uow
+        .pre_authorized_codes()
+        .update(&PreAuthorizedCode::from_record(redeemed.clone()))
+        .await;
+    ensure!(
+        missing_grant.is_err(),
+        "Redeemed without its grant must be rejected"
+    );
+    drop(uow);
+    let mut uow = store.begin().await?;
+    uow.grants()
+        .insert(&Grant::from_record(grant_record(1, "a")))
+        .await?;
+    uow.pre_authorized_codes()
+        .update(&PreAuthorizedCode::from_record(redeemed.clone()))
+        .await?;
+    ensure_eq!(
+        uow.pre_authorized_codes()
+            .find_for_update(&redeemed.id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(redeemed),
+        "pre_authorized_codes().find_for_update after Redeemed"
+    );
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    let none = uow.purge().purge_expired(t(100)).await?;
+    ensure_eq!(none.pre_authorized_codes, 0, "nothing expired yet");
+    let counts = uow.purge().purge_expired(t(1000)).await?;
+    ensure_eq!(counts.pre_authorized_codes, 2, "expired codes purged");
+    ensure_eq!(counts.grants, 1, "the grant goes after its code");
     Ok(())
 }

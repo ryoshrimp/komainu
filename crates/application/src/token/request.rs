@@ -52,6 +52,10 @@ pub struct TokenRequest {
     pub assertion: Option<String>,
     /// `authorization_details` (RFC 9396), the raw JSON. Not shown by `Debug`.
     pub authorization_details: Option<String>,
+    /// `pre-authorized_code` of the Pre-Authorized Code grant (OID4VCI 1.0 §3.5).
+    pub pre_authorized_code: Option<String>,
+    /// `tx_code` of the Pre-Authorized Code grant.
+    pub tx_code: Option<String>,
     /// Every `resource` (RFC 8707), in order. Unlike the others, empty values are kept and
     /// repetition is allowed.
     pub resources: Vec<String>,
@@ -102,6 +106,8 @@ impl TokenRequest {
                 code_verifier,
                 assertion,
                 authorization_details,
+                pre_authorized_code,
+                tx_code,
             ],
             duplicated,
         ) = collect_params(
@@ -115,6 +121,8 @@ impl TokenRequest {
                 "code_verifier",
                 "assertion",
                 "authorization_details",
+                "pre-authorized_code",
+                "tx_code",
             ],
         );
         Self {
@@ -126,6 +134,8 @@ impl TokenRequest {
             code_verifier,
             assertion,
             authorization_details,
+            pre_authorized_code,
+            tx_code,
             resources,
             duplicated,
             dpop_proof: None,
@@ -169,6 +179,8 @@ impl fmt::Debug for TokenRequest {
                 "authorization_details",
                 &Redacted(&self.authorization_details),
             )
+            .field("pre_authorized_code", &Redacted(&self.pre_authorized_code))
+            .field("tx_code", &Redacted(&self.tx_code))
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
             .field("dpop_proof", &Redacted(&self.dpop_proof))

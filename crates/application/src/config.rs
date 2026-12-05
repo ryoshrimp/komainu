@@ -322,6 +322,9 @@ pub struct ApplicationConfig {
     /// Lifetime of a `request_uri` issued by `/par` (RFC 9126). `validate` accepts 1 to 600
     /// seconds. Defaults to 60 seconds.
     pub pushed_authorization_request_ttl: Duration,
+    /// Lifetime of a pre-authorized code when the request gives none (OID4VCI 1.0 §3.5).
+    /// `validate` accepts 60 to 86400 seconds. Defaults to 300 seconds.
+    pub pre_authorized_code_ttl: Duration,
     /// Every `/authorize` request must carry a `request_uri` from `/par`. Defaults to `false`.
     pub require_pushed_authorization_requests: bool,
     pub login_session_ttl: Duration,
@@ -465,6 +468,13 @@ impl ApplicationConfig {
         self
     }
 
+    /// Sets `pre_authorized_code_ttl`.
+    #[must_use]
+    pub fn with_pre_authorized_code_ttl(mut self, value: Duration) -> Self {
+        self.pre_authorized_code_ttl = value;
+        self
+    }
+
     /// Sets `purge_grace`.
     #[must_use]
     pub fn with_purge_grace(mut self, value: Duration) -> Self {
@@ -533,6 +543,11 @@ impl ApplicationConfig {
             .contains(&self.pushed_authorization_request_ttl)
         {
             return Err(ApplicationConfigError::PushedAuthorizationRequestTtlOutOfRange);
+        }
+        if !(Duration::seconds(60)..=Duration::seconds(86_400))
+            .contains(&self.pre_authorized_code_ttl)
+        {
+            return Err(ApplicationConfigError::PreAuthorizedCodeTtlOutOfRange);
         }
         if self
             .refresh_token_max_lifetime
@@ -715,6 +730,7 @@ impl ApplicationConfig {
             refresh_token_max_lifetime: None,
             authorization_request_ttl: Duration::seconds(600),
             pushed_authorization_request_ttl: Duration::seconds(60),
+            pre_authorized_code_ttl: Duration::seconds(300),
             require_pushed_authorization_requests: false,
             login_session_ttl: Duration::hours(8),
             require_state: false,
@@ -880,6 +896,9 @@ pub enum ApplicationConfigError {
     /// `pushed_authorization_request_ttl` is not between 1 and 600 seconds.
     #[error("pushed_authorization_request_ttl must be between 1 and 600 seconds")]
     PushedAuthorizationRequestTtlOutOfRange,
+    /// `pre_authorized_code_ttl` is not between 60 and 86400 seconds.
+    #[error("pre_authorized_code_ttl must be between 60 and 86400 seconds")]
+    PreAuthorizedCodeTtlOutOfRange,
     /// `disabled_grant_types` contains `AuthorizationCode`.
     #[error("authorization_code cannot be disabled")]
     AuthorizationCodeDisabled,

@@ -946,3 +946,182 @@ async fn concurrent_used_assertion_record_has_one_winner() {
     first.commit().await.unwrap();
     assert_eq!(racing.await.unwrap(), RecordOutcome::Replayed);
 }
+
+struct OfferDatasets;
+
+impl CredentialDatasets for OfferDatasets {
+    fn credential_configuration_ids(&self) -> Vec<String> {
+        vec!["identity_sd_jwt".to_owned()]
+    }
+
+    fn credential_identifiers<'a>(
+        &'a self,
+        _request: CredentialDatasetRequest<'a>,
+    ) -> BoxFuture<'a, Result<Vec<String>, CredentialDatasetError>> {
+        Box::pin(async { Ok(vec!["ds-1".to_owned()]) })
+    }
+
+    fn accept_issuer_state<'a>(
+        &'a self,
+        _request: IssuerStateRequest<'a>,
+    ) -> BoxFuture<'a, Result<bool, CredentialDatasetError>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+/// A token service and a pre-authorization service on PostgreSQL, and a client that may
+/// redeem pre-authorized codes.
+async fn offer_services(db: &TestDb) -> (TokenService, PreAuthorizationService) {
+    use std::sync::Arc;
+    let mut client = client_record("c1");
+    client.secret_hash = Some(opaque("client-secret").hash());
+    client.grant_types = [GrantType::AuthorizationCode, GrantType::PreAuthorizedCode].into();
+    client.authorization_details_types =
+        vec![AuthorizationDetailType::try_new("openid_credential").unwrap()];
+    commit_with(db, |uow| {
+        Box::pin(async move {
+            uow.clients()
+                .insert(&Client::from_record(client))
+                .await
+                .unwrap();
+        })
+    })
+    .await;
+    let hasher = Arc::new(komainu_testkit::PlainPasswordHasher);
+    let clock: Arc<dyn komainu_application::Clock> = Arc::new(komainu_adapter_std::SystemClock);
+    let deps = Dependencies {
+        store: Arc::new(db.factory.clone()),
+        clock: clock.clone(),
+        client_metadata_documents: Arc::new(
+            komainu_application::client_metadata::ClientMetadataDocumentResolver::new(
+                None,
+                clock.clone(),
+            ),
+        ),
+        jwks: Arc::new(komainu_application::JwksResolver::new(None, clock)),
+        subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
+        authorization_details: Arc::new(
+            komainu_application::ConfiguredAuthorizationDetailsPolicy::default(),
+        ),
+        signing_keys: None,
+        extension_grants: Vec::new(),
+        extension_client_auths: Vec::new(),
+        credential_datasets: Some(Arc::new(OfferDatasets)),
+        random: Arc::new(komainu_adapter_std::OsSecureRandom),
+        password_hasher: hasher.clone(),
+        authenticator: Arc::new(BuiltinAuthenticator::new(hasher)),
+        config: Arc::new(ApplicationConfig::new("https://as.example.com")),
+    };
+    (
+        TokenService::new(deps.clone()),
+        PreAuthorizationService::new(deps),
+    )
+}
+
+fn offer_request(code: &str, tx_code: Option<&str>) -> TokenRequest {
+    TokenRequest {
+        grant_type: Some("urn:ietf:params:oauth:grant-type:pre-authorized_code".to_owned()),
+        pre_authorized_code: Some(code.to_owned()),
+        tx_code: tx_code.map(str::to_owned),
+        ..TokenRequest::default()
+    }
+}
+
+/// N-4: two concurrent redemptions of one code. Exactly one issues tokens; the other is a
+/// replay (`invalid_grant`) that revokes the grant.
+#[tokio::test]
+async fn concurrent_pre_authorized_code_redemption_issues_tokens_once() {
+    let db = start().await;
+    let (token, pre) = offer_services(&db).await;
+    let issued = pre
+        .issue(
+            &ctx(),
+            PreAuthorizedCodeRequest::new(subject("alice"), vec!["identity_sd_jwt".to_owned()]),
+        )
+        .await
+        .unwrap();
+    let code = issued.code.expose_secret_ref().clone();
+    let mut tasks = Vec::new();
+    for _ in 0..2 {
+        let (token, code) = (token.clone(), code.clone());
+        tasks.push(tokio::spawn(async move {
+            token
+                .exchange(&ctx(), basic(), offer_request(&code, None))
+                .await
+        }));
+    }
+    let (mut ok, mut invalid) = (0, 0);
+    for task in tasks {
+        match task.await.unwrap() {
+            Ok(_) => ok += 1,
+            Err(TokenError::InvalidGrant) => invalid += 1,
+            Err(other) => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!((ok, invalid), (1, 1));
+    let row = sqlx::query("SELECT status, revocation_reason FROM grants")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String, _>("status"), "revoked");
+    assert_eq!(row.get::<String, _>("revocation_reason"), "code_replay");
+    let status: String = sqlx::query("SELECT status FROM pre_authorized_codes")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+        .get("status");
+    assert_eq!(status, "redeemed");
+}
+
+/// N-3: ten concurrent wrong `tx_code` attempts. Failures are counted exactly (no lost
+/// updates), the code locks after five, and the right `tx_code` no longer works.
+#[tokio::test]
+async fn concurrent_wrong_tx_codes_lock_the_code() {
+    let db = start().await;
+    let (token, pre) = offer_services(&db).await;
+    let issued = pre
+        .issue(
+            &ctx(),
+            PreAuthorizedCodeRequest::new(subject("alice"), vec!["identity_sd_jwt".to_owned()])
+                .with_tx_code(TxCodeSpec::numeric(6)),
+        )
+        .await
+        .unwrap();
+    let code = issued.code.expose_secret_ref().clone();
+    let right = issued.tx_code.as_ref().unwrap().expose_secret_ref().clone();
+    let wrong = if right == "000000" {
+        "000001"
+    } else {
+        "000000"
+    };
+    let mut tasks = Vec::new();
+    for _ in 0..10 {
+        let (token, code) = (token.clone(), code.clone());
+        tasks.push(tokio::spawn(async move {
+            token
+                .exchange(&ctx(), basic(), offer_request(&code, Some(wrong)))
+                .await
+        }));
+    }
+    for task in tasks {
+        assert!(matches!(task.await.unwrap(), Err(TokenError::InvalidGrant)));
+    }
+    let row = sqlx::query("SELECT status, tx_code_failures FROM pre_authorized_codes")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String, _>("status"), "locked");
+    assert_eq!(row.get::<i16, _>("tx_code_failures"), 5);
+    assert!(matches!(
+        token
+            .exchange(&ctx(), basic(), offer_request(&code, Some(&right)))
+            .await,
+        Err(TokenError::InvalidGrant)
+    ));
+    let grants: i64 = sqlx::query("SELECT count(*) AS n FROM grants")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+        .get("n");
+    assert_eq!(grants, 0);
+}

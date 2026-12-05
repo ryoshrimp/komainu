@@ -65,6 +65,13 @@ pub struct AuthorizationServerMetadata {
     /// documents are enabled (see `AppState::with_client_metadata_document`); omitted otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub client_id_metadata_document_supported: bool,
+    /// OID4VCI 1.0 §12.3. `false` when the Pre-Authorized Code grant is in
+    /// `grant_types_supported` (anonymous access is never allowed); omitted otherwise.
+    #[serde(
+        rename = "pre-authorized_grant_anonymous_access_supported",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pre_authorized_grant_anonymous_access_supported: Option<bool>,
     /// RFC 8414 §2. From `MetadataConfig::service_documentation`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service_documentation: Option<String>,
@@ -162,6 +169,10 @@ impl AuthorizationServerMetadata {
                 .collect(),
             authorization_details_types_supported: capabilities.authorization_details_types.clone(),
             client_id_metadata_document_supported: false,
+            pre_authorized_grant_anonymous_access_supported: capabilities
+                .grant_types
+                .contains(&komainu_domain::GrantType::PreAuthorizedCode)
+                .then_some(false),
             service_documentation: None,
             ui_locales_supported: Vec::new(),
             op_policy_uri: None,

@@ -20,6 +20,7 @@ mod dpop;
 pub mod ids;
 pub mod maintenance;
 pub mod port;
+pub mod pre_authorization;
 pub mod registration;
 pub mod signing;
 mod support;
@@ -54,6 +55,10 @@ pub use deps::Dependencies;
 pub use ids::{new_opaque_token, new_uuid_v7};
 pub use maintenance::{MaintenanceService, PurgeReport};
 pub use port::*;
+pub use pre_authorization::{
+    PreAuthorizationError, PreAuthorizationService, PreAuthorizedCodeIssued,
+    PreAuthorizedCodeRequest, TxCodeSpec,
+};
 pub use registration::{
     ClientInformation, RegistrationError, RegistrationErrorCode, RegistrationRequest,
     RegistrationService,

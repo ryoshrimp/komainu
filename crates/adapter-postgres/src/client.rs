@@ -420,6 +420,15 @@ impl ClientRepository for PgUnitOfWork {
                 };
             }
             delete_of_clients!("authorization_codes");
+            // A code bound to nobody can still point at a grant of these clients.
+            sqlx::query(
+                "DELETE FROM pre_authorized_codes WHERE client_id = ANY($1) \
+                 OR grant_id IN (SELECT id FROM grants WHERE client_id = ANY($1))",
+            )
+            .bind(&raw)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(map_sqlx)?;
             delete_of_clients!("access_tokens");
             delete_of_clients!("refresh_tokens");
             delete_of_clients!("authorization_requests");

@@ -91,6 +91,12 @@ pub enum AuditKind {
     AuthorizationIssuerStateCheckFailed,
     /// An authorization request was pushed to `/par` (RFC 9126).
     AuthorizationRequestPushed,
+    /// A pre-authorized code was issued.
+    PreAuthorizedCodeIssued,
+    /// A redeemed pre-authorized code was presented again.
+    PreAuthorizedCodeReplayed,
+    /// A wrong `tx_code` was presented. `failures` and `locked` are in the details.
+    PreAuthorizedCodeTxCodeFailed,
     RefreshTokenReplayDetected,
     GrantRevoked,
     TokenIssued,
@@ -147,6 +153,9 @@ impl AuditKind {
             Self::AuthorizationPkceChallengeReused => "authorization.pkce_challenge_reused",
             Self::AuthorizationIssuerStateCheckFailed => "authorization.issuer_state_check_failed",
             Self::AuthorizationRequestPushed => "authorization_request.pushed",
+            Self::PreAuthorizedCodeIssued => "pre_authorized_code.issued",
+            Self::PreAuthorizedCodeReplayed => "pre_authorized_code.replayed",
+            Self::PreAuthorizedCodeTxCodeFailed => "pre_authorized_code.tx_code_failed",
             Self::RefreshTokenReplayDetected => "refresh_token.replay_detected",
             Self::GrantRevoked => "grant.revoked",
             Self::TokenIssued => "token.issued",

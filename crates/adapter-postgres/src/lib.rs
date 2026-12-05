@@ -15,6 +15,7 @@ mod deferred_error;
 mod error;
 mod grant;
 mod initial_access_token;
+mod pre_authorized_code;
 mod purge;
 mod pushed_authorization_request;
 mod refresh_token;

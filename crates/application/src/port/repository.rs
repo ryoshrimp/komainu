@@ -5,9 +5,9 @@
 use komainu_domain::{
     AccessToken, AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, Client, ClientId,
     CodeChallenge, Consent, DeferredAuthorizationError, ExternalSubject, Grant, GrantId,
-    InitialAccessToken, InitialAccessTokenId, IssuerId, LoginSession, PushedAuthorizationRequest,
-    RefreshToken, ServerSigningKey, SigningKeyId, Subject, SubjectMapping, TokenHash,
-    TrustedIssuer, User, UserId, Username,
+    InitialAccessToken, InitialAccessTokenId, IssuerId, LoginSession, PreAuthorizedCode,
+    PushedAuthorizationRequest, RefreshToken, ServerSigningKey, SigningKeyId, Subject,
+    SubjectMapping, TokenHash, TrustedIssuer, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -156,6 +156,19 @@ pub trait AuthorizationCodeRepository: Send {
         client_id: &ClientId,
         challenge: &CodeChallenge,
     ) -> BoxFuture<'_, Result<bool, StoreError>>;
+}
+
+pub trait PreAuthorizedCodeRepository: Send {
+    /// Returns `StoreError::Conflict` when the ID is taken.
+    fn insert(&mut self, code: &PreAuthorizedCode) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// Reads the code and takes a row lock until the unit of work ends.
+    fn find_for_update(
+        &mut self,
+        id: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<PreAuthorizedCode>, StoreError>>;
+    /// Writes the failure count and the status. A `Redeemed` status refers to a grant that must
+    /// be stored already; otherwise this is a `StoreError`.
+    fn update(&mut self, code: &PreAuthorizedCode) -> BoxFuture<'_, Result<(), StoreError>>;
 }
 
 pub trait ConsentRepository: Send {
