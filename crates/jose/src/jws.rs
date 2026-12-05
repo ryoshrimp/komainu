@@ -222,7 +222,7 @@ pub fn sign(payload: &[u8], key: &SigningKey, options: &SignOptions) -> Result<S
     })
     .map_err(|_| JoseError::Encoding("header"))?;
     let signing_input = format!("{}.{}", b64::encode(header), b64::encode(payload));
-    let signature = key.sign_raw(signing_input.as_bytes())?;
+    let signature = key.sign_message(signing_input.as_bytes())?;
     Ok(format!("{signing_input}.{}", b64::encode(signature)))
 }
 
@@ -339,7 +339,7 @@ pub fn verify(
             if key.algorithm() != header.algorithm() {
                 return Err(JoseError::AlgorithmMismatch);
             }
-            key.verify_raw(signing_input.as_bytes(), &signature)?;
+            key.verify_message(signing_input.as_bytes(), &signature)?;
         }
         None => {
             let mut candidates = keys
@@ -349,7 +349,10 @@ pub fn verify(
             if candidates.peek().is_none() {
                 return Err(JoseError::KeyNotFound);
             }
-            if !candidates.any(|k| k.verify_raw(signing_input.as_bytes(), &signature).is_ok()) {
+            if !candidates.any(|k| {
+                k.verify_message(signing_input.as_bytes(), &signature)
+                    .is_ok()
+            }) {
                 return Err(JoseError::InvalidSignature);
             }
         }
@@ -414,7 +417,7 @@ pub fn verify_embedded_jwk(
         return Err(JoseError::AlgorithmMismatch);
     }
     let signing_input = &token[..header_b64.len() + 1 + payload_b64.len()];
-    key.verify_raw(signing_input.as_bytes(), &signature)?;
+    key.verify_message(signing_input.as_bytes(), &signature)?;
     Ok(EmbeddedKeyVerified {
         header,
         key,
@@ -454,7 +457,7 @@ mod tests {
     /// A token with a hand-written header, signed over the raw segments.
     fn token_with_header(header: &str, payload: &[u8], key: &SigningKey) -> String {
         let input = format!("{}.{}", b64::encode(header), b64::encode(payload));
-        let sig = key.sign_raw(input.as_bytes()).unwrap();
+        let sig = key.sign_message(input.as_bytes()).unwrap();
         format!("{input}.{}", b64::encode(sig))
     }
 

@@ -777,7 +777,7 @@ mod tests {
             encode(r#"{"alg":"ES256","cty":"JWT"}"#),
             encode(&payload)
         );
-        let sig = key().sign_raw(input.as_bytes()).unwrap();
+        let sig = key().sign_message(input.as_bytes()).unwrap();
         let t = format!("{input}.{}", encode(sig));
         assert_eq!(
             decode_now(&t, T - 1).unwrap_err(),
