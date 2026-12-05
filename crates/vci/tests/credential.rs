@@ -562,11 +562,16 @@ fn f14_build_errors() {
         )
         .build()
         .unwrap();
-    let err = CredentialEndpoint::builder(&mdoc, nonces(), signer(), data())
-        .build()
-        .err()
-        .unwrap();
-    assert!(matches!(err, CredentialEndpointError::UnsupportedFormat(id) if id == "mdl"));
+    #[cfg(not(feature = "mso-mdoc"))]
+    {
+        let err = CredentialEndpoint::builder(&mdoc, nonces(), signer(), data())
+            .build()
+            .err()
+            .unwrap();
+        assert!(matches!(err, CredentialEndpointError::UnsupportedFormat(id) if id == "mdl"));
+    }
+    #[cfg(feature = "mso-mdoc")]
+    let _ = mdoc;
 
     let es384 = CredentialIssuerMetadata::builder(ISSUER)
         .credential_configuration(

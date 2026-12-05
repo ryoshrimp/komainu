@@ -181,7 +181,8 @@ impl ProofError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum CredentialEndpointError {
-    /// A configuration has a format this endpoint cannot issue (`mso_mdoc`). Holds its id.
+    /// A configuration has a format this endpoint cannot issue: `mso_mdoc` without the feature
+    /// `mso-mdoc`. Holds its id.
     #[error("credential configuration {0:?} has a format this endpoint cannot issue")]
     UnsupportedFormat(String),
     /// The signer's algorithm is not in a configuration's
@@ -210,4 +211,21 @@ pub enum CredentialEndpointError {
         "a notification handler was given but the metadata does not declare the Notification Endpoint"
     )]
     UnusedNotificationHandler,
+    /// An `mso_mdoc` configuration needs an mdoc signer and the builder has none. Holds its id.
+    #[cfg(feature = "mso-mdoc")]
+    #[error("mso_mdoc configuration {0} needs an mdoc signer")]
+    MdocSignerMissing(String),
+    /// An `mso_mdoc` configuration has no key binding (the `deviceKey` needs the holder's key).
+    /// Holds its id.
+    #[cfg(feature = "mso-mdoc")]
+    #[error("mso_mdoc configuration {0} must require key binding")]
+    MdocKeyBindingRequired(String),
+    /// An `mso_mdoc` configuration lists a proof algorithm other than `ES256`. Holds its id.
+    #[cfg(feature = "mso-mdoc")]
+    #[error("mso_mdoc configuration {0} may only accept ES256 proofs")]
+    MdocProofAlgorithmNotSupported(String),
+    /// The validity given to `CredentialEndpointBuilder::mdoc_validity` is not positive.
+    #[cfg(feature = "mso-mdoc")]
+    #[error("mdoc validity must be positive")]
+    InvalidMdocValidity,
 }

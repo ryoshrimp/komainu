@@ -3,6 +3,8 @@
 mod data;
 mod deferred;
 mod endpoint;
+#[cfg(feature = "mso-mdoc")]
+mod mdoc;
 mod notification;
 #[cfg(feature = "postgres")]
 mod postgres;
@@ -19,6 +21,8 @@ pub use notification::{Notification, NotificationError, NotificationEvent, Notif
 #[cfg(feature = "postgres")]
 pub use postgres::PostgresIssuanceStore;
 pub use signer::{CredentialSigner, KeySigner, SignerError};
+#[cfg(feature = "mso-mdoc")]
+pub use signer::{MdocSigner, MdocSigning};
 pub use store::{
     IdHash, InMemoryIssuanceStore, IssuanceStore, IssuanceStoreError, IssuedCredentials,
     PendingIssuance,

@@ -130,6 +130,15 @@ impl CredentialConfiguration {
         }
     }
 
+    /// The `doctype`, or `None` for `dc+sd-jwt`.
+    #[cfg(feature = "mso-mdoc")]
+    pub(crate) fn doctype(&self) -> Option<&str> {
+        match &self.format {
+            Format::SdJwtVc { .. } => None,
+            Format::MsoMdoc { doctype } => Some(doctype),
+        }
+    }
+
     /// The `scope`, if set.
     #[cfg(feature = "credential-endpoint")]
     pub(crate) fn scope_value(&self) -> Option<&str> {

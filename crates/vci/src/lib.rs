@@ -28,6 +28,9 @@ pub use credential::{
     Notification, NotificationError, NotificationEvent, NotificationHandler, Pending,
     PendingIssuance, SignerError,
 };
+#[cfg(feature = "mso-mdoc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+pub use credential::{MdocSigner, MdocSigning};
 pub use display::{ClaimDisplay, CredentialDisplay, IssuerDisplay, Logo};
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
@@ -40,6 +43,9 @@ pub use komainu_jose::VerifyingKey;
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub use komainu_jose::{CertificateChain, SigningKey};
+#[cfg(feature = "mso-mdoc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+pub use komainu_mdoc as mdoc;
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub use komainu_resource_server::{BearerLayer, BoxFuture, Clock, SystemClock, VerifiedToken};
