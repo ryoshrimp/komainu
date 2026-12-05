@@ -108,17 +108,32 @@ async fn execute(cli: Cli) -> Result<(), Exit> {
                     "signing is disabled: set signing.encryption_key",
                 ));
             }
-            let services = connect_services(settings).await?;
+            let services = connect_services(settings, None).await?;
             let service = services
                 .komainu
                 .signing_keys()
                 .expect("signing is enabled when a key sealer is set");
             cli::key::run(service, command).await
         }
+        Command::CredentialKey(command) => {
+            if settings.key_sealer.is_none() {
+                return Err(Exit::usage("credential keys need signing.encryption_key"));
+            }
+            let config = settings.credential_keys.load().map_err(Exit::usage)?;
+            let services = connect_services(settings, Some(config)).await?;
+            let service = services
+                .komainu
+                .credential_keys()
+                .expect("credential keys are enabled");
+            cli::credential_key::run(service, command).await
+        }
     }
 }
 
-async fn connect_services(settings: Settings) -> Result<wiring::Services, Exit> {
+async fn connect_services(
+    settings: Settings,
+    credential_keys: Option<komainu::CredentialKeyConfig>,
+) -> Result<wiring::Services, Exit> {
     let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
     wiring::services(
         PgUnitOfWorkFactory::new(pool),
@@ -127,11 +142,12 @@ async fn connect_services(settings: Settings) -> Result<wiring::Services, Exit> 
         settings.key_sealer,
         settings.metadata_document_fetcher,
         settings.metadata,
+        credential_keys,
     )
     .map_err(Exit::runtime)
 }
 
 async fn admin(settings: Settings, command: AdminCommand) -> Result<(), Exit> {
-    let services = connect_services(settings).await?;
+    let services = connect_services(settings, None).await?;
     cli::run_admin(services.komainu.admin(), command).await
 }

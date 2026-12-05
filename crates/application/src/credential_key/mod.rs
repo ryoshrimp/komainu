@@ -86,6 +86,9 @@ struct Loaded {
 }
 
 /// Issuer keys: no automatic creation or rotation, an operator creates, attaches and revokes.
+///
+/// Cloning is cheap: the clones share the store and the cache.
+#[derive(Clone)]
 pub struct CredentialKeyService {
     store: Arc<dyn UnitOfWorkFactory>,
     sealer: Arc<dyn KeySealer>,
@@ -93,7 +96,7 @@ pub struct CredentialKeyService {
     random: Arc<dyn SecureRandom>,
     config: CredentialKeyConfig,
     /// The lock is never held across an await.
-    cache: Mutex<Slot>,
+    cache: Arc<Mutex<Slot>>,
 }
 
 fn aad(kid: &str) -> Vec<u8> {
@@ -133,7 +136,7 @@ impl CredentialKeyService {
             clock,
             random,
             config,
-            cache: Mutex::default(),
+            cache: Arc::default(),
         }
     }
 

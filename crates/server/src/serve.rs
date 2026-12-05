@@ -61,6 +61,7 @@ pub(crate) async fn run_serve(
         key_sealer,
         metadata_document_fetcher,
         metadata,
+        None,
     )
     .map_err(Exit::runtime)?;
     let signing_keys = services.komainu.signing_keys().cloned();

@@ -20,6 +20,8 @@ use komainu::domain::{
 use komainu::http::{
     ContentSecurityPolicy, HttpConfig, HttpConfigError, MetadataConfig, MetadataConfigError, Url,
 };
+use komainu::jose::x509::TrustAnchors;
+use komainu::{CredentialKeyConfig, CredentialKeyUsage};
 use serde::Deserialize;
 
 /// Defaults of every item that has one. `server.public_base_url` and `database.url` have
@@ -60,6 +62,11 @@ active_days = 90
 prepublish_days = 7
 retire_overlap_days = 7
 rotation_interval_secs = 3600
+
+[credential_keys]
+# PEM files of the trust anchors an attached certificate chain must end in. Empty: not set.
+mdoc_trust_anchors = ""
+sd_jwt_vc_trust_anchors = ""
 
 [dpop]
 # Empty disables server-provided nonces. Same format as signing.encryption_key (standard base64,
@@ -134,6 +141,7 @@ pub struct Config {
     pub session: SessionConfig,
     pub oauth: OauthConfig,
     pub signing: SigningSection,
+    pub credential_keys: CredentialKeysSection,
     pub dpop: DpopSection,
     pub clients: ClientsConfig,
     pub registration: RegistrationConfig,
@@ -209,6 +217,49 @@ impl SigningSection {
     /// Whether signing is turned on.
     pub fn enabled(&self) -> bool {
         !self.encryption_key.expose_secret_ref().trim().is_empty()
+    }
+}
+
+/// `[credential_keys]`: paths of PEM files with the trust anchors of the issuer keys. The keys
+/// are sealed with `signing.encryption_key`.
+#[derive(Debug, Deserialize)]
+pub struct CredentialKeysSection {
+    /// IACA certificates for `mdoc` keys. Empty: not set.
+    pub mdoc_trust_anchors: String,
+    /// CA certificates for `sd-jwt-vc` keys. Empty: not set.
+    pub sd_jwt_vc_trust_anchors: String,
+}
+
+impl CredentialKeysSection {
+    /// Reads the trust anchor files into a [`CredentialKeyConfig`].
+    ///
+    /// # Errors
+    ///
+    /// A [`ConfigError`] naming the item when a file cannot be read or is not PEM.
+    pub fn load(&self) -> Result<CredentialKeyConfig, ConfigError> {
+        let mut config = CredentialKeyConfig::default();
+        for (name, path, usage) in [
+            (
+                "credential_keys.mdoc_trust_anchors",
+                &self.mdoc_trust_anchors,
+                CredentialKeyUsage::Mdoc,
+            ),
+            (
+                "credential_keys.sd_jwt_vc_trust_anchors",
+                &self.sd_jwt_vc_trust_anchors,
+                CredentialKeyUsage::SdJwtVc,
+            ),
+        ] {
+            if path.trim().is_empty() {
+                continue;
+            }
+            let pem = std::fs::read_to_string(path.trim())
+                .map_err(|e| invalid(format!("{name}: {e}")))?;
+            let anchors =
+                TrustAnchors::from_pem(&pem).map_err(|e| invalid(format!("{name}: {e}")))?;
+            config = config.trust_anchors(usage, anchors);
+        }
+        Ok(config)
     }
 }
 
