@@ -139,6 +139,20 @@ fn ignores_other_labels_and_accepts_alg() {
 }
 
 #[test]
+fn checks_key_ops_for_verify() {
+    let with = |ops: Value| CoseKey::from_value(&replace(c71_full(), 4, Some(ops)));
+    let array = |items: Vec<i64>| Value::Array(items.into_iter().map(int).collect());
+    assert!(with(array(vec![2])).is_ok());
+    assert!(with(array(vec![1, 2])).is_ok());
+    for bad in [array(vec![1]), array(vec![]), int(2), Value::from("verify")] {
+        assert!(
+            matches!(with(bad), Err(CoseError::InvalidKey("key_ops"))),
+            "key_ops"
+        );
+    }
+}
+
+#[test]
 fn rejects_bad_cose_keys() {
     let full = c71_full;
     let err = |value: Value| CoseKey::from_value(&value).unwrap_err();

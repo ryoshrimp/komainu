@@ -12,7 +12,9 @@ const ALG: i64 = 3;
 const CRV: i64 = -1;
 const X: i64 = -2;
 const Y: i64 = -3;
+const KEY_OPS: i64 = 4;
 const D: i64 = -4;
+const KEY_OP_VERIFY: i128 = 2;
 const KTY_EC2: i64 = 2;
 const CRV_P256: i64 = 1;
 
@@ -41,7 +43,8 @@ impl CoseKey {
     /// `kty` must be 2 (EC2) and `crv` 1 (P-256); `x` must be 32 bytes and `y` 32 bytes or a
     /// boolean (the compressed form, its sign bit); the point must be on the curve. A private
     /// key (`d`) is rejected, `alg` if present must be -7, `kid` if present must be a byte
-    /// string. `key_ops`, `Base IV` and other labels are ignored.
+    /// string, and `key_ops` if present must be an array that includes 2 (`verify`), as RFC 9053
+    /// §2.1 requires for verifying. `Base IV` and other labels are ignored.
     pub fn from_value(value: &Value) -> Result<Self, CoseError> {
         if value.as_map().is_none() {
             return Err(CoseError::InvalidKey("not a map"));
@@ -91,6 +94,13 @@ impl CoseKey {
             Some(Value::Bytes(kid)) => Some(kid.clone()),
             Some(_) => return Err(CoseError::InvalidKey("kid")),
         };
+        if let Some(ops) = get(KEY_OPS)
+            && !ops
+                .as_array()
+                .is_some_and(|ops| ops.iter().any(|op| is_int(op, KEY_OP_VERIFY)))
+        {
+            return Err(CoseError::InvalidKey("key_ops"));
+        }
         Ok(Self { key, kid })
     }
 

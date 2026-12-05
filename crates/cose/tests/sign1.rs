@@ -534,6 +534,15 @@ fn an_empty_protected_header_is_empty() {
 }
 
 #[test]
+fn a_protected_header_that_holds_an_empty_map_is_accepted() {
+    // `41a0`: a byte string that holds the empty map.
+    let sign1 = parse(bytes(&hex("a0")), map(vec![]), bytes(b"p"), bytes(&[0; 64])).unwrap();
+    assert!(sign1.protected().is_empty());
+    assert_eq!(sign1.protected_bytes(), hex("a0"));
+    assert_eq!(&sign1.to_vec()[..3], hex("8441a0"));
+}
+
+#[test]
 fn keeps_the_protected_bytes_as_received() {
     // Two protected maps that are valid but not what the encoder would write: keys not in
     // deterministic order (`{4: h'01', 1: -7}`) and a non-shortest head (`{1: -7}` with the key
