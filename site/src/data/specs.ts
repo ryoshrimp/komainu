@@ -549,6 +549,50 @@ export const specGroups: SpecGroup[] = [
         guides: [],
       },
       {
+        id: 'rfc8949',
+        numbers: ['RFC 8949'],
+        urls: [rfc(8949)],
+        title: { en: 'Concise Binary Object Representation (CBOR)', ja: 'Concise Binary Object Representation (CBOR)' },
+        summary: {
+          en: 'A compact binary data format, like JSON but in bytes. komainu reads and writes a subset of it as a library.',
+          ja: 'JSON に似たデータをバイト列で表す、コンパクトな形式です。komainu は、そのサブセットの読み書きをライブラリーとして提供しています。',
+        },
+        plain: {
+          en: [
+            'CBOR stores numbers, text, byte strings, lists and key-value maps as bytes instead of text, so the data is small and quick to read. Because several byte sequences can mean the same value, a format that is signed has to say which one is used. CBOR has a deterministic encoding for this: the shortest form of every number, and map keys in a fixed order.',
+            'komainu has this in the komainu-cose crate, as the building block for mdoc credentials. It writes the deterministic encoding and reads strictly: it refuses trailing bytes, invalid text, repeated map keys and nesting that is too deep, and it does not trust a length before it has checked it against the input. It supports no floating-point numbers and no indefinite-length items. The crate is not part of the authorization server yet.',
+          ],
+          ja: [
+            'CBOR は、数値、テキスト、バイト列、リスト、キーと値のマップを、文字ではなくバイトで表します。データが小さく、読み取りも速くなります。同じ値を表すバイト列が複数あり得るので、署名する形式では、どれを使うかを決めておく必要があります。CBOR には、そのための決定的エンコーディングがあります。数値は最も短い形で書き、マップのキーは決まった順に並べます。',
+            'komainu は、この機能を komainu-cose crate に持っています。mdoc クレデンシャルの土台です。決定的エンコーディングで書き出し、読み取りは厳密です。末尾の余分なバイト、不正なテキスト、重複したマップのキー、深すぎる入れ子を拒み、長さの宣言も入力と照らし合わせてから信用します。浮動小数点数と不定長の項目には対応していません。この crate は、まだ認可サーバーには組み込んでいません。',
+          ],
+        },
+        related: ['rfc9052'],
+        guides: [],
+      },
+      {
+        id: 'rfc9052',
+        numbers: ['RFC 9052', 'RFC 9053'],
+        urls: [rfc(9052), rfc(9053)],
+        title: { en: 'CBOR Object Signing and Encryption (COSE)', ja: 'CBOR Object Signing and Encryption (COSE)' },
+        summary: {
+          en: 'How to sign data and describe keys in CBOR, the counterpart of JOSE. komainu supports COSE_Sign1 with ES256 and COSE_Key as a library.',
+          ja: 'CBOR で署名や鍵を表す方法で、JOSE に当たるものです。komainu は、ES256 の COSE_Sign1 と COSE_Key をライブラリーとして提供しています。',
+        },
+        plain: {
+          en: [
+            'COSE does for CBOR what JOSE (JWS and JWK) does for JSON. RFC 9052 defines the structures: a signed message (COSE_Sign1 is the one with a single signature) with protected and unprotected headers, and a key (COSE_Key). RFC 9053 defines the algorithms and the key types that go in them. The mdoc format of ISO/IEC 18013-5, a mobile driving licence for example, uses a COSE_Sign1 for the issuer\'s signature and a COSE_Key for the holder\'s key.',
+            'komainu has the part that mdoc needs, in the komainu-cose crate: signing and verifying a COSE_Sign1 with ES256 (with detached payloads, external data and an x5chain header), and reading and writing a P-256 public key as a COSE_Key. It does not support the other message types, algorithms and key types, and it does not validate certificate chains: the caller chooses the key to verify with. Keys come from komainu-jose. The crate is not part of the authorization server yet.',
+          ],
+          ja: [
+            'COSE は、JOSE（JWS と JWK）が JSON に対して行うことを、CBOR に対して行うものです。RFC 9052 が構造を定め、保護ヘッダーと非保護ヘッダーを持つ署名付きメッセージ（署名が 1 つのものが COSE_Sign1）と、鍵（COSE_Key）を表します。RFC 9053 が、そこで使うアルゴリズムと鍵の種類を定めます。モバイル運転免許証などに使う ISO/IEC 18013-5 の mdoc は、発行者の署名に COSE_Sign1 を、ホルダーの鍵に COSE_Key を使います。',
+            'komainu は、mdoc に必要な部分を komainu-cose crate に持っています。ES256 での COSE_Sign1 の署名と検証（detached payload、外部データ、x5chain ヘッダーに対応）と、P-256 の公開鍵の COSE_Key としての読み書きです。そのほかのメッセージの種類、アルゴリズム、鍵の種類には対応しておらず、証明書チェーンの検証もしません。検証に使う鍵は呼び出し側が選びます。鍵は komainu-jose のものを使います。この crate は、まだ認可サーバーには組み込んでいません。',
+          ],
+        },
+        related: ['rfc8949', 'rfc9901'],
+        guides: [],
+      },
+      {
         id: 'rfc9901',
         numbers: ['RFC 9901'],
         urls: [rfc(9901)],

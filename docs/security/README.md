@@ -17,6 +17,8 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | RFC 8252, OAuth 2.0 for Native Apps | [rfc8252.md](rfc8252.md) | Authorization server | — |
 | RFC 8414, Authorization Server Metadata | [rfc8414.md](rfc8414.md) | Authorization server | — |
 | RFC 8707, Resource Indicators | [rfc8707.md](rfc8707.md) | Authorization server | — |
+| RFC 8949, CBOR | [rfc8949.md](rfc8949.md) | Library (`komainu-cose`) | — |
+| RFC 9052 and RFC 9053, COSE | [rfc9052.md](rfc9052.md) | Library (`komainu-cose`) | — |
 | RFC 9068, JWT Profile for Access Tokens | [rfc9068.md](rfc9068.md) | Authorization server | — |
 | RFC 9126, Pushed Authorization Requests | [rfc9126.md](rfc9126.md) | Authorization server | — |
 | RFC 9207, Issuer Identification | [rfc9207.md](rfc9207.md) | Authorization server | — |

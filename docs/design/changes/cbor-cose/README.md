@@ -1,6 +1,6 @@
 # CBOR と COSE の土台 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-05
 - 関連: Issue #38（mdoc の発行）、#35（ロードマップ M2）、[RFC 8949: CBOR](https://www.rfc-editor.org/rfc/rfc8949)、[RFC 9052: COSE Structures and Process](https://www.rfc-editor.org/rfc/rfc9052)、[RFC 9053: COSE Initial Algorithms](https://www.rfc-editor.org/rfc/rfc9053)、[RFC 9360: COSE Header Parameters for X.509 Certificates](https://www.rfc-editor.org/rfc/rfc9360)、鍵と JOSE の設計書 [`docs/design/keys/README.md`](../../keys/README.md)、SD-JWT の設計書 [`changes/sd-jwt`](../sd-jwt/README.md)
 
@@ -58,7 +58,7 @@
 | F-13 | COSE_Sign1 をデコードできる | タグなしと tag 18 つきの両方を `CoseSign1::from_slice` で読める。ほかのタグ、4 要素でない配列、型の違う要素、保護ヘッダーのバイト列がマップでない、ラベルが整数でもテキストでもない、同じラベルが保護と非保護の両方にある、ヘッダーの中の重複キーは `CoseError::Malformed`（重複キーは `Cbor(DuplicateKey)`）。保護ヘッダーが長さ 0 のバイト列（`40`）なら空のヘッダーとして読む。デコードしたものを `to_vec` すると、保護ヘッダーのバイト列は受け取ったまま保たれる |
 | F-14 | `x5chain` を読み書きできる | 証明書 1 枚の `CertificateChain` を `set_x5chain` するとラベル 33 の値がバイト列に、2 枚以上なら バイト列の配列になる。`x5chain()` はどちらの形も（要素 1 つの配列も）読み、`CertificateChain` を返す。空の配列、バイト列でない要素を含む配列、バイト列でも配列でもない値は `InvalidHeader("x5chain")`。`SigningKey` で署名するとき、どちらかのヘッダーの `x5chain` の先頭の証明書の鍵が署名鍵と違えば `CertificateKeyMismatch` |
 | F-15 | COSE_Key を書き出せる | `CoseKey::from_verifying_key(&es256_vk)` の `to_value()` が `{1: 2, -1: 1, -2: <x 32 バイト>, -3: <y 32 バイト>}` になる。`vk` に kid があれば `2: <kid の UTF-8 バイト列>` が加わる。RSA の鍵は `UnsupportedKey` |
-| F-16 | COSE_Key を読み込める | RFC 9052 Appendix C.7.1 の kid `11` の公開鍵の COSE_Key（§5 の実装メモ）を `from_value` すると、x と y がその値の `VerifyingKey` になる。y が bool（圧縮形）のときも、同じ鍵の非圧縮形と同じ `VerifyingKey` になる。`kty` が 2 でない、`crv` が 1 でない、x か y の長さが 32 でない、点が曲線上にない、`d` がある、`alg` が -7 以外の値を持つときは、それぞれ §4.2 のエラーになる |
+| F-16 | COSE_Key を読み込める | RFC 9052 Appendix C.7.1 の kid `11` の公開鍵の COSE_Key（§5 の実装メモ）を `from_value` すると、x と y がその値の `VerifyingKey` になる。y が bool（圧縮形）のときも、同じ鍵の非圧縮形と同じ `VerifyingKey` になる。`kty` が 2 でない、`crv` が 1 でない、x か y の長さが 32 でない、点が曲線上にない、`d` がある、`alg` が -7 以外の値を持つ、`key_ops` があって 2（verify）を含む配列でないときは、それぞれ §4.2 のエラーになる |
 | F-17 | jose の鍵で生の署名と検証ができる | `SigningKey::sign_message(m)` の結果を、対応する `VerifyingKey::verify_message(m, sig)` で検証できる。ES256 の署名は 64 バイト（r‖s）。`p256_coordinates()` と `from_p256_coordinates(x, y)` で同じ鍵に戻る |
 
 ### 2.4 非機能要件
@@ -453,7 +453,7 @@ impl CoseKey {
     /// From a P-256 key. Its kid, if any, becomes the COSE `kid` (UTF-8 bytes).
     /// Fails with `UnsupportedKey` for an RSA key.
     pub fn from_verifying_key(key: &komainu_jose::VerifyingKey) -> Result<Self, CoseError>;
-    /// Reads a COSE_Key map. See §5 for what is checked.
+    /// Reads a COSE_Key map. See §5 for what is checked (`key_ops`, if present, must include verify).
     pub fn from_value(value: &Value) -> Result<Self, CoseError>;
     /// Decodes and reads a COSE_Key.
     pub fn from_slice(bytes: &[u8]) -> Result<Self, CoseError>;
@@ -619,7 +619,8 @@ pub enum CoseError {
 6. `-2`（x）が 32 バイトのバイト列でなければ `InvalidKey("x")`。
 7. `-3`（y）が 32 バイトのバイト列なら `from_p256_coordinates(x, y)`。bool なら、`true` は `03 || x`、`false` は `02 || x` として `from_p256_sec1`（RFC 9053 §7.1.1 の sign bit は y の最下位ビット）。どちらでもなければ `InvalidKey("y")`。jose のエラーは `InvalidKey("point")`。
 8. `2`（kid）があり、バイト列でなければ `InvalidKey("kid")`。
-9. `4`（key_ops）、`5`（Base IV）、そのほかのラベルは読み飛ばす。
+9. `4`（key_ops）があり、配列でない、または整数 2（verify）を含まなければ `InvalidKey("key_ops")`（RFC 9053 §2.1。検証に使う鍵だけを読むため）。
+10. `5`（Base IV）、そのほかのラベルは読み飛ばす。
 
 **CoseKey::to_value**: `{1: 2, -1: 1, -2: x, -3: y}`、kid があれば `2: kid`。`to_vec` で決定的な順（`1`、`2`、`-1`、`-2`、`-3`）に並ぶ。y はいつも非圧縮（バイト列）で書く。`from_verifying_key` は `key.kid()` があればその文字列の UTF-8 バイト列を kid にする。
 
@@ -716,7 +717,7 @@ graph LR
 
 - 依存: T4（チェックリストにテストの名前を書くため T2、T3 が要る。設計書の状態を「実装済み」にするので最後に行う）
 - 対象: `docs/security/rfc8949.md`（新規）、`docs/security/rfc9052.md`（新規）、`docs/security/README.md`、`site/src/data/specs.ts`、`docs/design/README.md`（ロードマップの表）、この設計書
-- 内容: §4.4、§4.5 のとおり。`docs/design/README.md` のロードマップの M2 の行の状態の文に、CBOR と COSE の土台（`komainu-cose`、[#38](https://github.com/ryoshrimp/komainu/issues/38) の一部）を実装済み（Unreleased）であることと、設計 [changes/cbor-cose](changes/cbor-cose/README.md)、チェックリスト（[RFC 8949](../security/rfc8949.md)、[RFC 9052 / 9053](../security/rfc9052.md)）へのリンクを足す（行は増やさない）。この設計書の「状態」を「実装済み」にする。
+- 内容: §4.4、§4.5 のとおり。`docs/design/README.md` のロードマップの M2 の行の状態の文に、CBOR と COSE の土台（`komainu-cose`、[#38](https://github.com/ryoshrimp/komainu/issues/38) の一部）を実装済み（Unreleased）であることと、設計 [changes/cbor-cose](README.md)、チェックリスト（[RFC 8949](../../../security/rfc8949.md)、[RFC 9052 / 9053](../../../security/rfc9052.md)）へのリンクを足す（行は増やさない）。この設計書の「状態」を「実装済み」にする。
 - 完了条件: チェックリストの各行の Status が §4.4 と `docs/security/README.md` の定義どおりで、Notes のテスト名が実在する。`Met` と `Not applicable` で書けない行があれば PR の本文に挙げる。サイトに `/specs/rfc8949/`、`/specs/rfc9052/` と、その `/ja/` の版ができる。
 - 検証: `cd site && npm ci && npm run build && npm run check:links`、チェックリストのテスト名を `grep` で確かめる
 
