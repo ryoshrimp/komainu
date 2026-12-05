@@ -2155,6 +2155,7 @@ dependencies = [
  "komainu-application",
  "komainu-domain",
  "komainu-http",
+ "komainu-jose",
  "komainu-resource-server",
  "komainu-status-list",
  "komainu-testkit",
