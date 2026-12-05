@@ -4,6 +4,7 @@ members = [
     "crates/jose",
     "crates/cose",
     "crates/status-list",
+    "crates/mdoc",
     "crates/sd-jwt",
     "crates/domain",
     "crates/application",
@@ -17,7 +18,7 @@ members = [
     "crates/komainu",
     "crates/server",
 ]
-exclude = ["crates/jose/fuzz", "crates/cose/fuzz"]
+exclude = ["crates/jose/fuzz", "crates/cose/fuzz", "crates/mdoc/fuzz"]
 
 [workspace.package]
 version = "0.1.0-alpha.4"
@@ -29,6 +30,7 @@ repository = "https://github.com/ryoshrimp/komainu"
 # Internal crates
 komainu-jose = { path = "crates/jose", version = "0.1.0-alpha.4" }
 komainu-cose = { path = "crates/cose", version = "0.1.0-alpha.4" }
+komainu-mdoc = { path = "crates/mdoc", version = "0.1.0-alpha.4" }
 komainu-status-list = { path = "crates/status-list", version = "0.1.0-alpha.4" }
 komainu-sd-jwt = { path = "crates/sd-jwt", version = "0.1.0-alpha.4" }
 komainu-domain = { path = "crates/domain", version = "0.1.0-alpha.4" }

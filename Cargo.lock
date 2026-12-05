@@ -2309,6 +2309,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "komainu-mdoc"
+version = "0.1.0-alpha.4"
+dependencies = [
+ "komainu-cose",
+ "komainu-jose",
+ "proptest",
+ "rand 0.10.4",
+ "sha2",
+ "thiserror",
+ "time",
+]
+
+[[package]]
 name = "komainu-resource-server"
 version = "0.1.0-alpha.4"
 dependencies = [

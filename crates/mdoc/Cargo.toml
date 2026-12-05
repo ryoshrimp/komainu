@@ -1,0 +1,26 @@
+[package]
+name = "komainu-mdoc"
+description = "mdoc (ISO/IEC 18013-5) issuer side for komainu: IssuerSignedItem, MSO and issuerAuth (COSE_Sign1)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["mdoc", "mso", "iso-18013-5", "cbor", "verifiable-credentials"]
+categories = ["cryptography", "encoding"]
+exclude = ["fuzz/"]
+
+[dependencies]
+komainu-cose.workspace = true
+komainu-jose.workspace = true
+sha2.workspace = true
+time.workspace = true
+rand.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+komainu-jose = { workspace = true, features = ["test-util"] }
+proptest.workspace = true
+
+[lints]
+workspace = true
