@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ORDER = (
     "komainu-jose",
     "komainu-cose",
+    "komainu-status-list",
     "komainu-sd-jwt",
     "komainu-domain",
     "komainu-application",

@@ -1,0 +1,34 @@
+[package]
+name = "komainu-status-list"
+description = "Token Status List (draft-ietf-oauth-status-list-21) for komainu: Status List encoding, Status List Tokens, and a Status Issuer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["status-list", "oauth", "verifiable-credentials", "revocation", "jwt"]
+categories = ["authentication", "web-programming::http-server"]
+exclude = ["tests/fixtures/"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# The HTTP router (`StatusListManager::router`).
+axum = []
+# `PostgresStore`.
+postgres = []
+# Tests against a Postgres in Docker. Also enables `postgres` and `axum`.
+pg-tests = ["postgres", "axum"]
+
+[dependencies]
+base64.workspace = true
+miniz_oxide.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
