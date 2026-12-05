@@ -188,4 +188,26 @@ pub enum CredentialEndpointError {
     /// `credential_signing_alg_values_supported`. Holds the configuration id.
     #[error("the signer's algorithm is not supported by credential configuration {0:?}")]
     SigningAlgorithmNotSupported(String),
+    /// The metadata declares the Deferred Credential or the Notification Endpoint, but the
+    /// builder has no `issuance_store`.
+    #[error(
+        "the metadata declares the Deferred Credential or the Notification Endpoint, which need an issuance store"
+    )]
+    MissingIssuanceStore,
+    /// The builder has an `issuance_store`, but the metadata declares neither the Deferred
+    /// Credential nor the Notification Endpoint.
+    #[error(
+        "an issuance store was given but the metadata declares neither the Deferred Credential nor the Notification Endpoint"
+    )]
+    UnusedIssuanceStore,
+    /// The metadata declares the Notification Endpoint, but the builder has no
+    /// `notification_handler`.
+    #[error("the metadata declares the Notification Endpoint, which needs a notification handler")]
+    MissingNotificationHandler,
+    /// The builder has a `notification_handler`, but the metadata does not declare the
+    /// Notification Endpoint.
+    #[error(
+        "a notification handler was given but the metadata does not declare the Notification Endpoint"
+    )]
+    UnusedNotificationHandler,
 }

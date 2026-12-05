@@ -79,13 +79,32 @@ a breaking change bumps the minor version.
 - `komainu-vci` has the Credential Endpoint (OpenID4VCI 1.0 §8) behind the feature
   `credential-endpoint`: `CredentialEndpoint` answers `POST {credential_issuer}/credential` behind a
   `BearerLayer`, checks the `jwt` key proofs (one Credential for each key, up to `batch_size`),
-  and issues `dc+sd-jwt` Credentials immediately. You give it a `CredentialDataSource` for the
-  claims and a `CredentialSigner` (`KeySigner` for a key in memory, optionally with `x5c`). A
-  configuration is allowed by the `scope` of the token or by an `openid_credential` element of its
-  `authorization_details`. Deferred and Notification Endpoints, encryption and `mso_mdoc` are not
-  supported. `CredentialIssuerMetadataBuilder::batch_size` publishes
+  and issues `dc+sd-jwt` Credentials immediately or later. You give it a `CredentialDataSource` for
+  the claims (it returns a `CredentialIssuance`: `Ready` with the `CredentialData`, or `Pending` to
+  answer `202`, see the Deferred Credential Endpoint below) and a `CredentialSigner` (`KeySigner`
+  for a key in memory, optionally with `x5c`). A configuration is allowed by the `scope` of the
+  token or by an `openid_credential` element of its `authorization_details`. Encryption and
+  `mso_mdoc` are not supported. `CredentialIssuerMetadataBuilder::batch_size` publishes
   `batch_credential_issuance`. The checklist is [docs/security/oid4vci.md](docs/security/oid4vci.md)
   ([#36](https://github.com/ryoshrimp/komainu/issues/36)).
+- `komainu-vci` has the Deferred Credential Endpoint (OpenID4VCI 1.0 §9) and the Notification
+  Endpoint (§11), behind the feature `credential-endpoint`. Declare them with
+  `CredentialIssuerMetadataBuilder::deferred_credential_endpoint` and `notification_endpoint`
+  (they publish `deferred_credential_endpoint` and `notification_endpoint`). When your
+  `CredentialDataSource` returns `Pending`, the Credential Endpoint answers `202` with a
+  `transaction_id` and `interval`, and `POST {credential_issuer}/deferred_credential` asks the data
+  source again; a transaction is used once, and only by the same `client_id` and `sub`. With
+  Notification, a successful response has a `notification_id`, and
+  `POST {credential_issuer}/notification` hands the event to your `NotificationHandler`. The port
+  `IssuanceStore` keeps the transactions and notification records (ids are stored as SHA-256
+  hashes): `InMemoryIssuanceStore`, or with the feature `postgres`, `PostgresIssuanceStore` (its own
+  migration history table, `delete_expired`). The builder has `issuance_store`, `transaction_ttl`,
+  `notification_handler` and `notification_ttl`, and `build()` rejects a declaration and a builder
+  that disagree. Encryption of the response (§10) is still not supported. The `komainu` feature
+  `postgres` enables `PostgresIssuanceStore` with `vci`
+  ([#36](https://github.com/ryoshrimp/komainu/issues/36)).
+- `komainu-resource-server`: `Authenticated::insufficient_scope` answers `403 insufficient_scope`
+  for a requirement that is not a list of scopes (the Deferred Credential Endpoint uses it).
 - `komainu-resource-server`: `VerifiedToken::authorization_details` (with
   `VerifiedToken::with_authorization_details`), filled by `JwtVerifier` and `IntrospectionVerifier`.
 - The authorization server supports `authorization_details` of type `openid_credential`

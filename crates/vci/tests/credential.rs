@@ -15,8 +15,8 @@ use komainu_resource_server::{BearerConfig, BearerToken, TokenVerifier, VerifyEr
 use komainu_vci::{
     BearerLayer, BoxFuture, Clock, CredentialConfiguration, CredentialData, CredentialDataError,
     CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialEndpointError,
-    CredentialIssuerMetadata, CredentialSigner, CredentialSigningAlg, KeySigner, NonceIssuer,
-    NonceKey, SignerError, SigningKey, VerifiedToken, VerifyingKey,
+    CredentialIssuance, CredentialIssuerMetadata, CredentialSigner, CredentialSigningAlg,
+    KeySigner, NonceIssuer, NonceKey, SignerError, SigningKey, VerifiedToken, VerifyingKey,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -108,7 +108,7 @@ impl CredentialDataSource for Data {
     fn credential_data<'a>(
         &'a self,
         request: &'a CredentialDataRequest<'a>,
-    ) -> BoxFuture<'a, Result<CredentialData, CredentialDataError>> {
+    ) -> BoxFuture<'a, Result<CredentialIssuance, CredentialDataError>> {
         Box::pin(async move {
             self.calls.lock().unwrap().push((
                 request.credential_configuration_id.to_owned(),
@@ -120,10 +120,11 @@ impl CredentialDataSource for Data {
                     json!({ "given_name": "Alice", "family_name": "Doe" }),
                 ))
                 .disclosable("/given_name")
-                .subject("holder-1")),
+                .subject("holder-1")
+                .into()),
                 Mode::Denied => Err(CredentialDataError::Denied),
                 Mode::Unavailable => Err(CredentialDataError::Unavailable("db down".into())),
-                Mode::SubClaim => Ok(CredentialData::new(claims(json!({ "sub": "x" })))),
+                Mode::SubClaim => Ok(CredentialData::new(claims(json!({ "sub": "x" }))).into()),
             }
         })
     }

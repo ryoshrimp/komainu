@@ -57,13 +57,20 @@ impl Authenticated {
         {
             return Ok(());
         }
-        Err(BearerRejection {
+        Err(self.insufficient_scope(required))
+    }
+
+    /// A 403 `insufficient_scope` for this request's scheme, listing `required` in the `scope`
+    /// attribute (omitted when empty). For checks that
+    /// [`require_scopes`](Self::require_scopes) cannot express.
+    pub fn insufficient_scope(&self, required: &[&str]) -> BearerRejection {
+        BearerRejection {
             error: BearerError::InsufficientScope {
                 required: required.iter().map(|s| (*s).to_owned()).collect(),
             },
             challenge: self.challenge.clone(),
             scheme: self.scheme,
-        })
+        }
     }
 }
 

@@ -262,6 +262,32 @@ async fn scope_check() {
 }
 
 #[tokio::test]
+async fn insufficient_scope_lists_the_scope_attribute_only_when_given() {
+    for (required, scope_attr) in [
+        (&["read", "write"][..], Some("scope=\"read write\"")),
+        (&[][..], None),
+    ] {
+        let verifier = Fake {
+            audiences: vec![RESOURCE.to_owned()],
+        };
+        let handler = move |auth: Authenticated| async move {
+            Err::<&str, _>(auth.insufficient_scope(required))
+        };
+        let app = Router::new()
+            .route("/items", get(handler))
+            .route_layer(BearerLayer::new(config(), Arc::new(verifier)));
+        let res = send(app, get_req(Some("Bearer good"))).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let value = www(&res).unwrap();
+        assert!(value.contains("error=\"insufficient_scope\""), "{value}");
+        match scope_attr {
+            Some(a) => assert!(value.contains(a), "{value}"),
+            None => assert!(!value.contains("scope=\""), "{value}"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn form_is_ignored_by_default() {
     let res = send(
         app(config()),

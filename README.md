@@ -84,13 +84,14 @@ Grants and endpoints:
   `komainu-vci` crate builds and checks the metadata (Credential configurations for `dc+sd-jwt`
   and `mso_mdoc`, their claims and display, `batch_size`) and serves it with an axum `Router`.
   With its feature `credential-endpoint` (the `vci` feature of `komainu`), `CredentialEndpoint`
-  issues SD-JWT VCs immediately: access token check with `BearerLayer`, `jwt` key proof, one
-  Credential or a batch, claims from your `CredentialDataSource`, signing with a
-  `CredentialSigner`. The authorization server accepts `authorization_details` of type
+  issues SD-JWT VCs, immediately or later: access token check with `BearerLayer`, `jwt` key
+  proof, one Credential or a batch, claims from your `CredentialDataSource` (which can answer
+  "not yet"), signing with a `CredentialSigner`; the Deferred Credential Endpoint and the
+  Notification Endpoint, with an `IssuanceStore` (in memory, or Postgres with the feature
+  `postgres`). The authorization server accepts `authorization_details` of type
   `openid_credential` and returns `credential_identifiers` when you give
-  `KomainuBuilder::credential_datasets`. A library only: `komainu-server` does not serve it. The
-  Deferred Credential Endpoint, the Notification Endpoint, encryption and `mso_mdoc`
-  are not supported
+  `KomainuBuilder::credential_datasets`. A library only: `komainu-server` does not serve it.
+  Encryption and `mso_mdoc` are not supported
 - The Pre-Authorized Code grant and the Credential Offer (OpenID4VCI 1.0 §3.5, §4, §6.1, checklist
   [docs/security/oid4vci.md](docs/security/oid4vci.md)): `Komainu::pre_authorization()` issues a
   code (with an optional `tx_code`), the authorization server redeems it at the token endpoint, and

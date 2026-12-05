@@ -3,6 +3,8 @@
 use axum::http::{HeaderMap, header};
 use serde_json::{Map, Value};
 
+use super::notification::NotificationEvent;
+
 /// The largest request body that is read.
 pub(crate) const MAX_BODY_BYTES: usize = 65536;
 
@@ -88,4 +90,71 @@ fn single_member<'a>(object: &'a Map<String, Value>, name: &str) -> Option<&'a V
     } else {
         None
     }
+}
+
+/// Steps 4 to 6 of a Deferred Credential Request: a JSON object, no response encryption, and the
+/// `transaction_id` string.
+pub(crate) fn parse_deferred(body: &[u8]) -> Result<String, ErrorCode> {
+    let Ok(Value::Object(mut members)) = serde_json::from_slice::<Value>(body) else {
+        return Err("invalid_credential_request");
+    };
+    if members.contains_key("credential_response_encryption") {
+        return Err("invalid_encryption_parameters");
+    }
+    match members.remove("transaction_id") {
+        Some(Value::String(id)) => Ok(id),
+        _ => Err("invalid_credential_request"),
+    }
+}
+
+/// `id` has the shape of a `transaction_id` or `notification_id`: 43 characters of base64url.
+pub(crate) fn is_id(id: &str) -> bool {
+    id.len() == 43
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The members of a Notification Request.
+pub(crate) struct NotificationRequest {
+    pub(crate) id: String,
+    pub(crate) event: NotificationEvent,
+    pub(crate) description: Option<String>,
+}
+
+/// Steps 4 to 7 of a Notification Request: a JSON object with a `notification_id` string, a known
+/// `event`, and an optional `event_description` of the characters the specification allows
+/// (%x20-21 / %x23-5B / %x5D-7E).
+pub(crate) fn parse_notification(body: &[u8]) -> Result<NotificationRequest, ErrorCode> {
+    const INVALID: ErrorCode = "invalid_notification_request";
+    let Ok(Value::Object(mut members)) = serde_json::from_slice::<Value>(body) else {
+        return Err(INVALID);
+    };
+    let Some(Value::String(id)) = members.remove("notification_id") else {
+        return Err(INVALID);
+    };
+    let event = match members.remove("event") {
+        Some(Value::String(e)) => match e.as_str() {
+            "credential_accepted" => NotificationEvent::CredentialAccepted,
+            "credential_failure" => NotificationEvent::CredentialFailure,
+            "credential_deleted" => NotificationEvent::CredentialDeleted,
+            _ => return Err(INVALID),
+        },
+        _ => return Err(INVALID),
+    };
+    let description = match members.remove("event_description") {
+        None => None,
+        Some(Value::String(d))
+            if d.bytes()
+                .all(|b| (0x20..=0x7E).contains(&b) && b != b'"' && b != b'\\') =>
+        {
+            Some(d)
+        }
+        Some(_) => return Err(INVALID),
+    };
+    Ok(NotificationRequest {
+        id,
+        event,
+        description,
+    })
 }

@@ -30,9 +30,10 @@ use komainu::http::{HttpConfig, TokenServiceVerifier};
 use komainu::resource_server::BearerConfig;
 use komainu::vci::{
     BearerLayer, CredentialConfiguration, CredentialData, CredentialDataError,
-    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuerMetadata,
-    CredentialOffer, CredentialOfferEndpoint, InMemoryCredentialOfferStore, KeySigner, NonceIssuer,
-    NonceKey, PreAuthorizedCodeGrant, SigningKey, TxCode, qr_svg,
+    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
+    CredentialIssuerMetadata, CredentialOffer, CredentialOfferEndpoint,
+    InMemoryCredentialOfferStore, KeySigner, NonceIssuer, NonceKey, PreAuthorizedCodeGrant,
+    SigningKey, TxCode, qr_svg,
 };
 use komainu_testkit::InMemoryUnitOfWorkFactory;
 
@@ -62,12 +63,13 @@ impl CredentialDataSource for Claims {
     fn credential_data<'a>(
         &'a self,
         _request: &'a CredentialDataRequest<'a>,
-    ) -> BoxFuture<'a, Result<CredentialData, CredentialDataError>> {
+    ) -> BoxFuture<'a, Result<CredentialIssuance, CredentialDataError>> {
         Box::pin(async {
             let claims = serde_json::json!({ "given_name": "Alice", "family_name": "Doe" });
             Ok(
                 CredentialData::new(claims.as_object().expect("an object").clone())
-                    .disclosable("/given_name"),
+                    .disclosable("/given_name")
+                    .into(),
             )
         })
     }

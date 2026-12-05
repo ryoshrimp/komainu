@@ -63,6 +63,16 @@ pub struct CredentialIssuerMetadata {
         skip_serializing_if = "Option::is_none"
     )]
     nonce_endpoint: Option<Url>,
+    #[serde(
+        serialize_with = "serialize_url_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    deferred_credential_endpoint: Option<Url>,
+    #[serde(
+        serialize_with = "serialize_url_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    notification_endpoint: Option<Url>,
     #[serde(skip_serializing_if = "Option::is_none")]
     batch_credential_issuance: Option<BatchCredentialIssuance>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -142,6 +152,8 @@ impl CredentialIssuerMetadata {
             display: Vec::new(),
             configurations: Vec::new(),
             batch_size: None,
+            deferred: false,
+            notification: false,
         }
     }
 
@@ -170,6 +182,20 @@ impl CredentialIssuerMetadata {
     /// Serve it with [`NonceIssuer::router`](crate::NonceIssuer::router).
     pub fn nonce_endpoint(&self) -> Option<&Url> {
         self.nonce_endpoint.as_ref()
+    }
+
+    /// `{credential_issuer}/deferred_credential` when the builder declared it with
+    /// [`deferred_credential_endpoint`](CredentialIssuerMetadataBuilder::deferred_credential_endpoint),
+    /// otherwise `None` (and the member is left out of the metadata).
+    pub fn deferred_credential_endpoint(&self) -> Option<&Url> {
+        self.deferred_credential_endpoint.as_ref()
+    }
+
+    /// `{credential_issuer}/notification` when the builder declared it with
+    /// [`notification_endpoint`](CredentialIssuerMetadataBuilder::notification_endpoint),
+    /// otherwise `None` (and the member is left out of the metadata).
+    pub fn notification_endpoint(&self) -> Option<&Url> {
+        self.notification_endpoint.as_ref()
     }
 
     /// `batch_credential_issuance.batch_size`, if declared.
@@ -277,6 +303,8 @@ pub struct CredentialIssuerMetadataBuilder {
     display: Vec<IssuerDisplay>,
     configurations: Vec<(String, CredentialConfiguration)>,
     batch_size: Option<u32>,
+    deferred: bool,
+    notification: bool,
 }
 
 impl CredentialIssuerMetadataBuilder {
@@ -311,6 +339,20 @@ impl CredentialIssuerMetadataBuilder {
     /// to `batch_size` proofs. Must be 2 or more.
     pub fn batch_size(mut self, batch_size: u32) -> Self {
         self.batch_size = Some(batch_size);
+        self
+    }
+
+    /// Declares the Deferred Credential Endpoint at `{credential_issuer}/deferred_credential`
+    /// (OID4VCI 1.0 section 9).
+    pub fn deferred_credential_endpoint(mut self) -> Self {
+        self.deferred = true;
+        self
+    }
+
+    /// Declares the Notification Endpoint at `{credential_issuer}/notification` (OID4VCI 1.0
+    /// section 11).
+    pub fn notification_endpoint(mut self) -> Self {
+        self.notification = true;
         self
     }
 
@@ -363,6 +405,12 @@ impl CredentialIssuerMetadataBuilder {
         Ok(CredentialIssuerMetadata {
             credential_endpoint: endpoint_url(&issuer, "credential"),
             nonce_endpoint: has_key_binding.then(|| endpoint_url(&issuer, "nonce")),
+            deferred_credential_endpoint: self
+                .deferred
+                .then(|| endpoint_url(&issuer, "deferred_credential")),
+            notification_endpoint: self
+                .notification
+                .then(|| endpoint_url(&issuer, "notification")),
             batch_credential_issuance: self
                 .batch_size
                 .map(|batch_size| BatchCredentialIssuance { batch_size }),

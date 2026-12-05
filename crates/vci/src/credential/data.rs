@@ -2,12 +2,17 @@
 
 use komainu_resource_server::{BoxFuture, VerifiedToken};
 use serde_json::{Map, Value};
+use std::time::Duration;
 use time::OffsetDateTime;
 
 /// Supplies the claims of a Credential.
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub trait CredentialDataSource: Send + Sync + 'static {
-    /// Called once per Credential Request, after the access token and the proofs are checked.
+    /// Called once per Credential Request, after the access token and the proofs are checked, and
+    /// again on every Deferred Credential Request of a pending transaction.
+    ///
+    /// Answer [`CredentialIssuance::Ready`] with the claims, or [`CredentialIssuance::Pending`]
+    /// when they are not available yet.
     ///
     /// # Errors
     ///
@@ -16,20 +21,112 @@ pub trait CredentialDataSource: Send + Sync + 'static {
     fn credential_data<'a>(
         &'a self,
         request: &'a CredentialDataRequest<'a>,
-    ) -> BoxFuture<'a, Result<CredentialData, CredentialDataError>>;
+    ) -> BoxFuture<'a, Result<CredentialIssuance, CredentialDataError>>;
+}
+
+/// What the data source answers.
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum CredentialIssuance {
+    /// Issue now with these claims.
+    Ready(CredentialData),
+    /// Not yet: the wallet gets a `transaction_id` (needs the Deferred Credential Endpoint).
+    Pending(Pending),
+}
+
+impl From<CredentialData> for CredentialIssuance {
+    fn from(data: CredentialData) -> Self {
+        Self::Ready(data)
+    }
+}
+
+impl From<Pending> for CredentialIssuance {
+    fn from(pending: Pending) -> Self {
+        Self::Pending(pending)
+    }
+}
+
+/// A deferred issuance.
+///
+/// `Debug` does not show the `reference`.
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
+#[derive(Clone)]
+pub struct Pending {
+    pub(crate) interval: Duration,
+    pub(crate) reference: Option<String>,
+}
+
+impl std::fmt::Debug for Pending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pending")
+            .field("interval", &self.interval)
+            .field("reference", &self.reference.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+impl Pending {
+    /// `interval`: how long the wallet should wait before asking again. Rounded up to whole
+    /// seconds, at least 1.
+    pub fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            reference: None,
+        }
+    }
+
+    /// An opaque value (at most 1024 bytes) given back in
+    /// [`CredentialDataRequest::reference`] on every Deferred Credential Request, for example
+    /// the id of a review job.
+    #[must_use]
+    pub fn reference(mut self, reference: impl Into<String>) -> Self {
+        self.reference = Some(reference.into());
+        self
+    }
+
+    /// `interval` in whole seconds: rounded up, at least 1.
+    pub(crate) fn interval_secs(&self) -> u64 {
+        self.interval
+            .as_secs()
+            .saturating_add(u64::from(self.interval.subsec_nanos() > 0))
+            .max(1)
+    }
 }
 
 /// What the endpoint knows about the Credential Request when it asks for the claims.
+///
+/// `Debug` does not show the `reference`.
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct CredentialDataRequest<'a> {
     /// The configuration being issued.
     pub credential_configuration_id: &'a str,
     /// `credential_identifier` of the request, when it used one.
     pub credential_identifier: Option<&'a str>,
-    /// The verified access token (subject, client, scopes, authorization_details).
+    /// The verified access token (subject, client, scopes, authorization_details). On a
+    /// Deferred Credential Request this is the token of that request, not of the first one.
     pub token: &'a VerifiedToken,
+    /// `true` on a Deferred Credential Request.
+    pub deferred: bool,
+    /// The `reference` of the [`Pending`] that started this transaction (Deferred only).
+    pub reference: Option<&'a str>,
+}
+
+impl std::fmt::Debug for CredentialDataRequest<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CredentialDataRequest")
+            .field(
+                "credential_configuration_id",
+                &self.credential_configuration_id,
+            )
+            .field("credential_identifier", &self.credential_identifier)
+            .field("token", &self.token)
+            .field("deferred", &self.deferred)
+            .field("reference", &self.reference.map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 impl<'a> CredentialDataRequest<'a> {
@@ -43,7 +140,17 @@ impl<'a> CredentialDataRequest<'a> {
             credential_configuration_id,
             credential_identifier,
             token,
+            deferred: false,
+            reference: None,
         }
+    }
+
+    /// The request of a Deferred Credential Request, with the `reference` of the transaction.
+    #[must_use]
+    pub fn deferred(mut self, reference: Option<&'a str>) -> Self {
+        self.deferred = true;
+        self.reference = reference;
+        self
     }
 }
 

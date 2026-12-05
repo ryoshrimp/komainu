@@ -1,6 +1,6 @@
 # komainu-vci
 
-Credential Issuer support for komainu: the Credential Issuer metadata of [OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §12.2, with the Credential configurations for `dc+sd-jwt` and `mso_mdoc`, their claims and display. `CredentialIssuerMetadata` is built with a builder that checks everything, serializes to the JSON document, and has an axum `Router` that serves it at `/.well-known/openid-credential-issuer` (plus the path of the issuer identifier). The crate also has the Nonce Endpoint (§7), the verification of the `jwt` key proof (Appendix F), the Credential Endpoint (§8) and the Credential Offer (§4).
+Credential Issuer support for komainu: the Credential Issuer metadata of [OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §12.2, with the Credential configurations for `dc+sd-jwt` and `mso_mdoc`, their claims and display. `CredentialIssuerMetadata` is built with a builder that checks everything, serializes to the JSON document, and has an axum `Router` that serves it at `/.well-known/openid-credential-issuer` (plus the path of the issuer identifier). The crate also has the Nonce Endpoint (§7), the verification of the `jwt` key proof (Appendix F), the Credential Endpoint (§8), the Deferred Credential Endpoint (§9), the Notification Endpoint (§11) and the Credential Offer (§4).
 
 ```rust
 use axum::Router;
@@ -105,8 +105,8 @@ use axum::Router;
 use komainu_resource_server::{BearerConfig, BearerToken, TokenVerifier, VerifyError};
 use komainu_vci::{
     BearerLayer, BoxFuture, CredentialConfiguration, CredentialData, CredentialDataError,
-    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuerMetadata,
-    KeySigner, NonceIssuer, NonceKey, SigningKey, VerifiedToken,
+    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
+    CredentialIssuerMetadata, KeySigner, NonceIssuer, NonceKey, SigningKey, VerifiedToken,
 };
 
 // Replace with `JwtVerifier` or `IntrospectionVerifier` from `komainu-resource-server`.
@@ -128,12 +128,12 @@ impl CredentialDataSource for Claims {
     fn credential_data<'a>(
         &'a self,
         request: &'a CredentialDataRequest<'a>,
-    ) -> BoxFuture<'a, Result<CredentialData, CredentialDataError>> {
+    ) -> BoxFuture<'a, Result<CredentialIssuance, CredentialDataError>> {
         Box::pin(async move {
             let _subject = request.token.subject.as_deref();
             let claims = serde_json::json!({ "given_name": "Alice" });
             let claims = claims.as_object().cloned().unwrap_or_default();
-            Ok(CredentialData::new(claims).disclosable("/given_name"))
+            Ok(CredentialData::new(claims).disclosable("/given_name").into())
         })
     }
 }
@@ -169,7 +169,84 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 # }
 ```
 
-Supported: immediate issuance of `dc+sd-jwt` with the `jwt` key proof, one Credential or a batch up to the `batch_size` of the metadata. Not supported: the Deferred Credential Endpoint (§9), the Notification Endpoint (§11), encryption of the request and the response (§10), `mso_mdoc` (the endpoint cannot be built when the metadata has one), and the other proof types. A configuration is allowed by the `scope` of the access token or by an `openid_credential` element of its `authorization_details` (the authorization server needs `KomainuBuilder::credential_datasets` for the latter).
+Supported: issuance of `dc+sd-jwt` with the `jwt` key proof, one Credential or a batch up to the `batch_size` of the metadata, immediately or deferred (see below), and notifications. Not supported: encryption of the request and the response (§10), `mso_mdoc` (the endpoint cannot be built when the metadata has one), and the other proof types. A configuration is allowed by the `scope` of the access token or by an `openid_credential` element of its `authorization_details` (the authorization server needs `KomainuBuilder::credential_datasets` for the latter).
+
+## Deferred Credential Endpoint and Notification Endpoint
+
+When your `CredentialDataSource` cannot give the claims yet (a review, an answer from another system), return `CredentialIssuance::Pending(Pending::new(interval))` instead of `CredentialData`. The Credential Endpoint then answers `202` with a `transaction_id` and the `interval`, and the wallet asks `POST {credential_issuer}/deferred_credential` until your data source returns the claims (it is called again for each request, with `deferred` set and the `reference` that you put in the `Pending`). A `transaction_id` is used once, and only by the same `client_id` and `sub`.
+
+Declare the endpoints in the metadata (`deferred_credential_endpoint()` and `notification_endpoint()`) and give the builder an `IssuanceStore`, which keeps the transactions and the notification records (`InMemoryIssuanceStore` for tests and one process; with the feature `postgres`, `PostgresIssuanceStore`, which you migrate with `migrate()` and clean with `delete_expired`). With Notification, a successful response carries a `notification_id`, and a wallet reports `credential_accepted`, `credential_failure` or `credential_deleted` at `POST {credential_issuer}/notification`: your `NotificationHandler` gets the event. A notification is not signed, so decide yourself whether it should revoke a Credential. `build()` fails when the declaration and the builder disagree (for example an `issuance_store` without any of the two endpoints).
+
+```rust
+# #[cfg(feature = "credential-endpoint")]
+# mod demo {
+use std::sync::Arc;
+
+use komainu_vci::{
+    BoxFuture, CredentialConfiguration, CredentialData, CredentialDataError,
+    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
+    CredentialIssuerMetadata, InMemoryIssuanceStore, KeySigner, Notification, NotificationError,
+    NotificationHandler, NonceIssuer, NonceKey, Pending, SigningKey,
+};
+use std::time::Duration;
+
+struct Claims;
+
+impl CredentialDataSource for Claims {
+    fn credential_data<'a>(
+        &'a self,
+        request: &'a CredentialDataRequest<'a>,
+    ) -> BoxFuture<'a, Result<CredentialIssuance, CredentialDataError>> {
+        Box::pin(async move {
+            // The first request is Pending; the Deferred request (`deferred`) gets the claims.
+            // Replace this with a look-up in your own store, keyed by `reference`.
+            if !request.deferred {
+                return Ok(Pending::new(Duration::from_secs(5)).reference("case-1").into());
+            }
+            let claims = serde_json::json!({ "given_name": "Alice" });
+            let claims = claims.as_object().cloned().unwrap_or_default();
+            Ok(CredentialData::new(claims).disclosable("/given_name").into())
+        })
+    }
+}
+
+struct Notifications;
+
+impl NotificationHandler for Notifications {
+    fn notify<'a>(
+        &'a self,
+        _notification: &'a Notification,
+    ) -> BoxFuture<'a, Result<(), NotificationError>> {
+        // Record `notification.event`, and revoke the Credential if you want to.
+        Box::pin(async { Ok(()) })
+    }
+}
+
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let metadata = CredentialIssuerMetadata::builder("https://issuer.example")
+        .deferred_credential_endpoint()
+        .notification_endpoint()
+        .credential_configuration(
+            "identity_sd_jwt",
+            CredentialConfiguration::sd_jwt_vc("https://credentials.example/identity")
+                .scope("identity")
+                .key_binding(["ES256"]),
+        )
+        .build()?;
+    let nonces = NonceIssuer::new(NonceKey::generate()?);
+    let signer = Arc::new(KeySigner::new(SigningKey::generate_es256()?));
+    let _endpoint = CredentialEndpoint::builder(&metadata, nonces, signer, Arc::new(Claims))
+        .issuance_store(Arc::new(InMemoryIssuanceStore::new()))
+        .notification_handler(Arc::new(Notifications))
+        .build()?;
+    Ok(())
+}
+# }
+# fn main() {
+#     #[cfg(feature = "credential-endpoint")]
+#     demo::run().unwrap();
+# }
+```
 
 ## Credential Offer
 

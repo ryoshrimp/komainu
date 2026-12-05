@@ -550,6 +550,77 @@ fn f8_nonce_endpoint() {
 }
 
 #[test]
+fn f1_deferred_and_notification_endpoints() {
+    let build = |issuer: &str, deferred: bool, notification: bool| {
+        let mut b = CredentialIssuerMetadata::builder(issuer)
+            .credential_configuration("a", sd_jwt().key_binding(["ES256"]))
+            .batch_size(5);
+        if deferred {
+            b = b
+                .deferred_credential_endpoint()
+                .deferred_credential_endpoint();
+        }
+        if notification {
+            b = b.notification_endpoint();
+        }
+        b.build().unwrap()
+    };
+    for (issuer, prefix) in [
+        ("https://issuer.example", "https://issuer.example"),
+        ("https://issuer.example/", "https://issuer.example"),
+        (
+            "https://issuer.example/tenant",
+            "https://issuer.example/tenant",
+        ),
+    ] {
+        let m = build(issuer, true, true);
+        let deferred = format!("{prefix}/deferred_credential");
+        let notification = format!("{prefix}/notification");
+        assert_eq!(
+            m.deferred_credential_endpoint().map(Url::as_str),
+            Some(deferred.as_str())
+        );
+        assert_eq!(
+            m.notification_endpoint().map(Url::as_str),
+            Some(notification.as_str())
+        );
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(
+            json.contains(&format!(
+                r#""nonce_endpoint":"{prefix}/nonce","deferred_credential_endpoint":"{deferred}","notification_endpoint":"{notification}","batch_credential_issuance""#
+            )),
+            "{json}"
+        );
+    }
+    // Only one of them, and without a nonce endpoint the members follow the credential endpoint.
+    let only = build("https://issuer.example", true, false);
+    assert_eq!(only.notification_endpoint(), None);
+    let json = serde_json::to_value(&only).unwrap();
+    assert!(json.get("notification_endpoint").is_none());
+    assert!(json.get("deferred_credential_endpoint").is_some());
+    let plain = CredentialIssuerMetadata::builder("https://issuer.example")
+        .credential_configuration("a", sd_jwt())
+        .notification_endpoint()
+        .deferred_credential_endpoint()
+        .build()
+        .unwrap();
+    let json = serde_json::to_string(&plain).unwrap();
+    assert!(
+        json.contains(
+            r#""credential_endpoint":"https://issuer.example/credential","deferred_credential_endpoint":"https://issuer.example/deferred_credential","notification_endpoint":"https://issuer.example/notification","credential_configurations_supported""#
+        ),
+        "{json}"
+    );
+    // Not declared: not serialized.
+    let none = build("https://issuer.example", false, false);
+    assert_eq!(none.deferred_credential_endpoint(), None);
+    let json = serde_json::to_string(&none).unwrap();
+    assert!(
+        !json.contains("deferred_credential_endpoint") && !json.contains("notification_endpoint")
+    );
+}
+
+#[test]
 fn f9_key_binding_algorithms() {
     let build = |algs: &[&str]| {
         CredentialIssuerMetadata::builder("https://issuer.example")
