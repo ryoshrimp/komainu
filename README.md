@@ -89,8 +89,19 @@ Grants and endpoints:
   `CredentialSigner`. The authorization server accepts `authorization_details` of type
   `openid_credential` and returns `credential_identifiers` when you give
   `KomainuBuilder::credential_datasets`. A library only: `komainu-server` does not serve it. The
-  Deferred Credential Endpoint, the Notification Endpoint, encryption, `mso_mdoc`
-  and the Pre-Authorized Code grant are not supported
+  Deferred Credential Endpoint, the Notification Endpoint, encryption and `mso_mdoc`
+  are not supported
+- The Pre-Authorized Code grant and the Credential Offer (OpenID4VCI 1.0 §3.5, §4, §6.1, checklist
+  [docs/security/oid4vci.md](docs/security/oid4vci.md)): `Komainu::pre_authorization()` issues a
+  code (with an optional `tx_code`), the authorization server redeems it at the token endpoint, and
+  the authorization request takes `issuer_state` (checked by `CredentialDatasets`). `komainu-vci`
+  builds the Credential Offer and its `openid-credential-offer://` URI, serves it by reference
+  (feature `credential-offer`) and draws a QR code (feature `qr`); the `vci` feature of `komainu`
+  turns them on. A library only: `komainu-server` does not turn the grant on. Anonymous access
+  (no `client_id`) is not supported
+- Extension points: `ExtensionGrant` and `ExtensionClientAuth` add a grant type or a client
+  authentication method to the token endpoint, registered with `KomainuBuilder::grant_handler` and
+  `client_auth_method` ([#151](https://github.com/ryoshrimp/komainu/issues/151))
 - Authorization server metadata (`GET /.well-known/oauth-authorization-server`, RFC 8414), which
   also advertises `introspection_endpoint`, `introspection_signing_alg_values_supported`,
   `private_key_jwt`, the jwt-bearer grant and the signing algorithms, and `registration_endpoint`
@@ -529,7 +540,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-adapter-reqwest` | `ReqwestJwksFetcher` and `ReqwestMetadataDocumentFetcher`, which fetch client `jwks_uri` and client ID metadata documents |
 | `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
-| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`) with its own `Router`; with the feature `credential-endpoint`, the Credential Endpoint (immediate issuance of `dc+sd-jwt`); with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` (plus `komainu-resource-server` and `komainu-sd-jwt` with that feature, and `komainu-status-list` with the feature `status-list`) |
+| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`) with its own `Router`; with the feature `credential-endpoint`, the Credential Endpoint (immediate issuance of `dc+sd-jwt`); with `credential-offer`, the Credential Offer endpoint and store; with `qr`, `qr_svg`; with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` (plus `komainu-resource-server` and `komainu-sd-jwt` with that feature, and `komainu-status-list` with the feature `status-list`) |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
 | `komainu-jose` | JWS, JWK and JWT with RS256 and ES256; JWK Thumbprint types, JWK Thumbprint URI (RFC 9278) and the `cnf` claim (RFC 7800) |

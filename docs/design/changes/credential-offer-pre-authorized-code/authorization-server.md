@@ -313,6 +313,14 @@ pub enum BuildError {
 - `TokenService::new` は `Dependencies` に入った拡張をレジストリに足す（`Dependencies` に `extension_grants: Vec<Arc<dyn ExtensionGrant>>`、`extension_client_auths: Vec<Arc<dyn ExtensionClientAuth>>` を足す）。`GrantRegistry::is_registered` と `AuthMethodRegistry::find` は拡張も見る。
 - 動的登録（`registration/validate.rs`）と管理 API（`admin`）は、`grant_types`・`token_endpoint_auth_method` に登録済みの拡張の名前を受け付ける。未登録の名前は今までどおり `invalid_client_metadata`・`AdminError`。
 - AS メタデータ（`capabilities.rs`、`http/metadata.rs`）の `grant_types_supported`・`token_endpoint_auth_methods_supported` に拡張の名前を足し、`*_signing_alg_values_supported` に `signing_alg_values` を足す（重複は除き、内蔵の後ろに登録順）。
+- 実装で足したもの（#151 の周辺）:
+  - 監査 `AuditKind::TokenRejected`（`token.rejected`）。`ExtensionGrant::handle` が `GrantRejection` の `Invalid*` を返したときに記録し、コミットする。
+  - `TokenRequest::extension_parameters`（§6）。
+  - `ServerCapabilities::extension_auth_signing_algs`。AS メタデータの `*_auth_signing_alg_values_supported` に内蔵の後ろに足す。メタデータの署名アルゴリズムとグラント・認証方式の一覧は `Vec<String>` になった。
+  - `ApplicationConfigError::UnknownGrantType`・`UnknownAuthMethod`（上のとおり）。
+  - `Grant::for_extension`（`crates/domain/src/token/grant.rs`）。拡張グラントが決めた内容から `GrantOrigin::Extension` の `Grant` を作る。
+  - `ClientAuthRequest::endpoint_url`。呼ばれたエンドポイントの URL を内部の `Endpoint::url` で作って渡す。
+  - `GrantDecision::resources` が空のときは、クライアントの `resource` パラメーターとクライアントの許す `access_token_audiences` から audience を決める（現在の動作）。空でなければ `resources` を `resource` として同じ検査を通す。
 - `TokenEndpointAuthMethod::Extension` のクライアントは、Basic・`client_secret` を送っても内蔵の方式としては認証されない（既存の `method_mismatch`）。
 
 ## 3. Pre-Authorized Code グラント
@@ -468,12 +476,12 @@ pub fn with_grant_type(self, grant_type: &'a GrantType) -> Self; // new の既�
 - `CredentialDatasets` がない AS では読まずに捨てる（未知のパラメーターと同じ。F-10）。
 - ある AS では、クライアントと `redirect_uri` を確かめた後の検証段階で:
   1. `IssuerState::new` が失敗 → `invalid_request`（`error_description` は "invalid issuer_state"）。
-  2. `accept_issuer_state` が `Ok(false)` → `invalid_request`（同じ説明）、`Err` → `server_error` でリダイレクト（既存の port の失敗と同じ）。
+  2. `accept_issuer_state` が `Ok(false)` → `invalid_request`（同じ説明）。`Err` → 新しい `AuthorizeErrorCode::ServerError`（`server_error`）で認可要求の `redirect_uri` にリダイレクトし、監査 `authorization.issuer_state_check_failed`（失敗、`error` に原因）を残す。`AuthorizeErrorCode` は `#[non_exhaustive]` ではないので、この変種の追加は破壊的変更。`/par` では 400 にせず、サーバーエラー（500）にする。
   3. 受け入れたら認可要求に `issuer_state` を残す。
 - 検証（port の呼び出し）は要求ごとに 1 回だけ行う。
   - 直接の `/authorize`: 上の検証段階で行う。
   - PAR: `/par` の検証段階で行い、受け入れた値を `pushed_authorization_requests.issuer_state` 列に保存する。`request_uri` つきの `/authorize` は、`parameters`（jsonb）から読み直した `issuer_state` を使わず、この列の値をそのまま認可要求に写す（port は呼ばない）。
-- 監査 `authorization.requested` に `issuer_state_present: bool` を足す（値は残さない）。
+- 監査 `authorization.requested` という種別はない。`issuer_state` があるときだけ、`authorization.approved` に `issuer_state_present: true` を足す（値は残さない）。
 - 同意画面には出さない。
 
 ### 4.3 トークン発行での処理

@@ -1,6 +1,6 @@
 # Credential Offer と Pre-Authorized Code グラント 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-05
 - 関連: [#36](https://github.com/ryoshrimp/komainu/issues/36)（OpenID4VCI）、[#151](https://github.com/ryoshrimp/komainu/issues/151)（拡張ポイントの公開）、[#35](https://github.com/ryoshrimp/komainu/issues/35)（M2）、[OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)（以下 OID4VCI）§3.5、§4、§5.1.3、§6.1、§12.3、[RFC 6749 §4.5](https://www.rfc-editor.org/rfc/rfc6749#section-4.5)、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)、設計書 [credential-endpoint](../credential-endpoint/README.md)、[credential-issuer-metadata](../credential-issuer-metadata/README.md)、[keys](../../keys/README.md) §4.11
 

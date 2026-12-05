@@ -10,7 +10,7 @@
 認可サーバー（AS）自身の署名鍵の管理と、その下にある JOSE の実装（`komainu-jose`）を扱う。
 
 - 署名鍵。生成、暗号化しての保存、自動ローテーション、手動操作（CLI）、`GET /jwks` での公開を行う。application に「現役鍵で JWS / JWT に署名する口」があり、JWT アクセストークン、JWT 形式の Introspection 応答、`signed_metadata` が同じ口を使う。
-- 拡張ポイント。トークンエンドポイントのグラント種別とクライアント認証方式は、クレート内部の登録式の仕組み（trait とレジストリ）に載る。メタデータの `grant_types_supported` などの一覧はレジストリから自動で組み立て、設定で無効にした方式は一覧からもエンドポイントからも消える。
+- 拡張ポイント。トークンエンドポイントのグラント種別とクライアント認証方式は、クレート内部の登録式の仕組み（trait とレジストリ）に載る。ライブラリ利用者は、狭い公開 trait（`ExtensionGrant`、`ExtensionClientAuth`）で足せる（#151）。メタデータの `grant_types_supported` などの一覧はレジストリから自動で組み立て、設定で無効にした方式は一覧からもエンドポイントからも消える。
 - JOSE。`komainu-jose` は RS256 と ES256 だけの小さな JOSE の実装で、JWS Compact、公開鍵の JWK、JWT の主張を扱う。RustCrypto を土台にし、I/O と時計の読み取りを持たず、他の komainu の crate に依存しない。
 
 ## 2. 責務と範囲
@@ -41,7 +41,7 @@
 | domain | `SigningKey`、`SigningPolicy`、`KeyStatus` | 鍵の状態と、ローテーションの方針。jose に依存せず、公開 JWK は文字列、秘密鍵は暗号文のバイト列で持つ |
 | application | `SigningKeyService` | `rotate_due`、`rotate_now`、`revoke`、`list`、`jwks_json`、`sign_jws`、`sign_jwt`。復号した署名器のキャッシュを持つ |
 | application | `KeySealer` | 秘密鍵の封印と開封の port |
-| application | `GrantHandler` と `GrantRegistry`、`ClientAuthMethod` と `AuthMethodRegistry` | 内部の拡張ポイント。すべて `pub(crate)` |
+| application | `GrantHandler` と `GrantRegistry`、`ClientAuthMethod` と `AuthMethodRegistry` | 内部の拡張ポイント。すべて `pub(crate)`。公開は `ExtensionGrant` と `ExtensionClientAuth`（#151、アダプター経由で同じレジストリに載る） |
 | adapter-std | `AesGcmKeySealer` | AES-256-GCM の `KeySealer` |
 | adapter-postgres | `signing_keys` テーブル | 鍵の永続化と、サーバー間の排他 |
 | http | `GET /jwks` | 公開鍵の JWKS |
@@ -157,8 +157,8 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 
 ### 4.11 グラント種別とクライアント認証方式のレジストリ
 
-- `GrantHandler` の組み込みは `authorization_code`、`client_credentials`、`refresh_token`、`urn:ietf:params:oauth:grant-type:jwt-bearer` の順、`ClientAuthMethod` は `client_secret_basic`、`client_secret_post`、`private_key_jwt`、`none` の順である。
-- `is_available` は設定から使えるかを決める。`jwt-bearer` と `private_key_jwt` は `config.issuer` が要り、`none` は `allow_public_clients` が要る。`private_key_jwt` の署名アルゴリズムは RS256 と ES256 である。
+- `GrantHandler` の組み込みは `authorization_code`、`client_credentials`、`refresh_token`、`urn:ietf:params:oauth:grant-type:jwt-bearer`、`urn:ietf:params:oauth:grant-type:pre-authorized_code` の順、`ClientAuthMethod` は `client_secret_basic`、`client_secret_post`、`private_key_jwt`、`none` の順で、その後ろに登録した拡張が続く。
+- `is_available` は設定から使えるかを決める。`jwt-bearer` と `private_key_jwt` は `config.issuer` が要り、`none` は `allow_public_clients` が要り、`pre-authorized_code` は `CredentialDatasets`（`credential_datasets_present`）が要る。`private_key_jwt` の署名アルゴリズムは RS256 と ES256 である。
 - `ServerCapabilities` は両レジストリから `grant_types`、トークンと失効の認証方式、`*_auth_signing_algs` を作る。
 - ドメインの `GrantType` と `TokenEndpointAuthMethod` の enum は、クライアントの保存と管理が使うので残す。
 
@@ -171,7 +171,7 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 
 #### 無効にした方式の振る舞い
 
-- 設定は `[oauth]` の `disabled_grant_types`（`client_credentials`、`refresh_token`、`urn:ietf:params:oauth:grant-type:jwt-bearer`）と `disabled_auth_methods`（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、`none`）で、既定は空である。
+- 設定は `[oauth]` の `disabled_grant_types`（`client_credentials`、`refresh_token`、`urn:ietf:params:oauth:grant-type:jwt-bearer`、`urn:ietf:params:oauth:grant-type:pre-authorized_code`）と `disabled_auth_methods`（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、`none`）で、既定は空である。
 - 使えない、または無効なグラントは、クライアント認証より前に `unsupported_grant_type` を返す（RFC 6749 §5.2。AS が扱わないグラントの扱い）。クライアントの `grant_types` にないグラントは `unauthorized_client` を返す。`refresh_token` を無効にすると、リフレッシュトークンを発行しない。
 - 無効な認証方式は `invalid_client` を返し、監査に `method=<方式>`、`reason=method_disabled` を残す。Basic を試みたときは 401 と `WWW-Authenticate` をつける。`/revoke` も同じである。
 - 管理 CLI は、無効な方式のクライアントを新しく作れない。`AdminError::AuthMethodDisabled(method)`（`client authentication method is disabled: {}`）と `AdminError::GrantTypeDisabled(grant)`（`grant type is disabled: {}`）を既存の検査より先に返し、CLI は `Exit::usage` にする。既存のクライアントの登録内容には触れない。
@@ -298,7 +298,7 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 ### グラントと認証方式を内部レジストリに載せる
 
 - 決めたこと: `GrantHandler` / `ClientAuthMethod` を `pub(crate)` で登録式にする。メタデータの一覧はレジストリから作る。
-- 理由: 新しいグラントや認証方式の追加で、ハンドラーを一つ書いてレジストリに足せばメタデータまで反映される。公開 API の約束は、使い方が固まってから決める。
+- 理由: 新しいグラントや認証方式の追加で、ハンドラーを一つ書いてレジストリに足せばメタデータまで反映される。公開 API の約束は、使い方が固まってから決める（その後 #151 で、判断だけを返す狭い trait を公開した。§5 の「#151」）。
 - 出どころ: #27、PR #49
 
 ### 使えないグラントは `unsupported_grant_type`、`authorization_code` は無効にできない
