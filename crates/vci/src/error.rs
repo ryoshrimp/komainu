@@ -200,4 +200,14 @@ pub enum CredentialEndpointError {
         "an issuance store was given but the metadata declares neither the Deferred Credential nor the Notification Endpoint"
     )]
     UnusedIssuanceStore,
+    /// The metadata declares the Notification Endpoint, but the builder has no
+    /// `notification_handler`.
+    #[error("the metadata declares the Notification Endpoint, which needs a notification handler")]
+    MissingNotificationHandler,
+    /// The builder has a `notification_handler`, but the metadata does not declare the
+    /// Notification Endpoint.
+    #[error(
+        "a notification handler was given but the metadata does not declare the Notification Endpoint"
+    )]
+    UnusedNotificationHandler,
 }

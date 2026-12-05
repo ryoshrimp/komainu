@@ -15,16 +15,17 @@ use komainu_resource_server::{
     Authenticated, BearerLayer, BearerRejection, Clock, SystemClock, VerifiedToken,
 };
 use komainu_sd_jwt::vc::SdJwtVcBuilder;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
 use super::data::CredentialDataSource;
 use super::data::{
     CredentialData, CredentialDataError, CredentialDataRequest, CredentialIssuance, Pending,
 };
+use super::notification::NotificationHandler;
 use super::request::{self, ErrorCode, MAX_BODY_BYTES, Selector};
 use super::signer::CredentialSigner;
-use super::store::{IdHash, IssuanceStore, PendingIssuance};
+use super::store::{IdHash, IssuanceStore, IssuedCredentials, PendingIssuance};
 use crate::configuration::CredentialSigningAlg;
 use crate::error::CredentialEndpointError;
 use crate::metadata::CredentialIssuerMetadata;
@@ -39,9 +40,9 @@ pub(super) type StatusContext = std::convert::Infallible;
 const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
 /// The longest `Pending::reference`.
 const MAX_REFERENCE_BYTES: usize = 1024;
-/// The default of `transaction_ttl`.
+/// The default of `transaction_ttl` and `notification_ttl`.
 const DEFAULT_TTL: Duration = Duration::from_secs(24 * 60 * 60);
-/// The longest `transaction_ttl` that is used (a longer one is cut to this).
+/// The longest `transaction_ttl` and `notification_ttl` that is used (a longer one is cut to this).
 const MAX_TTL_SECS: u64 = 365 * 24 * 60 * 60;
 
 /// What the endpoint copies from a credential configuration.
@@ -54,6 +55,7 @@ pub(super) struct Configuration {
 pub(super) struct Inner {
     path: String,
     deferred_path: Option<String>,
+    notification_path: Option<String>,
     credential_issuer: String,
     batch_size: usize,
     pub(super) configurations: HashMap<String, Configuration>,
@@ -67,6 +69,10 @@ pub(super) struct Inner {
     deferred: bool,
     /// `transaction_ttl` in whole seconds.
     transaction_ttl_secs: i64,
+    /// Set when the metadata declares the Notification Endpoint.
+    pub(super) notifications: Option<Arc<dyn NotificationHandler>>,
+    /// `notification_ttl` in whole seconds.
+    notification_ttl_secs: i64,
     #[cfg(feature = "status-list")]
     pub(super) status_list: Option<komainu_status_list::StatusListManager>,
 }
@@ -111,14 +117,17 @@ impl CredentialEndpoint {
             leeway: None,
             issuance_store: None,
             transaction_ttl: DEFAULT_TTL,
+            notification_handler: None,
+            notification_ttl: DEFAULT_TTL,
             #[cfg(feature = "status-list")]
             status_list: None,
         }
     }
 
-    /// A router answering `POST` at the path of `metadata.credential_endpoint()`, and at the path
-    /// of `metadata.deferred_credential_endpoint()` when the metadata declares it, behind
-    /// `bearer` (which checks the access token). Other methods get 405.
+    /// A router answering `POST` at the path of `metadata.credential_endpoint()`, and at the paths
+    /// of `metadata.deferred_credential_endpoint()` and `metadata.notification_endpoint()` when
+    /// the metadata declares them, behind `bearer` (which checks the access token). Other methods
+    /// get 405.
     pub fn router<S>(&self, bearer: BearerLayer) -> Router<S>
     where
         S: Clone + Send + Sync + 'static,
@@ -141,6 +150,16 @@ impl CredentialEndpoint {
                 }),
             );
         }
+        if let Some(path) = &self.inner.notification_path {
+            let inner = Arc::clone(&self.inner);
+            router = router.route(
+                path,
+                post(move |auth: Authenticated, headers: HeaderMap, body: Body| {
+                    let inner = Arc::clone(&inner);
+                    async move { inner.handle_notification(auth, headers, body).await }
+                }),
+            );
+        }
         router.route_layer(bearer)
     }
 }
@@ -157,6 +176,8 @@ pub struct CredentialEndpointBuilder {
     leeway: Option<Duration>,
     issuance_store: Option<Arc<dyn IssuanceStore>>,
     transaction_ttl: Duration,
+    notification_handler: Option<Arc<dyn NotificationHandler>>,
+    notification_ttl: Duration,
     #[cfg(feature = "status-list")]
     status_list: Option<komainu_status_list::StatusListManager>,
 }
@@ -188,6 +209,21 @@ impl CredentialEndpointBuilder {
         self
     }
 
+    /// Receives the notifications of the Notification Endpoint. Required when the metadata
+    /// declares it, and an error otherwise. With it, every 200 of the Credential and the Deferred
+    /// Credential Endpoint carries a `notification_id`.
+    pub fn notification_handler(mut self, handler: Arc<dyn NotificationHandler>) -> Self {
+        self.notification_handler = Some(handler);
+        self
+    }
+
+    /// How long a `notification_id` is valid, counted from the 200. Default 24 hours.
+    /// Rounded up to whole seconds (at least 1) and cut to 365 days.
+    pub fn notification_ttl(mut self, ttl: Duration) -> Self {
+        self.notification_ttl = ttl;
+        self
+    }
+
     /// Gives every Credential a Token Status List entry (draft-ietf-oauth-status-list-21):
     /// one index per Credential of a batch, written as `status.status_list`, with the context
     /// recorded so the Credential can be revoked later with `StatusListManager::set_status`.
@@ -214,7 +250,10 @@ impl CredentialEndpointBuilder {
     /// order: [`CredentialEndpointError::MissingIssuanceStore`] when the metadata declares the
     /// Deferred Credential or the Notification Endpoint and there is no `issuance_store`, and
     /// [`CredentialEndpointError::UnusedIssuanceStore`] when there is one and the metadata
-    /// declares neither.
+    /// declares neither. Then [`CredentialEndpointError::MissingNotificationHandler`] when the
+    /// metadata declares the Notification Endpoint and there is no `notification_handler`, and
+    /// [`CredentialEndpointError::UnusedNotificationHandler`] when there is one and the metadata
+    /// does not declare it.
     pub fn build(self) -> Result<CredentialEndpoint, CredentialEndpointError> {
         let algorithm = CredentialSigningAlg::jose(self.signer.algorithm());
         let mut configurations = HashMap::new();
@@ -246,11 +285,12 @@ impl CredentialEndpointBuilder {
             (false, true) => return Err(CredentialEndpointError::UnusedIssuanceStore),
             _ => {}
         }
-        let ttl = self.transaction_ttl;
-        let ttl_secs = ttl
-            .as_secs()
-            .saturating_add(u64::from(ttl.subsec_nanos() > 0))
-            .clamp(1, MAX_TTL_SECS);
+        let notification = self.metadata.notification_endpoint().is_some();
+        match (notification, self.notification_handler.is_some()) {
+            (true, false) => return Err(CredentialEndpointError::MissingNotificationHandler),
+            (false, true) => return Err(CredentialEndpointError::UnusedNotificationHandler),
+            _ => {}
+        }
         let proofs = match self.leeway {
             Some(leeway) => self.proofs.iat_leeway(leeway),
             None => self.proofs,
@@ -263,6 +303,10 @@ impl CredentialEndpointBuilder {
                     .metadata
                     .deferred_credential_endpoint()
                     .map(|url| url.path().to_owned()),
+                notification_path: self
+                    .metadata
+                    .notification_endpoint()
+                    .map(|url| url.path().to_owned()),
                 credential_issuer: self.metadata.credential_issuer().to_owned(),
                 batch_size,
                 configurations,
@@ -272,12 +316,29 @@ impl CredentialEndpointBuilder {
                 clock: self.clock,
                 store: self.issuance_store,
                 deferred,
-                transaction_ttl_secs: i64::try_from(ttl_secs).unwrap_or(i64::MAX),
+                transaction_ttl_secs: ttl_secs(self.transaction_ttl),
+                notifications: self.notification_handler,
+                notification_ttl_secs: ttl_secs(self.notification_ttl),
                 #[cfg(feature = "status-list")]
                 status_list: self.status_list,
             }),
         })
     }
+}
+
+/// A `ttl` in whole seconds: rounded up, at least 1, at most 365 days.
+fn ttl_secs(ttl: Duration) -> i64 {
+    let secs = ttl
+        .as_secs()
+        .saturating_add(u64::from(ttl.subsec_nanos() > 0))
+        .clamp(1, MAX_TTL_SECS);
+    i64::try_from(secs).unwrap_or(i64::MAX)
+}
+
+/// A signed Credential and the `status` claim that was put into it.
+pub(super) struct Issued {
+    pub(super) credential: String,
+    pub(super) status: Option<Map<String, Value>>,
 }
 
 impl Inner {
@@ -333,7 +394,53 @@ impl Inner {
         let credentials = self
             .issue_all(configuration, &data, &keys, now, context.as_ref())
             .await?;
-        Ok(json(StatusCode::OK, credentials_body(credentials)))
+        self.ok(
+            credentials,
+            configuration_id,
+            identifier,
+            &token.client_id,
+            token.subject.as_deref(),
+            now,
+        )
+        .await
+    }
+
+    /// The 200: the Credentials, and a `notification_id` when the Notification Endpoint is on.
+    ///
+    /// A failure of the store is a 500 and the signed Credentials are dropped.
+    pub(super) async fn ok(
+        &self,
+        issued: Vec<Issued>,
+        configuration_id: &str,
+        identifier: Option<&str>,
+        client_id: &str,
+        subject: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Response, Response> {
+        let mut notification_id = None;
+        if let (Some(_), Some(store)) = (&self.notifications, &self.store) {
+            let (id, hash) = IdHash::new_id()
+                .ok_or_else(|| internal(&"the OS random number generator failed"))?;
+            let record = IssuedCredentials::new(
+                configuration_id.to_owned(),
+                identifier.map(str::to_owned),
+                client_id.to_owned(),
+                subject.map(str::to_owned),
+                now,
+                issued.iter().map(|i| i.status.clone()).collect(),
+                now + time::Duration::seconds(self.notification_ttl_secs),
+            );
+            store
+                .put_notification(&hash, &record, now)
+                .await
+                .map_err(|e| internal(&e))?;
+            notification_id = Some(id);
+        }
+        let credentials = issued.into_iter().map(|i| i.credential).collect();
+        Ok(json(
+            StatusCode::OK,
+            credentials_body(credentials, notification_id.as_deref()),
+        ))
     }
 
     /// The time of the request in whole seconds.
@@ -530,7 +637,7 @@ impl Inner {
         keys: &[&VerifyingKey],
         now: OffsetDateTime,
         context: Option<&StatusContext>,
-    ) -> Result<Vec<String>, Response> {
+    ) -> Result<Vec<Issued>, Response> {
         let mut credentials = Vec::new();
         if keys.is_empty() {
             credentials.push(self.issue(configuration, data, None, now, context).await?);
@@ -553,7 +660,7 @@ impl Inner {
         key: Option<&VerifyingKey>,
         now: OffsetDateTime,
         context: Option<&StatusContext>,
-    ) -> Result<String, Response> {
+    ) -> Result<Issued, Response> {
         let mut builder = SdJwtVcBuilder::new(
             configuration.vct.as_str(),
             Value::Object(data.claims.clone()),
@@ -572,7 +679,9 @@ impl Inner {
         if let Some(at) = data.not_before {
             builder = builder.not_before(at);
         }
-        if let Some(status) = &data.status {
+        #[cfg_attr(not(feature = "status-list"), allow(unused_mut))]
+        let mut status = data.status.clone();
+        if let Some(status) = &status {
             builder = builder.status(status.clone());
         }
         #[cfg(feature = "status-list")]
@@ -581,7 +690,9 @@ impl Inner {
                 .allocate(context.clone())
                 .await
                 .map_err(|e| internal(&e))?;
-            builder = builder.status(reference.to_json());
+            let reference = reference.to_json();
+            builder = builder.status(reference.clone());
+            status = Some(reference);
         }
         #[cfg(not(feature = "status-list"))]
         let _ = context;
@@ -595,7 +706,10 @@ impl Inner {
             .await
             .map_err(|e| internal(&e))?;
         let sd_jwt = unsigned.attach(jws).map_err(|e| internal(&e))?;
-        Ok(sd_jwt.to_compact_string())
+        Ok(Issued {
+            credential: sd_jwt.to_compact_string(),
+            status,
+        })
     }
 }
 
@@ -625,15 +739,19 @@ pub(super) fn no_store(result: Result<Response, Response>) -> Response {
     response
 }
 
-/// The body of a 200: `{"credentials":[{"credential":"..."}]}`.
-pub(super) fn credentials_body(credentials: Vec<String>) -> String {
-    serde_json::json!({
+/// The body of a 200: `{"credentials":[{"credential":"..."}]}`, with the `notification_id` when
+/// there is one.
+pub(super) fn credentials_body(credentials: Vec<String>, notification_id: Option<&str>) -> String {
+    let mut body = serde_json::json!({
         "credentials": credentials
             .into_iter()
             .map(|c| serde_json::json!({ "credential": c }))
             .collect::<Vec<_>>(),
-    })
-    .to_string()
+    });
+    if let Some(id) = notification_id {
+        body["notification_id"] = Value::from(id);
+    }
+    body.to_string()
 }
 
 /// The 202 of a transaction that is not ready.

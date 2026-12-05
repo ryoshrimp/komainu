@@ -874,5 +874,9 @@ async fn build_checks_the_store() {
         build(&meta, false),
         Some(CredentialEndpointError::MissingIssuanceStore)
     ));
-    assert!(build(&meta, true).is_none());
+    // With the store it still needs the handler (checked in tests/notification.rs).
+    assert!(matches!(
+        build(&meta, true),
+        Some(CredentialEndpointError::MissingNotificationHandler)
+    ));
 }

@@ -2,15 +2,13 @@
 #![allow(clippy::result_large_err)] // private helpers whose `Err` is the HTTP answer itself
 
 use axum::body::Body;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use komainu_jose::VerifyingKey;
 use komainu_resource_server::Authenticated;
 
 use super::data::{CredentialDataError, CredentialDataRequest, CredentialIssuance};
-use super::endpoint::{
-    Inner, Rejected, credentials_body, error, internal, json, no_store, pending_response,
-};
+use super::endpoint::{Inner, Rejected, error, internal, no_store, pending_response};
 use super::request::{self, MAX_BODY_BYTES, Selector};
 use super::store::{IdHash, PendingIssuance};
 
@@ -105,7 +103,15 @@ impl Inner {
         {
             return Err(error("invalid_transaction_id"));
         }
-        Ok(json(StatusCode::OK, credentials_body(credentials)))
+        self.ok(
+            credentials,
+            configuration_id,
+            identifier,
+            &record.client_id,
+            record.subject.as_deref(),
+            now,
+        )
+        .await
     }
 
     /// Step 11: the selection of the first request, made again with the token of this request.

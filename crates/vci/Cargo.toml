@@ -73,3 +73,7 @@ required-features = ["credential-offer", "qr"]
 [[test]]
 name = "deferred"
 required-features = ["credential-endpoint"]
+
+[[test]]
+name = "notification"
+required-features = ["credential-endpoint"]

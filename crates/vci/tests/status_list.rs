@@ -22,7 +22,7 @@ use komainu_vci::{
     BearerLayer, BoxFuture, Clock, CredentialConfiguration, CredentialData, CredentialDataError,
     CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
     CredentialIssuerMetadata, CredentialSigner, InMemoryIssuanceStore, KeySigner, NonceIssuer,
-    NonceKey, Pending, VerifiedToken,
+    NonceKey, Notification, NotificationError, NotificationHandler, Pending, VerifiedToken,
 };
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -552,4 +552,102 @@ async fn deferred_data_with_its_own_status_is_a_500_and_allocates_nothing() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// Keeps the notifications.
+#[derive(Default)]
+struct Recorder(std::sync::Mutex<Vec<Notification>>);
+
+impl NotificationHandler for Recorder {
+    fn notify<'a>(
+        &'a self,
+        notification: &'a Notification,
+    ) -> BoxFuture<'a, Result<(), NotificationError>> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(notification.clone());
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_notification_carries_the_status_references_of_the_credentials() {
+    let metadata = CredentialIssuerMetadata::builder(ISSUER)
+        .credential_configuration(
+            "pid",
+            CredentialConfiguration::sd_jwt_vc("https://issuer.example/pid")
+                .scope("pid")
+                .key_binding(["ES256"]),
+        )
+        .batch_size(3)
+        .notification_endpoint()
+        .build()
+        .unwrap();
+    let recorder = Arc::new(Recorder::default());
+    let signer: Arc<dyn CredentialSigner> = Arc::new(KeySigner::new(key()));
+    let endpoint = CredentialEndpoint::builder(
+        &metadata,
+        nonces(),
+        signer,
+        Arc::new(Data { with_status: false }),
+    )
+    .clock(Arc::new(FixedClock))
+    .status_list(manager(Arc::new(MemoryStore::new())))
+    .issuance_store(Arc::new(InMemoryIssuanceStore::new()))
+    .notification_handler(recorder.clone())
+    .build()
+    .unwrap();
+    let bearer = BearerLayer::new(
+        BearerConfig::new(format!("{ISSUER}/credential")).unwrap(),
+        Arc::new(Tokens),
+    );
+    let app = endpoint.router(bearer);
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/credential")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, "Bearer scope")
+                .body(Body::from(serde_json::to_vec(&request(2)).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&body_bytes(res).await).unwrap();
+    let id = body["notification_id"].as_str().unwrap();
+    let in_credentials: Vec<Value> = body["credentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            let jwt = c["credential"].as_str().unwrap().split('~').next().unwrap();
+            payload_of(jwt)["status"].clone()
+        })
+        .collect();
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/notification")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, "Bearer scope")
+                .body(Body::from(
+                    json!({ "notification_id": id, "event": "credential_deleted" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let seen = recorder.0.lock().unwrap();
+    let statuses: Vec<Value> = seen[0]
+        .issued
+        .statuses
+        .iter()
+        .map(|s| Value::Object(s.clone().unwrap()))
+        .collect();
+    assert_eq!(statuses.len(), 2);
+    assert_eq!(statuses, in_credentials);
 }

@@ -1,8 +1,13 @@
 //! The port that receives the notifications of wallets (OID4VCI 1.0 section 11).
 
-use komainu_resource_server::BoxFuture;
+use axum::body::Body;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use komainu_resource_server::{Authenticated, BoxFuture};
 
-use super::store::IssuedCredentials;
+use super::endpoint::{Inner, error, internal, no_store};
+use super::request::{self, MAX_BODY_BYTES};
+use super::store::{IdHash, IssuedCredentials};
 
 /// Receives the notifications of wallets (OID4VCI 1.0 section 11). Called on every notification,
 /// also for the same `notification_id` and event more than once.
@@ -96,3 +101,52 @@ impl NotificationEvent {
 #[derive(Debug, thiserror::Error)]
 #[error("notification handler failed: {0}")]
 pub struct NotificationError(#[source] pub Box<dyn std::error::Error + Send + Sync>);
+
+impl Inner {
+    pub(super) async fn handle_notification(
+        &self,
+        auth: Authenticated,
+        headers: HeaderMap,
+        body: Body,
+    ) -> Response {
+        no_store(self.serve_notification(&auth, &headers, body).await)
+    }
+
+    #[allow(clippy::result_large_err)] // `Err` is the HTTP answer itself
+    async fn serve_notification(
+        &self,
+        auth: &Authenticated,
+        headers: &HeaderMap,
+        body: Body,
+    ) -> Result<Response, Response> {
+        const INVALID_REQUEST: &str = "invalid_notification_request";
+        if !request::is_json(headers) {
+            return Err(error(INVALID_REQUEST));
+        }
+        let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
+            .await
+            .map_err(|_| error(INVALID_REQUEST))?;
+        let request = request::parse_notification(&bytes).map_err(error)?;
+        if !request::is_id(&request.id) {
+            return Err(error("invalid_notification_id"));
+        }
+        let (Some(store), Some(handler)) = (&self.store, &self.notifications) else {
+            return Err(internal(&"the Notification Endpoint has no handler"));
+        };
+        let token = auth.token();
+        let issued = store
+            .get_notification(&IdHash::of(&request.id), self.now())
+            .await
+            .map_err(|e| internal(&e))?
+            .filter(|r| r.client_id == token.client_id && r.subject == token.subject)
+            .ok_or_else(|| error("invalid_notification_id"))?;
+        let notification = Notification::new(request.event, request.description, issued);
+        handler
+            .notify(&notification)
+            .await
+            .map_err(|e| internal(&e))?;
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = StatusCode::NO_CONTENT;
+        Ok(response)
+    }
+}
