@@ -49,8 +49,10 @@ pub use authorization::{
 pub use authorization_details::InvalidDetailsReason;
 pub use capabilities::{RESERVED_METADATA_MEMBERS, ResponseMode, ResponseType, ServerCapabilities};
 pub use client_attestation::{
-    AttestationChallengeConfig, AttestationChallenges, ChallengeConfigError, ChallengeSecret,
-    InvalidChallengeSecret,
+    ATTEST_JWT_CLIENT_AUTH, ATTEST_JWT_CLIENT_AUTH_DPOP, AttestationChallengeConfig,
+    AttestationChallenges, CLIENT_ATTESTATION_CHALLENGE_HEADER, CLIENT_ATTESTATION_HEADER,
+    CLIENT_ATTESTATION_POP_HEADER, ChallengeConfigError, ChallengeSecret, InvalidChallengeSecret,
+    WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
 };
 pub use config::{
     ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, DpopNonceConfig,

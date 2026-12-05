@@ -598,7 +598,7 @@ pub fn jws_part(token: &str, index: usize) -> serde_json::Map<String, serde_json
 /// p256 directly.
 pub struct DpopKey {
     key: p256::ecdsa::SigningKey,
-    jwk: serde_json::Value,
+    pub jwk: serde_json::Value,
     pub jkt: String,
 }
 
