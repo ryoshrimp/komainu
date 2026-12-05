@@ -190,7 +190,7 @@ DecryptionFailed,
 - 4 alg × 2 enc の 8 通りで、`encrypt` → `decrypt` が元の平文に戻り、ヘッダーの `alg`、`enc`、`kid`、`typ`、`cty` が渡したとおりになる。
 - RFC 7518 付録 C の ECDH-ES の例（Alice と Bob の鍵、`apu: "QWxpY2U"`、`apv: "Qm9i"`）で、導いた鍵が `VqqN6vgjbSBcIijNcacQGg` になる（Concat KDF の単体テスト）。
 - RFC 3394 §4.1 と §4.6 のテストベクトルで AES Key Wrap と Unwrap が一致する。
-- 暗号文、タグ、IV、ヘッダー、暗号化した CEK のどれか 1 バイトを変えた JWE は `DecryptionFailed` か `Malformed` になり、panic しない。ヘッダーを変えた場合は AAD が変わるので `DecryptionFailed`。
+- 暗号化した CEK、IV、暗号文、タグのどれか 1 バイトを変えた JWE は `DecryptionFailed` になる。ヘッダーの 1 バイトを変えた JWE は、ヘッダー検査のエラー（`Malformed`、`InvalidKey`、`UnsupportedAlgorithm`）か、検査を通った場合は AAD が変わるので `DecryptionFailed` になる。どれも panic しない。
 - `zip: "DEF"` を含むヘッダーは `UnsupportedHeader("zip")`、`crit` を含むものは `UnsupportedHeader("crit")`。
 - `alg: "RSA1_5"`、`enc: "A128CBC-HS256"` は `UnsupportedAlgorithm`。`allowed_enc` が `[A256Gcm]` のとき `A128GCM` の JWE は `UnsupportedAlgorithm`。
 - 曲線上にない `epk`（例: `y` を 1 ずらす）は `InvalidKey("epk")`。
@@ -205,7 +205,7 @@ DecryptionFailed,
 - 既存の `b64.rs`（base64url）、`json.rs`（重複メンバーの検査）、`kid.rs`、`thumbprint.rs` を使う。
 - 依存の足し方（新しい crate は増えない。README N-1）:
   - ワークスペースの `Cargo.toml` の `[workspace.dependencies]` に `aes = "0.9"` を足す（`Cargo.lock` の `aes` は 0.9.4 で、`aes-gcm` 0.11.1 の依存としてロック済み）。`p256 = "0.14"` は変えない。
-  - `crates/jose/Cargo.toml` の `[dependencies]` で `p256.workspace = true` を `p256 = { workspace = true, features = ["ecdh"] }` にし、`aes.workspace = true` と `aes-gcm.workspace = true`（ワークスペースの定義は `default-features = false, features = ["aes", "alloc"]`）を足す。`ecdh` はこの crate でだけ有効にする。
+  - `crates/jose/Cargo.toml` の `[dependencies]` で `p256.workspace = true` を `p256 = { workspace = true, features = ["ecdh"] }` にし、`aes = { workspace = true, features = ["zeroize"] }` と `aes-gcm = { workspace = true, features = ["zeroize"] }`（ワークスペースの定義は `default-features = false, features = ["aes", "alloc"]`）を足す。`zeroize` は鍵スケジュールを Drop で消すために必要（この feature がないと消えない）。`zeroize` は `Cargo.lock` にあり、新しい crate は増えない。`ecdh` はこの crate でだけ有効にする。
   - `p256` の `ecdh` は `elliptic-curve/ecdh` を有効にし、それが `hkdf` 0.13 を引く。`hkdf` 0.13.0 は `sqlx-postgres` の依存として `Cargo.lock` にあるので、新しい `name =` は増えない。
   - feature の統合: `p256` を使うほかの crate（`komainu-application`、`komainu-http`、`komainu-resource-server`）も、同じビルドに `komainu-jose` が入るので `ecdh` 付きの `p256` を使うことになる。API が増えるだけで既存の動作は変わらない。
   - `Cargo.lock` の版は変えない（`cargo update` をしない）。T1 の検証で `git diff Cargo.lock` に既存の crate の版の変化がなく、`name =` の行が増えていないことを確かめる（`[[package]]` の `dependencies` の配列に `aes`、`hkdf` が足されるのはよい）。

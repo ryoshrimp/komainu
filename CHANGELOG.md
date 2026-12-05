@@ -11,6 +11,11 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu-jose` has the module `jwe`: JWE Compact Serialization (RFC 7516) with `encrypt`,
+  `decrypt`, `decrypt_with_any` and `peek_header`. The key management algorithms are `ECDH-ES`,
+  `ECDH-ES+A128KW` and `ECDH-ES+A256KW` on P-256 and `RSA-OAEP-256`; the content encryption
+  algorithms are `A128GCM` and `A256GCM`. `EncryptionKey`, `EncryptionKeySet` (which selects the
+  key to encrypt to) and `DecryptionKey` hold the keys. `zip` and `crit` are rejected.
 - The `komainu-status-list` crate: Token Status List
   ([draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21))
   for the Status Issuer and the Status Provider. `StatusList` packs 1, 2, 4 or 8 bits per status
@@ -354,6 +359,8 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `komainu_jose::JoseError` has a new variant, `DecryptionFailed` (the type is `#[non_exhaustive]`,
+  so adding it is compatible).
 - `BuildError::MissingKeySealer` now reads "a key sealer is required when signing or credential keys are enabled; call KomainuBuilder::key_sealer", because `KomainuBuilder::credential_keys` needs a key sealer too.
 - Breaking: `GrantType`, `TokenEndpointAuthMethod`, `GrantOrigin`, `AuthorizationDetailStage` and
   `AuthorizationDetailContext` are no longer `Copy` (they have new values that hold a name). Use

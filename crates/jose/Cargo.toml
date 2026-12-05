@@ -20,7 +20,9 @@ subtle.workspace = true
 thiserror.workspace = true
 time.workspace = true
 rsa.workspace = true
-p256.workspace = true
+aes = { workspace = true, features = ["zeroize"] }
+aes-gcm = { workspace = true, features = ["zeroize"] }
+p256 = { workspace = true, features = ["ecdh"] }
 p384.workspace = true
 p521.workspace = true
 pkcs8.workspace = true

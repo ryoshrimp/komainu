@@ -67,7 +67,7 @@
 
 | ID | 項目 | 基準 | 確かめ方 |
 |---|---|---|---|
-| N-1 | 依存 | 新しい crate を足さない。`aes`（0.9、aes-gcm の依存としてロック済み）を直接の依存にすること、`p256` の `ecdh` feature と `aes-gcm` を `komainu-jose` で有効にすることは許す | `Cargo.lock` に新しい `name =` が増えないこと |
+| N-1 | 依存 | 新しい crate を足さない。`aes`（0.9、aes-gcm の依存としてロック済み）を直接の依存にすること、`p256` の `ecdh` feature と `aes-gcm` を `komainu-jose` で有効にすること、`aes` と `aes-gcm` の `zeroize` feature（鍵スケジュールを Drop で消す。`zeroize` はロック済み）を有効にすることは許す | `Cargo.lock` に新しい `name =` が増えないこと |
 | N-2 | 秘密の扱い | CEK、共有秘密、秘密鍵は `zeroize` で消す。復号の失敗理由（タグ不一致、鍵の展開失敗、RSA の復号失敗）は外から区別できない 1 種類のエラーにする | 単体テストでエラーが同じ値であること |
 | N-3 | 入力の上限 | `decrypt` は 1 MiB を超える入力を解析前に拒否する。VCI の要求は既存の `MAX_BODY_BYTES` に従う | 単体テスト |
 | N-4 | 互換 | 暗号化を設定しない利用者の動作は変わらない（応答、メタデータの JSON、トークン） | 既存のテストが通る。例外は、置き換えるテストの一覧（[as-encryption.md](as-encryption.md) の「トークンの長さの上限」にある表。`crates/vci/tests/metadata.rs` の 1 つと、発行の上限を 15360 にするための `crates/application/tests/jwt_access_token.rs` の 3 つ、`crates/domain/src/shared/token.rs` の `validation` の、計 5 つ）に載せたものだけで、それぞれ表の置き換え先のテストで同じ内容を確かめる。ほかの既存テストは変えずに通る |

@@ -2,6 +2,7 @@
 #![deny(missing_docs)]
 
 pub mod dpop;
+pub mod jwe;
 pub mod jws;
 pub mod jwt;
 pub mod x509;
@@ -21,6 +22,10 @@ pub use algorithm::Algorithm;
 pub use confirmation::Confirmation;
 pub use ddd_toolkit::secret::Secret;
 pub use error::JoseError;
+pub use jwe::{
+    ContentEncryptionAlgorithm, DecryptionKey, EncryptionKey, EncryptionKeySet,
+    KeyManagementAlgorithm,
+};
 pub use jwk::JwkSet;
 pub use key::{RsaKeySize, SigningKey, VerifyingKey};
 pub use kid::Kid;

@@ -72,6 +72,7 @@ p521 = "0.14"
 pkcs8 = { version = "0.11", features = ["pem", "std"] }
 x509-cert = { version = "0.3", default-features = false, features = ["pem", "std", "builder"] }
 zeroize = "1"
+aes = "0.9"
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 
 # Data types
