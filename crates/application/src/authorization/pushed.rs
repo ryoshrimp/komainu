@@ -1,6 +1,6 @@
 //! `POST /par` (RFC 9126): the use case.
 
-use komainu_domain::{NewPushedAuthorizationRequest, PushedAuthorizationRequest};
+use komainu_domain::{Jkt, NewPushedAuthorizationRequest, PushedAuthorizationRequest};
 
 use super::validate::{RequestEntry, RequestInvalid, validate_request};
 use super::{AuthorizationService, AuthorizeErrorCode, AuthorizeParams, NonRedirectableError};
@@ -49,6 +49,13 @@ pub enum PushedAuthorizationError {
     /// Same meaning as [`TokenError::UseFreshAttestation`] (400).
     #[error("use_fresh_attestation")]
     UseFreshAttestation,
+    /// 400 `invalid_dpop_proof` (RFC 9449 §4.3, §10.1): the proof is invalid or replayed, or its
+    /// key is not the `dpop_jkt` of the request.
+    #[error("invalid_dpop_proof")]
+    InvalidDpopProof,
+    /// 400 `use_dpop_nonce` (RFC 9449 §8): the proof must carry the server-provided nonce.
+    #[error("use_dpop_nonce")]
+    UseDpopNonce,
     /// 500; logged by the HTTP layer, not shown to the client.
     #[error("store error: {0}")]
     Server(StoreError),
@@ -56,7 +63,7 @@ pub enum PushedAuthorizationError {
 
 impl PushedAuthorizationError {
     /// The `error` value: the code of `Rejected`, "invalid_client",
-    /// "temporarily_unavailable" or "server_error".
+    /// "temporarily_unavailable", "invalid_dpop_proof", "use_dpop_nonce" or "server_error".
     pub fn code(&self) -> &'static str {
         match self {
             Self::Rejected { code, .. } => code.as_str(),
@@ -64,7 +71,19 @@ impl PushedAuthorizationError {
             Self::TemporarilyUnavailable => "temporarily_unavailable",
             Self::UseAttestationChallenge { .. } => "use_attestation_challenge",
             Self::UseFreshAttestation => "use_fresh_attestation",
+            Self::InvalidDpopProof => "invalid_dpop_proof",
+            Self::UseDpopNonce => "use_dpop_nonce",
             Self::Server(_) => "server_error",
+        }
+    }
+
+    /// The failures of `check_dpop_proof`.
+    fn from_dpop(error: TokenError) -> Self {
+        match error {
+            TokenError::InvalidDpopProof => Self::InvalidDpopProof,
+            TokenError::UseDpopNonce => Self::UseDpopNonce,
+            TokenError::Server(e) => Self::Server(e),
+            _ => Self::Server(StoreError::Other("unexpected DPoP proof error".to_owned())),
         }
     }
 
@@ -118,19 +137,25 @@ impl PushedAuthorizationService {
     }
 
     /// Handles `POST /par` (RFC 9126 §2). `params` has no `client_id`: the HTTP layer moves
-    /// it into `auth`.
+    /// it into `auth`. `dpop_proof` is the value of the single `DPoP` header (RFC 9449 §10.1).
     pub async fn push(
         &self,
         ctx: &RequestContext,
         auth: ClientAuthentication,
-        params: AuthorizeParams,
+        mut params: AuthorizeParams,
+        dpop_proof: Option<&str>,
     ) -> Result<PushedAuthorizationResponse, PushedAuthorizationError> {
         let deps = &self.authorization.deps;
+        let dpop = self
+            .token
+            .check_dpop_proof(dpop_proof, Endpoint::PushedAuthorization)
+            .await
+            .map_err(PushedAuthorizationError::from_dpop)?;
         let AuthenticatedClient {
             mut uow, client, ..
         } = self
             .token
-            .authenticate_client(ctx, &auth, Endpoint::PushedAuthorization, None)
+            .authenticate_client(ctx, &auth, Endpoint::PushedAuthorization, dpop.as_ref())
             .await
             .map_err(PushedAuthorizationError::from_authentication)?;
         if params.request_uri.is_some() {
@@ -143,7 +168,18 @@ impl PushedAuthorizationService {
                 "request objects are not supported",
             ));
         }
-        let issuer_state = match validate_request(
+        if let Some(jkt) = &dpop {
+            match params.dpop_jkt.as_deref().map(Jkt::parse) {
+                // Readable but not the proof's key. `uow` is not committed.
+                Some(Ok(body)) if body.as_str() != jkt.as_str() => {
+                    return Err(PushedAuthorizationError::InvalidDpopProof);
+                }
+                // Same key, or malformed (`validate_request` makes it `invalid_request`).
+                Some(_) => {}
+                None => params.dpop_jkt = Some(jkt.as_str().to_owned()),
+            }
+        }
+        let (issuer_state, bound_jkt) = match validate_request(
             deps,
             ctx,
             uow.as_mut(),
@@ -154,7 +190,7 @@ impl PushedAuthorizationService {
         .await
         .map_err(PushedAuthorizationError::Server)?
         {
-            Ok(validated) => validated.issuer_state,
+            Ok(validated) => (validated.issuer_state, validated.dpop_jkt),
             Err(RequestInvalid::Rejected { rejection, .. }) => {
                 // The PKCE reuse audit event is in `uow`.
                 uow.commit()
@@ -202,6 +238,10 @@ impl PushedAuthorizationService {
             AuditActor::Client,
         )
         .client(client.id());
+        let event = match &bound_jkt {
+            Some(jkt) => event.detail("dpop_jkt", jkt.as_str()),
+            None => event,
+        };
         append_all(uow.as_mut(), vec![event])
             .await
             .map_err(PushedAuthorizationError::Server)?;

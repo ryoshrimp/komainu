@@ -619,8 +619,40 @@ fn par_takes_the_normal_mode() {
     let mut body = params(&client, &[("scope", "read")]);
     body.client_id = None;
     let pop = s.pop(|_| {});
-    let result = block_on(service.push(&ctx(), present(&s.attestation(), Some(&pop)), body));
+    let result = block_on(service.push(&ctx(), present(&s.attestation(), Some(&pop)), body, None));
     assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn par_takes_the_combined_mode() {
+    let s = setup(ATTEST_JWT_CLIENT_AUTH_DPOP, |c| c);
+    let service = PushedAuthorizationService::new(s.fx.authz.clone(), s.fx.token.clone());
+    let client = ClientId::try_new(ID.to_owned()).unwrap();
+    let body = || {
+        let mut body = params(&client, &[("scope", "read")]);
+        body.client_id = None;
+        body
+    };
+    let dpop = DpopKey::new();
+    let att = s.attestation_with(dpop.jwk.clone(), |_| {});
+    let proof = dpop.proof_for("POST", &format!("{ISSUER}/par"), "p1", s.now, None);
+    let result = block_on(service.push(&ctx(), present(&att, None), body(), Some(&proof)));
+    assert!(result.is_ok(), "{result:?}");
+    // A DPoP key that differs from `cnf.jwk`.
+    let other = DpopKey::new();
+    let proof = other.proof_for("POST", &format!("{ISSUER}/par"), "p2", s.now, None);
+    let result = block_on(service.push(&ctx(), present(&att, None), body(), Some(&proof)));
+    assert!(
+        matches!(
+            result,
+            Err(komainu_application::PushedAuthorizationError::InvalidClient { .. })
+        ),
+        "{result:?}"
+    );
+    assert_eq!(
+        failure_reasons(&s.fx).last().map(String::as_str),
+        Some("dpop_key_mismatch")
+    );
 }
 
 /// The refresh token is bound to the instance key of the first request.

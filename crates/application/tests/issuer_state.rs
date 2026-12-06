@@ -232,7 +232,7 @@ fn a_pushed_issuer_state_is_checked_once_and_kept_for_the_code() {
         &[("scope", "read"), ("issuer_state", "offer-2")],
     );
     body.client_id = None;
-    let pushed = block_on(service.push(&ctx(), client.basic(), body)).unwrap();
+    let pushed = block_on(service.push(&ctx(), client.basic(), body, None)).unwrap();
     assert_eq!(datasets.asked().len(), 1);
     {
         let state = fx.env.store.state();
@@ -354,7 +354,7 @@ fn par_rejects_and_stores_nothing() {
         let service = PushedAuthorizationService::new(fx.authz.clone(), fx.token.clone());
         let mut body = params(&client.id, &[("scope", "read"), ("issuer_state", &bad)]);
         body.client_id = None;
-        match block_on(service.push(&ctx(), client.basic(), body)) {
+        match block_on(service.push(&ctx(), client.basic(), body, None)) {
             Err(PushedAuthorizationError::Rejected { code, .. }) => {
                 assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
             }
@@ -372,7 +372,7 @@ fn par_rejects_and_stores_nothing() {
     let service = PushedAuthorizationService::new(fx.authz.clone(), fx.token.clone());
     let mut body = params(&client.id, &[("scope", "read"), ("issuer_state", "x")]);
     body.client_id = None;
-    let result = block_on(service.push(&ctx(), client.basic(), body));
+    let result = block_on(service.push(&ctx(), client.basic(), body, None));
     assert!(
         matches!(result, Err(PushedAuthorizationError::Server(_))),
         "{result:?}"

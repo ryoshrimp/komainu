@@ -289,17 +289,25 @@ impl TokenService {
         Some(crate::dpop::issue_nonce(cfg, self.deps.clock.now()))
     }
 
-    /// Verifies the `DPoP` proof of a token request and records its `jti` (own unit of work,
-    /// committed before client authentication: a replayed proof stays rejected even if the
-    /// request fails later). `Ok(None)` when the request has no proof.
-    async fn check_dpop_proof(&self, request: &TokenRequest) -> Result<Option<Jkt>, TokenError> {
-        let Some(raw) = request.dpop_proof.as_deref() else {
+    /// Verifies a `DPoP` proof sent to `POST` `endpoint` and records its `jti` (own unit of
+    /// work, committed before client authentication: a replayed proof stays rejected even if
+    /// the request fails later). `Ok(None)` when `proof` is `None`.
+    ///
+    /// Errors: `InvalidDpopProof` (malformed, wrong `htm`/`htu`, `iat` out of the leeway,
+    /// `jti` longer than 255 bytes, replayed), `UseDpopNonce` (a nonce is configured and the
+    /// proof has none or a bad one), `Server` (the store failed).
+    pub(crate) async fn check_dpop_proof(
+        &self,
+        proof: Option<&str>,
+        endpoint: Endpoint,
+    ) -> Result<Option<Jkt>, TokenError> {
+        let Some(raw) = proof else {
             return Ok(None);
         };
         let deps = &self.deps;
         let now = deps.clock.now();
-        let uri = normalize_htu(&format!("{}/token", self.own_issuer()))
-            .ok_or(TokenError::InvalidDpopProof)?;
+        let uri =
+            normalize_htu(&endpoint.url(self.own_issuer())).ok_or(TokenError::InvalidDpopProof)?;
         let proof = verify_proof(
             raw,
             &DpopValidation {
@@ -352,7 +360,9 @@ impl TokenService {
             return Err(TokenError::UnsupportedGrantType);
         };
         let grant_type = handler.grant_type();
-        let dpop = self.check_dpop_proof(&request).await?;
+        let dpop = self
+            .check_dpop_proof(request.dpop_proof.as_deref(), Endpoint::Token)
+            .await?;
         // Keys are taken out before the unit of work opens: `SigningKeyService` may need its own
         // connection to reload them.
         let signers = AccessTokenSigners::prepare(self.deps.signing_keys.as_deref()).await;

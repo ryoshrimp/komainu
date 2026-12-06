@@ -413,7 +413,7 @@ mod par {
         auth: ClientAuthentication,
         params: AuthorizeParams,
     ) -> Result<PushedAuthorizationResponse, PushedAuthorizationError> {
-        block_on(service(fx).push(&ctx(), auth, params))
+        block_on(service(fx).push(&ctx(), auth, params, None))
     }
 
     fn pushed_rows(fx: &Fixture) -> usize {
@@ -754,5 +754,256 @@ mod par {
         assert!(response.request_uri.starts_with(PREFIX));
         assert_eq!(fetcher.calls(&id), 1);
         assert_eq!(pushed_rows(&fx), 1);
+    }
+
+    // ---- DPoP proof at /par (RFC 9449 section 10.1) ----
+
+    fn now(fx: &Fixture) -> i64 {
+        fx.env.deps.clock.now().unix_timestamp()
+    }
+
+    fn par_proof(fx: &Fixture, key: &DpopKey, jti: &str, nonce: Option<&str>) -> String {
+        key.proof_for("POST", &format!("{ISSUER}/par"), jti, now(fx), nonce)
+    }
+
+    fn push_dpop(
+        fx: &Fixture,
+        auth: ClientAuthentication,
+        params: AuthorizeParams,
+        proof: &str,
+    ) -> Result<PushedAuthorizationResponse, PushedAuthorizationError> {
+        block_on(service(fx).push(&ctx(), auth, params, Some(proof)))
+    }
+
+    fn stored_dpop_jkt(fx: &Fixture) -> Option<String> {
+        let state = fx.env.store.state();
+        let record = state.pushed_authorization_requests.values().next().unwrap();
+        record
+            .parameters
+            .iter()
+            .find(|(k, _)| k == "dpop_jkt")
+            .map(|(_, v)| v.clone())
+    }
+
+    fn audited_jkt(fx: &Fixture) -> Option<String> {
+        fx.env
+            .store
+            .audit_events()
+            .iter()
+            .find(|e| e.kind == AuditKind::AuthorizationRequestPushed)
+            .unwrap()
+            .details
+            .get("dpop_jkt")
+            .cloned()
+    }
+
+    #[test]
+    fn a_valid_proof_binds_the_request_to_its_key() {
+        let (fx, client) = setup();
+        let key = DpopKey::new();
+        let proof = par_proof(&fx, &key, "j1", None);
+        push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof).unwrap();
+        assert_eq!(pushed_rows(&fx), 1);
+        assert_eq!(stored_dpop_jkt(&fx).as_deref(), Some(key.jkt.as_str()));
+        assert_eq!(audited_jkt(&fx).as_deref(), Some(key.jkt.as_str()));
+    }
+
+    #[test]
+    fn without_a_proof_nothing_changes() {
+        let (fx, client) = setup();
+        push_with_auth(&fx, client.basic(), body(&client.id, &[])).unwrap();
+        assert_eq!(stored_dpop_jkt(&fx), None);
+        assert_eq!(audited_jkt(&fx), None);
+    }
+
+    #[test]
+    fn a_body_dpop_jkt_without_a_proof_is_stored_and_audited() {
+        let (fx, client) = setup();
+        let key = DpopKey::new();
+        let extra = [("dpop_jkt", key.jkt.as_str())];
+        push_with_auth(&fx, client.basic(), body(&client.id, &extra)).unwrap();
+        assert_eq!(stored_dpop_jkt(&fx).as_deref(), Some(key.jkt.as_str()));
+        assert_eq!(audited_jkt(&fx).as_deref(), Some(key.jkt.as_str()));
+    }
+
+    #[test]
+    fn a_bad_proof_is_invalid_dpop_proof() {
+        let (fx, client) = setup();
+        let key = DpopKey::new();
+        let now = now(&fx);
+        // Flip a character in the middle of the signature segment.
+        let mut broken = par_proof(&fx, &key, "j", None);
+        let at = broken.rfind('.').unwrap() + 10;
+        let flipped = if &broken[at..=at] == "A" { "B" } else { "A" };
+        broken.replace_range(at..=at, flipped);
+        for proof in [
+            key.proof("j", now, None),
+            key.proof_for("GET", &format!("{ISSUER}/par"), "j", now, None),
+            key.proof_for("POST", &format!("{ISSUER}/par"), "j", now - 3600, None),
+            broken,
+        ] {
+            let result = push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof);
+            assert!(
+                matches!(result, Err(PushedAuthorizationError::InvalidDpopProof)),
+                "{result:?}"
+            );
+        }
+        assert_eq!(pushed_rows(&fx), 0);
+    }
+
+    #[test]
+    fn a_replayed_proof_is_rejected() {
+        let (fx, client) = setup();
+        let key = DpopKey::new();
+        let proof = par_proof(&fx, &key, "same", None);
+        push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof).unwrap();
+        let result = push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof);
+        assert!(matches!(
+            result,
+            Err(PushedAuthorizationError::InvalidDpopProof)
+        ));
+        assert_eq!(pushed_rows(&fx), 1);
+    }
+
+    #[test]
+    fn a_proof_is_consumed_even_when_client_authentication_fails() {
+        let (fx, client) = setup();
+        let key = DpopKey::new();
+        let proof = par_proof(&fx, &key, "j", None);
+        let wrong = ClientAuthentication::Basic {
+            client_id: client.id.as_inner().to_string(),
+            secret: Secret::new("wrong".to_owned()),
+        };
+        let first = push_dpop(&fx, wrong, body(&client.id, &[]), &proof);
+        assert!(matches!(
+            first,
+            Err(PushedAuthorizationError::InvalidClient { .. })
+        ));
+        let second = push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof);
+        assert!(matches!(
+            second,
+            Err(PushedAuthorizationError::InvalidDpopProof)
+        ));
+    }
+
+    #[test]
+    fn a_jti_of_256_bytes_is_rejected() {
+        let (fx, client) = setup();
+        let key = DpopKey::new();
+        let proof = par_proof(&fx, &key, &"j".repeat(256), None);
+        let result = push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof);
+        assert!(matches!(
+            result,
+            Err(PushedAuthorizationError::InvalidDpopProof)
+        ));
+        let proof = par_proof(&fx, &key, &"j".repeat(255), None);
+        push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof).unwrap();
+    }
+
+    #[test]
+    fn a_proof_for_par_is_not_valid_at_token() {
+        let (fx, client) = setup();
+        let key = DpopKey::new();
+        let proof = par_proof(&fx, &key, "j", None);
+        let request = with_dpop(grant_request("client_credentials", None), proof);
+        assert!(matches!(
+            exchange(&fx, client.basic(), request),
+            Err(komainu_application::TokenError::InvalidDpopProof)
+        ));
+    }
+
+    #[test]
+    fn nonce_is_required_when_configured() {
+        use komainu_application::{DpopNonceSecret, DpopPolicy};
+        let policy = DpopPolicy::new()
+            .with_nonce(
+                DpopNonceSecret::new(vec![7; 32]).unwrap(),
+                std::time::Duration::from_secs(300),
+            )
+            .unwrap();
+        let fx = Fixture::with_config(config().with_dpop(policy));
+        let client = register(&fx, confidential(&ALL_GRANTS));
+        let key = DpopKey::new();
+        let nonce = fx.token.dpop_nonce().unwrap();
+        for (jti, proof_nonce) in [("a", None), ("b", Some("forged"))] {
+            let proof = par_proof(&fx, &key, jti, proof_nonce);
+            let result = push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof);
+            assert!(
+                matches!(result, Err(PushedAuthorizationError::UseDpopNonce)),
+                "{result:?}"
+            );
+        }
+        let proof = par_proof(&fx, &key, "c", Some(&nonce));
+        push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof).unwrap();
+        // Without a configuration, a proof without a nonce is fine.
+        let (plain, client) = setup();
+        let proof = par_proof(&plain, &key, "d", None);
+        push_dpop(&plain, client.basic(), body(&client.id, &[]), &proof).unwrap();
+    }
+
+    #[test]
+    fn the_body_dpop_jkt_is_checked_against_the_proof() {
+        let (fx, client) = setup();
+        let key = DpopKey::new();
+        let other = DpopKey::new();
+        // The same key is accepted.
+        let extra = [("dpop_jkt", key.jkt.as_str())];
+        let proof = par_proof(&fx, &key, "j1", None);
+        push_dpop(&fx, client.basic(), body(&client.id, &extra), &proof).unwrap();
+        assert_eq!(audited_jkt(&fx).as_deref(), Some(key.jkt.as_str()));
+        let rows = pushed_rows(&fx);
+        let audits = pushed_audits(&fx);
+        // Another key: nothing is stored, even if the request has other errors.
+        let extra = [("dpop_jkt", other.jkt.as_str()), ("scope", "no-such-scope")];
+        let proof = par_proof(&fx, &key, "j2", None);
+        let result = push_dpop(&fx, client.basic(), body(&client.id, &extra), &proof);
+        assert!(matches!(
+            result,
+            Err(PushedAuthorizationError::InvalidDpopProof)
+        ));
+        assert_eq!(pushed_rows(&fx), rows);
+        assert_eq!(pushed_audits(&fx), audits);
+        // A malformed value is invalid_request, with or without a proof.
+        let proof = par_proof(&fx, &key, "j3", None);
+        let result = push_dpop(
+            &fx,
+            client.basic(),
+            body(&client.id, &[("dpop_jkt", "not a thumbprint")]),
+            &proof,
+        );
+        let (code, description) = rejected(result);
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
+        assert_eq!(description, "dpop_jkt is malformed");
+        let (code, _) = rejected(push_with_auth(
+            &fx,
+            client.basic(),
+            body(&client.id, &[("dpop_jkt", "not a thumbprint")]),
+        ));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn the_code_of_a_proof_pushed_request_is_bound_to_the_key() {
+        let (fx, client) = setup();
+        let key = DpopKey::new();
+        let other = DpopKey::new();
+        let extra = [("code_challenge", CODE_CHALLENGE)];
+        let proof = par_proof(&fx, &key, "j", None);
+        let pushed = push_dpop(&fx, client.basic(), body(&client.id, &extra), &proof).unwrap();
+        let code = obtain_code_with(&fx, "alice", by_uri(&client.id, &pushed.request_uri, &[]));
+        let wrong = with_dpop(
+            unissued_code_request(&code),
+            other.proof("t1", now(&fx), None),
+        );
+        assert!(matches!(
+            exchange(&fx, client.basic(), wrong),
+            Err(komainu_application::TokenError::InvalidGrant)
+        ));
+        let right = with_dpop(
+            unissued_code_request(&code),
+            key.proof("t2", now(&fx), None),
+        );
+        let response = exchange(&fx, client.basic(), right).unwrap();
+        assert_eq!(response.token_type, "DPoP");
     }
 }

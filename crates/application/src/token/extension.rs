@@ -271,8 +271,8 @@ pub struct ClientAuthRequest<'a> {
     pub client: &'a Client,
     /// The method the client is registered with: `method()` or one of `additional_methods()`.
     pub method: &'a str,
-    /// At the token endpoint, the JWK Thumbprint (RFC 7638) of the key of the DPoP proof the
-    /// core has verified. `None` without a proof, and at the other endpoints.
+    /// At `/token` and `/par`, the JWK Thumbprint (RFC 7638) of the key of the DPoP proof the
+    /// core has verified. `None` without a proof, and at `/revoke` and `/introspect`.
     pub dpop_jkt: Option<&'a Jkt>,
     pub presented: &'a PresentedClientCredentials,
     pub endpoint: ClientAuthEndpoint,
