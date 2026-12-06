@@ -1,6 +1,6 @@
 # `code_verifier` がないときのトークンエンドポイントのエラー 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-07
 - 関連: [#39](https://github.com/ryoshrimp/komainu/issues/39)、[core §4.20 PKCE](../../core/README.md#420-pkce)、[適合テストの記録](../../../conformance/oid4vci.md)、チェックリスト [RFC 7636](../../../security/rfc7636.md)・[RFC 9700](../../../security/rfc9700.md)
 

@@ -187,6 +187,28 @@ async fn reused_authorization_code_is_invalid_grant() {
     assert!(second.body.contains("\"error\":\"invalid_grant\""));
 }
 
+#[tokio::test]
+async fn missing_code_verifier_is_400_invalid_grant() {
+    let h = Harness::new();
+    let c = h
+        .register(confidential(&[GrantType::AuthorizationCode]))
+        .await;
+    let code = obtain_code(&h, &c).await;
+    let auth = basic(&c.id(), &c.secret());
+    let full = code_exchange_body(&code);
+    let without = full.split("&code_verifier=").next().unwrap().to_owned();
+    for body in [without.clone(), format!("{without}&code_verifier=")] {
+        let reply = h.send(token_request(Some(&auth), &body)).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+        let json: serde_json::Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(json["error"], "invalid_grant");
+        assert_eq!(
+            json["error_description"],
+            "The grant is invalid, expired or already used."
+        );
+    }
+}
+
 /// Mirrors `is_b64token` in `crates/application/src/ids.rs`; keep the two in sync.
 /// RFC 6750 §2.1: `b64token = 1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"="`
 fn is_b64token(s: &str) -> bool {

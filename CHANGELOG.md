@@ -682,6 +682,10 @@ a breaking change bumps the minor version.
   `MissingStatusListFetcher`, `StatusListFetcher` and `AttestationChallengeWithoutDpopNonce`.
 - `validate_extensions` (and so `KomainuBuilder::build`) rejects an extension whose metadata member is
   in `RESERVED_METADATA_MEMBERS` or is returned by another extension.
+- The token endpoint now answers an authorization code request without `code_verifier` with
+  `invalid_grant` instead of `invalid_request`, like a malformed or mismatched verifier. The code
+  stays unused. The request is counted under `result="invalid_grant"` in
+  `komainu_token_requests_total`.
 
 ## [0.1.0-alpha.4] - 2026-12-01
 
