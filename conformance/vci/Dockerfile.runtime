@@ -1,0 +1,8 @@
+# One image for two jobs: it runs the komainu binary, and it runs the suite's Python scripts
+# (run-test-plan.py) and lib/deliver_offers.py on the compose network, where the suite is reachable
+# at https://localhost.emobix.co.uk:8443 without publishing a port on the host.
+ARG RUNTIME_IMAGE=ubuntu:24.04
+FROM ${RUNTIME_IMAGE}
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates python3 python3-httpx python3-pyparsing \
+ && rm -rf /var/lib/apt/lists/*

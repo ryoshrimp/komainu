@@ -1,0 +1,9 @@
+# TLS for https://komainu.test with the test CA (conformance/vci/.work/pki/tls).
+{
+	auto_https off
+}
+
+https://komainu.test {
+	tls /pki/tls/komainu.test.crt /pki/tls/komainu.test.key
+	reverse_proxy komainu:8080
+}

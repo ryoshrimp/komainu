@@ -11,6 +11,59 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `conformance/vci/`: a script that runs the OpenID Foundation `oid4vci-1_0-issuer-haip-test-plan`
+  (SD-JWT VC and mdoc, wallet-initiated and issuer-initiated) against `komainu-server` in Docker,
+  the manual and weekly workflow `conformance-vci.yml`, and the guide
+  [docs/conformance/oid4vci.md](docs/conformance/oid4vci.md).
+- Token Status List in `komainu-server`. With `[credential_issuer.status_list]` (`bits`,
+  `list_size`, `ttl_secs`, `validity_secs`), every issued SD-JWT VC carries `status.status_list`
+  (`idx`, `uri`) and the server serves the lists at `/status-lists/{id}` as `statuslist+jwt`. The
+  tokens are signed with a new `status-list` credential key: create it with
+  `komainu credential-key create --usage status-list`, certify it, and set
+  `[credential_keys] status_list_trust_anchors` (required by the section). `komainu
+  credential-status list --user <name> [--configuration <id>]` shows the entries and
+  `komainu credential-status set --list <id> --index <idx> --status valid|invalid|suspended`
+  changes one (`invalid` is final). `komainu migrate` and `serve --migrate` now also create the
+  tables of the Status List store (`_komainu_status_list_migrations`), whether or not
+  `[credential_issuer]` is set. Migration `0027` allows `status-list` rows in
+  `credential_signing_keys`.
+- `komainu`: `StoreStatusListSigner` (feature `status-list`) signs Status List Tokens with the
+  current `status-list` key and puts its certificate chain in `x5c`.
+- `komainu-status-list`: `StatusListSigner::for_token` (default: `None`) lets a signer choose the
+  key, `kid` and `x5c` for each token. `build_jwt` and `build_cwt` use it when it returns `Some`;
+  `KeySigner` output is unchanged.
+- `komainu-server` serves a Credential Issuer when the configuration has a `[credential_issuer]`
+  section: the metadata (`/.well-known/openid-credential-issuer`), the Nonce and Credential
+  Endpoints, Deferred and Notification Endpoints (`deferred`, `notification`), encrypted Credential
+  Requests and Responses (`request_encryption`, `response_encryption`), Key Attestation
+  (`key_attestation_trust_anchors`, `key_attestations`) and `batch_size`, for `dc+sd-jwt` and
+  `mso_mdoc` Credential configurations. It issues the claims set with `komainu credential-data`
+  (to users, not to `client_credentials` tokens) and needs `signing.encryption_key`. Without the
+  section nothing changes. `credential-data` now checks the claims against the format of the
+  configuration. The Credential Endpoint (and the Deferred and Notification Endpoints) requires
+  DPoP-bound access tokens: a Bearer credential gets 401. With `[dpop] nonce_secret` set, its
+  proofs must also carry a server-provided DPoP nonce.
+- `komainu credential-offer create --configuration <id>... [--by-reference] [--output uri|json]`
+  makes a Credential Offer for the authorization code grant. Its `issuer_state` is signed with
+  `[credential_issuer] issuer_state_secret` (32 bytes or more in base64, valid for
+  `issuer_state_ttl_secs`), and the server accepts only such values in authorization requests, so
+  a changed or expired `issuer_state` gets `invalid_request`. With `--by-reference` the offer is
+  kept in Postgres for `offer_ttl_secs` and served at `/credential-offer/{id}`; the cleanup job
+  deletes expired offers. `komainu migrate` creates the new table.
+- `komainu-vci`: `PostgresCredentialOfferStore` (feature `postgres` with `credential-offer`) and
+  `StoredOffer::new`. The Postgres stores of `komainu-vci` now share one migration history
+  (`_komainu_vci_migrations`), so `PostgresIssuanceStore::migrate` and
+  `PostgresCredentialOfferStore::migrate` can run in any order.
+- `komainu-resource-server`: DPoP nonces (RFC 9449 section 9). `DpopConfig::with_nonces` takes a
+  `DpopNonces` (`issue`, `verify`); a proof without a valid nonce is answered with 401
+  `use_dpop_nonce` and a `DPoP-Nonce` header. `BearerError::UseDpopNonce` is new.
+  `komainu_application::DpopNonceConfig` gains `issue` and `verify`, and `Komainu::dpop_nonces()`
+  returns them as a `DpopNonces`, so a nonce from the token endpoint is also valid at a resource
+  server.
+- `komainu credential-data` (`set`, `show`, `list`, `ready`, `delete`) manages the claims that Credentials
+  are issued with, kept per user and Credential configuration in the new `credential_data` table
+  (run `komainu migrate`). `set` reads a JSON object from standard input and rejects the claims the
+  issuer sets itself (`vct`, `iss`, `sub`, `cnf`, `status` and more) and unknown `$` keys.
 - `komainu-status-list` has a Status List checker for the verifying side: `StatusListChecker::check`
   fetches a Status List Token through a `StatusListFetcher`, verifies it against `TrustAnchors`,
   caches the list and returns the `Status` at a `StatusListRef` (`CheckError` says why not). It does
@@ -440,6 +493,9 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- Breaking (new values): `komainu_domain::CredentialKeyUsage` (also `komainu::CredentialKeyUsage`) has a new
+  variant `StatusList` (`"status-list"`) and is now `#[non_exhaustive]`. An exhaustive `match`
+  outside komainu needs a `_` arm.
 - Breaking (arguments): `PushedAuthorizationService::push` takes the `DPoP` header value
   (`dpop_proof: Option<&str>`); pass `None` for no proof.
 - Breaking (new values): `PushedAuthorizationError::InvalidDpopProof` and

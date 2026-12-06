@@ -1,0 +1,115 @@
+# komainu configuration for the OpenID4VCI conformance run (conformance/vci/run.sh).
+# Mounted at /etc/komainu/komainu.toml; /pki is conformance/vci/.work/pki (read only).
+# Secrets come from the environment (.work/komainu.env): KOMAINU_DATABASE__URL,
+# KOMAINU_SIGNING__ENCRYPTION_KEY, KOMAINU_DPOP__NONCE_SECRET,
+# KOMAINU_CREDENTIAL_ISSUER__NONCE_SECRET and KOMAINU_CREDENTIAL_ISSUER__ISSUER_STATE_SECRET.
+
+[server]
+listen = "0.0.0.0:8080"
+public_base_url = "https://komainu.test"
+
+[ops]
+listen = "0.0.0.0:9090"
+
+[session]
+ttl_secs = 3600
+
+[oauth]
+require_pushed_authorization_requests = true
+require_state = false
+
+[signing]
+algorithms = ["ES256"]
+
+[credential_keys]
+mdoc_trust_anchors = "/pki/issuer/ca.crt"
+sd_jwt_vc_trust_anchors = "/pki/issuer/ca.crt"
+status_list_trust_anchors = "/pki/issuer/ca.crt"
+
+[credential_issuer]
+batch_size = 2
+deferred = true
+notification = true
+key_attestation_trust_anchors = "/pki/wallet/ca.crt"
+display_name = "komainu conformance"
+display_locale = "en"
+
+[credential_issuer.status_list]
+bits = 1
+list_size = 1024
+ttl_secs = 300
+validity_secs = 86400
+
+[credential_issuer.request_encryption]
+keys = "/pki/issuer/request-encryption.jwks"
+enc_values = ["A128GCM", "A256GCM"]
+required = false
+
+[credential_issuer.response_encryption]
+enc_values = ["A128GCM", "A256GCM"]
+required = false
+
+[[credential_issuer.configurations]]
+id = "eu.europa.ec.eudi.pid.1"
+format = "dc+sd-jwt"
+vct = "urn:eudi:pid:1"
+scope = "eu.europa.ec.eudi.pid.1"
+proof_signing_algs = ["ES256"]
+key_attestations = "optional"
+display_name = "PID (SD-JWT VC)"
+
+[[credential_issuer.configurations.claims]]
+path = ["given_name"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["family_name"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["birthdate"]
+
+[[credential_issuer.configurations]]
+id = "org.iso.18013.5.1.mDL"
+format = "mso_mdoc"
+doctype = "org.iso.18013.5.1.mDL"
+scope = "org.iso.18013.5.1.mDL"
+proof_signing_algs = ["ES256"]
+key_attestations = "optional"
+display_name = "mDL"
+
+[[credential_issuer.configurations.claims]]
+path = ["org.iso.18013.5.1", "family_name"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["org.iso.18013.5.1", "given_name"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["org.iso.18013.5.1", "birth_date"]
+
+[dpop]
+
+[wallet_attestation]
+combined_mode = true
+status_check = false
+
+[wallet_attestation.clients]
+"komainu-conformance-1" = "/pki/wallet/ca.crt"
+"komainu-conformance-2" = "/pki/wallet/ca.crt"
+
+[[scopes]]
+name = "eu.europa.ec.eudi.pid.1"
+description = "PID as SD-JWT VC"
+
+[[scopes]]
+name = "org.iso.18013.5.1.mDL"
+description = "mDL as mdoc"
+
+[cleanup]
+enabled = false
+
+[log]
+format = "json"
+filter = "info"

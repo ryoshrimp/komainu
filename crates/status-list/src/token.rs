@@ -89,6 +89,8 @@ pub async fn build_jwt(
     signer: &dyn StatusListSigner,
 ) -> Result<String, TokenError> {
     let ttl = check(claims)?;
+    let owned = signer.for_token().await?;
+    let signer = owned.as_deref().unwrap_or(signer);
     let mut header = Map::new();
     header.insert("alg".into(), signer.algorithm().as_str().into());
     header.insert("typ".into(), "statuslist+jwt".into());
@@ -141,6 +143,8 @@ pub async fn build_cwt(
     signer: &dyn StatusListSigner,
 ) -> Result<Vec<u8>, TokenError> {
     let ttl = check(claims)?;
+    let owned = signer.for_token().await?;
+    let signer = owned.as_deref().unwrap_or(signer);
     if signer.algorithm() != Algorithm::Es256 {
         return Err(TokenError::UnsupportedAlgorithm);
     }

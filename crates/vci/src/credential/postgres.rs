@@ -1,12 +1,11 @@
 //! The Postgres [`IssuanceStore`].
 
-use std::borrow::Cow;
 use std::io;
 
 use komainu_resource_server::BoxFuture;
 use serde_json::Value;
-use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
-use sqlx::{PgPool, SqlSafeStr};
+use sqlx::PgPool;
+use sqlx::migrate::MigrateError;
 use time::OffsetDateTime;
 
 use super::store::{IdHash, IssuanceStore, IssuanceStoreError, IssuedCredentials, PendingIssuance};
@@ -55,16 +54,7 @@ impl PostgresIssuanceStore {
     ///
     /// Fails if the database rejects a migration.
     pub async fn migrate(&self) -> Result<(), MigrateError> {
-        let issuance = Migration::new(
-            1,
-            Cow::Borrowed("issuance"),
-            MigrationType::Simple,
-            include_str!("../../migrations/0001_issuance.sql").into_sql_str(),
-            false,
-        );
-        let mut migrator = Migrator::with_migrations(vec![issuance]);
-        migrator.dangerous_set_table_name("_komainu_vci_migrations");
-        migrator.run(&self.pool).await
+        crate::migrations::migrator().run(&self.pool).await
     }
 
     /// Deletes expired transactions and notification records. Returns how many rows went.

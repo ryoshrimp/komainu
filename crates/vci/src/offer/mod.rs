@@ -7,6 +7,8 @@
 
 #[cfg(feature = "credential-offer")]
 mod endpoint;
+#[cfg(all(feature = "postgres", feature = "credential-offer"))]
+mod postgres;
 #[cfg(feature = "qr")]
 mod qr;
 #[cfg(feature = "credential-offer")]
@@ -23,6 +25,8 @@ use crate::metadata::{CredentialIssuerMetadata, parse_identifier};
 
 #[cfg(feature = "credential-offer")]
 pub use endpoint::{CredentialOfferEndpoint, PublishError};
+#[cfg(all(feature = "postgres", feature = "credential-offer"))]
+pub use postgres::PostgresCredentialOfferStore;
 #[cfg(feature = "qr")]
 pub use qr::{QrError, qr_svg};
 #[cfg(feature = "credential-offer")]

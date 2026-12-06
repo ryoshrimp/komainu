@@ -835,6 +835,18 @@ impl DpopNonceConfig {
         &self.secret
     }
 
+    /// Issues a nonce valid at `now` (the one the token endpoint hands out).
+    #[must_use]
+    pub fn issue(&self, now: time::OffsetDateTime) -> String {
+        crate::dpop::issue_nonce(self, now)
+    }
+
+    /// Whether `value` is a nonce of this configuration that is valid at `now`.
+    #[must_use]
+    pub fn verify(&self, value: &str, now: time::OffsetDateTime) -> bool {
+        crate::dpop::verify_nonce(self, value, now)
+    }
+
     /// How long an issued nonce stays valid.
     #[must_use]
     pub fn lifetime(&self) -> std::time::Duration {

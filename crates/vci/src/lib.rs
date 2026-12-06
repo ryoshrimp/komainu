@@ -13,6 +13,8 @@ mod future;
 mod jwt_vc_issuer;
 mod key_attestation;
 mod metadata;
+#[cfg(feature = "postgres")]
+mod migrations;
 mod nonce;
 mod offer;
 mod proof;
@@ -66,6 +68,12 @@ pub use komainu_resource_server::{BearerLayer, Clock, SystemClock, VerifiedToken
 pub use komainu_status_list as status_list;
 pub use metadata::{CredentialIssuerMetadata, CredentialIssuerMetadataBuilder};
 pub use nonce::{NonceIssuer, NonceKey};
+#[cfg(all(feature = "postgres", feature = "credential-offer"))]
+#[cfg_attr(
+    docsrs,
+    doc(cfg(all(feature = "postgres", feature = "credential-offer")))
+)]
+pub use offer::PostgresCredentialOfferStore;
 pub use offer::{
     AuthorizationCodeGrant, CredentialOffer, CredentialOfferBuilder, CredentialOfferError,
     OfferUri, PreAuthorizedCodeGrant, TxCode, TxCodeInputMode,

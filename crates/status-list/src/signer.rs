@@ -29,6 +29,21 @@ pub trait StatusListSigner: Send + Sync + 'static {
     ///
     /// [`SignerError`] when signing failed. Its `Display` is logged.
     fn sign<'a>(&'a self, message: &'a [u8]) -> BoxFuture<'a, Result<Vec<u8>, SignerError>>;
+
+    /// A signer for one token, fetched just before the token is built: its algorithm, kid and
+    /// x5c are written into the header and it signs the token. `None` (the default) uses `self`.
+    ///
+    /// This lets a signer whose key changes over time (a key in a database, for example) fix the
+    /// key and its certificate for one token, as [`StatusListSigner::x5c`] is not asynchronous.
+    ///
+    /// # Errors
+    ///
+    /// [`SignerError`] when no signer could be fetched. Its `Display` is logged.
+    fn for_token<'a>(
+        &'a self,
+    ) -> BoxFuture<'a, Result<Option<Box<dyn StatusListSigner>>, SignerError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// Signs with a key in memory. `kid` is the key's `kid`.

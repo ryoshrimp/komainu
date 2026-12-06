@@ -1,0 +1,62 @@
+{
+  "alias": "@alias@",
+  "description": "komainu Credential Issuer, @format_name@ (HAIP)",
+  "vci": {
+    "credential_issuer_url": "https://komainu.test",
+    "credential_configuration_id": "@configuration@"
+  },
+  "client": {
+    "client_id": "komainu-conformance-1",
+    "scope": "@configuration@",
+    "jwks": { "keys": [ @client1_jwk@ ] }
+  },
+  "client2": {
+    "client_id": "komainu-conformance-2",
+    "scope": "@configuration@",
+    "jwks": { "keys": [ @client2_jwk@ ] }
+  },
+  "client_attestation": {
+    "issuer": "https://client-attester.example.org/",
+    "attester_jwks": { "keys": [ @attester_jwk@ ] },
+    "key_attestation_jwks": { "keys": [ @key_attestation_jwk@ ] }
+  },
+  "browser": [
+    {
+      "match": "https://komainu.test/authorize*",
+      "tasks": [
+        {
+          "task": "Sign in",
+          "match": "https://komainu.test/login*",
+          "optional": true,
+          "commands": [
+            ["text", "name", "username", "alice"],
+            ["text", "name", "password", "alice-password"],
+            ["click", "css", "button[type=submit]"]
+          ]
+        },
+        {
+          "task": "Allow",
+          "match": "https://komainu.test/consent*",
+          "optional": true,
+          "commands": [
+            ["click", "css", "button[value=approve]"]
+          ]
+        },
+        {
+          "task": "Verify Complete",
+          "match": "https://*/test/a/@alias@/callback*",
+          "commands": [
+            ["wait", "id", "submission_complete", 10]
+          ]
+        }
+      ]
+    }
+  ],
+  "credential": {
+    "trust_anchor_pem": "@issuer_ca@",
+    "status_list_trust_anchor_pem": "@issuer_ca@"
+  },
+  "options": {
+    "browsercontrol_css_enable": false
+  }
+}

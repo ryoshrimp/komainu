@@ -96,7 +96,9 @@ Grants and endpoints:
   [Encrypted Credential Requests and Responses](docs/getting-started.md#encrypted-credential-requests-and-responses-optional).
   The authorization server accepts `authorization_details` of type
   `openid_credential` and returns `credential_identifiers` when you give
-  `KomainuBuilder::credential_datasets`. A library only: `komainu-server` does not serve it.
+  `KomainuBuilder::credential_datasets`. `komainu-server` serves a Credential Issuer when the
+  configuration has a `[credential_issuer]` section
+  ([config/komainu.example.toml](config/komainu.example.toml)).
 - mdoc issuance (ISO/IEC 18013-5, issuer side; checklist
   [docs/security/iso18013-5.md](docs/security/iso18013-5.md)): the `komainu-mdoc` crate builds
   `IssuerSigned` (items, MSO, `issuerAuth`), and with the feature `mso-mdoc` the Credential Endpoint
@@ -112,7 +114,10 @@ Grants and endpoints:
   the authorization request takes `issuer_state` (checked by `CredentialDatasets`). `komainu-vci`
   builds the Credential Offer and its `openid-credential-offer://` URI, serves it by reference
   (feature `credential-offer`) and draws a QR code (feature `qr`); the `vci` feature of `komainu`
-  turns them on. A library only: `komainu-server` does not turn the grant on. Anonymous access
+  turns them on. `komainu-server` does not turn the grant on, but it makes Credential Offers for
+  the authorization code grant with `komainu credential-offer create`. The OpenID Foundation
+  OID4VCI HAIP test plan can be run against `komainu-server`
+  ([docs/conformance/oid4vci.md](docs/conformance/oid4vci.md)). Anonymous access
   (no `client_id`) is not supported
 - Extension points: `ExtensionGrant` and `ExtensionClientAuth` add a grant type or a client
   authentication method to the token endpoint, registered with `KomainuBuilder::grant_handler` and
@@ -205,8 +210,9 @@ Grants and endpoints:
   reuse, changes statuses, keeps them in memory or Postgres, and serves the tokens and the
   Aggregation with an axum `Router`. With the feature `status-list` of `komainu-vci` (and of
   `komainu`), the Credential Endpoint gives every Credential a Status List entry and writes its
-  `status` claim. A library only: `komainu-server` does not serve it, there is no HTTP API to
-  change a status, and the Verifier side (fetching and checking a token) is not included
+  `status` claim. `komainu-server` serves the lists with `[credential_issuer.status_list]` and
+  changes a status with `komainu credential-status set`; there is no HTTP API to change a status,
+  and the Verifier side (fetching and checking a token) is not included
 
 Operations:
 

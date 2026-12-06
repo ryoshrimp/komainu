@@ -9,6 +9,7 @@ use crate::signing_key::{PublicJwk, SealedPrivateKey, SigningAlgorithm, SigningK
 /// What a credential signing key issues.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum CredentialKeyUsage {
     /// mdoc (ISO/IEC 18013-5) Document Signer key.
     Mdoc,
@@ -16,15 +17,18 @@ pub enum CredentialKeyUsage {
     SdJwtVc,
     /// P-256 key that decrypts VCI Credential Requests (JWE, `ECDH-ES`). It has no certificate.
     RequestEncryption,
+    /// Signs Status List Tokens (Token Status List). It carries a certificate.
+    StatusList,
 }
 
 impl CredentialKeyUsage {
-    /// "mdoc" / "sd-jwt-vc" / "request-encryption"
+    /// "mdoc" / "sd-jwt-vc" / "request-encryption" / "status-list"
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Mdoc => "mdoc",
             Self::SdJwtVc => "sd-jwt-vc",
             Self::RequestEncryption => "request-encryption",
+            Self::StatusList => "status-list",
         }
     }
 
@@ -47,6 +51,7 @@ impl FromStr for CredentialKeyUsage {
             "mdoc" => Ok(Self::Mdoc),
             "sd-jwt-vc" => Ok(Self::SdJwtVc),
             "request-encryption" => Ok(Self::RequestEncryption),
+            "status-list" => Ok(Self::StatusList),
             _ => Err(DomainError::invalid(
                 "credential_key_usage",
                 "unknown value",

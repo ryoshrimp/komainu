@@ -32,7 +32,24 @@ pub struct Komainu {
     signing_keys: Option<Arc<SigningKeyService>>,
     credential_keys: Option<CredentialKeyService>,
     #[cfg(feature = "http")]
+    dpop_nonces: Option<Arc<dyn komainu_resource_server::DpopNonces>>,
+    #[cfg(feature = "http")]
     state: AppState,
+}
+
+/// Lets a resource server on the same secret accept the nonces of the token endpoint.
+#[cfg(feature = "http")]
+struct ApplicationDpopNonces(komainu_application::DpopNonceConfig);
+
+#[cfg(feature = "http")]
+impl komainu_resource_server::DpopNonces for ApplicationDpopNonces {
+    fn issue(&self, now: time::OffsetDateTime) -> String {
+        self.0.issue(now)
+    }
+
+    fn verify(&self, value: &str, now: time::OffsetDateTime) -> bool {
+        self.0.verify(value, now)
+    }
 }
 
 impl Komainu {
@@ -84,6 +101,14 @@ impl Komainu {
     /// [`StoreCredentialSigner`](crate::StoreCredentialSigner).
     pub fn credential_keys(&self) -> Option<&CredentialKeyService> {
         self.credential_keys.as_ref()
+    }
+
+    /// The DPoP nonces of `ApplicationConfig::dpop`, for
+    /// `komainu_resource_server::DpopConfig::with_nonces`: a nonce from the token endpoint is
+    /// accepted by a resource server too. `None` when the nonce is not enabled.
+    #[cfg(feature = "http")]
+    pub fn dpop_nonces(&self) -> Option<Arc<dyn komainu_resource_server::DpopNonces>> {
+        self.dpop_nonces.clone()
     }
 
     /// The router with the authorization server endpoints. Every call returns a new router
@@ -538,6 +563,12 @@ impl KomainuBuilder {
             other => other,
         };
 
+        #[cfg(feature = "http")]
+        let dpop_nonces = application_config.dpop.nonce().map(|nonce| {
+            Arc::new(ApplicationDpopNonces(nonce.clone()))
+                as Arc<dyn komainu_resource_server::DpopNonces>
+        });
+
         if application_config.client_metadata_document.enabled
             && metadata_document_fetcher.is_none()
         {
@@ -636,6 +667,8 @@ impl KomainuBuilder {
             pre_authorization,
             signing_keys,
             credential_keys,
+            #[cfg(feature = "http")]
+            dpop_nonces,
             #[cfg(feature = "http")]
             state,
         })

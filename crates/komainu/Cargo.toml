@@ -11,7 +11,7 @@ categories = ["authentication", "web-programming::http-server"]
 
 [features]
 default = ["http", "postgres", "std", "reqwest"]
-http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server"]
+http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server", "komainu-resource-server/dpop"]
 postgres = ["dep:komainu-adapter-postgres", "komainu-status-list?/postgres", "komainu-vci?/postgres"]
 std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]
@@ -30,6 +30,7 @@ status-list = ["vci", "komainu-vci/status-list", "dep:komainu-status-list", "kom
 komainu-domain.workspace = true
 komainu-application.workspace = true
 komainu-jose.workspace = true
+time.workspace = true
 komainu-http = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 komainu-resource-server = { workspace = true, optional = true }
@@ -65,6 +66,10 @@ name = "credential_keys"
 required-features = ["http", "std", "mso-mdoc", "test-util"]
 
 [[test]]
+name = "status_list_signer"
+required-features = ["http", "std", "status-list", "test-util"]
+
+[[test]]
 name = "pre_authorized_flow"
 required-features = ["http", "std", "vci"]
 
@@ -90,7 +95,6 @@ komainu-resource-server = { workspace = true, features = ["jwt"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 tower.workspace = true
 http-body-util.workspace = true
-time.workspace = true
 base64.workspace = true
 serde_json.workspace = true
 

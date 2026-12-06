@@ -53,6 +53,8 @@ pub struct Settings {
     pub metadata: MetadataConfig,
     /// `Some` when `[wallet_attestation].clients` has entries.
     pub wallet_attestation: Option<komainu::application::WalletAttestationConfig>,
+    /// `Some` when `[credential_issuer]` is present.
+    pub credential_issuer: Option<crate::config::CredentialIssuerSettings>,
 }
 
 /// Maps `[registration]` to the policy. `unused_client_ttl_secs = 0` means no automatic deletion.
@@ -133,6 +135,7 @@ impl Settings {
     ///
     /// The scope names and descriptions must have passed `config::validate`.
     pub fn from_config(config: Config) -> anyhow::Result<Self> {
+        let credential_issuer = crate::config::credential_issuer_settings(&config)?;
         let Config {
             server,
             ops,
@@ -149,6 +152,7 @@ impl Settings {
             metadata,
             scopes,
             authorization_details_types,
+            credential_issuer: _,
             cleanup,
             log,
         } = config;
@@ -274,6 +278,7 @@ impl Settings {
                 &wallet_attestation,
                 &dpop,
             )?,
+            credential_issuer,
         })
     }
 }
@@ -309,6 +314,32 @@ pub fn services(
     credential_keys: Option<CredentialKeyConfig>,
     wallet_attestation: Option<komainu::application::WalletAttestationConfig>,
 ) -> anyhow::Result<Services> {
+    services_with_datasets(
+        store,
+        application,
+        http,
+        key_sealer,
+        metadata_document_fetcher,
+        metadata,
+        credential_keys,
+        wallet_attestation,
+        None,
+    )
+}
+
+/// [`services`] with the `CredentialDatasets` of the Credential Issuer (`[credential_issuer]`).
+#[allow(clippy::too_many_arguments)]
+pub fn services_with_datasets(
+    store: PgUnitOfWorkFactory,
+    application: ApplicationConfig,
+    http: HttpConfig,
+    key_sealer: Option<Arc<dyn KeySealer>>,
+    metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
+    metadata: MetadataConfig,
+    credential_keys: Option<CredentialKeyConfig>,
+    wallet_attestation: Option<komainu::application::WalletAttestationConfig>,
+    credential_datasets: Option<Arc<dyn komainu::application::port::CredentialDatasets>>,
+) -> anyhow::Result<Services> {
     let mut builder = Komainu::builder()
         .store(store)
         .application_config(application)
@@ -325,6 +356,9 @@ pub fn services(
     }
     if let Some(config) = wallet_attestation {
         builder = builder.wallet_attestation(config);
+    }
+    if let Some(datasets) = credential_datasets {
+        builder = builder.credential_datasets(datasets);
     }
     let komainu = builder.build()?;
     Ok(Services { komainu })

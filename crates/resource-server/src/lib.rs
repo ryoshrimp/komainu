@@ -38,7 +38,9 @@ pub use clock::{Clock, SystemClock};
 pub use config::{BearerConfig, BearerConfigError};
 pub use confirmation::Confirmation;
 #[cfg(feature = "dpop")]
-pub use dpop::{DpopConfig, DpopConfigError, DpopMode, DpopReplayCache, InMemoryDpopReplayCache};
+pub use dpop::{
+    DpopConfig, DpopConfigError, DpopMode, DpopNonces, DpopReplayCache, InMemoryDpopReplayCache,
+};
 pub use error::{BearerError, InvalidRequestReason};
 pub use extract::{BearerToken, bearer_from_form, bearer_from_headers};
 pub use layer::{BearerLayer, BearerService};

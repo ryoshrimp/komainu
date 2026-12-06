@@ -4,6 +4,9 @@
 pub mod cleanup;
 pub mod cli;
 pub mod config;
+pub(crate) mod credential_data;
+pub(crate) mod credential_issuer;
+pub(crate) mod issuer_state;
 pub mod ops;
 pub mod rotation;
 pub mod serve;
@@ -130,6 +133,49 @@ async fn execute(cli: Cli) -> Result<(), Exit> {
                 .expect("credential keys are enabled");
             cli::credential_key::run(service, command).await
         }
+        Command::CredentialData(command) => {
+            let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
+            let repository = credential_data::CredentialDataRepository::new(pool.clone());
+            let formats = credential_data::formats(settings.credential_issuer.as_ref());
+            let credential_keys = if settings.credential_issuer.is_some() {
+                Some(settings.credential_keys.load().map_err(Exit::usage)?)
+            } else {
+                None
+            };
+            let services = services_on(settings, pool, credential_keys)?;
+            cli::credential_data::run(services.komainu.admin(), &repository, formats, command).await
+        }
+        Command::CredentialStatus(command) => {
+            let Some((issuer, status)) = settings.credential_issuer.as_ref().and_then(|issuer| {
+                issuer
+                    .status_list
+                    .clone()
+                    .map(|status| (issuer.issuer.clone(), status))
+            }) else {
+                return Err(Exit::usage(
+                    "credential-status needs [credential_issuer.status_list] in the configuration",
+                ));
+            };
+            let config = settings.credential_keys.load().map_err(Exit::usage)?;
+            let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
+            let services = services_on(settings, pool.clone(), Some(config))?;
+            let keys = services
+                .komainu
+                .credential_keys()
+                .expect("credential keys are enabled");
+            let manager = credential_issuer::status_list_manager(&issuer, &status, &pool, keys)
+                .map_err(Exit::runtime)?;
+            cli::credential_status::run(services.komainu.admin(), &manager, command).await
+        }
+        Command::CredentialOffer(command) => {
+            let pg = settings.pg;
+            cli::credential_offer::run(
+                settings.credential_issuer.as_ref(),
+                async || connect(&pg).await.map_err(Exit::runtime),
+                command,
+            )
+            .await
+        }
     }
 }
 
@@ -138,7 +184,27 @@ async fn connect_services(
     credential_keys: Option<komainu::CredentialKeyConfig>,
 ) -> Result<wiring::Services, Exit> {
     let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
-    wiring::services(
+    services_on(settings, pool, credential_keys)
+}
+
+fn services_on(
+    settings: Settings,
+    pool: sqlx::PgPool,
+    credential_keys: Option<komainu::CredentialKeyConfig>,
+) -> Result<wiring::Services, Exit> {
+    // The CLI knows the `openid_credential` authorization details type like `serve` does.
+    let datasets = settings
+        .credential_issuer
+        .as_ref()
+        .map(|issuer| {
+            credential_issuer::ServerCredentialDatasets::new(issuer).map(|datasets| {
+                std::sync::Arc::new(datasets)
+                    as std::sync::Arc<dyn komainu::application::port::CredentialDatasets>
+            })
+        })
+        .transpose()
+        .map_err(Exit::runtime)?;
+    wiring::services_with_datasets(
         PgUnitOfWorkFactory::new(pool),
         settings.application,
         settings.http,
@@ -147,6 +213,7 @@ async fn connect_services(
         settings.metadata,
         credential_keys,
         settings.wallet_attestation,
+        datasets,
     )
     .map_err(Exit::runtime)
 }

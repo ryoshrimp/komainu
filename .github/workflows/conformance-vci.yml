@@ -1,0 +1,65 @@
+name: Conformance (OID4VCI)
+
+# Runs the OpenID Foundation OID4VCI HAIP issuer test plan against komainu-server.
+# Manual or weekly; it is not a required check and does not run on pull requests.
+on:
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: Plan to run
+        type: choice
+        default: all
+        options: [all, haip-sdjwt-wallet, haip-sdjwt-issuer, haip-mdoc-wallet, haip-mdoc-issuer]
+  schedule:
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plans:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plans.outputs.matrix }}
+    steps:
+      - id: plans
+        env:
+          PLAN: ${{ inputs.plan || 'all' }}
+        run: |
+          if [ "$PLAN" = all ]; then
+            echo 'matrix=["haip-sdjwt-wallet","haip-sdjwt-issuer","haip-mdoc-wallet","haip-mdoc-issuer"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "matrix=[\"$PLAN\"]" >> "$GITHUB_OUTPUT"
+          fi
+
+  conformance:
+    needs: plans
+    # ubuntu-24.04 so that the glibc of the build host matches RUNTIME_IMAGE (ubuntu:24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        plan: ${{ fromJSON(needs.plans.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - uses: Swatinem/rust-cache@v2
+      - name: Build komainu
+        run: cargo build --release -p komainu-server
+      - name: Run the plan
+        env:
+          PLAN: ${{ matrix.plan }}
+        run: conformance/vci/run.sh "$PLAN"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-vci-${{ matrix.plan }}
+          path: conformance/vci/.work/results
+          if-no-files-found: ignore
