@@ -3,6 +3,7 @@ use crate::port::StoreError;
 
 /// Errors of the token endpoint (RFC 6749 §5.2).
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum TokenError {
     #[error("invalid_request")]
     InvalidRequest,
@@ -35,6 +36,13 @@ pub enum TokenError {
     /// header; see `TokenService::dpop_nonce`.
     #[error("use_dpop_nonce")]
     UseDpopNonce,
+    /// The client must put the challenge into its next proof (400). The HTTP layer sends it in
+    /// the `OAuth-Client-Attestation-Challenge` header.
+    #[error("use_attestation_challenge")]
+    UseAttestationChallenge { challenge: String },
+    /// The client must get a fresh attestation (400).
+    #[error("use_fresh_attestation")]
+    UseFreshAttestation,
     #[error("store error: {0}")]
     Server(StoreError),
 }
@@ -70,6 +78,8 @@ impl TokenError {
             Self::TemporarilyUnavailable => "temporarily_unavailable",
             Self::InvalidDpopProof => "invalid_dpop_proof",
             Self::UseDpopNonce => "use_dpop_nonce",
+            Self::UseAttestationChallenge { .. } => "use_attestation_challenge",
+            Self::UseFreshAttestation => "use_fresh_attestation",
             Self::Server(_) => "server_error",
         }
     }
@@ -83,6 +93,7 @@ impl From<StoreError> for TokenError {
 
 /// Errors of the revocation endpoint (RFC 7009 §2.2.1, RFC 6749 §5.2).
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum RevocationError {
     #[error("invalid_request")]
     InvalidRequest,
@@ -95,6 +106,14 @@ pub enum RevocationError {
     /// Same meaning as [`TokenError::TemporarilyUnavailable`].
     #[error("temporarily_unavailable")]
     TemporarilyUnavailable,
+    /// Same meaning as [`TokenError::UseAttestationChallenge`]: the client must put the
+    /// challenge into its next proof (400). The HTTP layer sends it in the
+    /// `OAuth-Client-Attestation-Challenge` header.
+    #[error("use_attestation_challenge")]
+    UseAttestationChallenge { challenge: String },
+    /// Same meaning as [`TokenError::UseFreshAttestation`].
+    #[error("use_fresh_attestation")]
+    UseFreshAttestation,
     /// The store failed; the cause is logged by the HTTP layer, not shown to the client.
     #[error("store error: {0}")]
     Server(StoreError),
@@ -109,6 +128,8 @@ impl RevocationError {
             Self::InvalidClient { .. } => "invalid_client",
             Self::InvalidGrant => "invalid_grant",
             Self::TemporarilyUnavailable => "temporarily_unavailable",
+            Self::UseAttestationChallenge { .. } => "use_attestation_challenge",
+            Self::UseFreshAttestation => "use_fresh_attestation",
             Self::Server(_) => "server_error",
         }
     }
@@ -122,6 +143,7 @@ impl From<StoreError> for RevocationError {
 
 /// Errors of the introspection endpoint (RFC 7662 §2.3, RFC 6749 §5.2).
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum IntrospectionError {
     #[error("invalid_request")]
     InvalidRequest,
@@ -132,6 +154,14 @@ pub enum IntrospectionError {
     /// Same meaning as [`TokenError::TemporarilyUnavailable`].
     #[error("temporarily_unavailable")]
     TemporarilyUnavailable,
+    /// Same meaning as [`TokenError::UseAttestationChallenge`]: the client must put the
+    /// challenge into its next proof (400). The HTTP layer sends it in the
+    /// `OAuth-Client-Attestation-Challenge` header.
+    #[error("use_attestation_challenge")]
+    UseAttestationChallenge { challenge: String },
+    /// Same meaning as [`TokenError::UseFreshAttestation`].
+    #[error("use_fresh_attestation")]
+    UseFreshAttestation,
     #[error("store error: {0}")]
     Server(StoreError),
 }
@@ -143,6 +173,8 @@ impl IntrospectionError {
             Self::InvalidRequest => "invalid_request",
             Self::InvalidClient { .. } => "invalid_client",
             Self::TemporarilyUnavailable => "temporarily_unavailable",
+            Self::UseAttestationChallenge { .. } => "use_attestation_challenge",
+            Self::UseFreshAttestation => "use_fresh_attestation",
             Self::Server(_) => "server_error",
         }
     }

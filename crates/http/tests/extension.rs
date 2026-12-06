@@ -9,9 +9,9 @@ use axum::http::{Request, StatusCode, header};
 use common::*;
 use komainu_application::port::BoxFuture;
 use komainu_application::{
-    ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest, CredentialNames,
-    ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision, GrantRejection,
-    PresentedClientCredentials,
+    ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest, ClientAuthVerified,
+    CredentialNames, ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision,
+    GrantRejection, PresentedClientCredentials,
 };
 use komainu_domain::{GrantType, ScopeSet, TokenEndpointAuthMethod};
 use komainu_http::HttpConfig;
@@ -69,19 +69,24 @@ impl ExtensionClientAuth for Attest {
     fn verify<'a>(
         &'a self,
         request: ClientAuthRequest<'a>,
-    ) -> BoxFuture<'a, Result<(), ClientAuthRejection>> {
+    ) -> BoxFuture<'a, Result<ClientAuthVerified, ClientAuthRejection>> {
         SEEN.lock()
             .unwrap()
             .push((request.endpoint, request.endpoint_url.to_owned()));
-        let bad = request
+        let mode = request
             .presented
             .header("x-attest")
-            .is_some_and(|v| v.ends_with(":bad"));
+            .and_then(|v| v.split_once(':'))
+            .map(|(_, mode)| mode.to_owned());
         Box::pin(async move {
-            if bad {
-                Err(ClientAuthRejection::Invalid { reason: "bad" })
-            } else {
-                Ok(())
+            match mode.as_deref() {
+                Some("bad") => Err(ClientAuthRejection::Invalid { reason: "bad" }),
+                Some("challenge") => Err(ClientAuthRejection::UseChallenge {
+                    challenge: "chal-1".to_owned(),
+                }),
+                Some("fresh") => Err(ClientAuthRejection::UseFreshAttestation),
+                Some("unavailable") => Err(ClientAuthRejection::Unavailable { reason: "status" }),
+                _ => Ok(ClientAuthVerified::new()),
             }
         })
     }
@@ -242,4 +247,69 @@ async fn extension_authentication_works_at_every_endpoint() {
         assert_eq!(bad.status, StatusCode::UNAUTHORIZED, "{uri}: {}", bad.body);
         assert!(bad.body.contains("invalid_client"), "{uri}: {}", bad.body);
     }
+}
+
+/// `use_attestation_challenge`, `use_fresh_attestation` and `temporarily_unavailable` at every
+/// endpoint, with the challenge header and `no-store`.
+#[tokio::test]
+async fn the_new_rejections_are_answered_at_every_endpoint() {
+    for (uri, body) in [
+        ("/token", "grant_type=client_credentials"),
+        ("/revoke", "token=abc"),
+        ("/introspect", "token=abc"),
+        ("/par", "response_type=code"),
+    ] {
+        let h = harness();
+        let c = client(&h).await;
+        let send = |mode: &str| h.send(endpoint_request(uri, &format!("{}:{mode}", c.id()), body));
+
+        let reply = send("challenge").await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{uri}");
+        assert!(
+            reply.body.contains("\"use_attestation_challenge\""),
+            "{uri}"
+        );
+        assert_eq!(
+            reply.headers["oauth-client-attestation-challenge"], "chal-1",
+            "{uri}"
+        );
+        assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store", "{uri}");
+
+        let reply = send("fresh").await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{uri}");
+        assert!(reply.body.contains("\"use_fresh_attestation\""), "{uri}");
+        assert!(
+            !reply
+                .headers
+                .contains_key("oauth-client-attestation-challenge"),
+            "{uri}"
+        );
+
+        let reply = send("unavailable").await;
+        assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+        assert!(reply.body.contains("temporarily_unavailable"), "{uri}");
+        assert!(
+            reply
+                .body
+                .contains("The server is temporarily unable to authenticate the client."),
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_repeated_credential_header_is_invalid_request() {
+    let h = harness();
+    let c = client(&h).await;
+    let request = Request::builder()
+        .method("POST")
+        .uri("/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("X-Attest", c.id())
+        .header("X-Attest", c.id())
+        .body(Body::from("grant_type=client_credentials"))
+        .unwrap();
+    let reply = h.send(request).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
+    assert!(reply.body.contains("invalid_request"));
 }

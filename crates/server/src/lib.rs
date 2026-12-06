@@ -143,6 +143,7 @@ async fn connect_services(
         settings.metadata_document_fetcher,
         settings.metadata,
         credential_keys,
+        settings.wallet_attestation,
     )
     .map_err(Exit::runtime)
 }

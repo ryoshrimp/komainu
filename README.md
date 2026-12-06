@@ -137,6 +137,13 @@ Grants and endpoints:
   (RS256 or ES256) with its private key, and komainu verifies it with the public keys registered
   for the client, either as an inline JWK Set (`--jwks-file`) or as a `jwks_uri` that komainu
   fetches and caches (`--jwks-uri`). Used on `/token`, `/revoke` and `/introspect`
+- Wallet Attestation client authentication
+  ([draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-attestation-based-client-auth-12),
+  HAIP 1.0 §4.4.1): a wallet authenticates with an attestation signed by its wallet provider and a
+  proof of possession (`attest_jwt_client_auth`, and `attest_jwt_client_auth_dpop` with a DPoP proof
+  at `/token`). Optional `POST /challenge`, a Token Status List check, and refresh tokens bound to the
+  instance key. Off until `[wallet_attestation]` has a client; see
+  [docs/security/wallet-attestation.md](docs/security/wallet-attestation.md)
 - JWT bearer authorization grant ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) §2.1,
   [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)): a client exchanges an assertion signed by a
   trusted external issuer (`komainu issuer`) for an access token. The assertion's `sub` is mapped
@@ -548,7 +555,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-application` | use cases and the ports (traits) they need |
 | `komainu-adapter-postgres` | PostgreSQL implementation of the ports, with migrations |
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
-| `komainu-adapter-reqwest` | `ReqwestJwksFetcher` and `ReqwestMetadataDocumentFetcher`, which fetch client `jwks_uri` and client ID metadata documents |
+| `komainu-adapter-reqwest` | `ReqwestJwksFetcher`, `ReqwestMetadataDocumentFetcher` and `ReqwestStatusListFetcher`, which fetch client `jwks_uri`, client ID metadata documents and Status List Tokens |
 | `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
 | `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`) with its own `Router`; with the feature `credential-endpoint`, the Credential Endpoint (immediate issuance of `dc+sd-jwt`, and `mso_mdoc` with the feature `mso-mdoc`); with `credential-offer`, the Credential Offer endpoint and store; with `qr`, `qr_svg`; with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` (plus `komainu-resource-server` and `komainu-sd-jwt` with that feature, and `komainu-status-list` with the feature `status-list`) |
 | `komainu-http` | axum router and screens |

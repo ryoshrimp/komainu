@@ -370,6 +370,39 @@ variable `KOMAINU_DPOP__NONCE_SECRET` to the file. With a secret, the token endp
 proof without a valid nonce with `use_dpop_nonce` and a `DPoP-Nonce` header. See
 [docs/security/rfc9449.md](security/rfc9449.md).
 
+## Wallet Attestation (optional)
+
+A wallet (an OpenID4VCI client) can authenticate with a Client Attestation that its wallet provider
+signed, and a proof that it holds the key in the attestation
+(draft-ietf-oauth-attestation-based-client-auth-12, HAIP 1.0 section 4.4.1). The section is off until
+`clients` has an entry, one PEM file of trust anchors (the wallet provider's CA) per `client_id`:
+
+```toml
+[wallet_attestation]
+pop_iat_window_secs = 60         # how far a PoP's iat may be from now, 1 to 600
+max_attestation_age_secs = 0     # 0: only the attestation's exp limits it
+combined_mode = true             # also accept attest_jwt_client_auth_dpop (a DPoP proof at /token)
+advertise_pop_methods = false    # add client_attestation_pop_methods_supported to the metadata
+status_check = true              # false: an attestation with a status claim fails with 503
+status_max_cache_secs = 300      # 1 to 3600
+challenge_secret = ""            # standard base64, 32 bytes or more. Empty: no POST /challenge
+challenge_lifetime_secs = 300    # 10 to 3600
+challenge_required = false       # needs challenge_secret, and [dpop] nonce_secret with combined_mode
+
+[wallet_attestation.clients]
+"https://wallet.example/product" = "/etc/komainu/wallet-trust-anchors.pem"
+```
+
+Register each wallet product with its `client_id` and one of the two methods:
+
+```sh
+komainu client create --name wallet --type confidential \
+  --auth-method attest_jwt_client_auth --client-id https://wallet.example/product
+```
+
+Prefer the environment variable `KOMAINU_WALLET_ATTESTATION__CHALLENGE_SECRET` to the file for the
+secret. See [docs/security/wallet-attestation.md](security/wallet-attestation.md).
+
 ## Token introspection
 
 A resource server can ask komainu whether an access token is active with `POST /introspect`

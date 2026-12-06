@@ -17,15 +17,18 @@ use komainu_domain::{
 use time::OffsetDateTime;
 
 use super::access_jwt::{AccessTokenSigners, IssueAt};
+use super::auth::AuthenticatedClient;
 use super::grant::GrantHandler;
 use super::{Endpoint, Step, TokenError, TokenRequest, TokenService, enrich_details};
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
 use crate::authorization_details::validate_new;
+use crate::capabilities::RESERVED_METADATA_MEMBERS;
 use crate::config::ApplicationConfig;
 use crate::context::RequestContext;
 use crate::ids::new_uuid_v7;
 use crate::port::{
-    AuthorizationDetailEnrichContext, AuthorizationDetailStage, BoxFuture, StoreError, UnitOfWork,
+    AssertionKind, AuthorizationDetailEnrichContext, AuthorizationDetailStage, BoxFuture,
+    RecordOutcome, StoreError, UnitOfWork, UsedAssertion,
 };
 use crate::support::{AuditEventExt, audit_event, truncate_chars};
 
@@ -137,6 +140,30 @@ pub trait ExtensionClientAuth: Send + Sync + 'static {
     /// collide with a built-in method or another extension.
     fn credential_names(&self) -> CredentialNames;
 
+    /// Further `token_endpoint_auth_method` values this extension verifies, besides `method()`.
+    /// Each must follow the same rules as `method()` (not built-in, not registered twice).
+    fn additional_methods(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// The method names to list in the `*_auth_methods_supported` metadata. Default: `method()`
+    /// then `additional_methods()`. Each must be one of those (others fail
+    /// `validate_extensions`). Lets an extension keep accepting a method it no longer
+    /// advertises.
+    fn advertised_methods(&self) -> Vec<String> {
+        std::iter::once(self.method().to_owned())
+            .chain(self.additional_methods())
+            .collect()
+    }
+
+    /// Members added to the authorization server metadata. `issuer` has no trailing `/`. A
+    /// member name must not be in `RESERVED_METADATA_MEMBERS` nor be returned by another
+    /// extension. The value depends on `issuer` only: it is the same on every call.
+    fn metadata(&self, issuer: &str) -> serde_json::Map<String, serde_json::Value> {
+        let _ = issuer;
+        serde_json::Map::new()
+    }
+
     /// Values advertised in `*_auth_signing_alg_values_supported`.
     fn signing_alg_values(&self) -> Vec<String> {
         Vec::new()
@@ -157,7 +184,7 @@ pub trait ExtensionClientAuth: Send + Sync + 'static {
     fn verify<'a>(
         &'a self,
         request: ClientAuthRequest<'a>,
-    ) -> BoxFuture<'a, Result<(), ClientAuthRejection>>;
+    ) -> BoxFuture<'a, Result<ClientAuthVerified, ClientAuthRejection>>;
 }
 
 /// Header names (matched without regard to case) and form parameter names.
@@ -242,6 +269,11 @@ impl fmt::Debug for PresentedClientCredentials {
 pub struct ClientAuthRequest<'a> {
     /// The client named by `identify`, already checked to be active and to use this method.
     pub client: &'a Client,
+    /// The method the client is registered with: `method()` or one of `additional_methods()`.
+    pub method: &'a str,
+    /// At the token endpoint, the JWK Thumbprint (RFC 7638) of the key of the DPoP proof the
+    /// core has verified. `None` without a proof, and at the other endpoints.
+    pub dpop_jkt: Option<&'a Jkt>,
     pub presented: &'a PresentedClientCredentials,
     pub endpoint: ClientAuthEndpoint,
     /// The issuer without a trailing `/`.
@@ -261,18 +293,77 @@ pub enum ClientAuthEndpoint {
     PushedAuthorization,
 }
 
+/// What `ExtensionClientAuth::verify` returns on success.
+#[derive(Debug, Default)]
+#[non_exhaustive]
+pub struct ClientAuthVerified {
+    used_jti: Option<(String, OffsetDateTime)>,
+    instance_key: Option<Jkt>,
+}
+
+impl ClientAuthVerified {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Asks the core to record `jti` as used until `expires_at` (replay protection). `jti` must
+    /// be 1 to 255 bytes.
+    #[must_use]
+    pub fn with_used_jti(mut self, jti: String, expires_at: OffsetDateTime) -> Self {
+        self.used_jti = Some((jti, expires_at));
+        self
+    }
+
+    /// The JWK Thumbprint (RFC 7638) of the key that proved possession for this client
+    /// instance. Refresh tokens issued on this authentication are bound to it, and a refresh
+    /// must authenticate with the same key.
+    #[must_use]
+    pub fn with_instance_key(mut self, jkt: Jkt) -> Self {
+        self.instance_key = Some(jkt);
+        self
+    }
+}
+
 /// Why `ExtensionClientAuth::verify` refused.
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 #[non_exhaustive]
 pub enum ClientAuthRejection {
     /// The credentials are wrong. The response is `invalid_client`; `reason` is audited.
     #[error("invalid client: {reason}")]
     Invalid { reason: &'static str },
+    /// The client must put a fresh challenge into its proof. `challenge` is sent back in the
+    /// `OAuth-Client-Attestation-Challenge` header. The response is 400
+    /// `use_attestation_challenge`.
+    #[error("use_attestation_challenge")]
+    UseChallenge { challenge: String },
+    /// The client must get a fresh attestation. The response is 400 `use_fresh_attestation`.
+    #[error("use_fresh_attestation")]
+    UseFreshAttestation,
+    /// The credentials could not be checked now (a dependency failed). The response is 503
+    /// `temporarily_unavailable`. `reason` is audited and logged.
+    #[error("client authentication unavailable: {reason}")]
+    Unavailable { reason: &'static str },
     /// An internal failure. The response is `server_error`.
     ///
     /// The message is logged and audited: do not put secrets in it.
     #[error("extension client authentication failed: {0}")]
     Failed(#[source] Box<dyn Error + Send + Sync>),
+}
+
+/// Does not print the challenge.
+impl fmt::Debug for ClientAuthRejection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid { reason } => f.debug_struct("Invalid").field("reason", reason).finish(),
+            Self::UseChallenge { .. } => f.debug_struct("UseChallenge").finish_non_exhaustive(),
+            Self::UseFreshAttestation => f.write_str("UseFreshAttestation"),
+            Self::Unavailable { reason } => f
+                .debug_struct("Unavailable")
+                .field("reason", reason)
+                .finish(),
+            Self::Failed(e) => f.debug_tuple("Failed").field(e).finish(),
+        }
+    }
 }
 
 /// An extension that cannot be registered.
@@ -324,24 +415,44 @@ pub fn validate_extensions(
         }
         seen.push(name);
     }
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     let mut headers: Vec<String> = Vec::new();
     let mut parameters: Vec<String> = Vec::new();
+    let mut members: Vec<String> = Vec::new();
     for auth in auths {
         let name = auth.method();
-        if name
-            .parse::<TokenEndpointAuthMethod>()
-            .is_ok_and(|m| !matches!(m, TokenEndpointAuthMethod::Extension(_)))
-        {
-            return Err(bad(name, "clashes with a built-in authentication method"));
+        let additional = auth.additional_methods();
+        for method in std::iter::once(name).chain(additional.iter().map(String::as_str)) {
+            if method
+                .parse::<TokenEndpointAuthMethod>()
+                .is_ok_and(|m| !matches!(m, TokenEndpointAuthMethod::Extension(_)))
+            {
+                return Err(bad(method, "clashes with a built-in authentication method"));
+            }
+            if ExtensionName::new(method).is_err() {
+                return Err(bad(method, "must be 1 to 255 printable ASCII characters"));
+            }
+            if seen.iter().any(|s| s == method) {
+                return Err(bad(method, "registered twice"));
+            }
+            seen.push(method.to_owned());
         }
-        if ExtensionName::new(name).is_err() {
-            return Err(bad(name, "must be 1 to 255 printable ASCII characters"));
+        let mut advertised_seen: Vec<String> = Vec::new();
+        for advertised in auth.advertised_methods() {
+            if advertised_seen.contains(&advertised) {
+                return Err(bad(&advertised, "advertised twice"));
+            }
+            advertised_seen.push(advertised.clone());
+            if advertised != name && !additional.contains(&advertised) {
+                return Err(bad(&advertised, "advertised but not verified"));
+            }
         }
-        if seen.contains(&name) {
-            return Err(bad(name, "registered twice"));
+        for (member, _) in auth.metadata("https://issuer.invalid") {
+            if RESERVED_METADATA_MEMBERS.contains(&member.as_str()) || members.contains(&member) {
+                return Err(bad(&member, "metadata member collides"));
+            }
+            members.push(member);
         }
-        seen.push(name);
         let names = auth.credential_names();
         for header in names.headers.iter().map(|h| h.to_ascii_lowercase()) {
             if RESERVED_CREDENTIALS.contains(&header.as_str()) || headers.contains(&header) {
@@ -390,6 +501,7 @@ impl GrantHandler for ExtensionGrantAdapter {
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
         dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
         Box::pin(service.extension_grant(
             ctx,
@@ -397,7 +509,7 @@ impl GrantHandler for ExtensionGrantAdapter {
             client,
             request,
             signers,
-            dpop,
+            (dpop, instance_key),
             (self.inner.as_ref(), &self.name),
         ))
     }
@@ -419,6 +531,34 @@ impl ExtensionAuth {
 
     pub(crate) fn method(&self) -> TokenEndpointAuthMethod {
         TokenEndpointAuthMethod::Extension(self.name.clone())
+    }
+
+    /// `method()` and the `additional_methods()`.
+    pub(crate) fn methods(&self) -> Vec<TokenEndpointAuthMethod> {
+        let mut all = vec![self.method()];
+        all.extend(
+            self.inner
+                .additional_methods()
+                .into_iter()
+                .filter_map(|m| ExtensionName::new(m).ok())
+                .map(TokenEndpointAuthMethod::Extension),
+        );
+        all
+    }
+
+    /// The methods to list in the metadata, in the order of `advertised_methods()`.
+    pub(crate) fn advertised(&self) -> Vec<TokenEndpointAuthMethod> {
+        self.inner
+            .advertised_methods()
+            .into_iter()
+            .filter_map(|m| ExtensionName::new(m).ok())
+            .map(TokenEndpointAuthMethod::Extension)
+            .collect()
+    }
+
+    /// Whether a client registered with `method` authenticates with this extension.
+    pub(crate) fn accepts(&self, method: &TokenEndpointAuthMethod) -> bool {
+        self.methods().contains(method)
     }
 }
 
@@ -447,7 +587,7 @@ impl TokenService {
         client: &Client,
         request: &TokenRequest,
         signers: &AccessTokenSigners,
-        dpop: Option<&Jkt>,
+        (dpop, instance_key): (Option<&Jkt>, Option<&Jkt>),
         (extension, name): (&dyn ExtensionGrant, &ExtensionName),
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
@@ -547,6 +687,7 @@ impl TokenService {
                     signers,
                     access_jkt: dpop,
                     refresh_jkt: None,
+                    instance_jkt: instance_key,
                 },
             )
             .await?;
@@ -579,13 +720,20 @@ impl TokenService {
     }
 
     /// Step 3 for an extension method: finds the extension whose credentials are present,
-    /// then checks the client and asks the extension to verify.
+    /// checks the client, asks the extension to verify, records the `jti` it asks for, and
+    /// returns the request's unit of work.
+    ///
+    /// `verify` may fetch over HTTP, so no unit of work is open while it runs: the client is
+    /// read in a short unit of work first, and read again in the request's after the `jti` is
+    /// recorded (and committed in its own unit of work: the replay stays recorded even if the
+    /// request fails later).
     pub(super) async fn authenticate_extension(
         &self,
         ctx: &RequestContext,
         presented: &PresentedClientCredentials,
         endpoint: Endpoint,
-    ) -> Result<(Box<dyn UnitOfWork>, Client), TokenError> {
+        dpop_jkt: Option<&Jkt>,
+    ) -> Result<AuthenticatedClient, TokenError> {
         let identified = self
             .auth_methods
             .extensions()
@@ -598,32 +746,28 @@ impl TokenService {
                 basic_attempted: false,
             });
         };
-        let method = ext.name.as_str();
         let client_id = truncate_chars(&client_id, 256);
         let presented_id = client_id.as_str();
-        let reject = |reason: &'static str| async move {
-            self.fail_authentication(ctx, method, Some(presented_id), Some(reason))
+        // The audited method is the one the client is registered with; the extension's own
+        // name until the client is known.
+        let reject = |method: String, reason: &'static str| async move {
+            self.fail_authentication(ctx, &method, Some(presented_id), Some(reason))
                 .await?;
             Err(TokenError::InvalidClient {
                 basic_attempted: false,
             })
         };
         let Ok(id) = komainu_domain::ClientId::try_new(client_id.clone()) else {
-            return reject("unknown_client").await;
+            return reject(ext.name.as_str().to_owned(), "unknown_client").await;
         };
-        let mut uow = self.deps.store.begin().await?;
-        let Some(client) = uow.clients().find(&id).await? else {
-            drop(uow);
-            return reject("unknown_client").await;
+        let client = match self.find_extension_client(ext, &id).await? {
+            Ok((uow, client)) => {
+                drop(uow);
+                client
+            }
+            Err((method, reason)) => return reject(method, reason).await,
         };
-        if !client.is_active() {
-            drop(uow);
-            return reject("disabled").await;
-        }
-        if client.auth_method() != ext.method() {
-            drop(uow);
-            return reject("method_mismatch").await;
-        }
+        let method = client.auth_method().as_str().to_owned();
         let issuer = self.own_issuer();
         let kind = match endpoint {
             Endpoint::Token => ClientAuthEndpoint::Token,
@@ -636,6 +780,8 @@ impl TokenService {
             .inner
             .verify(ClientAuthRequest {
                 client: &client,
+                method: &method,
+                dpop_jkt,
                 presented,
                 endpoint: kind,
                 issuer,
@@ -643,15 +789,92 @@ impl TokenService {
                 now: self.deps.clock.now(),
             })
             .await;
-        match verified {
-            Ok(()) => Ok((uow, client)),
-            Err(ClientAuthRejection::Invalid { reason }) => {
-                drop(uow);
-                reject(reason).await
+        let verified = match verified {
+            Ok(verified) => verified,
+            Err(ClientAuthRejection::Invalid { reason }) => return reject(method, reason).await,
+            Err(ClientAuthRejection::UseChallenge { challenge }) => {
+                self.fail_authentication(
+                    ctx,
+                    &method,
+                    Some(presented_id),
+                    Some("use_attestation_challenge"),
+                )
+                .await?;
+                return Err(TokenError::UseAttestationChallenge { challenge });
+            }
+            Err(ClientAuthRejection::UseFreshAttestation) => {
+                self.fail_authentication(
+                    ctx,
+                    &method,
+                    Some(presented_id),
+                    Some("use_fresh_attestation"),
+                )
+                .await?;
+                return Err(TokenError::UseFreshAttestation);
+            }
+            Err(ClientAuthRejection::Unavailable { reason }) => {
+                tracing::warn!(method = %method, reason, "client authentication unavailable");
+                self.fail_authentication(ctx, &method, Some(presented_id), Some(reason))
+                    .await?;
+                return Err(TokenError::TemporarilyUnavailable);
             }
             Err(ClientAuthRejection::Failed(e)) => {
-                Err(TokenError::Server(StoreError::Other(e.to_string())))
+                return Err(TokenError::Server(StoreError::Other(e.to_string())));
             }
+        };
+        if let Some((jti, expires_at)) = verified.used_jti {
+            if jti.is_empty() || jti.len() > 255 {
+                return reject(method, "invalid_jti").await;
+            }
+            let used = UsedAssertion {
+                kind: AssertionKind::ExtensionClientAuthentication,
+                issuer: client_id.clone(),
+                jti,
+                expires_at,
+            };
+            let mut record_uow = self.deps.store.begin().await?;
+            if record_uow.used_assertions().record(&used).await? == RecordOutcome::Replayed {
+                drop(record_uow);
+                return reject(method, "replayed").await;
+            }
+            record_uow.commit().await?;
         }
+        // The client may have changed while `verify` ran: the premises it verified are gone.
+        match self.find_extension_client(ext, &id).await? {
+            Ok((uow, client)) => {
+                if client.auth_method().as_str() != method {
+                    drop(uow);
+                    return reject(method, "method_mismatch").await;
+                }
+                Ok(AuthenticatedClient {
+                    uow,
+                    client,
+                    instance_key: verified.instance_key,
+                })
+            }
+            Err((method, reason)) => reject(method, reason).await,
+        }
+    }
+
+    /// Reads the client in a new unit of work and checks that it is active and registered with
+    /// a method of `ext`. `Err` carries the method to audit and the reason.
+    async fn find_extension_client(
+        &self,
+        ext: &ExtensionAuth,
+        id: &komainu_domain::ClientId,
+    ) -> Result<Result<(Box<dyn UnitOfWork>, Client), (String, &'static str)>, StoreError> {
+        let mut uow = self.deps.store.begin().await?;
+        let own = ext.name.as_str().to_owned();
+        let Some(client) = uow.clients().find(id).await? else {
+            return Ok(Err((own, "unknown_client")));
+        };
+        let registered = client.auth_method().as_str().to_owned();
+        if !client.is_active() {
+            return Ok(Err((registered, "disabled")));
+        }
+        if !ext.accepts(&client.auth_method()) {
+            return Ok(Err((registered, "method_mismatch")));
+        }
+        Ok(Ok((uow, client)))
     }
 }

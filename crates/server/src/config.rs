@@ -1,9 +1,10 @@
 //! Configuration: defaults, TOML file, `KOMAINU_` environment variables, and validation.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -12,7 +13,10 @@ use figment::Figment;
 use figment::providers::{Env, Format, Toml};
 use komainu::AesGcmKeySealer;
 use komainu::adapter_std::OsSecureRandom;
-use komainu::application::{DpopNonceSecret, DpopPolicy, HostPattern, RegistrationMode};
+use komainu::application::{
+    AttestationChallengeConfig, ChallengeSecret, DpopNonceSecret, DpopPolicy, HostPattern,
+    RegistrationMode, WalletAttestationConfig,
+};
 use komainu::domain::{
     AccessTokenFormat, AuthorizationDetailType, GrantType, ResourceUri, ScopeToken, Secret,
     SigningAlgorithm, TokenEndpointAuthMethod,
@@ -143,6 +147,8 @@ pub struct Config {
     pub signing: SigningSection,
     pub credential_keys: CredentialKeysSection,
     pub dpop: DpopSection,
+    #[serde(default)]
+    pub wallet_attestation: WalletAttestationSection,
     pub clients: ClientsConfig,
     pub registration: RegistrationConfig,
     pub client_metadata_document: ClientMetadataDocumentConfig,
@@ -275,6 +281,43 @@ impl DpopSection {
     /// Whether server-provided nonces are turned on.
     pub fn nonce_enabled(&self) -> bool {
         !self.nonce_secret.expose_secret_ref().trim().is_empty()
+    }
+}
+
+/// `[wallet_attestation]` (Attestation-Based Client Authentication). Off unless `clients` has
+/// entries. The defaults differ from the library's in one place: `status_check` is on.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct WalletAttestationSection {
+    pub pop_iat_window_secs: u64,
+    /// 0: only `exp` limits the attestation.
+    pub max_attestation_age_secs: u64,
+    pub combined_mode: bool,
+    pub advertise_pop_methods: bool,
+    pub status_check: bool,
+    pub status_max_cache_secs: u64,
+    /// Standard base64, 32 bytes or more. Empty: no challenge endpoint.
+    pub challenge_secret: Secret<String>,
+    pub challenge_lifetime_secs: u64,
+    pub challenge_required: bool,
+    /// `client_id` to the path of a PEM file of trust anchors.
+    pub clients: BTreeMap<String, PathBuf>,
+}
+
+impl Default for WalletAttestationSection {
+    fn default() -> Self {
+        Self {
+            pop_iat_window_secs: 60,
+            max_attestation_age_secs: 0,
+            combined_mode: true,
+            advertise_pop_methods: false,
+            status_check: true,
+            status_max_cache_secs: 300,
+            challenge_secret: Secret::new(String::new()),
+            challenge_lifetime_secs: 300,
+            challenge_required: false,
+            clients: BTreeMap::new(),
+        }
     }
 }
 
@@ -602,6 +645,7 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
     validate_extension_points(&config.oauth)?;
     validate_signing(&config.signing)?;
     dpop_policy(&config.dpop)?;
+    wallet_attestation_config(&config.wallet_attestation, &config.dpop)?;
     metadata_config(&config.metadata)?;
     if config.metadata.signed_metadata && !config.signing.enabled() {
         return Err(invalid(
@@ -935,6 +979,101 @@ pub fn dpop_policy(dpop: &DpopSection) -> Result<DpopPolicy, ConfigError> {
         .map_err(|_| invalid("dpop.nonce_lifetime_secs must be between 10 and 3600"))
 }
 
+/// Builds the `WalletAttestationConfig` of `[wallet_attestation]`, reading the trust anchor
+/// files. `None` when `clients` is empty. Never puts `challenge_secret` into a message.
+pub fn wallet_attestation_config(
+    section: &WalletAttestationSection,
+    dpop: &DpopSection,
+) -> Result<Option<WalletAttestationConfig>, ConfigError> {
+    use std::time::Duration;
+    let range = |name: &str, value: u64, min: u64, max: u64| {
+        if (min..=max).contains(&value) {
+            Ok(Duration::from_secs(value))
+        } else {
+            Err(invalid(format!(
+                "wallet_attestation.{name} must be between {min} and {max}"
+            )))
+        }
+    };
+    let mut config = WalletAttestationConfig::new()
+        .pop_iat_window(range(
+            "pop_iat_window_secs",
+            section.pop_iat_window_secs,
+            1,
+            600,
+        )?)
+        .combined_mode(section.combined_mode)
+        .advertise_pop_methods(section.advertise_pop_methods);
+    if section.max_attestation_age_secs > 0 {
+        config = config.max_attestation_age(Duration::from_secs(section.max_attestation_age_secs));
+    }
+    if section.status_check {
+        config = config.status_checking(range(
+            "status_max_cache_secs",
+            section.status_max_cache_secs,
+            1,
+            3600,
+        )?);
+    }
+    let lifetime = range(
+        "challenge_lifetime_secs",
+        section.challenge_lifetime_secs,
+        10,
+        3600,
+    )?;
+    let secret = section.challenge_secret.expose_secret_ref().trim();
+    if secret.is_empty() {
+        if section.challenge_required {
+            return Err(invalid(
+                "wallet_attestation.challenge_required needs wallet_attestation.challenge_secret",
+            ));
+        }
+    } else {
+        let bytes = STANDARD.decode(secret).map_err(|_| {
+            invalid(
+                "wallet_attestation.challenge_secret must be in standard base64 (see `komainu key generate-encryption-key`)",
+            )
+        })?;
+        let secret = ChallengeSecret::new(bytes).map_err(|_| {
+            invalid("wallet_attestation.challenge_secret must be at least 32 bytes")
+        })?;
+        let challenges = AttestationChallengeConfig::new(secret, lifetime)
+            .map_err(|_| invalid("wallet_attestation.challenge_lifetime_secs is out of range"))?
+            .required(section.challenge_required);
+        config = config.challenges(challenges);
+    }
+    if section.clients.is_empty() {
+        return Ok(None);
+    }
+    if section.challenge_required && section.combined_mode && !dpop.nonce_enabled() {
+        return Err(invalid(
+            "wallet_attestation.challenge_required with combined_mode needs dpop.nonce_secret \
+             (or set combined_mode = false)",
+        ));
+    }
+    for (client_id, path) in &section.clients {
+        komainu::domain::ClientId::try_new(client_id.clone()).map_err(|e| {
+            invalid(format!(
+                "wallet_attestation.clients \"{client_id}\": not a valid client_id ({e})"
+            ))
+        })?;
+        let pem = std::fs::read_to_string(path).map_err(|e| {
+            invalid(format!(
+                "wallet_attestation.clients \"{client_id}\": {}: {e}",
+                path.display()
+            ))
+        })?;
+        let anchors = TrustAnchors::from_pem(&pem).map_err(|e| {
+            invalid(format!(
+                "wallet_attestation.clients \"{client_id}\": {}: {e}",
+                path.display()
+            ))
+        })?;
+        config = config.trust(client_id.clone(), anchors);
+    }
+    Ok(Some(config))
+}
+
 /// Never puts `signing.encryption_key` into a message.
 fn validate_signing(signing: &SigningSection) -> Result<(), ConfigError> {
     if signing.enabled()
@@ -1253,8 +1392,8 @@ mod tests {
         if section == "[signing]" {
             let base = EXAMPLE.replace("[signing]\n", "");
             format!("{base}\n[signing]\n{extra}\n")
-        } else if section == "[dpop]" {
-            format!("{EXAMPLE}\n[dpop]\n{extra}\n")
+        } else if section == "[dpop]" || section == "[wallet_attestation]" {
+            format!("{EXAMPLE}\n{section}\n{extra}\n")
         } else {
             EXAMPLE.replace(section, &format!("{section}\n{extra}"))
         }
@@ -1264,6 +1403,103 @@ mod tests {
         let file = with_section(section, extra);
         jail.create_file("komainu.toml", &file).expect("write");
         load_validated(jail)
+    }
+
+    #[test]
+    fn wallet_attestation_is_off_by_default() {
+        Jail::expect_with(|jail| {
+            jail.create_file("komainu.toml", EXAMPLE)?;
+            let config = load_validated(jail).expect("valid");
+            let section = &config.wallet_attestation;
+            assert!(section.clients.is_empty());
+            assert!(section.status_check);
+            assert!(section.combined_mode);
+            assert!(
+                wallet_attestation_config(section, &config.dpop)
+                    .expect("config")
+                    .is_none()
+            );
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn wallet_attestation_settings_are_validated() {
+        Jail::expect_with(|jail| {
+            let pem = jail.directory().join("anchors.pem");
+            let ca = komainu::jose::x509::test_util::TestCa::iaca(
+                komainu::jose::x509::test_util::TestCurve::P256,
+                time::OffsetDateTime::now_utc(),
+            );
+            std::fs::write(&pem, ca.certificate_pem()).expect("pem");
+            let clients = format!(
+                "[wallet_attestation.clients]\n\"https://wallet.example/product\" = \"{}\"",
+                pem.display()
+            );
+            let secret = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU=";
+            let ok = with_extra(
+                jail,
+                "[wallet_attestation]",
+                &format!(
+                    "pop_iat_window_secs = 600\nchallenge_secret = \"{secret}\"\n\
+                     challenge_lifetime_secs = 10\ncombined_mode = false\n\
+                     challenge_required = true\n{clients}"
+                ),
+            )
+            .expect("valid");
+            let built = wallet_attestation_config(&ok.wallet_attestation, &ok.dpop)
+                .expect("config")
+                .expect("some");
+            assert!(format!("{built:?}").contains("https://wallet.example/product"));
+            assert!(!format!("{ok:?}").contains(secret));
+            // The default (`status_check = true`) turns the status check on.
+            let default = with_extra(jail, "[wallet_attestation]", &clients).expect("valid");
+            let built = wallet_attestation_config(&default.wallet_attestation, &default.dpop)
+                .expect("config")
+                .expect("some");
+            let ca_clock = std::sync::Arc::new(komainu_testkit::FixedClock::new(
+                time::OffsetDateTime::now_utc(),
+            ));
+            let auth =
+                komainu::application::WalletAttestationAuth::new(built, ca_clock).expect("auth");
+            assert!(auth.status_checking_enabled());
+            // A section without clients is off even with other settings.
+            let off = with_extra(jail, "[wallet_attestation]", "pop_iat_window_secs = 30")
+                .expect("valid");
+            assert!(
+                wallet_attestation_config(&off.wallet_attestation, &off.dpop)
+                    .expect("config")
+                    .is_none()
+            );
+            let bad = [
+                format!("pop_iat_window_secs = 0\n{clients}"),
+                format!("pop_iat_window_secs = 601\n{clients}"),
+                format!("status_max_cache_secs = 0\n{clients}"),
+                format!("status_max_cache_secs = 3601\n{clients}"),
+                format!("challenge_lifetime_secs = 9\n{clients}"),
+                format!("challenge_secret = \"AAAA\"\n{clients}"),
+                format!("challenge_secret = \"not base64!\"\n{clients}"),
+                // required without a secret
+                format!("challenge_required = true\n{clients}"),
+                // required with combined mode needs DPoP nonces
+                format!("challenge_secret = \"{secret}\"\nchallenge_required = true\n{clients}"),
+                // an invalid client_id
+                format!("[wallet_attestation.clients]\n\"\" = \"{}\"", pem.display()),
+                // unreadable and malformed PEM files
+                "[wallet_attestation.clients]\n\"a\" = \"/nonexistent/anchors.pem\"".to_owned(),
+                format!(
+                    "[wallet_attestation.clients]\n\"a\" = \"{}\"",
+                    jail.directory().join("komainu.toml").display()
+                ),
+            ];
+            for extra in bad {
+                assert!(
+                    with_extra(jail, "[wallet_attestation]", &extra).is_err(),
+                    "{extra}"
+                );
+            }
+            Ok(())
+        });
     }
 
     #[test]

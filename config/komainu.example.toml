@@ -91,6 +91,23 @@ allow_private_use_redirect_schemes = false   # true accepts native-app schemes s
 #                               # (`komainu key generate-encryption-key` makes one; prefer KOMAINU_DPOP__NONCE_SECRET)
 # nonce_lifetime_secs = 300     # 10 to 3600
 
+# Attestation-Based Client Authentication (draft-ietf-oauth-attestation-based-client-auth).
+# Turned on when `clients` has an entry. Register each wallet with
+# `komainu client create --type confidential --auth-method attest_jwt_client_auth --client-id <id>`.
+# [wallet_attestation]
+# pop_iat_window_secs = 60          # 1 to 600
+# max_attestation_age_secs = 0      # 0: only the attestation's exp limits it
+# combined_mode = true              # also accept attest_jwt_client_auth_dpop
+# advertise_pop_methods = false     # add the PoP methods to the metadata
+# status_check = true               # false: an attestation with a status claim fails with 503
+# status_max_cache_secs = 300       # 1 to 3600
+# challenge_secret = ""             # 32 bytes or more in standard base64; empty: no POST /challenge
+#                                   # (prefer KOMAINU_WALLET_ATTESTATION__CHALLENGE_SECRET)
+# challenge_lifetime_secs = 300     # 10 to 3600
+# challenge_required = false        # needs challenge_secret, and dpop.nonce_secret with combined_mode
+# [wallet_attestation.clients]
+# "https://wallet.example/product" = "/etc/komainu/wallet-trust-anchors.pem"  # client_id = PEM of trust anchors
+
 # Optional members of the authorization server metadata (RFC 8414).
 # [metadata]
 # service_documentation = "https://docs.example.com/"  # human-readable documentation; absolute http(s) URL

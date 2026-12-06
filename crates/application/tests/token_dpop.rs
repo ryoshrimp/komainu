@@ -144,6 +144,7 @@ fn introspection_shows_the_binding() {
     let rs = register(
         &fx,
         komainu_application::RegisterClient {
+            client_id: None,
             introspection_allowed: true,
             introspection_resources: vec![api.clone()],
             ..confidential(&ALL_GRANTS)

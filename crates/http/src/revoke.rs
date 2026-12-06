@@ -67,18 +67,8 @@ async fn revoke_inner(
         Err(TokenError::Server(source)) => {
             return (failure(&RevocationError::Server(source)), None);
         }
-        // client_authentication only returns the variants above; anything else is a malformed request.
-        Err(
-            TokenError::InvalidRequest
-            | TokenError::InvalidGrant
-            | TokenError::UnauthorizedClient
-            | TokenError::UnsupportedGrantType
-            | TokenError::InvalidScope
-            | TokenError::InvalidTarget(_)
-            | TokenError::InvalidAuthorizationDetails(_)
-            | TokenError::InvalidDpopProof
-            | TokenError::UseDpopNonce,
-        ) => return (failure(&RevocationError::InvalidRequest), None),
+        // client_authentication only returns the variants above; anything else (the enum is non-exhaustive) is a malformed request.
+        Err(_) => return (failure(&RevocationError::InvalidRequest), None),
     };
     let client_id = cors::public_client_id(&authentication);
     let response = match state.token.revoke(ctx, authentication, request).await {

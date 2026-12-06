@@ -55,6 +55,7 @@ fn access_of(tokens: &TokenResponse) -> String {
 
 fn introspector() -> RegisterClient {
     RegisterClient {
+        client_id: None,
         authorization_details_types: Vec::new(),
         introspection_allowed: true,
         introspection_resources: vec![ResourceUri::try_new(API).unwrap()],
@@ -65,6 +66,7 @@ fn introspector() -> RegisterClient {
 /// A target client whose tokens are meant for `API`.
 fn target() -> RegisterClient {
     RegisterClient {
+        client_id: None,
         authorization_details_types: Vec::new(),
         access_token_audiences: vec![ResourceUri::try_new(API).unwrap()],
         ..confidential(&ALL_GRANTS)
@@ -118,6 +120,7 @@ fn opaque_access_token_is_active() {
 fn only_a_token_for_the_callers_resources_is_active() {
     let fx = Fixture::new();
     let both = |resources: &[&str]| RegisterClient {
+        client_id: None,
         introspection_resources: resources
             .iter()
             .map(|r| ResourceUri::try_new(*r).unwrap())
@@ -129,6 +132,7 @@ fn only_a_token_for_the_callers_resources_is_active() {
     let client = register(
         &fx,
         RegisterClient {
+            client_id: None,
             authorization_details_types: Vec::new(),
             access_token_audiences: vec![
                 ResourceUri::try_new(API).unwrap(),
@@ -307,6 +311,7 @@ fn not_allowed_client_is_invalid_client_and_audited() {
     let post = register(
         &fx,
         RegisterClient {
+            client_id: None,
             authorization_details_types: Vec::new(),
             auth_method: komainu_domain::TokenEndpointAuthMethod::ClientSecretPost,
             ..confidential(&ALL_GRANTS)
@@ -402,6 +407,7 @@ fn jwt_fixture() -> Fixture {
 
 fn jwt_client(audiences: &[&str]) -> RegisterClient {
     RegisterClient {
+        client_id: None,
         authorization_details_types: Vec::new(),
         access_token_format: AccessTokenFormat::Jwt,
         access_token_audiences: audiences
@@ -479,6 +485,7 @@ fn assertion_aud_must_include_the_introspection_endpoint() {
     let id = block_on(fx.admin.register_client(
         &ctx(),
         RegisterClient {
+            client_id: None,
             authorization_details_types: Vec::new(),
             introspection_allowed: true,
             introspection_resources: vec![ResourceUri::try_new(API).unwrap()],
@@ -543,6 +550,7 @@ fn response_env(algorithms: &[SigningAlgorithm]) -> Fixture {
 
 fn introspector_with(alg: SigningAlgorithm) -> RegisterClient {
     RegisterClient {
+        client_id: None,
         authorization_details_types: Vec::new(),
         introspection_signed_response_alg: alg,
         ..introspector()
@@ -619,6 +627,7 @@ fn jwt_response_for_a_token_of_another_resource_is_inactive() {
     let other = register(
         &fx,
         RegisterClient {
+            client_id: None,
             authorization_details_types: Vec::new(),
             introspection_resources: vec![ResourceUri::try_new(API2).unwrap()],
             ..introspector_with(SigningAlgorithm::Rs256)

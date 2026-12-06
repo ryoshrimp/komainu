@@ -11,7 +11,7 @@
 //! | `std` (default) | [`adapter_std`]: system clock, OS randomness, Argon2id hasher; builder defaults |
 //! | `postgres` (default) | [`adapter_postgres`]: the PostgreSQL store |
 //! | `http` (default) | [`http`]: the axum router and the screens; [`Komainu::router`]; [`resource_server`]: Bearer token helpers and protected resource metadata (without the `jwt` and `introspection` verifiers) |
-//! | `reqwest` (default) | [`adapter_reqwest`]: SSRF-safe fetchers of `jwks_uri` and client ID metadata documents; the builder's default fetchers |
+//! | `reqwest` (default) | [`adapter_reqwest`]: SSRF-safe fetchers of `jwks_uri`, client ID metadata documents and Status List Tokens; the builder's default fetchers |
 //! | `vci` | `vci`: `komainu-vci` (Credential Issuer metadata, Nonce Endpoint, Credential Endpoint for SD-JWT VC, the Deferred Credential and Notification Endpoints, and the Credential Offer with its QR code), with its features `credential-endpoint`, `credential-offer` and `qr`; with `postgres`, its `PostgresIssuanceStore` |
 //! | `status-list` | `status_list`: `komainu-status-list` (Token Status List, draft-ietf-oauth-status-list-21), and `CredentialEndpointBuilder::status_list` of `vci`; with `postgres`, its `PostgresStore` |
 //! | `mso-mdoc` | `mso_mdoc` Credentials (ISO/IEC 18013-5 mdoc): `komainu-vci/mso-mdoc`, with `vci`; `StoreCredentialSigner::mdoc` |
@@ -95,14 +95,15 @@ pub use komainu_vci as vci;
 pub use komainu_status_list as status_list;
 
 pub use komainu_application::{
-    ApplicationConfigError, ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest,
-    CreatedCredentialKey, CredentialKeyConfig, CredentialKeyError, CredentialKeyService,
-    CredentialKeySummary, CredentialNames, ExtensionClientAuth, ExtensionGrant,
-    ExtensionGrantRequest, GrantDecision, GrantRejection, IssuerStateRequest, KeySealer,
-    PreAuthorizationError, PreAuthorizationService, PreAuthorizedCodeIssued,
-    PreAuthorizedCodeRequest, PresentedClientCredentials, RevokeOutcome, RotationReport, SealError,
-    SigningConfig, SigningConfigError, SigningKeyError, SigningKeyService, SigningKeySummary,
-    TxCodeSpec,
+    ApplicationConfigError, AttestationChallengeConfig, ChallengeConfigError, ChallengeSecret,
+    ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest, CreatedCredentialKey,
+    CredentialKeyConfig, CredentialKeyError, CredentialKeyService, CredentialKeySummary,
+    CredentialNames, ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision,
+    GrantRejection, IssuerStateRequest, KeySealer, PreAuthorizationError, PreAuthorizationService,
+    PreAuthorizedCodeIssued, PreAuthorizedCodeRequest, PresentedClientCredentials, RevokeOutcome,
+    RotationReport, SealError, SigningConfig, SigningConfigError, SigningKeyError,
+    SigningKeyService, SigningKeySummary, StatusListFetchError, StatusListFetcher, TxCodeSpec,
+    WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
 };
 pub use komainu_domain::{
     CredentialKeyStatus, CredentialKeyUsage, ExtensionName, SigningAlgorithm, SigningPolicy,

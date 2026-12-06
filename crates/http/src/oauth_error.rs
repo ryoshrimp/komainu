@@ -7,6 +7,8 @@ use komainu_application::{
 };
 use serde::Serialize;
 
+const CHALLENGE_HEADER: &str = "oauth-client-attestation-challenge";
+
 pub(crate) const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
 
 #[derive(Serialize)]
@@ -50,10 +52,25 @@ fn description(error: &TokenError) -> &'static str {
             InvalidTargetReason::JwtRequiresResource => "a jwt access token requires a resource",
         },
         TokenError::InvalidAuthorizationDetails(reason) => reason.description(),
-        TokenError::TemporarilyUnavailable => "The client metadata is temporarily unavailable.",
+        TokenError::TemporarilyUnavailable => {
+            "The server is temporarily unable to authenticate the client."
+        }
         TokenError::InvalidDpopProof => "The DPoP proof is invalid.",
         TokenError::UseDpopNonce => "The DPoP proof must contain the server-provided nonce.",
+        TokenError::UseAttestationChallenge { .. } => {
+            "The client attestation must be bound to the server-provided challenge."
+        }
+        TokenError::UseFreshAttestation => "The client attestation is no longer acceptable.",
         TokenError::Server(_) => "Temporarily unavailable.",
+        _ => "The request failed.",
+    }
+}
+
+/// Adds the challenge header of `use_attestation_challenge`; a challenge that is not a valid
+/// header value is left out (the error code still tells the client to ask for one).
+fn challenge_headers(headers: &mut HeaderMap, challenge: &str) {
+    if let Ok(value) = HeaderValue::from_str(challenge) {
+        headers.insert(CHALLENGE_HEADER, value);
     }
 }
 
@@ -69,6 +86,11 @@ pub(crate) fn token_error_response(error: &TokenError) -> Response {
                 );
             }
             (StatusCode::UNAUTHORIZED, headers)
+        }
+        TokenError::UseAttestationChallenge { challenge } => {
+            let mut headers = token_headers();
+            challenge_headers(&mut headers, challenge);
+            (StatusCode::BAD_REQUEST, headers)
         }
         TokenError::TemporarilyUnavailable => (StatusCode::SERVICE_UNAVAILABLE, token_headers()),
         TokenError::Server(_) => (StatusCode::INTERNAL_SERVER_ERROR, token_headers()),
@@ -101,16 +123,28 @@ pub(crate) fn revocation_error_response(error: &RevocationError) -> Response {
             StatusCode::BAD_REQUEST,
             "The token was issued to another client.",
         ),
+        RevocationError::UseAttestationChallenge { .. } => (
+            StatusCode::BAD_REQUEST,
+            "The client attestation must be bound to the server-provided challenge.",
+        ),
+        RevocationError::UseFreshAttestation => (
+            StatusCode::BAD_REQUEST,
+            "The client attestation is no longer acceptable.",
+        ),
         RevocationError::TemporarilyUnavailable => (
             StatusCode::SERVICE_UNAVAILABLE,
-            "The client metadata is temporarily unavailable.",
+            "The server is temporarily unable to authenticate the client.",
         ),
         RevocationError::Server(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "Temporarily unavailable.",
         ),
+        _ => (StatusCode::BAD_REQUEST, "The request failed."),
     };
     let mut headers = token_headers();
+    if let RevocationError::UseAttestationChallenge { challenge } = error {
+        challenge_headers(&mut headers, challenge);
+    }
     if matches!(
         error,
         RevocationError::InvalidClient {
@@ -146,16 +180,28 @@ pub(crate) fn pushed_authorization_error_response(error: &PushedAuthorizationErr
         PushedAuthorizationError::InvalidClient { .. } => {
             (StatusCode::UNAUTHORIZED, "Client authentication failed.")
         }
+        PushedAuthorizationError::UseAttestationChallenge { .. } => (
+            StatusCode::BAD_REQUEST,
+            "The client attestation must be bound to the server-provided challenge.",
+        ),
+        PushedAuthorizationError::UseFreshAttestation => (
+            StatusCode::BAD_REQUEST,
+            "The client attestation is no longer acceptable.",
+        ),
         PushedAuthorizationError::TemporarilyUnavailable => (
             StatusCode::SERVICE_UNAVAILABLE,
-            "The client metadata is temporarily unavailable.",
+            "The server is temporarily unable to authenticate the client.",
         ),
         PushedAuthorizationError::Server(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "Temporarily unavailable.",
         ),
+        _ => (StatusCode::BAD_REQUEST, "The request failed."),
     };
     let mut headers = token_headers();
+    if let PushedAuthorizationError::UseAttestationChallenge { challenge } = error {
+        challenge_headers(&mut headers, challenge);
+    }
     if matches!(
         error,
         PushedAuthorizationError::InvalidClient {
@@ -185,16 +231,28 @@ pub(crate) fn introspection_error_response(error: &IntrospectionError) -> Respon
         IntrospectionError::InvalidClient { .. } => {
             (StatusCode::UNAUTHORIZED, "Client authentication failed.")
         }
+        IntrospectionError::UseAttestationChallenge { .. } => (
+            StatusCode::BAD_REQUEST,
+            "The client attestation must be bound to the server-provided challenge.",
+        ),
+        IntrospectionError::UseFreshAttestation => (
+            StatusCode::BAD_REQUEST,
+            "The client attestation is no longer acceptable.",
+        ),
         IntrospectionError::TemporarilyUnavailable => (
             StatusCode::SERVICE_UNAVAILABLE,
-            "The client metadata is temporarily unavailable.",
+            "The server is temporarily unable to authenticate the client.",
         ),
         IntrospectionError::Server(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "Temporarily unavailable.",
         ),
+        _ => (StatusCode::BAD_REQUEST, "The request failed."),
     };
     let mut headers = token_headers();
+    if let IntrospectionError::UseAttestationChallenge { challenge } = error {
+        challenge_headers(&mut headers, challenge);
+    }
     if matches!(
         error,
         IntrospectionError::InvalidClient {

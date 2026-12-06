@@ -8,7 +8,7 @@ use std::sync::Arc;
 use common::*;
 use komainu_application::{
     AdminError, ApplicationConfig, AuditActor, AuditKind, AuthorizeError, AuthorizeOutcome,
-    ClientMetadataDocumentPolicy, FetchedMetadataDocument, MetadataDocumentFetchError,
+    ClientMetadataDocumentPolicy, FetchedMetadataDocument, HostPattern, MetadataDocumentFetchError,
     NonRedirectableError, RegistrationMode, RegistrationPolicy,
 };
 use komainu_domain::{
@@ -193,7 +193,8 @@ fn disable_revokes_grants_and_stays_disabled_after_a_refetch_then_enable_restore
 
     block_on(f.fx.admin.enable_client(&ctx(), &id())).unwrap();
     assert_eq!(f.client_status(), ClientStatus::Active);
-    assert!(f.start_with(&[], None).is_ok());
+    let started = f.start_with(&[], None);
+    assert!(started.is_ok(), "{started:?}");
 }
 
 #[test]
@@ -408,4 +409,36 @@ fn metadata_document_loopback_redirect_is_flagged() {
         panic!("expected consent, got {:?}", started.outcome);
     };
     assert!(prompt.loopback_redirect);
+}
+
+#[test]
+fn an_administrator_registered_url_client_is_not_resolved() {
+    // The policy does not allow the URL's host, so a metadata document client would be refused.
+    let policy = ClientMetadataDocumentPolicy::new(true)
+        .with_allowed_hosts(vec![HostPattern::parse("other.example").unwrap()]);
+    let f = flow_with_redirect(
+        config()
+            .with_allow_public_clients(true)
+            .with_client_metadata_document(policy),
+        REDIRECT,
+    );
+    let mut input = confidential(&ALL_GRANTS);
+    input.client_id = Some(id());
+    let registered = block_on(f.fx.admin.register_client(&ctx(), input)).unwrap();
+    assert_eq!(registered.client.origin, ClientOrigin::Admin);
+    // The fetcher serves a document, but the stored admin client wins: nothing is fetched or
+    // replaced, and the client keeps working.
+    let stored = || {
+        block_on(async {
+            let mut uow = f.fx.env.deps.store.begin().await.unwrap();
+            uow.clients().find(&id()).await.unwrap().unwrap()
+        })
+    };
+    let before = stored();
+    let started = f.start_with(&[], None);
+    assert!(started.is_ok(), "{started:?}");
+    let after = stored();
+    assert_eq!(after.origin(), ClientOrigin::Admin);
+    assert_eq!(after.name(), before.name());
+    assert_eq!(f.client_status(), ClientStatus::Active);
 }

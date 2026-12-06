@@ -10,8 +10,9 @@ use komainu_application::{
     ConfiguredAuthorizationDetailsPolicy, CredentialKeyConfig, CredentialKeyService, Dependencies,
     ExtensionClientAuth, ExtensionGrant, JwksFetcher, JwksResolver, KeySealer, MaintenanceService,
     MappingTableSubjectResolver, MetadataDocumentFetcher, PasswordHasher, PreAuthorizationService,
-    RegistrationService, ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService,
-    UnitOfWorkFactory, validate_extensions,
+    RegistrationService, ResourceOwnerAuthenticator, SecureRandom, SigningKeyService,
+    StatusListFetcher, TokenService, UnitOfWorkFactory, WalletAttestationAuth,
+    WalletAttestationConfig, WalletAttestationConfigError, validate_extensions,
 };
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
@@ -161,6 +162,8 @@ pub struct KomainuBuilder {
     credential_keys: Option<CredentialKeyConfig>,
     extension_grants: Vec<Arc<dyn ExtensionGrant>>,
     extension_client_auths: Vec<Arc<dyn ExtensionClientAuth>>,
+    wallet_attestation: Option<WalletAttestationConfig>,
+    status_list_fetcher: Option<Arc<dyn StatusListFetcher>>,
     #[cfg(feature = "http")]
     http_config: Option<HttpConfig>,
     #[cfg(feature = "http")]
@@ -248,6 +251,23 @@ impl KomainuBuilder {
     /// if its credential names collide with a built-in method or another extension.
     pub fn client_auth_method(mut self, method: Arc<dyn ExtensionClientAuth>) -> Self {
         self.extension_client_auths.push(method);
+        self
+    }
+
+    /// Turns on Attestation-Based Client Authentication (`attest_jwt_client_auth` and
+    /// `attest_jwt_client_auth_dpop`). [`Self::build`] makes a `WalletAttestationAuth` with the
+    /// builder's clock and registers it like [`Self::client_auth_method`]. With challenges in
+    /// `config`, `POST /challenge` is served. With the `reqwest` feature and no
+    /// [`Self::status_list_fetcher`], status checks use `ReqwestStatusListFetcher` with its
+    /// defaults.
+    pub fn wallet_attestation(mut self, config: WalletAttestationConfig) -> Self {
+        self.wallet_attestation = Some(config);
+        self
+    }
+
+    /// The fetcher for Status List Tokens named by attestations.
+    pub fn status_list_fetcher(mut self, fetcher: Arc<dyn StatusListFetcher>) -> Self {
+        self.status_list_fetcher = Some(fetcher);
         self
     }
 
@@ -427,7 +447,44 @@ impl KomainuBuilder {
                     ))
                 }
             };
-        validate_extensions(&self.extension_grants, &self.extension_client_auths).map_err(|e| {
+        let mut extension_client_auths = self.extension_client_auths;
+        #[cfg(feature = "http")]
+        let mut attestation_challenges = None;
+        if let Some(config) = self.wallet_attestation {
+            let mut auth = WalletAttestationAuth::new(config, clock.clone())
+                .map_err(BuildError::WalletAttestation)?;
+            if auth.status_checking_enabled() {
+                let fetcher = self.status_list_fetcher;
+                #[cfg(feature = "reqwest")]
+                let fetcher = match fetcher {
+                    Some(fetcher) => Some(fetcher),
+                    None => Some(Arc::new(
+                        komainu_adapter_reqwest::ReqwestStatusListFetcher::new(
+                            komainu_adapter_reqwest::StatusListFetcherConfig::default(),
+                        )
+                        .map_err(BuildError::StatusListFetcher)?,
+                    ) as Arc<dyn StatusListFetcher>),
+                };
+                auth =
+                    auth.with_status_fetcher(fetcher.ok_or(BuildError::MissingStatusListFetcher)?);
+            }
+            if let Some(challenges) = auth.challenges() {
+                let combined = auth
+                    .advertised_methods()
+                    .iter()
+                    .any(|m| m == komainu_application::ATTEST_JWT_CLIENT_AUTH_DPOP);
+                if challenges.is_required() && combined && application_config.dpop.nonce().is_none()
+                {
+                    return Err(BuildError::AttestationChallengeWithoutDpopNonce);
+                }
+                #[cfg(feature = "http")]
+                {
+                    attestation_challenges = Some(challenges);
+                }
+            }
+            extension_client_auths.push(Arc::new(auth));
+        }
+        validate_extensions(&self.extension_grants, &extension_client_auths).map_err(|e| {
             BuildError::InvalidExtension {
                 name: e.name,
                 reason: e.reason,
@@ -532,7 +589,7 @@ impl KomainuBuilder {
             password_hasher,
             signing_keys: signing_keys.clone(),
             extension_grants: self.extension_grants,
-            extension_client_auths: self.extension_client_auths,
+            extension_client_auths,
             credential_datasets: self.credential_datasets,
             authenticator,
             config: Arc::new(application_config),
@@ -552,6 +609,10 @@ impl KomainuBuilder {
                 .with_metadata_config(metadata_config);
             let state = match &signing_keys {
                 Some(service) => state.with_signing_keys(service.clone()),
+                None => state,
+            };
+            let state = match attestation_challenges {
+                Some(challenges) => state.with_attestation_challenges(challenges),
                 None => state,
             };
             match self.screens {
@@ -614,6 +675,27 @@ pub enum BuildError {
          enable the `reqwest` feature or call KomainuBuilder::with_metadata_document_fetcher"
     )]
     MissingMetadataDocumentFetcher,
+    /// The configuration of [`KomainuBuilder::wallet_attestation`] is invalid.
+    #[error("invalid wallet attestation configuration: {0}")]
+    WalletAttestation(#[source] WalletAttestationConfigError),
+    /// Status checking is on but there is no fetcher: the `reqwest` feature is off and
+    /// [`KomainuBuilder::status_list_fetcher`] was not called.
+    #[error(
+        "a status list fetcher is required when wallet attestation status checks are enabled; \
+         enable the `reqwest` feature or call KomainuBuilder::status_list_fetcher"
+    )]
+    MissingStatusListFetcher,
+    /// The HTTP client for Status List Tokens could not be created.
+    #[cfg(feature = "reqwest")]
+    #[error("failed to build the status list fetcher: {0}")]
+    StatusListFetcher(#[source] komainu_adapter_reqwest::BuildError),
+    /// Attestation challenges are required and combined mode is on, but DPoP nonces are off.
+    /// A combined request would then pass without any proof of freshness.
+    #[error(
+        "required attestation challenges with combined mode need DPoP nonces; \
+         enable them with DpopPolicy::with_nonce or turn off combined mode"
+    )]
+    AttestationChallengeWithoutDpopNonce,
     /// `ApplicationConfig::validate` failed.
     #[error("invalid application configuration: {0}")]
     InvalidConfig(#[source] ApplicationConfigError),

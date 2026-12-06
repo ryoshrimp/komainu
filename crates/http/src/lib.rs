@@ -6,6 +6,7 @@
 
 mod authorize;
 mod bearer;
+mod challenge;
 mod client_auth;
 mod consent;
 mod cookies;
@@ -80,9 +81,11 @@ pub fn router(state: AppState) -> Router {
                 .put(registration::update)
                 .delete(registration::delete),
         );
-    forms
-        .merge(registration)
-        .with_state(state)
+    let mut app = forms.merge(registration);
+    if state.attestation_challenges.is_some() {
+        app = app.route("/challenge", post(challenge::challenge));
+    }
+    app.with_state(state)
         // Layers run from the last one added (outermost) to the first (innermost).
         .layer(axum::middleware::from_fn_with_state(
             config,

@@ -51,6 +51,8 @@ pub struct Settings {
     pub metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
     /// Optional authorization server metadata members (`[metadata]`).
     pub metadata: MetadataConfig,
+    /// `Some` when `[wallet_attestation].clients` has entries.
+    pub wallet_attestation: Option<komainu::application::WalletAttestationConfig>,
 }
 
 /// Maps `[registration]` to the policy. `unused_client_ttl_secs = 0` means no automatic deletion.
@@ -140,6 +142,7 @@ impl Settings {
             signing,
             credential_keys,
             dpop,
+            wallet_attestation,
             clients,
             registration,
             client_metadata_document,
@@ -267,6 +270,10 @@ impl Settings {
             credential_keys,
             metadata_document_fetcher,
             metadata: metadata_config(&metadata)?,
+            wallet_attestation: crate::config::wallet_attestation_config(
+                &wallet_attestation,
+                &dpop,
+            )?,
         })
     }
 }
@@ -291,6 +298,7 @@ pub struct Services {
 
 /// Wires the production adapters (`SystemClock`, `OsSecureRandom`, Argon2id and the built-in
 /// authenticator) around `store`.
+#[allow(clippy::too_many_arguments)]
 pub fn services(
     store: PgUnitOfWorkFactory,
     application: ApplicationConfig,
@@ -299,6 +307,7 @@ pub fn services(
     metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
     metadata: MetadataConfig,
     credential_keys: Option<CredentialKeyConfig>,
+    wallet_attestation: Option<komainu::application::WalletAttestationConfig>,
 ) -> anyhow::Result<Services> {
     let mut builder = Komainu::builder()
         .store(store)
@@ -313,6 +322,9 @@ pub fn services(
     }
     if let Some(config) = credential_keys {
         builder = builder.credential_keys(config);
+    }
+    if let Some(config) = wallet_attestation {
+        builder = builder.wallet_attestation(config);
     }
     let komainu = builder.build()?;
     Ok(Services { komainu })

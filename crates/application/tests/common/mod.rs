@@ -95,6 +95,7 @@ pub fn grants(list: &[GrantType]) -> BTreeSet<GrantType> {
 /// Registration input of a confidential client using `client_secret_basic`.
 pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
     RegisterClient {
+        client_id: None,
         authorization_details_types: Vec::new(),
         name: ClientName::try_new("Example App".to_owned()).unwrap(),
         client_type: ClientType::Confidential,
@@ -121,6 +122,7 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
 /// Registration input of a public client (no secret, `none` authentication).
 pub fn public(grant_types: &[GrantType]) -> RegisterClient {
     RegisterClient {
+        client_id: None,
         authorization_details_types: Vec::new(),
         client_type: ClientType::Public,
         auth_method: TokenEndpointAuthMethod::None,
@@ -473,6 +475,7 @@ pub fn jwks_uri() -> JwksUri {
 
 pub fn private_key_jwt(keys: ClientKeys) -> RegisterClient {
     RegisterClient {
+        client_id: None,
         authorization_details_types: Vec::new(),
         auth_method: TokenEndpointAuthMethod::PrivateKeyJwt,
         keys: Some(keys),
@@ -598,7 +601,7 @@ pub fn jws_part(token: &str, index: usize) -> serde_json::Map<String, serde_json
 /// p256 directly.
 pub struct DpopKey {
     key: p256::ecdsa::SigningKey,
-    jwk: serde_json::Value,
+    pub jwk: serde_json::Value,
     pub jkt: String,
 }
 

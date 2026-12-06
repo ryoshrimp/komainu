@@ -56,6 +56,10 @@ fn authentication_failure(error: TokenError) -> PushedAuthorizationError {
             PushedAuthorizationError::InvalidClient { basic_attempted }
         }
         TokenError::TemporarilyUnavailable => PushedAuthorizationError::TemporarilyUnavailable,
+        TokenError::UseAttestationChallenge { challenge } => {
+            PushedAuthorizationError::UseAttestationChallenge { challenge }
+        }
+        TokenError::UseFreshAttestation => PushedAuthorizationError::UseFreshAttestation,
         TokenError::Server(source) => PushedAuthorizationError::Server(source),
         // `client_authentication` returns nothing else; anything else is a malformed request.
         _ => PushedAuthorizationError::Rejected {

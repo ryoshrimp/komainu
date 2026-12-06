@@ -94,6 +94,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .register_client(
             &ctx,
             RegisterClient {
+                client_id: None,
                 authorization_details_types: vec![AuthorizationDetailType::try_new(
                     "openid_credential",
                 )?],

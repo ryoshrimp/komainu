@@ -1359,9 +1359,20 @@ impl Client {
 
     fn check_invariants(&self) -> Result<(), DomainError> {
         let violation = DomainError::ClientInvariant;
-        if (self.origin == ClientOrigin::MetadataDocument) != self.id.is_metadata_document_url() {
+        let url_id = self.id.is_metadata_document_url();
+        if (self.origin == ClientOrigin::MetadataDocument) && !url_id {
             return Err(violation(
-                "only metadata document clients have a URL client_id",
+                "a metadata document client needs a URL client_id",
+            ));
+        }
+        if url_id
+            && !matches!(
+                self.origin,
+                ClientOrigin::MetadataDocument | ClientOrigin::Admin
+            )
+        {
+            return Err(violation(
+                "only metadata document and admin clients have a URL client_id",
             ));
         }
         if self.origin == ClientOrigin::MetadataDocument {
@@ -3145,10 +3156,11 @@ mod tests {
     }
 
     #[test]
-    fn url_ids_only_for_metadata_document_clients() {
+    fn url_ids_are_for_metadata_document_and_admin_clients() {
         let mut admin = new_client(ClientType::Public);
         admin.id = md_id();
-        assert!(Client::register(admin.clone(), None, now()).is_err());
+        // An administrator may register a URL client_id (wallet attestation clients).
+        assert!(Client::register(admin.clone(), None, now()).is_ok());
         assert!(Client::register_dynamic(admin, None, dynamic_registration("x"), now()).is_err());
         assert!(
             Client::register_from_metadata_document(

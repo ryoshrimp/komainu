@@ -282,6 +282,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
     };
     let refresh = RefreshTokenRecord {
         dpop_jkt: Some(jkt()),
+        instance_jkt: Some(jkt()),
         id: hash(4),
         grant_id: gid(1),
         client_id: cid("c1"),
@@ -1263,6 +1264,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     let refresh = |n: u8, expires: i64| {
         RefreshToken::from_record(RefreshTokenRecord {
             dpop_jkt: None,
+            instance_jkt: None,
             id: hash(n),
             grant_id: gid(1),
             client_id: cid("c1"),
@@ -1713,6 +1715,7 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
     };
     let mut refresh = RefreshTokenRecord {
         dpop_jkt: None,
+        instance_jkt: None,
         id: hash(4),
         grant_id: gid(1),
         client_id: cid("c1"),
@@ -1779,6 +1782,7 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
         "authorization_codes().find_for_update after update of dpop_jkt"
     );
     refresh.dpop_jkt = Some(jkt());
+    refresh.instance_jkt = Some(jkt());
     uow.refresh_tokens()
         .update(&RefreshToken::from_record(refresh.clone()))
         .await?;
@@ -1788,7 +1792,7 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
             .await?
             .map(|r| r.to_record()),
         Some(refresh.clone()),
-        "refresh_tokens().find_for_update after update of dpop_jkt"
+        "refresh_tokens().find_for_update after update of dpop_jkt and instance_jkt"
     );
     Ok(())
 }
@@ -2040,6 +2044,7 @@ async fn used_assertion_replay(store: Store) -> CaseResult {
     let grant = used_assertion(AssertionKind::AuthorizationGrant, "j1", 100);
     let client_auth = used_assertion(AssertionKind::ClientAuthentication, "j1", 100);
     let dpop = used_assertion(AssertionKind::DpopProof, "j1", 100);
+    let extension = used_assertion(AssertionKind::ExtensionClientAuthentication, "j1", 100);
     {
         let mut uow = store.begin().await?;
         ensure_eq!(
@@ -2066,6 +2071,16 @@ async fn used_assertion_replay(store: Store) -> CaseResult {
             uow.used_assertions().record(&dpop).await?,
             RecordOutcome::Replayed,
             "second record of the DPoP proof"
+        );
+        ensure_eq!(
+            uow.used_assertions().record(&extension).await?,
+            RecordOutcome::Recorded,
+            "record of the same issuer and jti as an extension client authentication"
+        );
+        ensure_eq!(
+            uow.used_assertions().record(&extension).await?,
+            RecordOutcome::Replayed,
+            "second record of the extension client authentication"
         );
         // Dropped without commit.
     }
@@ -2520,6 +2535,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
     uow.refresh_tokens()
         .insert(&RefreshToken::from_record(RefreshTokenRecord {
             dpop_jkt: None,
+            instance_jkt: None,
             id: hash(82),
             grant_id: gid(1),
             client_id: cid(old),
@@ -2843,6 +2859,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
     uow.refresh_tokens()
         .insert(&RefreshToken::from_record(RefreshTokenRecord {
             dpop_jkt: None,
+            instance_jkt: None,
             id: hash(62),
             grant_id: gid(1),
             client_id: cid("gone"),

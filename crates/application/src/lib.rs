@@ -12,12 +12,14 @@ pub mod authentication;
 pub mod authorization;
 mod authorization_details;
 pub mod capabilities;
+pub mod client_attestation;
 pub mod client_metadata;
 pub mod config;
 pub mod context;
 pub mod credential_key;
 pub mod deps;
 mod dpop;
+mod hmac_token;
 pub mod ids;
 pub mod maintenance;
 pub mod port;
@@ -45,7 +47,13 @@ pub use authorization::{
     PushedAuthorizationService, ScopeView, StartResult,
 };
 pub use authorization_details::InvalidDetailsReason;
-pub use capabilities::{ResponseMode, ResponseType, ServerCapabilities};
+pub use capabilities::{RESERVED_METADATA_MEMBERS, ResponseMode, ResponseType, ServerCapabilities};
+pub use client_attestation::{
+    ATTEST_JWT_CLIENT_AUTH, ATTEST_JWT_CLIENT_AUTH_DPOP, AttestationChallengeConfig,
+    AttestationChallenges, CLIENT_ATTESTATION_CHALLENGE_HEADER, CLIENT_ATTESTATION_HEADER,
+    CLIENT_ATTESTATION_POP_HEADER, ChallengeConfigError, ChallengeSecret, InvalidChallengeSecret,
+    WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
+};
 pub use config::{
     ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, DpopNonceConfig,
     DpopNonceSecret, DpopPolicy, DpopPolicyError, HostPattern, InvalidNonceSecret,
@@ -74,7 +82,7 @@ pub use signing::{
 };
 pub use token::{
     AccessTokenInfo, ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest,
-    ClientAuthentication, CredentialNames, ExtensionClientAuth, ExtensionGrant,
+    ClientAuthVerified, ClientAuthentication, CredentialNames, ExtensionClientAuth, ExtensionGrant,
     ExtensionGrantRequest, GrantDecision, GrantRejection, IntrospectedToken, Introspection,
     IntrospectionError, IntrospectionRequest, InvalidExtension, InvalidTargetReason,
     PresentedClientCredentials, RevocationError, RevocationRequest, SignedIntrospection,

@@ -278,11 +278,14 @@ pub trait SubjectMappingRepository: Send {
 
 /// Where an assertion was presented. Part of the replay key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum AssertionKind {
     ClientAuthentication,
     AuthorizationGrant,
     /// A DPoP proof's `jti` (RFC 9449), keyed by the proof key's thumbprint.
     DpopProof,
+    /// A `jti` an `ExtensionClientAuth` asked the server to record, keyed by the `client_id`.
+    ExtensionClientAuthentication,
 }
 
 impl AssertionKind {
@@ -292,6 +295,7 @@ impl AssertionKind {
             Self::ClientAuthentication => "client_authentication",
             Self::AuthorizationGrant => "authorization_grant",
             Self::DpopProof => "dpop_proof",
+            Self::ExtensionClientAuthentication => "extension_client_authentication",
         }
     }
 }

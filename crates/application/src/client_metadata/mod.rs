@@ -15,7 +15,9 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use komainu_domain::{Client, ClientId, IssuerId, MetadataDocumentState, RevocationReason};
+use komainu_domain::{
+    Client, ClientId, ClientOrigin, IssuerId, MetadataDocumentState, RevocationReason,
+};
 use time::OffsetDateTime;
 
 use crate::audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
@@ -192,6 +194,13 @@ impl ClientMetadataDocumentResolver {
             }
             uow.clients().find(client_id).await?
         };
+        // An administrator registered this URL client_id: nothing to fetch or refuse.
+        if existing
+            .as_ref()
+            .is_some_and(|c| c.origin() == ClientOrigin::Admin)
+        {
+            return Ok(());
+        }
         if not_allowed {
             return self
                 .reject(deps, ctx, client_id, TerminalReason::NotAllowed)
@@ -315,7 +324,8 @@ impl ClientMetadataDocumentResolver {
                 let newer = client
                     .metadata_document()
                     .is_none_or(|current| current.fetched_at < fetched_at);
-                if client.is_deleted() || !newer {
+                // An administrator may have registered this URL while the document was fetched.
+                if client.origin() == ClientOrigin::Admin || client.is_deleted() || !newer {
                     return Ok(());
                 }
                 let Ok(refresh) = client.refresh_metadata_document(new, state, fetched_at) else {

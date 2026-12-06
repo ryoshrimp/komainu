@@ -2222,6 +2222,7 @@ dependencies = [
  "hmac",
  "komainu-domain",
  "komainu-jose",
+ "komainu-status-list",
  "komainu-testkit",
  "p256",
  "serde",

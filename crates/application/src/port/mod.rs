@@ -13,6 +13,7 @@ mod password;
 mod random;
 mod repository;
 mod sealer;
+mod status_list;
 mod store;
 mod subject;
 
@@ -35,6 +36,7 @@ pub use password::{PasswordHashError, PasswordHasher};
 pub use random::SecureRandom;
 pub use repository::*;
 pub use sealer::{KeySealer, SealError};
+pub use status_list::{StatusListFetchError, StatusListFetcher};
 pub use store::{ListPage, PurgeCounts, StoreError, UnitOfWork, UnitOfWorkFactory};
 pub use subject::{AssertionSubjectResolver, MappingTableSubjectResolver};
 

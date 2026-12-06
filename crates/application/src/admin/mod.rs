@@ -31,6 +31,8 @@ use crate::support::{append_all, client_events, grant_events, user_events};
 /// Input of [`AdminService::register_client`].
 #[derive(Debug, Clone)]
 pub struct RegisterClient {
+    /// The `client_id`. `None`: a new UUIDv7. [`AdminError::Conflict`] when it is taken.
+    pub client_id: Option<ClientId>,
     pub name: ClientName,
     pub client_type: ClientType,
     pub auth_method: TokenEndpointAuthMethod,
@@ -340,8 +342,12 @@ impl AdminService {
             TokenEndpointAuthMethod::ClientSecretBasic | TokenEndpointAuthMethod::ClientSecretPost
         )
         .then(|| new_opaque_token(deps.random.as_ref()));
-        let id =
-            ClientId::try_new(new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()).to_string())?;
+        let id = match input.client_id {
+            Some(id) => id,
+            None => ClientId::try_new(
+                new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()).to_string(),
+            )?,
+        };
         let mut client = Client::register(
             NewClient {
                 id,
