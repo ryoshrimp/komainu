@@ -13,8 +13,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use http_body_util::BodyExt;
 use komainu_jose::jwe::{
-    self, ContentEncryptionAlgorithm as Enc, DecryptionKey, EncryptOptions,
-    KeyManagementAlgorithm as Alg,
+    self, CompressionAlgorithm, ContentEncryptionAlgorithm as Enc, DecryptOptions, DecryptionKey,
+    EncryptOptions, KeyManagementAlgorithm as Alg,
 };
 use komainu_jose::jws::{self, SignOptions};
 use komainu_jose::{Kid, RsaKeySize, Secret, SigningKey};
@@ -807,4 +807,284 @@ async fn the_notification_endpoint_stays_json_only() {
     )
     .await;
     assert_error(res, "invalid_notification_request").await;
+}
+
+// zip=DEF (design jwe-zip, F-7 to F-11).
+
+const DEF: [CompressionAlgorithm; 1] = [CompressionAlgorithm::Deflate];
+
+/// Both directions allow `zip=DEF`.
+fn zip_harness(server: &DecryptionKey) -> (Harness, CredentialIssuerMetadata) {
+    let meta = CredentialIssuerMetadata::builder(ISSUER)
+        .credential_configuration(
+            "pid",
+            CredentialConfiguration::sd_jwt_vc("https://issuer.example/pid")
+                .scope("pid")
+                .key_binding(["ES256"]),
+        )
+        .deferred_credential_endpoint()
+        .credential_request_encryption(
+            RequestEncryption::new(Arc::new(StaticDecryptionKeys::new(vec![server.clone()])))
+                .zip_values(DEF),
+        )
+        .credential_response_encryption(ResponseEncryption::new().zip_values(DEF))
+        .build()
+        .unwrap();
+    (harness_for(&meta), meta)
+}
+
+/// A request JWE whose plaintext is deflated, with the `zip` header.
+fn seal_zip(server: &DecryptionKey, plaintext: &[u8]) -> Vec<u8> {
+    jwe::encrypt(
+        plaintext,
+        &server.encryption_key(),
+        Enc::A256Gcm,
+        &EncryptOptions {
+            zip: Some(CompressionAlgorithm::Deflate),
+            ..EncryptOptions::default()
+        },
+    )
+    .unwrap()
+    .into_bytes()
+}
+
+/// Like `open`, but allows `zip` and returns the `zip` of the header too.
+async fn open_zip(
+    res: Response<Body>,
+    status: StatusCode,
+    wallet: &DecryptionKey,
+) -> (Value, Option<CompressionAlgorithm>) {
+    assert_eq!(res.status(), status);
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "application/jwt");
+    let text = String::from_utf8(bytes(res).await).unwrap();
+    let options = DecryptOptions::new(&Enc::ALL).allowed_zip(&DEF);
+    let decrypted = jwe::decrypt_with_options(&text, wallet, &options).unwrap();
+    (
+        serde_json::from_slice(&decrypted.plaintext).unwrap(),
+        decrypted.header.zip,
+    )
+}
+
+#[tokio::test]
+async fn zip_values_supported_is_in_the_metadata_only_when_set() {
+    let server = server_key();
+    let (_, meta) = zip_harness(&server);
+    let doc = meta.document().await.unwrap();
+    assert_eq!(
+        doc["credential_request_encryption"]["zip_values_supported"],
+        json!(["DEF"])
+    );
+    assert_eq!(
+        doc["credential_response_encryption"]["zip_values_supported"],
+        json!(["DEF"])
+    );
+    let (_, plain_meta) = harness(&server);
+    let doc = plain_meta.document().await.unwrap();
+    assert!(
+        doc["credential_request_encryption"]
+            .get("zip_values_supported")
+            .is_none()
+    );
+    assert!(
+        doc["credential_response_encryption"]
+            .get("zip_values_supported")
+            .is_none()
+    );
+    // An empty list is the same as none.
+    let meta = base(vec![server.clone()])
+        .credential_response_encryption(ResponseEncryption::new().zip_values([]))
+        .build()
+        .unwrap();
+    let doc = meta.document().await.unwrap();
+    assert!(
+        doc["credential_response_encryption"]
+            .get("zip_values_supported")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn the_response_is_compressed_when_asked() {
+    let server = server_key();
+    let (h, _) = zip_harness(&server);
+    let wallet = wallet_key(Alg::EcdhEs);
+    let asked = |zip: bool| {
+        let mut e = response_encryption(&wallet, "A128GCM");
+        if zip {
+            e["zip"] = json!("DEF");
+        }
+        credential_request(json!({ "credential_response_encryption": e }))
+    };
+    // 200 of the Credential Endpoint.
+    let res = encrypted(&h, "/credential", &server, &asked(true)).await;
+    let (out, zip) = open_zip(res, StatusCode::OK, &wallet).await;
+    assert_eq!(zip, Some(CompressionAlgorithm::Deflate));
+    assert!(out["credentials"][0]["credential"].is_string());
+    // Without `zip`: not compressed.
+    let res = encrypted(&h, "/credential", &server, &asked(false)).await;
+    let (out, zip) = open_zip(res, StatusCode::OK, &wallet).await;
+    assert_eq!(zip, None);
+    assert!(out["credentials"][0]["credential"].is_string());
+
+    // 202 of the Credential Endpoint, then the Deferred Credential Endpoint.
+    h.data.pending.store(true, Ordering::SeqCst);
+    let res = encrypted(&h, "/credential", &server, &asked(true)).await;
+    let (out, zip) = open_zip(res, StatusCode::ACCEPTED, &wallet).await;
+    assert_eq!(zip, Some(CompressionAlgorithm::Deflate));
+    let id = out["transaction_id"].as_str().unwrap().to_owned();
+    let deferred = json!({
+        "transaction_id": id,
+        "credential_response_encryption": {
+            "jwk": wallet.public_jwk(), "enc": "A256GCM", "zip": "DEF",
+        },
+    });
+    let res = encrypted(&h, "/deferred_credential", &server, &deferred).await;
+    let (out, zip) = open_zip(res, StatusCode::ACCEPTED, &wallet).await;
+    assert_eq!(zip, Some(CompressionAlgorithm::Deflate));
+    assert_eq!(out["transaction_id"], id.as_str());
+    h.data.pending.store(false, Ordering::SeqCst);
+    let res = encrypted(&h, "/deferred_credential", &server, &deferred).await;
+    let (out, zip) = open_zip(res, StatusCode::OK, &wallet).await;
+    assert_eq!(zip, Some(CompressionAlgorithm::Deflate));
+    assert!(out["credentials"][0]["credential"].is_string());
+}
+
+#[tokio::test]
+async fn a_bad_response_zip_is_invalid_encryption_parameters() {
+    let server = server_key();
+    let wallet = wallet_key(Alg::EcdhEs);
+    let (allowing, _) = zip_harness(&server);
+    let (default, _) = harness(&server);
+    for zip in [json!("def"), json!("GZ"), json!(1), json!(null)] {
+        let mut e = response_encryption(&wallet, "A128GCM");
+        e["zip"] = zip.clone();
+        let body = credential_request(json!({ "credential_response_encryption": e }));
+        for h in [&allowing, &default] {
+            assert_error(
+                encrypted(h, "/credential", &server, &body).await,
+                "invalid_encryption_parameters",
+            )
+            .await;
+        }
+    }
+    // A known `zip` that the settings do not list, on both endpoints.
+    let mut e = response_encryption(&wallet, "A128GCM");
+    e["zip"] = json!("DEF");
+    let body = credential_request(json!({ "credential_response_encryption": e.clone() }));
+    assert_error(
+        encrypted(&default, "/credential", &server, &body).await,
+        "invalid_encryption_parameters",
+    )
+    .await;
+    let deferred = json!({ "transaction_id": "x", "credential_response_encryption": e });
+    assert_error(
+        encrypted(&default, "/deferred_credential", &server, &deferred).await,
+        "invalid_encryption_parameters",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_compressed_request_is_accepted() {
+    let server = server_key();
+    let (h, _) = zip_harness(&server);
+    let body = serde_json::to_vec(&credential_request(json!({}))).unwrap();
+    let res = post(
+        &h,
+        "/credential",
+        "application/jwt",
+        seal_zip(&server, &body),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(json_body(res).await["credentials"][0]["credential"].is_string());
+
+    // The Deferred Credential Endpoint: a compressed request for an unknown transaction gets
+    // `invalid_transaction_id`, not an encryption error.
+    let body = serde_json::to_vec(&json!({ "transaction_id": "unknown" })).unwrap();
+    let res = post(
+        &h,
+        "/deferred_credential",
+        "application/jwt",
+        seal_zip(&server, &body),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json_body(res).await["error"], "invalid_transaction_id");
+
+    // Compressed in both directions.
+    let wallet = wallet_key(Alg::EcdhEs);
+    let mut e = response_encryption(&wallet, "A128GCM");
+    e["zip"] = json!("DEF");
+    let body = serde_json::to_vec(&credential_request(
+        json!({ "credential_response_encryption": e }),
+    ))
+    .unwrap();
+    let res = post(
+        &h,
+        "/credential",
+        "application/jwt",
+        seal_zip(&server, &body),
+    )
+    .await;
+    let (out, zip) = open_zip(res, StatusCode::OK, &wallet).await;
+    assert_eq!(zip, Some(CompressionAlgorithm::Deflate));
+    assert!(out["credentials"][0]["credential"].is_string());
+}
+
+#[tokio::test]
+async fn a_bad_request_zip_is_invalid_encryption_parameters() {
+    let server = server_key();
+    let (allowing, _) = zip_harness(&server);
+    let (default, _) = harness(&server);
+    let body = serde_json::to_vec(&credential_request(json!({}))).unwrap();
+    let compressed = seal_zip(&server, &body);
+    // Not in `zip_values` (the default is empty), on both endpoints.
+    for uri in ["/credential", "/deferred_credential"] {
+        assert_error(
+            post(&default, uri, "application/jwt", compressed.clone()).await,
+            "invalid_encryption_parameters",
+        )
+        .await;
+    }
+    // Not "DEF".
+    let good = String::from_utf8(compressed.clone()).unwrap();
+    for zip in [json!("GZ"), json!("def"), json!(1)] {
+        let mut parts: Vec<String> = good.split('.').map(str::to_owned).collect();
+        let mut header: Value = serde_json::from_slice(&B64.decode(&parts[0]).unwrap()).unwrap();
+        header["zip"] = zip;
+        parts[0] = B64.encode(serde_json::to_vec(&header).unwrap());
+        assert_error(
+            post(
+                &allowing,
+                "/credential",
+                "application/jwt",
+                parts.join(".").into_bytes(),
+            )
+            .await,
+            "invalid_encryption_parameters",
+        )
+        .await;
+    }
+    // Longer than MAX_BODY_BYTES (65536) once decompressed, though the JWE is small.
+    let mut big = body.clone();
+    big.resize(65537, b' ');
+    let jwe = seal_zip(&server, &big);
+    assert!(jwe.len() < 65536);
+    assert_error(
+        post(&allowing, "/credential", "application/jwt", jwe).await,
+        "invalid_encryption_parameters",
+    )
+    .await;
+    // Exactly the limit passes.
+    let mut at_limit = body;
+    at_limit.resize(65536, b' ');
+    let res = post(
+        &allowing,
+        "/credential",
+        "application/jwt",
+        seal_zip(&server, &at_limit),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
 }

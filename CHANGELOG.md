@@ -11,6 +11,11 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu-vci`: `RequestEncryption::zip_values` and `ResponseEncryption::zip_values`, the
+  `zip_values_supported` member of `credential_request_encryption` and
+  `credential_response_encryption`, `zip` in the `credential_response_encryption` of a request
+  (the Credential Response is compressed with `zip=DEF`), and Credential Requests whose JWE has
+  `zip=DEF`, on the Credential and Deferred Credential Endpoints. Both are off by default.
 - `komainu-vci`: `IssuanceTime` (`Exact`, `Randomized`, `Rounded`) and
   `CredentialEndpointBuilder::issuance_time`, `CredentialEndpointError::InvalidIssuanceTime`, and
   `CredentialSigner::not_before` (with an implementation for `KeySigner` and
