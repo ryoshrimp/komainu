@@ -40,8 +40,12 @@ Grants and endpoints:
   algorithm is the client's `introspection_signed_response_alg` (default `RS256`, so
   `[signing].algorithms` must contain `RS256`, or register the client with
   `--introspection-signed-response-alg ES256`; otherwise the request gets a `500`). The answer is
-  not encrypted. A resource server can call it with the `IntrospectionVerifier` of the
-  `introspection` feature of the `komainu-resource-server` crate (see its [documentation](crates/resource-server/src/introspection/mod.rs))
+  encrypted (JWE) only for a client with `--introspection-encrypted-response-alg` and
+  `--introspection-encrypted-response-enc`; see
+  [An encrypted JWT answer](docs/getting-started.md#an-encrypted-jwt-answer). A resource server can
+  call it with the `IntrospectionVerifier` of the `introspection` feature of the
+  `komainu-resource-server` crate (see its
+  [documentation](crates/resource-server/src/introspection/mod.rs))
 - Resource indicators ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)): `resource` on
   `/authorize` and `/token`, which can be repeated. Each value must be in the client's
   `--access-token-audience` list, else `invalid_target`; the requested values are the audience
@@ -88,10 +92,11 @@ Grants and endpoints:
   proof, one Credential or a batch, claims from your `CredentialDataSource` (which can answer
   "not yet"), signing with a `CredentialSigner`; the Deferred Credential Endpoint and the
   Notification Endpoint, with an `IssuanceStore` (in memory, or Postgres with the feature
-  `postgres`). The authorization server accepts `authorization_details` of type
+  `postgres`); the Credential Request and the Credential Response can be encrypted (JWE), see
+  [Encrypted Credential Requests and Responses](docs/getting-started.md#encrypted-credential-requests-and-responses-optional).
+  The authorization server accepts `authorization_details` of type
   `openid_credential` and returns `credential_identifiers` when you give
   `KomainuBuilder::credential_datasets`. A library only: `komainu-server` does not serve it.
-  Encryption is not supported
 - mdoc issuance (ISO/IEC 18013-5, issuer side; checklist
   [docs/security/iso18013-5.md](docs/security/iso18013-5.md)): the `komainu-mdoc` crate builds
   `IssuerSigned` (items, MSO, `issuerAuth`), and with the feature `mso-mdoc` the Credential Endpoint
@@ -177,8 +182,10 @@ Grants and endpoints:
   client registered with `--access-token-format jwt` gets an access token that is a signed JWT
   (`typ: at+jwt`), with the audience (`--access-token-audience`) and signing algorithm
   (`--access-token-signing-alg`, RS256 by default) set on the client. The default is still the
-  opaque token. A DCR or CIMD client gets a JWT when `[registration]` or
-  `[client_metadata_document]` sets `access_token_format = "jwt"`. See
+  opaque token. A token for a resource server registered with `komainu resource-server register`
+  is encrypted (JWE) to that resource server's key; see
+  [Encrypted access tokens](docs/getting-started.md#encrypted-access-tokens). A DCR or CIMD client
+  gets a JWT when `[registration]` or `[client_metadata_document]` sets `access_token_format = "jwt"`. See
   [JWT access tokens](#jwt-access-tokens)
 - A library API to verify access tokens (`TokenService::verify_access_token`)
 - CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) and COSE ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052), [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)) in the `komainu-cose` crate.
@@ -317,7 +324,14 @@ komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--authorization-details-types "type1 type2"]
 komainu client create --name NAME --auth-method private_key_jwt --grant-type client_credentials
                       (--jwks-file PATH | --jwks-uri URL) [--scope "a b"]
+komainu client create --name NAME --auth-method client_secret_basic --grant-type client_credentials
+                      --introspection-allowed --introspection-resource URI (--jwks-file PATH | --jwks-uri URL)
+                      --introspection-encrypted-response-alg ALG --introspection-encrypted-response-enc ENC
 komainu client list | show | update | rotate-secret | disable | enable | delete
+komainu resource-server register --uri URI (--jwks-file PATH | --jwks-uri URL) --alg ALG --enc ENC
+komainu resource-server list | show URI | update URI | remove URI
+komainu credential-key create --usage request-encryption
+komainu credential-key list | revoke KID
 komainu access-token create --label L [--expires-in-secs N] [--max-uses N] [--output text|json]
 komainu access-token list | revoke
 komainu issuer create --issuer ID --jwks-file PATH [--client CLIENT_ID]... [--software-statements allow|deny]
@@ -433,6 +447,9 @@ the stored clients unknown (tokens already issued stay valid until they expire).
 By default the access token is a random opaque string. A client registered with
 `--access-token-format jwt` gets an [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) JWT instead,
 so a resource server can check it with the public keys at `GET /jwks`, without calling komainu.
+An access token encrypted to a registered resource server is decrypted first, with
+`JwtVerifier::decryption_keys`; see
+[Encrypted access tokens](docs/getting-started.md#encrypted-access-tokens).
 Signing must be on (`[signing]`, see [docs/getting-started.md](docs/getting-started.md)), and
 `algorithms` must contain the client's `--access-token-signing-alg` (RS256 by default). Clients
 that register through DCR or CIMD get JWTs with `access_token_format = "jwt"` in `[registration]`
@@ -560,7 +577,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`) with its own `Router`; with the feature `credential-endpoint`, the Credential Endpoint (immediate issuance of `dc+sd-jwt`, and `mso_mdoc` with the feature `mso-mdoc`); with `credential-offer`, the Credential Offer endpoint and store; with `qr`, `qr_svg`; with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` (plus `komainu-resource-server` and `komainu-sd-jwt` with that feature, and `komainu-status-list` with the feature `status-list`) |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
-| `komainu-jose` | JWS, JWK and JWT with RS256 and ES256; JWK Thumbprint types, JWK Thumbprint URI (RFC 9278) and the `cnf` claim (RFC 7800); `x509`: CSRs and certificate chain validation, including the mdoc Document Signer profile of ISO/IEC 18013-5 Annex B.1.4 |
+| `komainu-jose` | JWS, JWK and JWT with RS256 and ES256; `jwe`: JWE Compact Serialization (`ECDH-ES`, `ECDH-ES+A128KW`, `ECDH-ES+A256KW` on P-256 and `RSA-OAEP-256`, with `A128GCM` and `A256GCM`); JWK Thumbprint types, JWK Thumbprint URI (RFC 9278) and the `cnf` claim (RFC 7800); `x509`: CSRs and certificate chain validation, including the mdoc Document Signer profile of ISO/IEC 18013-5 Annex B.1.4 |
 | `komainu-cose` | CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) with deterministic encoding, COSE_Sign1 with ES256 and COSE_Key for P-256 ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052), [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)); the building block of `komainu-mdoc` |
 | `komainu-mdoc` | mdoc (ISO/IEC 18013-5) issuer side: `IssuerSignedItem`s, the Mobile Security Object, `issuerAuth` and `IssuerSigned`, signed in the process or by an external signer, and read back with checks; depends on `komainu-cose` and `komainu-jose` |
 | `komainu-sd-jwt` | SD-JWT ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) issuance: Disclosures, decoy digests, `cnf`, signing with `komainu-jose` or an external signer; SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) in the `vc` module |

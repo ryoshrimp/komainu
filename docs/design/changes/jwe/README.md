@@ -1,6 +1,6 @@
 # JWE（暗号化）設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-05
 - 関連: [#36](https://github.com/ryoshrimp/komainu/issues/36)（OpenID4VCI のチェックリスト「Credential Response の暗号化」）、[#145](https://github.com/ryoshrimp/komainu/issues/145)（JWT アクセストークンと Introspection 応答の暗号化）、[keys](../../keys/README.md)、[tokens](../../tokens/README.md)、[credential-endpoint](../credential-endpoint/README.md)、[deferred-credential-notification](../deferred-credential-notification/README.md)、[mdoc-mso](../mdoc-mso/README.md)
 - 参考: RFC 7516（JWE）、RFC 7518 §4.6・§4.4・§4.3・§5.3（ECDH-ES、AES-KW、RSA-OAEP、AES-GCM）、RFC 9068 §6、RFC 9701 §5・§7、OpenID4VCI 1.0 §8.2・§8.3・§9・§10・§12.2.4
