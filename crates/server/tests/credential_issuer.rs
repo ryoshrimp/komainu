@@ -457,6 +457,34 @@ mod e2e {
             );
         }
 
+        /// POST /par as the authorization code client with an `issuer_state`; the status and the
+        /// JSON body.
+        pub async fn par_with_issuer_state(&self, issuer_state: &str) -> (u16, Value) {
+            let (client_id, secret) = &self.details_client;
+            let (_, challenge) = komainu_testkit::pkce::fresh_pair();
+            let response = self
+                .http
+                .post(format!("{}/par", self.base))
+                .basic_auth(client_id, Some(secret))
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(form(&[
+                    ("response_type", "code"),
+                    ("client_id", client_id.as_str()),
+                    ("redirect_uri", REDIRECT_URI),
+                    ("scope", "read"),
+                    ("state", "xyz"),
+                    ("code_challenge", &challenge),
+                    ("code_challenge_method", "S256"),
+                    ("issuer_state", issuer_state),
+                ]))
+                .send()
+                .await
+                .unwrap();
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap();
+            (status, serde_json::from_str(&body).unwrap_or(Value::Null))
+        }
+
         pub fn sd_jwt_claims() -> Value {
             json!({ "family_name": "Doe", "birth_date": { "$full_date": "1990-01-31" } })
         }
@@ -1239,4 +1267,241 @@ async fn credential_requires_dpop_and_the_dpop_nonce_and_a_user_token() {
         .await;
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["error"], "credential_request_denied", "{refused}");
+}
+
+const ISSUER_STATE_SECRET: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+
+/// The `issuer_state` of the authorization code grant of an offer.
+fn issuer_state_of(offer: &serde_json::Value) -> String {
+    offer["grants"]["authorization_code"]["issuer_state"]
+        .as_str()
+        .expect("issuer_state")
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn credential_offer_create_prints_by_value_and_by_reference_offers() {
+    use e2e::*;
+    let issuer = Issuer::start(&Options {
+        issuer: format!("issuer_state_secret = \"{ISSUER_STATE_SECRET}\"\n"),
+        configurations: format!("{SD_JWT_CONFIGURATION}{MDOC_CONFIGURATION}"),
+        ..Options::default()
+    })
+    .await;
+
+    // By value.
+    let out = common::run(
+        &issuer.config,
+        &[
+            "credential-offer",
+            "create",
+            "--configuration",
+            "pid",
+            "--configuration",
+            "mdl",
+            "--output",
+            "json",
+        ],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let printed: serde_json::Value = serde_json::from_str(&common::stdout(&out)).unwrap();
+    let offer = &printed["offer"];
+    assert_eq!(offer["credential_issuer"], issuer.base.as_str());
+    assert_eq!(
+        offer["credential_configuration_ids"],
+        json_ids(&["pid", "mdl"])
+    );
+    let uri = printed["uri"].as_str().unwrap();
+    assert!(
+        uri.starts_with("openid-credential-offer://?credential_offer="),
+        "{uri}"
+    );
+    assert!(!issuer_state_of(offer).is_empty());
+    // The URI carries the same offer in its `credential_offer` query parameter.
+    let parsed = url::Url::parse(uri).unwrap();
+    let inline = parsed
+        .query_pairs()
+        .find(|(k, _)| k == "credential_offer")
+        .map(|(_, v)| v.into_owned())
+        .expect("credential_offer");
+    let inline: serde_json::Value = serde_json::from_str(&inline).unwrap();
+    assert_eq!(
+        inline["credential_configuration_ids"],
+        json_ids(&["pid", "mdl"])
+    );
+    assert_eq!(issuer_state_of(&inline), issuer_state_of(offer), "{inline}");
+
+    // The plain output is the URI alone.
+    let out = common::run(
+        &issuer.config,
+        &["credential-offer", "create", "--configuration", "pid"],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let text = common::stdout(&out);
+    assert!(
+        text.trim().starts_with("openid-credential-offer://"),
+        "{text}"
+    );
+    assert_eq!(text.trim().lines().count(), 1);
+
+    // By reference: the URI points at /credential-offer/{id}, which serves the offer.
+    let out = common::run(
+        &issuer.config,
+        &[
+            "credential-offer",
+            "create",
+            "--configuration",
+            "pid",
+            "--by-reference",
+            "--output",
+            "json",
+        ],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let printed: serde_json::Value = serde_json::from_str(&common::stdout(&out)).unwrap();
+    let uri = url::Url::parse(printed["uri"].as_str().unwrap()).unwrap();
+    let target = uri
+        .query_pairs()
+        .find(|(k, _)| k == "credential_offer_uri")
+        .map(|(_, v)| v.into_owned())
+        .expect("credential_offer_uri");
+    assert!(
+        target.starts_with(&format!("{}/credential-offer/", issuer.base)),
+        "{target}"
+    );
+    let response = issuer.http.get(&target).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let served: serde_json::Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+    assert_eq!(served, printed["offer"]);
+    let missing = issuer
+        .http
+        .get(format!(
+            "{}/credential-offer/AAAAAAAAAAAAAAAAAAAAAA",
+            issuer.base
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+}
+
+/// An `issuer_state` in the format of the design (4.3) that expired an hour ago.
+fn expired_issuer_state(ids: &[&str]) -> String {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use hmac::{Hmac, KeyInit, Mac};
+    let secret = STANDARD.decode(ISSUER_STATE_SECRET).unwrap();
+    let expires = time::OffsetDateTime::now_utc().unix_timestamp() - 3600;
+    let signed = format!(
+        "v1.{expires}.{}.{}",
+        URL_SAFE_NO_PAD.encode(ids.join(",")),
+        URL_SAFE_NO_PAD.encode([9u8; 16])
+    );
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&secret).unwrap();
+    mac.update(signed.as_bytes());
+    format!(
+        "{signed}.{}",
+        URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+    )
+}
+
+fn json_ids(ids: &[&str]) -> serde_json::Value {
+    serde_json::json!(ids)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn par_accepts_the_issuer_state_of_an_offer_and_rejects_changed_or_expired_ones() {
+    use e2e::*;
+    let issuer = Issuer::start(&Options {
+        issuer: format!("issuer_state_secret = \"{ISSUER_STATE_SECRET}\"\n"),
+        configurations: SD_JWT_CONFIGURATION.to_owned(),
+        ..Options::default()
+    })
+    .await;
+    let out = common::run(
+        &issuer.config,
+        &[
+            "credential-offer",
+            "create",
+            "--configuration",
+            "pid",
+            "--output",
+            "json",
+        ],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let printed: serde_json::Value = serde_json::from_str(&common::stdout(&out)).unwrap();
+    let state = issuer_state_of(&printed["offer"]);
+
+    let (status, body) = issuer.par_with_issuer_state(&state).await;
+    assert_eq!(status, 201, "{body}");
+    assert!(body["request_uri"].as_str().is_some(), "{body}");
+
+    // One character of the MAC changed (the first one: all its bits count, and the value stays
+    // valid base64url).
+    let mut changed = state.clone().into_bytes();
+    let first = state.rfind('.').expect("mac") + 1;
+    changed[first] = if changed[first] == b'A' { b'B' } else { b'A' };
+    let (status, body) = issuer
+        .par_with_issuer_state(&String::from_utf8(changed).unwrap())
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"], "invalid_request", "{body}");
+
+    // A value of another form.
+    let (status, body) = issuer.par_with_issuer_state("not-an-issuer-state").await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"], "invalid_request", "{body}");
+
+    // Expired: signed with the same secret, with an expiry in the past.
+    let expired = expired_issuer_state(&["pid"]);
+    let (status, body) = issuer.par_with_issuer_state(&expired).await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"], "invalid_request", "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn credential_offer_create_needs_the_secret_the_section_and_a_known_configuration() {
+    // There is no [credential_issuer] section: exit code 2.
+    let db = common::start_db().await;
+    let config = common::write_config(&db.url, common::free_addr(), common::free_addr());
+    let args = ["credential-offer", "create", "--configuration", "pid"];
+    let out = common::run(&config, &args, None);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("[credential_issuer]"));
+
+    common::append_issuer(&config);
+    let out = common::run(&config, &args, None);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("issuer_state_secret"), "{stderr}");
+    assert!(!stderr.contains("openid-credential-offer"));
+
+    let mut body = std::fs::read_to_string(&config).unwrap();
+    body = body.replace(
+        "[credential_issuer]\n",
+        &format!("[credential_issuer]\nissuer_state_secret = \"{ISSUER_STATE_SECRET}\"\n"),
+    );
+    std::fs::write(&config, body).unwrap();
+    let out = common::run(&config, &args, None);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let out = common::run(
+        &config,
+        &["credential-offer", "create", "--configuration", "nope"],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    // By reference needs the database tables: not migrated, so keeping the offer fails with 1.
+    let out = common::run(
+        &config,
+        &[args[0], args[1], args[2], args[3], "--by-reference"],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("cannot keep the offer"), "{stderr}");
 }

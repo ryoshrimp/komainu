@@ -2113,7 +2113,7 @@ vct = "https://issuer.example/pid"
 
     #[test]
     fn credential_issuer_rejections() {
-        let cases: [(&str, &str); 12] = [
+        let cases: [(&str, &str); 18] = [
             ("[credential_issuer]\n", "at least one configuration"),
             (
                 "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nbatch_size = 1\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
@@ -2158,6 +2158,30 @@ vct = "https://issuer.example/pid"
             (
                 "[[authorization_details_types]]\ntype=\"openid_credential\"\ndescription=\"d\"\n[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
                 "openid_credential",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nissuer_state_secret = \"!!\"\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "issuer_state_secret",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nissuer_state_secret = \"AAAA\"\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "issuer_state_secret",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nissuer_state_ttl_secs = 0\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "issuer_state_ttl_secs",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nissuer_state_ttl_secs = 2592001\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "issuer_state_ttl_secs",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\noffer_ttl_secs = 0\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "offer_ttl_secs",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\noffer_ttl_secs = 86401\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "offer_ttl_secs",
             ),
         ];
         for (extra, expected) in cases {

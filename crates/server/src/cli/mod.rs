@@ -4,6 +4,7 @@ mod access_token;
 mod client;
 pub(crate) mod credential_data;
 pub(crate) mod credential_key;
+pub(crate) mod credential_offer;
 mod issuer;
 pub(crate) mod key;
 mod output;
@@ -59,6 +60,9 @@ pub enum Command {
     /// Manage the claims stored for Credentials.
     #[command(subcommand)]
     CredentialData(credential_data::CredentialDataCommand),
+    /// Make Credential Offers.
+    #[command(subcommand)]
+    CredentialOffer(credential_offer::CredentialOfferCommand),
     /// Manage initial access tokens for dynamic client registration.
     #[command(subcommand)]
     AccessToken(access_token::AccessTokenCommand),

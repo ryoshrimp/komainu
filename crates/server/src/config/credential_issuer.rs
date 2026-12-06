@@ -23,6 +23,13 @@ pub struct CredentialIssuerSection {
     /// Standard base64, 32 bytes or more. Empty: a key is made at every start.
     pub nonce_secret: Secret<String>,
     pub nonce_ttl_secs: u64,
+    /// Standard base64, 32 bytes or more. Empty: a key is made at every start (the CLI refuses
+    /// to make offers then).
+    pub issuer_state_secret: Secret<String>,
+    /// How long an `issuer_state` stays valid (1 to 2592000).
+    pub issuer_state_ttl_secs: u64,
+    /// How long a by reference offer stays served (1 to 86400).
+    pub offer_ttl_secs: u64,
     /// 0: no `batch_credential_issuance`. 2 to 100: the batch size.
     pub batch_size: u32,
     pub deferred: bool,
@@ -43,6 +50,9 @@ impl Default for CredentialIssuerSection {
         Self {
             nonce_secret: Secret::new(String::new()),
             nonce_ttl_secs: 300,
+            issuer_state_secret: Secret::new(String::new()),
+            issuer_state_ttl_secs: 86400,
+            offer_ttl_secs: 600,
             batch_size: 0,
             deferred: false,
             notification: false,
@@ -118,6 +128,10 @@ pub struct CredentialIssuerSettings {
     /// `None`: make a key at start.
     pub nonce_key: Option<Secret<Vec<u8>>>,
     pub nonce_ttl: Duration,
+    /// `None`: make a key at start.
+    pub issuer_state_key: Option<Secret<Vec<u8>>>,
+    pub issuer_state_ttl: Duration,
+    pub offer_ttl: Duration,
     pub batch_size: Option<u32>,
     pub deferred: bool,
     pub notification: bool,
@@ -236,6 +250,14 @@ pub fn credential_issuer_settings(
     }
     let nonce_ttl = range("nonce_ttl_secs", section.nonce_ttl_secs, 1, 3600)?;
     let nonce_key = secret_bytes("nonce_secret", &section.nonce_secret)?;
+    let issuer_state_key = secret_bytes("issuer_state_secret", &section.issuer_state_secret)?;
+    let issuer_state_ttl = range(
+        "issuer_state_ttl_secs",
+        section.issuer_state_ttl_secs,
+        1,
+        2_592_000,
+    )?;
+    let offer_ttl = range("offer_ttl_secs", section.offer_ttl_secs, 1, 86_400)?;
     let batch_size = match section.batch_size {
         0 => None,
         2..=100 => Some(section.batch_size),
@@ -329,6 +351,9 @@ pub fn credential_issuer_settings(
         dpop_iat_leeway: Duration::from_secs(config.dpop.iat_leeway_secs),
         nonce_key,
         nonce_ttl,
+        issuer_state_key,
+        issuer_state_ttl,
+        offer_ttl,
         batch_size,
         deferred: section.deferred,
         notification: section.notification,

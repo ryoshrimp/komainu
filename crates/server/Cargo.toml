@@ -19,7 +19,7 @@ pg-tests = []
 
 [dependencies]
 komainu = { workspace = true, features = ["vci", "mso-mdoc"] }
-komainu-vci = { workspace = true, features = ["postgres", "status-list"] }
+komainu-vci = { workspace = true, features = ["postgres", "status-list", "credential-offer"] }
 komainu-status-list.workspace = true
 komainu-adapter-reqwest.workspace = true
 komainu-resource-server = { workspace = true, features = ["dpop"] }
@@ -37,6 +37,10 @@ time = { workspace = true, features = ["formatting", "parsing"] }
 anyhow.workspace = true
 base64.workspace = true
 sqlx.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+rand.workspace = true
 
 [dev-dependencies]
 figment = { workspace = true, features = ["test"] }
@@ -47,7 +51,6 @@ reqwest = { workspace = true, features = ["cookies"] }
 testcontainers-modules.workspace = true
 komainu-testkit.workspace = true
 komainu-jose = { workspace = true, features = ["test-util"] }
-sha2.workspace = true
 
 [lints]
 workspace = true

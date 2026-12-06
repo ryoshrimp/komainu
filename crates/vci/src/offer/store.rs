@@ -21,6 +21,17 @@ pub struct StoredOffer {
     pub expires_at: OffsetDateTime,
 }
 
+impl StoredOffer {
+    /// An offer to keep under `id` until `expires_at`.
+    pub fn new(id: String, offer: CredentialOffer, expires_at: OffsetDateTime) -> Self {
+        Self {
+            id,
+            offer,
+            expires_at,
+        }
+    }
+}
+
 impl std::fmt::Debug for StoredOffer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StoredOffer")

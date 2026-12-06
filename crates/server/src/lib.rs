@@ -6,6 +6,7 @@ pub mod cli;
 pub mod config;
 pub(crate) mod credential_data;
 pub(crate) mod credential_issuer;
+pub(crate) mod issuer_state;
 pub mod ops;
 pub mod rotation;
 pub mod serve;
@@ -144,6 +145,15 @@ async fn execute(cli: Cli) -> Result<(), Exit> {
             let services = services_on(settings, pool, credential_keys)?;
             cli::credential_data::run(services.komainu.admin(), &repository, formats, command).await
         }
+        Command::CredentialOffer(command) => {
+            let pg = settings.pg;
+            cli::credential_offer::run(
+                settings.credential_issuer.as_ref(),
+                async || connect(&pg).await.map_err(Exit::runtime),
+                command,
+            )
+            .await
+        }
     }
 }
 
@@ -161,10 +171,17 @@ fn services_on(
     credential_keys: Option<komainu::CredentialKeyConfig>,
 ) -> Result<wiring::Services, Exit> {
     // The CLI knows the `openid_credential` authorization details type like `serve` does.
-    let datasets = settings.credential_issuer.as_ref().map(|issuer| {
-        std::sync::Arc::new(credential_issuer::ServerCredentialDatasets::new(issuer))
-            as std::sync::Arc<dyn komainu::application::port::CredentialDatasets>
-    });
+    let datasets = settings
+        .credential_issuer
+        .as_ref()
+        .map(|issuer| {
+            credential_issuer::ServerCredentialDatasets::new(issuer).map(|datasets| {
+                std::sync::Arc::new(datasets)
+                    as std::sync::Arc<dyn komainu::application::port::CredentialDatasets>
+            })
+        })
+        .transpose()
+        .map_err(Exit::runtime)?;
     wiring::services_with_datasets(
         PgUnitOfWorkFactory::new(pool),
         settings.application,

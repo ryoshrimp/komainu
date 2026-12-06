@@ -21,8 +21,18 @@ a breaking change bumps the minor version.
   section nothing changes. `credential-data` now checks the claims against the format of the
   configuration. The Credential Endpoint (and the Deferred and Notification Endpoints) requires
   DPoP-bound access tokens: a Bearer credential gets 401. With `[dpop] nonce_secret` set, its
-  proofs must also carry a server-provided DPoP nonce. Credential offers and Status Lists are not
-  served yet.
+  proofs must also carry a server-provided DPoP nonce. Status Lists are not served yet.
+- `komainu credential-offer create --configuration <id>... [--by-reference] [--output uri|json]`
+  makes a Credential Offer for the authorization code grant. Its `issuer_state` is signed with
+  `[credential_issuer] issuer_state_secret` (32 bytes or more in base64, valid for
+  `issuer_state_ttl_secs`), and the server accepts only such values in authorization requests, so
+  a changed or expired `issuer_state` gets `invalid_request`. With `--by-reference` the offer is
+  kept in Postgres for `offer_ttl_secs` and served at `/credential-offer/{id}`; the cleanup job
+  deletes expired offers. `komainu migrate` creates the new table.
+- `komainu-vci`: `PostgresCredentialOfferStore` (feature `postgres` with `credential-offer`) and
+  `StoredOffer::new`. The Postgres stores of `komainu-vci` now share one migration history
+  (`_komainu_vci_migrations`), so `PostgresIssuanceStore::migrate` and
+  `PostgresCredentialOfferStore::migrate` can run in any order.
 - `komainu-resource-server`: DPoP nonces (RFC 9449 section 9). `DpopConfig::with_nonces` takes a
   `DpopNonces` (`issue`, `verify`); a proof without a valid nonce is answered with 401
   `use_dpop_nonce` and a `DPoP-Nonce` header. `BearerError::UseDpopNonce` is new.

@@ -69,11 +69,20 @@ pub(crate) async fn run_serve(
         ..
     } = settings;
     let (credential_key_config, datasets) = match &credential_issuer {
-        Some(issuer) => (
-            Some(credential_keys.load().map_err(Exit::usage)?),
-            Some(Arc::new(ServerCredentialDatasets::new(issuer))
-                as Arc<dyn komainu::application::port::CredentialDatasets>),
-        ),
+        Some(issuer) => {
+            if issuer.issuer_state_key.is_none() {
+                tracing::warn!(
+                    "credential_issuer.issuer_state_secret is empty: issuer_state values are signed with a key made at start and are not valid on other instances"
+                );
+            }
+            (
+                Some(credential_keys.load().map_err(Exit::usage)?),
+                Some(
+                    Arc::new(ServerCredentialDatasets::new(issuer).map_err(Exit::runtime)?)
+                        as Arc<dyn komainu::application::port::CredentialDatasets>,
+                ),
+            )
+        }
         None => (None, None),
     };
     let services = services_with_datasets(
@@ -136,6 +145,7 @@ pub(crate) async fn run_serve(
     let mut tasks = JoinSet::new();
     let mut router = services.komainu.router();
     let mut issuance_store = None;
+    let mut offer_store = None;
     if let Some(issuer) = &credential_issuer {
         let built = credential_issuer::build(issuer, &services.komainu, &pool).map_err(|e| {
             tracing::error!(error = %e, "cannot set up the Credential Issuer");
@@ -145,6 +155,7 @@ pub(crate) async fn run_serve(
         // 256 KiB and the `MAX_BODY_BYTES` of komainu-vci), not by the layers of the AS router.
         router = router.merge(built.router);
         issuance_store = built.issuance_store;
+        offer_store = Some(built.offer_store);
     }
     let app = router.into_make_service_with_connect_info::<SocketAddr>();
     let stop = stopped(stop_rx.clone());
@@ -170,9 +181,7 @@ pub(crate) async fn run_serve(
         });
     }
 
-    if cleanup_config.enabled
-        && let Some(store) = issuance_store
-    {
+    if cleanup_config.enabled && (issuance_store.is_some() || offer_store.is_some()) {
         let interval = std::time::Duration::from_secs(cleanup_config.interval_secs);
         let stop = stopped(stop_rx.clone());
         tasks.spawn(async move {
@@ -181,9 +190,18 @@ pub(crate) async fn run_serve(
                 tokio::select! {
                     () = &mut stop => return Ok(()),
                     () = tokio::time::sleep(interval) => {
-                        match store.delete_expired(time::OffsetDateTime::now_utc()).await {
-                            Ok(count) => tracing::info!(count, "expired issuance records deleted"),
-                            Err(error) => tracing::warn!(%error, "cannot delete expired issuance records"),
+                        let now = time::OffsetDateTime::now_utc();
+                        if let Some(store) = &issuance_store {
+                            match store.delete_expired(now).await {
+                                Ok(count) => tracing::info!(count, "expired issuance records deleted"),
+                                Err(error) => tracing::warn!(%error, "cannot delete expired issuance records"),
+                            }
+                        }
+                        if let Some(store) = &offer_store {
+                            match store.delete_expired(now).await {
+                                Ok(count) => tracing::info!(count, "expired credential offers deleted"),
+                                Err(error) => tracing::warn!(%error, "cannot delete expired credential offers"),
+                            }
                         }
                     }
                 }

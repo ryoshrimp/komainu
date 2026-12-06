@@ -7,15 +7,16 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use komainu::application::port::{
-    CredentialDatasetError, CredentialDatasetRequest, CredentialDatasets,
+    CredentialDatasetError, CredentialDatasetRequest, CredentialDatasets, IssuerStateRequest,
 };
 use komainu::http::{TokenServiceVerifier, Url};
 use komainu::vci::{
     BoxFuture, ClaimDescription, ClaimDisplay, ClaimPathElement, CredentialConfiguration,
-    CredentialDisplay, CredentialEndpoint, CredentialIssuerMetadata, CredentialSigningAlg,
-    IssuerDisplay, KeyAttestationRequirement, KeyAttestationsRequired, NonceIssuer, NonceKey,
-    Notification, NotificationError, NotificationHandler, PostgresIssuanceStore, RequestEncryption,
-    ResponseEncryption, StaticDecryptionKeys,
+    CredentialDisplay, CredentialEndpoint, CredentialIssuerMetadata, CredentialOfferEndpoint,
+    CredentialSigningAlg, IssuerDisplay, KeyAttestationRequirement, KeyAttestationsRequired,
+    NonceIssuer, NonceKey, Notification, NotificationError, NotificationHandler,
+    PostgresCredentialOfferStore, PostgresIssuanceStore, RequestEncryption, ResponseEncryption,
+    StaticDecryptionKeys,
 };
 use komainu::{Komainu, StoreCredentialSigner};
 use komainu_resource_server::{
@@ -27,6 +28,7 @@ use crate::config::{CredentialIssuerSettings, KeyAttestations};
 use crate::credential_data::{
     ConfigurationFormat, CredentialDataRepository, DbCredentialDataSource,
 };
+use crate::issuer_state::{IssuerStateError, IssuerStateKey};
 
 /// How long a fetched Status List Token is reused when checking Key Attestation status.
 const STATUS_LIST_CACHE: std::time::Duration = std::time::Duration::from_secs(300);
@@ -39,17 +41,29 @@ const MAX_BODY_BYTES: usize = 256 * 1024;
 #[derive(Debug)]
 pub(crate) struct ServerCredentialDatasets {
     ids: Vec<String>,
+    issuer_state: IssuerStateKey,
 }
 
 impl ServerCredentialDatasets {
-    pub(crate) fn new(settings: &CredentialIssuerSettings) -> Self {
-        Self {
+    pub(crate) fn new(settings: &CredentialIssuerSettings) -> Result<Self, IssuerStateError> {
+        Ok(Self {
             ids: settings
                 .configurations
                 .iter()
                 .map(|c| c.id.clone())
                 .collect(),
-        }
+            issuer_state: issuer_state_key(settings)?,
+        })
+    }
+}
+
+/// The key of `issuer_state_secret`; a fresh one when the secret is empty.
+pub(crate) fn issuer_state_key(
+    settings: &CredentialIssuerSettings,
+) -> Result<IssuerStateKey, IssuerStateError> {
+    match &settings.issuer_state_key {
+        Some(secret) => IssuerStateKey::new(secret.expose_secret_ref().clone()),
+        None => IssuerStateKey::generate(),
     }
 }
 
@@ -63,6 +77,17 @@ impl CredentialDatasets for ServerCredentialDatasets {
         request: CredentialDatasetRequest<'a>,
     ) -> BoxFuture<'a, Result<Vec<String>, CredentialDatasetError>> {
         Box::pin(async move { Ok(vec![request.credential_configuration_id.to_owned()]) })
+    }
+
+    fn accept_issuer_state<'a>(
+        &'a self,
+        request: IssuerStateRequest<'a>,
+    ) -> BoxFuture<'a, Result<bool, CredentialDatasetError>> {
+        // Any client may carry the value: the wallet that gets the offer is not known beforehand.
+        let accepted = self
+            .issuer_state
+            .verify(request.issuer_state, time::OffsetDateTime::now_utc());
+        Box::pin(async move { Ok(accepted) })
     }
 }
 
@@ -91,14 +116,14 @@ impl NotificationHandler for LoggingNotificationHandler {
 pub(crate) struct CredentialIssuer {
     pub router: Router,
     pub issuance_store: Option<Arc<PostgresIssuanceStore>>,
+    pub offer_store: Arc<PostgresCredentialOfferStore>,
 }
 
-/// Assembles metadata, Nonce, Credential, Deferred and Notification Endpoints.
-pub(crate) fn build(
+/// The Credential Issuer metadata of `[credential_issuer]`. Needs no keys, so the CLI builds it
+/// too.
+pub(crate) fn build_metadata(
     settings: &CredentialIssuerSettings,
-    komainu: &Komainu,
-    pool: &PgPool,
-) -> anyhow::Result<CredentialIssuer> {
+) -> anyhow::Result<CredentialIssuerMetadata> {
     let mut metadata = CredentialIssuerMetadata::builder(settings.issuer.clone());
     if let Some((name, locale)) = settings.display.clone() {
         let mut display = IssuerDisplay::new(name);
@@ -107,7 +132,6 @@ pub(crate) fn build(
         }
         metadata = metadata.display(display);
     }
-    let mut has_mdoc = false;
     for configuration in &settings.configurations {
         let mut built = match configuration.format {
             ConfigurationFormat::SdJwtVc => {
@@ -115,7 +139,6 @@ pub(crate) fn build(
                     .credential_signing_algs([CredentialSigningAlg::jose("ES256")])
             }
             ConfigurationFormat::MsoMdoc => {
-                has_mdoc = true;
                 CredentialConfiguration::mso_mdoc(configuration.type_value.clone())
                     .credential_signing_algs([CredentialSigningAlg::cose(-7)])
             }
@@ -190,7 +213,16 @@ pub(crate) fn build(
                 .required(encryption.required),
         );
     }
-    let metadata = metadata.build()?;
+    Ok(metadata.build()?)
+}
+
+/// Assembles metadata, Nonce, Credential, Deferred, Notification and Credential Offer Endpoints.
+pub(crate) fn build(
+    settings: &CredentialIssuerSettings,
+    komainu: &Komainu,
+    pool: &PgPool,
+) -> anyhow::Result<CredentialIssuer> {
+    let metadata = build_metadata(settings)?;
 
     let make_nonces = || -> anyhow::Result<NonceIssuer> {
         let key = match &settings.nonce_key {
@@ -227,7 +259,11 @@ pub(crate) fn build(
         data,
     )
     .iat_leeway(settings.dpop_iat_leeway);
-    if has_mdoc {
+    if settings
+        .configurations
+        .iter()
+        .any(|c| c.format == ConfigurationFormat::MsoMdoc)
+    {
         endpoint = endpoint.mdoc_signer(Arc::new(StoreCredentialSigner::mdoc(credential_keys)));
     }
     if let Some(anchors) = &settings.key_attestation_trust {
@@ -273,13 +309,18 @@ pub(crate) fn build(
         Arc::new(TokenServiceVerifier::new(komainu.token().clone())),
     );
 
+    let offer_store = Arc::new(PostgresCredentialOfferStore::new(pool.clone()));
+    let offers = CredentialOfferEndpoint::new(&metadata, offer_store.clone());
+
     let router = Router::new()
         .merge(metadata.router())
+        .merge(offers.router())
         .merge(nonces.router(&metadata))
         .merge(endpoint.router(bearer))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
     Ok(CredentialIssuer {
         router,
         issuance_store,
+        offer_store,
     })
 }
