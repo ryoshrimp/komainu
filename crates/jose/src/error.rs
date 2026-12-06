@@ -14,13 +14,15 @@ pub enum JoseError {
         /// Why it was rejected.
         reason: &'static str,
     },
-    /// The input is not well-formed (length, segments, base64url, JSON, header member types).
+    /// The input is not well-formed (length, segments, base64url, JSON, header member types, or a
+    /// JWE plaintext that cannot be decompressed or is too long).
     #[error("malformed input: {0}")]
     Malformed(&'static str),
     /// The `alg` is not supported, or is `none`.
     #[error("unsupported algorithm")]
     UnsupportedAlgorithm,
-    /// A header parameter that must not be present (`crit`, or `cty` in a JWT).
+    /// A header parameter that must not be present (`crit`, `zip` that is not `DEF` or not
+    /// allowed, or `cty` in a JWT).
     #[error("unsupported header parameter: {0}")]
     UnsupportedHeader(&'static str),
     /// No key could be selected for the token.

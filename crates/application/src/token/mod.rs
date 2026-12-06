@@ -627,6 +627,7 @@ impl TokenService {
             &EncryptOptions {
                 typ: None,
                 cty: Some("JWT".to_owned()),
+                zip: None,
             },
         )
         .map_err(|e| e.to_string())
@@ -2020,6 +2021,7 @@ impl TokenService {
                     &EncryptOptions {
                         typ: None,
                         cty: Some("JWT".to_owned()),
+                        zip: None,
                     },
                 )
                 .map_err(|e| refuse("encryption_failed", &e))?;

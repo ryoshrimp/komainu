@@ -28,6 +28,7 @@ p521.workspace = true
 pkcs8.workspace = true
 x509-cert.workspace = true
 zeroize.workspace = true
+miniz_oxide.workspace = true
 rand.workspace = true
 
 [features]
