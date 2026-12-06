@@ -136,9 +136,10 @@ async fn cwt_verifies_and_has_claims() {
 
     let protected = sign1.protected();
     assert_eq!(
-        protected.get(&Label::Int(label::CONTENT_TYPE)),
+        protected.get(&Label::Int(16)),
         Some(&Value::from("application/statuslist+cwt"))
     );
+    assert_eq!(protected.get(&Label::Int(label::CONTENT_TYPE)), None);
     assert_eq!(
         protected.algorithm().unwrap(),
         Some(komainu_cose::Algorithm::Es256)
