@@ -172,7 +172,6 @@ impl CredentialConfiguration {
     }
 
     /// The requirement given to `key_attestations`, or `None` without Key Attestation.
-    #[cfg_attr(not(test), expect(dead_code))] // The proof verifier reads it from the next change.
     pub(crate) fn key_attestation_requirement(&self) -> Option<&KeyAttestationRequirement> {
         self.key_attestations.as_ref()
     }
@@ -319,6 +318,14 @@ impl KeyAttestationsRequired {
     {
         self.user_authentication = Some(values.into_iter().map(Into::into).collect());
         self
+    }
+
+    pub(crate) fn required_key_storage(&self) -> Option<&[String]> {
+        self.key_storage.as_deref()
+    }
+
+    pub(crate) fn required_user_authentication(&self) -> Option<&[String]> {
+        self.user_authentication.as_deref()
     }
 
     fn check(&self) -> Result<(), ConfigurationError> {

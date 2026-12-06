@@ -11,6 +11,7 @@ mod encryption;
 mod error;
 mod future;
 mod jwt_vc_issuer;
+mod key_attestation;
 mod metadata;
 mod nonce;
 mod offer;
@@ -49,6 +50,7 @@ pub use error::{
 };
 pub use future::BoxFuture;
 pub use jwt_vc_issuer::JwtVcIssuerMetadata;
+pub use key_attestation::{AttestationStatus, KeyAttestation};
 pub use komainu_jose::VerifyingKey;
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
