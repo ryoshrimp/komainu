@@ -1488,3 +1488,142 @@ async fn cli_client_create_registers_an_attestation_client_with_its_own_client_i
     let shown = common::stdout(&env.run(&["client", "show", url]));
     assert!(shown.contains("attest_jwt_client_auth_dpop"), "{shown}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_resource_server_lifecycle_and_exit_codes() {
+    let env = env().await;
+    let dir = std::env::temp_dir().join(format!("komainu-cli-rs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("jwks.json");
+    std::fs::write(&file, JWKS).unwrap();
+    let path = file.to_str().unwrap();
+    let uri = "https://rs.example.org";
+    let err = |o: &std::process::Output| String::from_utf8_lossy(&o.stderr).into_owned();
+    let register = |uri: &str, extra: &[&str]| {
+        let mut args = vec!["resource-server", "register", "--uri", uri];
+        args.extend_from_slice(extra);
+        env.run(&args)
+    };
+    let ok = ["--jwks-file", path, "--alg", "ECDH-ES", "--enc", "A128GCM"];
+
+    let out = register(uri, &ok);
+    assert_eq!(out.status.code(), Some(0));
+    let text = common::stdout(&out);
+    assert_eq!(field(&text, "alg"), "ECDH-ES");
+    assert_eq!(field(&text, "enc"), "A128GCM");
+    assert_eq!(field(&text, "keys"), "jwks (1 keys)");
+    // Duplicate (4); bad URI (2); no keys (2); RSA alg for an EC key (2); bad file (2).
+    let dup = register(uri, &ok);
+    assert_eq!(dup.status.code(), Some(4));
+    assert!(err(&dup).contains("error: already exists"), "{}", err(&dup));
+    let both = register(
+        "https://rs5.example.org",
+        &[
+            "--jwks-file",
+            path,
+            "--jwks-uri",
+            "https://rs5.example.org/jwks",
+            "--alg",
+            "ECDH-ES",
+            "--enc",
+            "A128GCM",
+        ],
+    );
+    assert_eq!(both.status.code(), Some(2));
+    assert_eq!(register("not a uri", &ok).status.code(), Some(2));
+    assert_eq!(
+        register(
+            "https://rs2.example.org",
+            &["--alg", "ECDH-ES", "--enc", "A128GCM"]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    let rsa = register(
+        "https://rs3.example.org",
+        &[
+            "--jwks-file",
+            path,
+            "--alg",
+            "RSA-OAEP-256",
+            "--enc",
+            "A128GCM",
+        ],
+    );
+    assert_eq!(rsa.status.code(), Some(2));
+    assert!(err(&rsa).contains("error: invalid jwks"), "{}", err(&rsa));
+    assert_eq!(
+        register(
+            "https://rs4.example.org",
+            &[
+                "--jwks-file",
+                "/nonexistent/jwks.json",
+                "--alg",
+                "ECDH-ES",
+                "--enc",
+                "A128GCM"
+            ]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(env.audit("resource_server.registered").await.0, 1);
+
+    let shown = common::stdout(&env.run(&["resource-server", "show", uri]));
+    assert_eq!(field(&shown, "uri"), uri);
+    let json = common::stdout(&env.run(&["resource-server", "show", uri, "--format", "json"]));
+    assert!(json.contains(r#""jwks_uri":null"#), "{json}");
+    assert!(common::stdout(&env.run(&["resource-server", "list"])).contains(uri));
+    let missing = "https://none.example.org";
+    for sub in ["show", "remove"] {
+        let out = env.run(&["resource-server", sub, missing]);
+        assert_eq!(out.status.code(), Some(3));
+        assert!(err(&out).contains("error: not found"), "{}", err(&out));
+    }
+    let out = env.run(&[
+        "resource-server",
+        "update",
+        missing,
+        "--alg",
+        "ECDH-ES",
+        "--enc",
+        "A256GCM",
+    ]);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(err(&out).contains("error: not found"), "{}", err(&out));
+
+    // update: nothing (2), alg without enc (2), ok (0).
+    let nothing = env.run(&["resource-server", "update", uri]);
+    assert_eq!(nothing.status.code(), Some(2));
+    assert!(
+        err(&nothing).contains("nothing to update"),
+        "{}",
+        err(&nothing)
+    );
+    assert_eq!(
+        env.run(&["resource-server", "update", uri, "--alg", "ECDH-ES"])
+            .status
+            .code(),
+        Some(2)
+    );
+    let up = env.run(&[
+        "resource-server",
+        "update",
+        uri,
+        "--alg",
+        "ECDH-ES+A256KW",
+        "--enc",
+        "A256GCM",
+    ]);
+    assert_eq!(up.status.code(), Some(0));
+    assert_eq!(field(&common::stdout(&up), "enc"), "A256GCM");
+    assert_eq!(env.audit("resource_server.updated").await.0, 1);
+
+    let removed = env.run(&["resource-server", "remove", uri]);
+    assert_eq!(removed.status.code(), Some(0));
+    assert_eq!(common::stdout(&removed).trim(), format!("removed {uri}"));
+    assert_eq!(env.audit("resource_server.removed").await.0, 1);
+    std::fs::remove_dir_all(dir).ok();
+}

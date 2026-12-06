@@ -41,6 +41,7 @@ pub trait UnitOfWork: Send {
     fn used_assertions(&mut self) -> &mut dyn UsedAssertionRepository;
     fn signing_keys(&mut self) -> &mut dyn SigningKeyRepository;
     fn credential_signing_keys(&mut self) -> &mut dyn CredentialSigningKeyRepository;
+    fn resource_servers(&mut self) -> &mut dyn ResourceServerRepository;
     fn purge(&mut self) -> &mut dyn PurgeRepository;
     fn commit(self: Box<Self>) -> BoxFuture<'static, Result<(), StoreError>>;
 }

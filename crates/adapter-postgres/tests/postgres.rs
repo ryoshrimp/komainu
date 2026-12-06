@@ -190,7 +190,8 @@ fn service(db: &TestDb) -> komainu_application::TokenService {
                 clock.clone(),
             ),
         ),
-        jwks: Arc::new(komainu_application::JwksResolver::new(None, clock)),
+        jwks: Arc::new(komainu_application::JwksResolver::new(None, clock.clone())),
+        encryption_keys: Arc::new(komainu_application::EncryptionKeyResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
         authorization_details: Arc::new(
             komainu_application::ConfiguredAuthorizationDetailsPolicy::default(),
@@ -350,7 +351,8 @@ async fn tokens_are_stored_hashed_only() {
                 clock.clone(),
             ),
         ),
-        jwks: Arc::new(komainu_application::JwksResolver::new(None, clock)),
+        jwks: Arc::new(komainu_application::JwksResolver::new(None, clock.clone())),
+        encryption_keys: Arc::new(komainu_application::EncryptionKeyResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
         authorization_details: Arc::new(
             komainu_application::ConfiguredAuthorizationDetailsPolicy::default(),
@@ -999,7 +1001,8 @@ async fn offer_services(db: &TestDb) -> (TokenService, PreAuthorizationService) 
                 clock.clone(),
             ),
         ),
-        jwks: Arc::new(komainu_application::JwksResolver::new(None, clock)),
+        jwks: Arc::new(komainu_application::JwksResolver::new(None, clock.clone())),
+        encryption_keys: Arc::new(komainu_application::EncryptionKeyResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
         authorization_details: Arc::new(
             komainu_application::ConfiguredAuthorizationDetailsPolicy::default(),

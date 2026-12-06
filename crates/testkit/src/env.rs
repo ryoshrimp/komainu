@@ -3,8 +3,9 @@ use std::sync::Arc;
 use komainu_application::client_metadata::ClientMetadataDocumentResolver;
 use komainu_application::{
     ApplicationConfig, AssertionSubjectResolver, BuiltinAuthenticator,
-    ConfiguredAuthorizationDetailsPolicy, Dependencies, JwksFetcher, JwksResolver,
-    MappingTableSubjectResolver, MetadataDocumentFetcher, SigningConfig, SigningKeyService,
+    ConfiguredAuthorizationDetailsPolicy, Dependencies, EncryptionKeyResolver, JwksFetcher,
+    JwksResolver, MappingTableSubjectResolver, MetadataDocumentFetcher, SigningConfig,
+    SigningKeyService,
 };
 use time::{Date, Month};
 
@@ -40,6 +41,7 @@ impl TestEnv {
             authenticator: Arc::new(BuiltinAuthenticator::new(hasher)),
             config: Arc::new(config),
             jwks: Arc::new(JwksResolver::new(None, Arc::new(clock.clone()))),
+            encryption_keys: Arc::new(EncryptionKeyResolver::new(None, Arc::new(clock.clone()))),
             client_metadata_documents: Arc::new(ClientMetadataDocumentResolver::new(
                 None,
                 Arc::new(clock.clone()),
@@ -58,6 +60,10 @@ impl TestEnv {
     /// (sharing this env's clock).
     pub fn with_jwks_fetcher(mut self, fetcher: Arc<dyn JwksFetcher>) -> Self {
         self.deps.jwks = Arc::new(JwksResolver::new(
+            Some(fetcher.clone()),
+            Arc::new(self.clock.clone()),
+        ));
+        self.deps.encryption_keys = Arc::new(EncryptionKeyResolver::new(
             Some(fetcher),
             Arc::new(self.clock.clone()),
         ));

@@ -185,6 +185,23 @@ pub(super) fn issuer_record(id: &str, clients: &[&str]) -> TrustedIssuerRecord {
     }
 }
 
+pub(super) fn resource_uri(s: &str) -> ResourceUri {
+    ResourceUri::try_new(s.to_owned()).unwrap()
+}
+
+pub(super) fn resource_server_record(uri: &str) -> ResourceServerRecord {
+    ResourceServerRecord {
+        uri: resource_uri(uri),
+        keys: ClientKeys::Jwks(jwks_document()),
+        encryption: JweSettings {
+            alg: JweAlgorithm::EcdhEs,
+            enc: JweEncryption::A128Gcm,
+        },
+        created_at: t(0),
+        updated_at: t(1),
+    }
+}
+
 pub(super) fn mapping(issuer: &str, sub: &str, user: u128, at: i64) -> SubjectMapping {
     SubjectMapping {
         issuer_id: issuer_id(issuer),

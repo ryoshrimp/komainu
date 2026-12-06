@@ -8,11 +8,12 @@ use komainu_application::{
     AdminService, ApplicationConfig, ApplicationConfigError, AssertionSubjectResolver,
     AuthorizationDetailsPolicy, AuthorizationService, BuiltinAuthenticator, Clock,
     ConfiguredAuthorizationDetailsPolicy, CredentialKeyConfig, CredentialKeyService, Dependencies,
-    ExtensionClientAuth, ExtensionGrant, JwksFetcher, JwksResolver, KeySealer, MaintenanceService,
-    MappingTableSubjectResolver, MetadataDocumentFetcher, PasswordHasher, PreAuthorizationService,
-    RegistrationService, ResourceOwnerAuthenticator, SecureRandom, SigningKeyService,
-    StatusListFetcher, TokenService, UnitOfWorkFactory, WalletAttestationAuth,
-    WalletAttestationConfig, WalletAttestationConfigError, validate_extensions,
+    EncryptionKeyResolver, ExtensionClientAuth, ExtensionGrant, JwksFetcher, JwksResolver,
+    KeySealer, MaintenanceService, MappingTableSubjectResolver, MetadataDocumentFetcher,
+    PasswordHasher, PreAuthorizationService, RegistrationService, ResourceOwnerAuthenticator,
+    SecureRandom, SigningKeyService, StatusListFetcher, TokenService, UnitOfWorkFactory,
+    WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
+    validate_extensions,
 };
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
@@ -575,6 +576,10 @@ impl KomainuBuilder {
 
         let deps = Dependencies {
             store,
+            encryption_keys: Arc::new(EncryptionKeyResolver::new(
+                jwks_fetcher.clone(),
+                clock.clone(),
+            )),
             jwks: Arc::new(JwksResolver::new(jwks_fetcher, clock.clone())),
             client_metadata_documents: Arc::new(ClientMetadataDocumentResolver::new(
                 metadata_document_fetcher,

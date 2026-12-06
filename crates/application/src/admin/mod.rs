@@ -4,6 +4,7 @@ pub(crate) mod checks;
 mod error;
 mod initial_access_token;
 mod issuer;
+mod resource_server;
 
 use std::collections::BTreeSet;
 
@@ -20,6 +21,7 @@ pub use initial_access_token::{
     InitialAccessTokenView, IssueInitialAccessToken, IssuedInitialAccessToken,
 };
 pub use issuer::{IssuerView, RegisterIssuer, SubjectMappingView};
+pub use resource_server::{RegisterResourceServer, ResourceServerView, UpdateResourceServer};
 
 use crate::audit::AuditActor;
 use crate::context::RequestContext;

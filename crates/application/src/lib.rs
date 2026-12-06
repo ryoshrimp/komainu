@@ -19,6 +19,7 @@ pub mod context;
 pub mod credential_key;
 pub mod deps;
 mod dpop;
+mod encryption;
 mod hmac_token;
 pub mod ids;
 pub mod maintenance;
@@ -31,8 +32,8 @@ pub mod token;
 
 pub use admin::{
     AdminError, AdminService, ClientView, InitialAccessTokenView, IssueInitialAccessToken,
-    IssuedInitialAccessToken, IssuerView, RegisterClient, RegisterIssuer, RegisteredClient,
-    SubjectMappingView, UserView,
+    IssuedInitialAccessToken, IssuerView, RegisterClient, RegisterIssuer, RegisterResourceServer,
+    RegisteredClient, ResourceServerView, SubjectMappingView, UpdateResourceServer, UserView,
 };
 pub use assertion::{
     ASSERTION_LEEWAY, ASSERTION_MAX_LEN, ASSERTION_MAX_LIFETIME, CLIENT_ASSERTION_TYPE_JWT_BEARER,
@@ -65,6 +66,7 @@ pub use credential_key::{
     CredentialKeySummary, CurrentCredentialKey,
 };
 pub use deps::Dependencies;
+pub use encryption::EncryptionKeyResolver;
 pub use ids::{new_opaque_token, new_uuid_v7};
 pub use maintenance::{MaintenanceService, PurgeReport};
 pub use port::*;

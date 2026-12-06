@@ -1152,3 +1152,112 @@ fn register_client_takes_the_given_client_id() {
     let other = block_on(fx.admin.register_client(&ctx(), confidential(&ALL_GRANTS))).unwrap();
     assert_ne!(other.client.id, registered.client.id);
 }
+
+#[test]
+fn resource_server_registry_lifecycle_and_audit() {
+    use komainu_application::{RegisterResourceServer, UpdateResourceServer};
+    use komainu_domain::{ClientKeys, JweAlgorithm, JweEncryption, JweSettings, JwksDocument};
+
+    const JWKS: &str = r#"{"keys":[{"kty":"EC","crv":"P-256","kid":"k1","x":"MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4","y":"4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM"}]}"#;
+    let fx = Fixture::new();
+    let uri = "https://rs.example.org";
+    let input = |alg| RegisterResourceServer {
+        uri: uri.to_owned(),
+        keys: ClientKeys::Jwks(JwksDocument::try_new(JWKS.to_owned()).unwrap()),
+        alg,
+        enc: JweEncryption::A128Gcm,
+    };
+    let kinds = || -> Vec<String> {
+        fx.env
+            .store
+            .audit_events()
+            .iter()
+            .map(|e| e.kind.as_str().to_owned())
+            .filter(|k| k.starts_with("resource_server."))
+            .collect()
+    };
+    // An RSA algorithm cannot use an EC key.
+    assert!(matches!(
+        block_on(
+            fx.admin
+                .register_resource_server(&ctx(), input(JweAlgorithm::RsaOaep256))
+        ),
+        Err(AdminError::InvalidJwks(_))
+    ));
+    let mut bad = input(JweAlgorithm::EcdhEs);
+    bad.uri = "not a uri".to_owned();
+    assert!(matches!(
+        block_on(fx.admin.register_resource_server(&ctx(), bad)),
+        Err(AdminError::Invalid(_))
+    ));
+    assert!(kinds().is_empty());
+    block_on(
+        fx.admin
+            .register_resource_server(&ctx(), input(JweAlgorithm::EcdhEs)),
+    )
+    .unwrap();
+    assert!(matches!(
+        block_on(
+            fx.admin
+                .register_resource_server(&ctx(), input(JweAlgorithm::EcdhEs))
+        ),
+        Err(AdminError::Conflict)
+    ));
+    let rs_uri = ResourceUri::try_new(uri).unwrap();
+    // The final pair is checked on update too.
+    assert!(matches!(
+        block_on(fx.admin.update_resource_server(
+            &ctx(),
+            &rs_uri,
+            UpdateResourceServer {
+                keys: None,
+                encryption: Some(JweSettings {
+                    alg: JweAlgorithm::RsaOaep256,
+                    enc: JweEncryption::A128Gcm
+                }),
+            }
+        )),
+        Err(AdminError::InvalidJwks(_))
+    ));
+    let updated = block_on(fx.admin.update_resource_server(
+        &ctx(),
+        &rs_uri,
+        UpdateResourceServer {
+            keys: None,
+            encryption: Some(JweSettings {
+                alg: JweAlgorithm::EcdhEsA256Kw,
+                enc: JweEncryption::A256Gcm,
+            }),
+        },
+    ))
+    .unwrap();
+    assert_eq!(updated.encryption.enc, JweEncryption::A256Gcm);
+    let page = ListPage {
+        after: None,
+        limit: 10,
+    };
+    assert_eq!(
+        block_on(fx.admin.list_resource_servers(&ctx(), page))
+            .unwrap()
+            .len(),
+        1
+    );
+    block_on(fx.admin.remove_resource_server(&ctx(), &rs_uri)).unwrap();
+    assert!(matches!(
+        block_on(fx.admin.get_resource_server(&ctx(), &rs_uri)),
+        Err(AdminError::NotFound)
+    ));
+    assert!(matches!(
+        block_on(fx.admin.remove_resource_server(&ctx(), &rs_uri)),
+        Err(AdminError::NotFound)
+    ));
+    assert_eq!(
+        kinds(),
+        [
+            "resource_server.registered",
+            "resource_server.updated",
+            "resource_server.removed"
+        ]
+    );
+    assert!(!format!("{:?}", fx.env.store.audit_events()).contains("MKBCTNIc"));
+}

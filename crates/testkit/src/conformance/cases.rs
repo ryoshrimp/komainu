@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 43] = [
+pub(super) static CASES: [StoreCase; 44] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -77,6 +77,7 @@ pub(super) static CASES: [StoreCase; 43] = [
     case!(private_key_jwt_client_and_jwt_bearer_grant_roundtrip),
     case!(trusted_issuer_roundtrip),
     case!(subject_mapping_roundtrip),
+    case!(resource_server_roundtrip),
     case!(used_assertion_replay),
     case!(dpop_client_and_jkt_updates_roundtrip),
     case!(signing_key_roundtrip_and_order),
@@ -1954,6 +1955,141 @@ async fn trusted_issuer_roundtrip(store: Store) -> CaseResult {
         ids,
         vec![issuer_id("https://b.example.com")],
         "trusted_issuers().list after the first id"
+    );
+    Ok(())
+}
+
+async fn resource_server_roundtrip(store: Store) -> CaseResult {
+    let first = resource_server_record("https://a.example.com");
+    let second = resource_server_record("https://b.example.com/v1");
+    {
+        let mut uow = store.begin().await?;
+        uow.resource_servers()
+            .insert(&ResourceServer::from_record(first.clone()))
+            .await?;
+        uow.resource_servers()
+            .insert(&ResourceServer::from_record(second.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.resource_servers()
+            .find(&first.uri)
+            .await?
+            .map(|r| r.to_record()),
+        Some(first.clone()),
+        "resource_servers().find"
+    );
+    ensure_eq!(
+        uow.resource_servers()
+            .find_for_update(&first.uri)
+            .await?
+            .map(|r| r.to_record()),
+        Some(first.clone()),
+        "resource_servers().find_for_update"
+    );
+    ensure!(
+        uow.resource_servers()
+            .find(&resource_uri("https://none.example.com"))
+            .await?
+            .is_none(),
+        "resource_servers().find of an unknown URI returned a row"
+    );
+    ensure!(
+        matches!(
+            uow.resource_servers()
+                .insert(&ResourceServer::from_record(first.clone()))
+                .await,
+            Err(StoreError::Conflict)
+        ),
+        "inserting a resource server with an existing URI must return StoreError::Conflict"
+    );
+    drop(uow);
+
+    // find_many returns the registered ones in ascending URI order; empty input is empty.
+    let mut uow = store.begin().await?;
+    let found: Vec<_> = uow
+        .resource_servers()
+        .find_many(&[
+            second.uri.clone(),
+            resource_uri("https://none.example.com"),
+            first.uri.clone(),
+        ])
+        .await?
+        .iter()
+        .map(|r| r.to_record().uri)
+        .collect();
+    ensure_eq!(
+        found,
+        vec![first.uri.clone(), second.uri.clone()],
+        "resource_servers().find_many"
+    );
+    ensure!(
+        uow.resource_servers().find_many(&[]).await?.is_empty(),
+        "resource_servers().find_many of no URIs must be empty"
+    );
+
+    // update replaces the keys and the encryption settings
+    let mut changed = first.clone();
+    changed.keys =
+        ClientKeys::JwksUri(JwksUri::try_new("https://a.example.com/jwks".to_owned()).unwrap());
+    changed.encryption = JweSettings {
+        alg: JweAlgorithm::RsaOaep256,
+        enc: JweEncryption::A256Gcm,
+    };
+    changed.updated_at = t(5);
+    uow.resource_servers()
+        .update(&ResourceServer::from_record(changed.clone()))
+        .await?;
+    ensure_eq!(
+        uow.resource_servers()
+            .find(&first.uri)
+            .await?
+            .map(|r| r.to_record()),
+        Some(changed.clone()),
+        "resource_servers().find after update"
+    );
+    let uris = |rows: Vec<ResourceServer>| -> Vec<ResourceUri> {
+        rows.iter().map(|r| r.uri().clone()).collect()
+    };
+    let rows = uow
+        .resource_servers()
+        .list(&ListPage {
+            after: None,
+            limit: 1,
+        })
+        .await?;
+    ensure_eq!(
+        uris(rows),
+        vec![first.uri.clone()],
+        "resource_servers().list limit 1"
+    );
+    let rows = uow
+        .resource_servers()
+        .list(&ListPage {
+            after: Some(first.uri.clone()),
+            limit: 10,
+        })
+        .await?;
+    ensure_eq!(
+        uris(rows),
+        vec![second.uri.clone()],
+        "resource_servers().list after the first URI"
+    );
+
+    // delete reports whether a row was removed
+    ensure!(
+        uow.resource_servers().delete(&first.uri).await?,
+        "resource_servers().delete of an existing row must return true"
+    );
+    ensure!(
+        !uow.resource_servers().delete(&first.uri).await?,
+        "resource_servers().delete of a missing row must return false"
+    );
+    ensure!(
+        uow.resource_servers().find(&first.uri).await?.is_none(),
+        "resource_servers().find after delete"
     );
     Ok(())
 }

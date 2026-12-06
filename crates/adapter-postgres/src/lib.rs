@@ -20,6 +20,7 @@ mod pre_authorized_code;
 mod purge;
 mod pushed_authorization_request;
 mod refresh_token;
+mod resource_server;
 mod session;
 mod signing_key;
 mod subject_mapping;
@@ -231,6 +232,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0022_credential_key_request_encryption.sql").into_sql_str(),
         false,
     );
+    let resource_servers = Migration::new(
+        23,
+        Cow::Borrowed("resource_servers"),
+        MigrationType::Simple,
+        include_str!("../migrations/0023_resource_servers.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -254,6 +262,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         credential_signing_keys,
         extension_client_authentication,
         credential_key_request_encryption,
+        resource_servers,
     ])
     .run(pool)
     .await

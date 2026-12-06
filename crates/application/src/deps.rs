@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::assertion::JwksResolver;
 use crate::client_metadata::ClientMetadataDocumentResolver;
 use crate::config::ApplicationConfig;
+use crate::encryption::EncryptionKeyResolver;
 use crate::port::{
     AssertionSubjectResolver, AuthorizationDetailsPolicy, Clock, CredentialDatasets,
     PasswordHasher, ResourceOwnerAuthenticator, SecureRandom, UnitOfWorkFactory,
@@ -21,6 +22,9 @@ pub struct Dependencies {
     pub config: Arc<ApplicationConfig>,
     /// Shared by every clone of `Dependencies`, so the `jwks_uri` cache is one.
     pub jwks: Arc<JwksResolver>,
+    /// Encryption keys of resource servers and clients. Shared by every clone, so the `jwks_uri`
+    /// cache is one.
+    pub encryption_keys: Arc<EncryptionKeyResolver>,
     /// Shared by every clone of `Dependencies`, so single-flight and the failure throttle are one.
     pub client_metadata_documents: Arc<ClientMetadataDocumentResolver>,
     pub subject_resolver: Arc<dyn AssertionSubjectResolver>,

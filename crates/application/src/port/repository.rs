@@ -7,8 +7,8 @@ use komainu_domain::{
     CodeChallenge, Consent, CredentialCertificate, CredentialSigningKey,
     DeferredAuthorizationError, ExternalSubject, Grant, GrantId, InitialAccessToken,
     InitialAccessTokenId, IssuerId, LoginSession, PreAuthorizedCode, PushedAuthorizationRequest,
-    RefreshToken, ServerSigningKey, SigningKeyId, Subject, SubjectMapping, TokenHash,
-    TrustedIssuer, User, UserId, Username,
+    RefreshToken, ResourceServer, ResourceUri, ServerSigningKey, SigningKeyId, Subject,
+    SubjectMapping, TokenHash, TrustedIssuer, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -362,4 +362,32 @@ pub trait SigningKeyRepository: Send {
     fn update_schedule(&mut self, key: &ServerSigningKey) -> BoxFuture<'_, Result<(), StoreError>>;
     /// `true` when a row was deleted, `false` when there was none.
     fn delete(&mut self, kid: &SigningKeyId) -> BoxFuture<'_, Result<bool, StoreError>>;
+}
+
+pub trait ResourceServerRepository: Send {
+    fn find(
+        &mut self,
+        uri: &ResourceUri,
+    ) -> BoxFuture<'_, Result<Option<ResourceServer>, StoreError>>;
+    /// Takes a row lock. Use it before `update` and `delete`.
+    fn find_for_update(
+        &mut self,
+        uri: &ResourceUri,
+    ) -> BoxFuture<'_, Result<Option<ResourceServer>, StoreError>>;
+    /// The registered ones among `uris`, in ascending URI order. Empty when `uris` is empty.
+    fn find_many(
+        &mut self,
+        uris: &[ResourceUri],
+    ) -> BoxFuture<'_, Result<Vec<ResourceServer>, StoreError>>;
+    /// A duplicate URI is `Conflict`.
+    fn insert(&mut self, rs: &ResourceServer) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// A missing row is `Other`.
+    fn update(&mut self, rs: &ResourceServer) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// `true` when a row was deleted, `false` when there was none.
+    fn delete(&mut self, uri: &ResourceUri) -> BoxFuture<'_, Result<bool, StoreError>>;
+    /// In ascending URI order.
+    fn list(
+        &mut self,
+        page: &ListPage<ResourceUri>,
+    ) -> BoxFuture<'_, Result<Vec<ResourceServer>, StoreError>>;
 }

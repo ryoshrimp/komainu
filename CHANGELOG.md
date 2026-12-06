@@ -11,6 +11,15 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- The resource server registry: a resource server is registered per resource URI with its public
+  keys (`jwks` or `jwks_uri`) and the JWE `alg` and `enc` to encrypt to. `AdminService` has
+  `register_resource_server`, `update_resource_server`, `remove_resource_server`,
+  `get_resource_server` and `list_resource_servers`, and the audit kinds are
+  `resource_server.registered`, `resource_server.updated` and `resource_server.removed`
+  (no key material). `komainu resource-server register|update|remove|show|list` manages it.
+  `EncryptionKeyResolver` is the new `Dependencies::encryption_keys`; it takes an optional
+  `JwksFetcher` and a `Clock`, and has no public methods yet. The migration `0023` adds the table
+  `resource_servers`.
 - `StoreRequestDecryptionKeys` (feature `vci`): the `request-encryption` keys of the issuer key
   store as a `DecryptionKeySource`, for `RequestEncryption::new`. `komainu credential-key create
   --usage request-encryption` makes such a key; it takes no `--subject` and prints only the `kid`
@@ -380,6 +389,10 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- Breaking (new members; `AuditKind` is exhaustive): `UnitOfWork::resource_servers` (implement it
+  in your own unit of work), `Dependencies::encryption_keys`, and
+  `AuditKind::ResourceServerRegistered`, `ResourceServerUpdated` and `ResourceServerRemoved`. An
+  exhaustive `match` on `AuditKind` no longer compiles.
 - `komainu credential-key create` without `--subject` for `mdoc` or `sd-jwt-vc` now fails with
   `error: --subject is required for <usage>` (exit code 2) from the command, not with the usage
   message of the argument parser.

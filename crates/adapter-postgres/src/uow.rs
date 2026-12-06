@@ -6,8 +6,9 @@ use komainu_application::{
     CredentialSigningKeyRepository, DeferredAuthorizationErrorRepository, GrantRepository,
     InitialAccessTokenRepository, LoginSessionRepository, PreAuthorizedCodeRepository,
     PurgeRepository, PushedAuthorizationRequestRepository, RefreshTokenRepository,
-    SigningKeyRepository, StoreError, SubjectMappingRepository, TrustedIssuerRepository,
-    UnitOfWork, UnitOfWorkFactory, UsedAssertionRepository, UserRepository,
+    ResourceServerRepository, SigningKeyRepository, StoreError, SubjectMappingRepository,
+    TrustedIssuerRepository, UnitOfWork, UnitOfWorkFactory, UsedAssertionRepository,
+    UserRepository,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -96,6 +97,9 @@ impl UnitOfWork for PgUnitOfWork {
         self
     }
     fn subject_mappings(&mut self) -> &mut dyn SubjectMappingRepository {
+        self
+    }
+    fn resource_servers(&mut self) -> &mut dyn ResourceServerRepository {
         self
     }
     fn used_assertions(&mut self) -> &mut dyn UsedAssertionRepository {
