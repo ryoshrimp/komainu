@@ -264,13 +264,15 @@ impl CredentialData {
         self
     }
 
-    /// Sets `exp`.
+    /// Sets `exp`. The Credential gets it moved back by the same amount as `iat`
+    /// ([`IssuanceTime`](crate::IssuanceTime)), to keep the difference from `iat`.
     pub fn expires_at(mut self, at: OffsetDateTime) -> Self {
         self.expires_at = Some(at);
         self
     }
 
-    /// Sets `nbf`.
+    /// Sets `nbf`. The Credential gets it moved back by the same amount as `iat`
+    /// ([`IssuanceTime`](crate::IssuanceTime)), to keep the difference from `iat`.
     pub fn not_before(mut self, at: OffsetDateTime) -> Self {
         self.not_before = Some(at);
         self

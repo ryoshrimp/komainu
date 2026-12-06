@@ -87,7 +87,8 @@ pub struct EntryContext {
     pub credential_configuration_id: String,
     /// The credential identifier.
     pub credential_identifier: Option<String>,
-    /// When the credential was issued.
+    /// The time of the issuance request. The times in the credential itself can be earlier
+    /// (`IssuanceTime` of `komainu-vci`).
     pub issued_at: OffsetDateTime,
 }
 

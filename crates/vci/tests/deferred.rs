@@ -880,3 +880,33 @@ async fn build_checks_the_store() {
         Some(CredentialEndpointError::MissingNotificationHandler)
     ));
 }
+
+#[tokio::test]
+async fn issuance_time_f9_deferred_times_follow_the_deferred_request() {
+    let h = harness(vec![Step::Pending(Duration::from_secs(1), None)]);
+    let keys = [holder(), holder(), holder()];
+    let id = start(&h, "scope", &pid_body(&[&keys[0], &keys[1], &keys[2]])).await;
+    h.now.store(NOW + 60, Ordering::SeqCst);
+    let res = defer(&h, "scope", &id).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = json_body(res).await;
+    let iats: Vec<i64> = body["credentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            use base64::Engine;
+            let jwt = c["credential"].as_str().unwrap().split('~').next().unwrap();
+            let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(jwt.split('.').nth(1).unwrap())
+                .unwrap();
+            let payload: Value = serde_json::from_slice(&bytes).unwrap();
+            payload["iat"].as_i64().unwrap()
+        })
+        .collect();
+    assert_eq!(iats.len(), 3);
+    assert!(
+        iats.iter()
+            .all(|iat| (NOW + 60 - 86_400..=NOW + 60).contains(iat))
+    );
+}

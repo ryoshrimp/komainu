@@ -3,6 +3,7 @@
 use komainu_jose::jws::{self, SignOptions};
 use komainu_jose::{CertificateChain, SigningKey};
 use komainu_resource_server::BoxFuture;
+use time::OffsetDateTime;
 
 /// Signs SD-JWT VC issuer-signed JWTs.
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
@@ -17,6 +18,16 @@ pub trait CredentialSigner: Send + Sync + 'static {
     ///
     /// [`SignerError`] when signing failed. Its `Display` is logged.
     fn sign<'a>(&'a self, payload: &'a [u8]) -> BoxFuture<'a, Result<String, SignerError>>;
+
+    /// The `notBefore` of the certificate the next signature will carry in `x5c`, if any. The
+    /// endpoint does not move `iat` before it. Default: `None`.
+    ///
+    /// # Errors
+    ///
+    /// [`SignerError`] when it cannot be read. The request is then a 500 and nothing is signed.
+    fn not_before<'a>(&'a self) -> BoxFuture<'a, Result<Option<OffsetDateTime>, SignerError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// Signs with a key in memory.
@@ -57,6 +68,12 @@ impl CredentialSigner for KeySigner {
             }
             jws::sign(payload, &self.key, &options).map_err(SignerError::new)
         })
+    }
+
+    /// The `notBefore` of the first certificate of the chain given to
+    /// [`with_x5c`](KeySigner::with_x5c), or `None` without one.
+    fn not_before<'a>(&'a self) -> BoxFuture<'a, Result<Option<OffsetDateTime>, SignerError>> {
+        Box::pin(async move { Ok(self.x5c.as_ref().map(CertificateChain::not_before)) })
     }
 }
 

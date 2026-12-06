@@ -64,3 +64,12 @@ async fn x5c_of_another_key_fails() {
         .unwrap_err();
     assert!(err.to_string().starts_with("credential signing failed"));
 }
+
+#[tokio::test]
+async fn not_before_is_that_of_the_first_certificate() {
+    let chain = CertificateChain::from_pem(&format!("{LEAF}{CA}")).unwrap();
+    let expected = chain.not_before();
+    let signer = KeySigner::new(key()).with_x5c(chain);
+    assert_eq!(signer.not_before().await.unwrap(), Some(expected));
+    assert_eq!(KeySigner::new(key()).not_before().await.unwrap(), None);
+}
