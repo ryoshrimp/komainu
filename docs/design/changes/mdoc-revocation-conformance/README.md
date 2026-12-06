@@ -1,6 +1,6 @@
 # mdoc の失効情報を適合テストで通す 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-07
 - 関連: [#39](https://github.com/ryoshrimp/komainu/issues/39)、[changes/vci-conformance](../vci-conformance/README.md)、[changes/token-status-list](../token-status-list/README.md)、[changes/mdoc-mso](../mdoc-mso/README.md)、[docs/conformance/oid4vci.md](../../../conformance/oid4vci.md)、[draft-ietf-oauth-status-list-21 §5.2](https://www.ietf.org/archive/id/draft-ietf-oauth-status-list-21.html#section-5.2)、ISO/IEC 18013-5 Table B.3・B.9・B.10・12.3.6
 
