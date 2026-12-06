@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `conformance/vci/`: a script that runs the OpenID Foundation `oid4vci-1_0-issuer-haip-test-plan`
+  (SD-JWT VC and mdoc, wallet-initiated and issuer-initiated) against `komainu-server` in Docker,
+  the manual and weekly workflow `conformance-vci.yml`, and the guide
+  [docs/conformance/oid4vci.md](docs/conformance/oid4vci.md).
 - Token Status List in `komainu-server`. With `[credential_issuer.status_list]` (`bits`,
   `list_size`, `ttl_secs`, `validity_secs`), every issued SD-JWT VC carries `status.status_list`
   (`idx`, `uri`) and the server serves the lists at `/status-lists/{id}` as `statuslist+jwt`. The
