@@ -67,7 +67,7 @@ impl komainu_status_list::StatusListSigner for StoreStatusListSigner {
 ```toml
 [credential_issuer.status_list]
 bits = 1               # 1, 2, 4, 8
-list_size = 1024       # 16..=1048576（8 の倍数）
+list_size = 1024       # 8..=16777216（list_size × bits が 8 の倍数）
 ttl_secs = 300         # Status List Token の ttl
 validity_secs = 86400  # Status List Token の exp までの長さ
 ```
@@ -78,7 +78,8 @@ validity_secs = 86400  # Status List Token の exp までの長さ
 pub struct StatusListSection { pub bits: u8, pub list_size: u32, pub ttl_secs: u64, pub validity_secs: u64 }
 ```
 
-検査: `bits` が 1/2/4/8 以外、`list_size` が範囲外、`ttl_secs` が 0、`validity_secs` が `ttl_secs` 未満 → `ConfigError`。
+検査: `bits` が 1/2/4/8 以外、`list_size` が範囲外、`ttl_secs` が 0、`validity_secs` が `ttl_secs` 以下 → `ConfigError`。
+範囲は `komainu_status_list::StatusListConfig::validate` と同じにする（起動時にライブラリより先に同じ理由で拒否する）。
 `[credential_keys] status_list_trust_anchors` が空なら `ConfigError`（署名鍵を検証できない）。
 
 ### CLI
