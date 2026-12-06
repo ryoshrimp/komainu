@@ -1,6 +1,6 @@
 # komainu-server の Credential Issuer と OpenID4VCI 適合テスト 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-06
 - 関連: Issue #39（トラッキング #35）、[Credential Endpoint](../credential-endpoint/README.md)、[Credential Offer](../credential-offer/README.md)、
   [Credential Issuer Metadata](../credential-issuer-metadata/README.md)、[Wallet Attestation](../wallet-attestation/README.md)、
