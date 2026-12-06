@@ -118,7 +118,7 @@ proof JWT の長さの上限は、ヘッダーに `key_attestation` があると
 
 ## 受け入れ条件
 
-テストは `crates/vci/src/proof.rs` と `crates/vci/src/key_attestation.rs` の単体テスト。証明書は
+テストは `crates/vci/tests/proof.rs` の結合テスト。証明書は
 `komainu_jose::x509::test_util::TestCa`（dev-dependency で `test-util` が有効）で作る。
 
 | ID | 条件 |

@@ -14,8 +14,23 @@ a breaking change bumps the minor version.
 - `komainu-status-list` has a Status List checker for the verifying side: `StatusListChecker::check`
   fetches a Status List Token through a `StatusListFetcher`, verifies it against `TrustAnchors`,
   caches the list and returns the `Status` at a `StatusListRef` (`CheckError` says why not). It does
-  not log. `StatusListFetcher` and `StatusListFetchError` now live there; `komainu_application::port`
-  re-exports them at the same paths.
+  not log.
+- Key Attestation (OpenID4VCI 1.0 Appendix D, HAIP 1.0 §4.5.1) in `komainu-vci`.
+  `CredentialConfiguration::key_attestations` takes a `KeyAttestationRequirement`: `Optional`
+  adds the proof type `attestation` to the metadata, and `Required(KeyAttestationsRequired)`
+  publishes `key_attestations_required` (with `key_storage` and `user_authentication`) on `jwt`
+  and `attestation`. It needs `key_binding`. `ProofVerifier::key_attestation_trust` takes the
+  `TrustAnchors` of the key storage providers (the Key Attestation JWT has an `x5c` chain, a
+  `typ` of `key-attestation+jwt`, `attested_keys`, a `nonce` and `iat`, and at most 24 KiB), and
+  `verify` reads the `key_attestation` header of a `jwt` proof. `ProofVerifier::verify_attestation`
+  verifies a proof of type `attestation`. `KeyAttestation` (`attested_keys`, `key_storage`,
+  `user_authentication`, `certification`, `status` as an `AttestationStatus`, and more) is read
+  from `VerifiedProof::key_attestation`. `CredentialEndpointBuilder::key_attestation_trust` sets
+  the anchors, and the Credential Endpoint issues one Credential for each attested key; the keys of
+  all proofs together are limited by `batch_size`. With the feature `status-list`,
+  `key_attestation_status` takes an `Arc<StatusListChecker>` that checks the `status` of an attestation
+  (an attestation with a `status` and no checker is refused; a list that cannot be fetched is a
+  503). The checklist is [docs/security/oid4vci.md](docs/security/oid4vci.md).
 - Encrypted introspection responses (RFC 9701 §5): a client with `introspection_encryption` (a JWE
   `alg` and `enc`, and `keys`) gets the JWT introspection response as a JWE (`cty` `JWT`) that
   holds the signed `token-introspection+jwt`, encrypted to its keys. The CLI has
@@ -432,6 +447,17 @@ a breaking change bumps the minor version.
 - `ClientAuthRequest::dpop_jkt` is now also set at `/par`.
 - A `DPoP` header sent to `/par` was ignored and is now verified: a proof for `/token`, without the
   nonce, or reused, is refused with `400`.
+- `StatusListFetcher` and `StatusListFetchError` now live in `komainu-status-list`, next to the new
+  `StatusListChecker`; `komainu_application::port` re-exports them at the same paths.
+- `komainu-vci`: `VerifiedProof::key` is now the key that signed a `jwt` proof (or the first
+  attested key of an `attestation` proof); use the new `VerifiedProof::keys` for the keys to bind
+  a Credential to (all `attested_keys` with a Key Attestation). `CredentialDataRequest` has a new
+  field `proofs` (the verified proofs; empty without key binding and on a Deferred Credential
+  Request) and a `proofs` builder method. `ConfigurationError` has the variants
+  `KeyAttestationWithoutKeyBinding` and `InvalidKeyAttestationRequirement`, and
+  `CredentialEndpointError` has `KeyAttestationTrustMissing` (these types and
+  `CredentialDataRequest` are `#[non_exhaustive]`, so adding them is compatible). The endpoint now accepts `proofs`
+  with `attestation` as well as `jwt`.
 - Breaking (new members): `NewClient::introspection_encryption`, `ClientRecord::introspection_encryption`,
   `ClientUpdate::introspection_encryption`, `RegisterClient::introspection_encryption` and
   `ClientView::introspection_encryption`. Code that builds these with a struct literal no longer

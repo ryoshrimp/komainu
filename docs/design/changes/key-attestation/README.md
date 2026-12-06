@@ -1,6 +1,6 @@
 # Key Attestation（OpenID4VCI 付録 D）設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-06
 - 関連: Issue #39（トラッキング #35）、[Credential Endpoint](../credential-endpoint/README.md)、[Nonce Endpoint と jwt proof](../nonce-endpoint-jwt-proof/README.md)、[Credential Issuer Metadata](../credential-issuer-metadata/README.md)、[Wallet Attestation](../wallet-attestation/README.md)（Status List の確認）、[Token Status List](../token-status-list/README.md)、OpenID4VCI 1.0 付録 D・付録 F.1・F.3・§12.2.4、OpenID4VC HAIP 1.0 §4.5.1
 
