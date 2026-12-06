@@ -47,6 +47,7 @@ pub struct CredentialConfiguration {
     scope: Option<String>,
     signing_algs: Option<Vec<CredentialSigningAlg>>,
     proof_signing_algs: Option<Vec<String>>,
+    key_attestations: Option<KeyAttestationRequirement>,
     display: Vec<CredentialDisplay>,
     claims: Vec<ClaimDescription>,
 }
@@ -58,6 +59,7 @@ impl CredentialConfiguration {
             scope: None,
             signing_algs: None,
             proof_signing_algs: None,
+            key_attestations: None,
             display: Vec::new(),
             claims: Vec::new(),
         }
@@ -109,6 +111,19 @@ impl CredentialConfiguration {
         self
     }
 
+    /// Sets the Key Attestation requirement (OID4VCI Appendix D), replacing an earlier value.
+    ///
+    /// Adds the `attestation` proof type to `proof_types_supported`. With
+    /// [`KeyAttestationRequirement::Required`], `key_attestations_required` is also published
+    /// on the `jwt` and `attestation` proof types.
+    ///
+    /// Needs `key_binding`; `build()` rejects the configuration with
+    /// `ConfigurationError::KeyAttestationWithoutKeyBinding` otherwise.
+    pub fn key_attestations(mut self, requirement: KeyAttestationRequirement) -> Self {
+        self.key_attestations = Some(requirement);
+        self
+    }
+
     /// Appends a display object to `credential_metadata.display`.
     pub fn display(mut self, display: CredentialDisplay) -> Self {
         self.display.push(display);
@@ -156,8 +171,13 @@ impl CredentialConfiguration {
         self.proof_signing_algs.as_deref()
     }
 
+    /// The requirement given to `key_attestations`, or `None` without Key Attestation.
+    pub(crate) fn key_attestation_requirement(&self) -> Option<&KeyAttestationRequirement> {
+        self.key_attestations.as_ref()
+    }
+
     /// Checks the configuration, returning the first error in the order of the design:
-    /// `vct` or `doctype`, `scope`, signing algorithms, key binding, display, claims.
+    /// `vct` or `doctype`, `scope`, signing algorithms, key binding, key attestations, display, claims.
     pub(crate) fn check(&self) -> Result<(), ConfigurationError> {
         let mdoc = match &self.format {
             Format::SdJwtVc { vct } => {
@@ -183,6 +203,14 @@ impl CredentialConfiguration {
         }
         if let Some(algs) = &self.proof_signing_algs {
             check_proof_signing_algs(algs)?;
+        }
+        if let Some(requirement) = &self.key_attestations {
+            if self.proof_signing_algs.is_none() {
+                return Err(ConfigurationError::KeyAttestationWithoutKeyBinding);
+            }
+            if let KeyAttestationRequirement::Required(required) = requirement {
+                required.check()?;
+            }
         }
         check_credential_displays(&self.display).map_err(ConfigurationError::InvalidDisplay)?;
         check_claims(mdoc, &self.claims)
@@ -239,14 +267,105 @@ fn check_proof_signing_algs(algs: &[String]) -> Result<(), ConfigurationError> {
     Ok(())
 }
 
-#[derive(Serialize)]
-struct ProofTypes<'a> {
-    jwt: JwtProof<'a>,
+/// Whether a wallet must attach a Key Attestation to its key proofs (OID4VCI Appendix D).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum KeyAttestationRequirement {
+    /// A Key Attestation is verified when the wallet sends one. The metadata only gains the
+    /// `attestation` proof type.
+    Optional,
+    /// A Key Attestation is required. The metadata publishes `key_attestations_required`.
+    Required(KeyAttestationsRequired),
+}
+
+/// The `key_attestations_required` object of the metadata (OID4VCI §12.2.4).
+///
+/// Values are checked when the metadata is built, not by these methods.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct KeyAttestationsRequired {
+    key_storage: Option<Vec<String>>,
+    user_authentication: Option<Vec<String>>,
+}
+
+impl KeyAttestationsRequired {
+    /// Creates a requirement without `key_storage` or `user_authentication` values.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the accepted `key_storage` values (Appendix D.2), replacing an earlier value.
+    ///
+    /// `build()` rejects an empty list, or an empty, control-character or duplicate value, with
+    /// `ConfigurationError::InvalidKeyAttestationRequirement`.
+    pub fn key_storage<I, S>(mut self, values: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.key_storage = Some(values.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Sets the accepted `user_authentication` values (Appendix D.2), replacing an earlier value.
+    ///
+    /// `build()` rejects an empty list, or an empty, control-character or duplicate value, with
+    /// `ConfigurationError::InvalidKeyAttestationRequirement`.
+    pub fn user_authentication<I, S>(mut self, values: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.user_authentication = Some(values.into_iter().map(Into::into).collect());
+        self
+    }
+
+    pub(crate) fn required_key_storage(&self) -> Option<&[String]> {
+        self.key_storage.as_deref()
+    }
+
+    pub(crate) fn required_user_authentication(&self) -> Option<&[String]> {
+        self.user_authentication.as_deref()
+    }
+
+    fn check(&self) -> Result<(), ConfigurationError> {
+        for values in [&self.key_storage, &self.user_authentication]
+            .into_iter()
+            .flatten()
+        {
+            let valid = !values.is_empty()
+                && values
+                    .iter()
+                    .enumerate()
+                    .all(|(i, v)| is_plain(v) && !values[..i].contains(v));
+            if !valid {
+                return Err(ConfigurationError::InvalidKeyAttestationRequirement);
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize)]
-struct JwtProof<'a> {
+struct ProofTypes<'a> {
+    jwt: ProofType<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attestation: Option<ProofType<'a>>,
+}
+
+#[derive(Serialize)]
+struct ProofType<'a> {
     proof_signing_alg_values_supported: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_attestations_required: Option<RequiredView<'a>>,
+}
+
+#[derive(Serialize, Clone, Copy)]
+struct RequiredView<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_storage: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user_authentication: Option<&'a [String]>,
 }
 
 #[derive(Serialize)]
@@ -280,12 +399,22 @@ impl Serialize for CredentialConfiguration {
         }
         if let Some(algs) = &self.proof_signing_algs {
             map.serialize_entry("cryptographic_binding_methods_supported", &[binding_method])?;
+            let required = match &self.key_attestations {
+                Some(KeyAttestationRequirement::Required(r)) => Some(RequiredView {
+                    key_storage: r.key_storage.as_deref(),
+                    user_authentication: r.user_authentication.as_deref(),
+                }),
+                _ => None,
+            };
+            let proof_type = || ProofType {
+                proof_signing_alg_values_supported: algs,
+                key_attestations_required: required,
+            };
             map.serialize_entry(
                 "proof_types_supported",
                 &ProofTypes {
-                    jwt: JwtProof {
-                        proof_signing_alg_values_supported: algs,
-                    },
+                    jwt: proof_type(),
+                    attestation: self.key_attestations.is_some().then(proof_type),
                 },
             )?;
         }
@@ -589,6 +718,105 @@ mod tests {
         );
     }
 
+    fn attested(r: KeyAttestationRequirement) -> CredentialConfiguration {
+        CredentialConfiguration::sd_jwt_vc("v")
+            .key_binding(["ES256", "RS256"])
+            .key_attestations(r)
+    }
+
+    #[test]
+    fn key_attestations_optional_adds_the_attestation_proof_type() {
+        let c = attested(KeyAttestationRequirement::Optional);
+        assert_eq!(c.check(), Ok(()));
+        assert_eq!(
+            json(&c),
+            r#"{"format":"dc+sd-jwt","vct":"v","cryptographic_binding_methods_supported":["jwk"],"proof_types_supported":{"jwt":{"proof_signing_alg_values_supported":["ES256","RS256"]},"attestation":{"proof_signing_alg_values_supported":["ES256","RS256"]}}}"#
+        );
+    }
+
+    #[test]
+    fn key_attestations_required_without_values_is_an_empty_object() {
+        let c = attested(KeyAttestationRequirement::Required(
+            KeyAttestationsRequired::new(),
+        ));
+        assert_eq!(c.check(), Ok(()));
+        assert_eq!(
+            json(&c),
+            r#"{"format":"dc+sd-jwt","vct":"v","cryptographic_binding_methods_supported":["jwk"],"proof_types_supported":{"jwt":{"proof_signing_alg_values_supported":["ES256","RS256"],"key_attestations_required":{}},"attestation":{"proof_signing_alg_values_supported":["ES256","RS256"],"key_attestations_required":{}}}}"#
+        );
+    }
+
+    #[test]
+    fn key_attestations_required_publishes_the_values() {
+        let c = attested(KeyAttestationRequirement::Required(
+            KeyAttestationsRequired::new()
+                .key_storage(["iso_18045_high"])
+                .key_storage(["iso_18045_moderate", "iso_18045_high"])
+                .user_authentication(["iso_18045_high"]),
+        ));
+        assert_eq!(c.check(), Ok(()));
+        let required = r#""key_attestations_required":{"key_storage":["iso_18045_moderate","iso_18045_high"],"user_authentication":["iso_18045_high"]}"#;
+        assert_eq!(
+            json(&c),
+            format!(
+                r#"{{"format":"dc+sd-jwt","vct":"v","cryptographic_binding_methods_supported":["jwk"],"proof_types_supported":{{"jwt":{{"proof_signing_alg_values_supported":["ES256","RS256"],{required}}},"attestation":{{"proof_signing_alg_values_supported":["ES256","RS256"],{required}}}}}}}"#
+            )
+        );
+        assert_eq!(
+            c.key_attestation_requirement()
+                .map(|r| matches!(r, KeyAttestationRequirement::Required(_))),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn key_attestations_replace_an_earlier_requirement() {
+        let c = attested(KeyAttestationRequirement::Required(
+            KeyAttestationsRequired::new(),
+        ))
+        .key_attestations(KeyAttestationRequirement::Optional);
+        assert_eq!(
+            c.key_attestation_requirement(),
+            Some(&KeyAttestationRequirement::Optional)
+        );
+        assert_eq!(
+            CredentialConfiguration::sd_jwt_vc("v").key_attestation_requirement(),
+            None
+        );
+    }
+
+    #[test]
+    fn key_attestations_need_key_binding() {
+        for r in [
+            KeyAttestationRequirement::Optional,
+            KeyAttestationRequirement::Required(KeyAttestationsRequired::new()),
+        ] {
+            assert_eq!(
+                CredentialConfiguration::sd_jwt_vc("v")
+                    .key_attestations(r)
+                    .check(),
+                Err(ConfigurationError::KeyAttestationWithoutKeyBinding)
+            );
+        }
+    }
+
+    #[test]
+    fn key_attestations_reject_bad_values() {
+        let invalid = Err(ConfigurationError::InvalidKeyAttestationRequirement);
+        let bad: [&[&str]; 4] = [&[], &[""], &["a\u{7}b"], &["a", "b", "a"]];
+        for values in bad {
+            let storage = KeyAttestationsRequired::new().key_storage(values.iter().copied());
+            let auth = KeyAttestationsRequired::new().user_authentication(values.iter().copied());
+            for r in [storage, auth] {
+                assert_eq!(
+                    attested(KeyAttestationRequirement::Required(r)).check(),
+                    invalid,
+                    "{values:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn checks_run_in_the_order_of_the_design() {
         // Everything is wrong; fix one thing at a time from the front.
@@ -612,6 +840,19 @@ mod tests {
             Err(ConfigurationError::InvalidProofSigningAlgorithm)
         );
         c.proof_signing_algs = None;
+        c.key_attestations = Some(KeyAttestationRequirement::Required(
+            KeyAttestationsRequired::new().key_storage([""]),
+        ));
+        assert_eq!(
+            c.check(),
+            Err(ConfigurationError::KeyAttestationWithoutKeyBinding)
+        );
+        c.proof_signing_algs = Some(vec!["ES256".into()]);
+        assert_eq!(
+            c.check(),
+            Err(ConfigurationError::InvalidKeyAttestationRequirement)
+        );
+        c.key_attestations = None;
         assert_eq!(
             c.check(),
             Err(ConfigurationError::InvalidDisplay(

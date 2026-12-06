@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use komainu_jose::VerifyingKey;
 use komainu_jose::jwe::{self, EncryptOptions};
+use komainu_jose::x509::TrustAnchors;
 use komainu_resource_server::{
     Authenticated, BearerLayer, BearerRejection, Clock, SystemClock, VerifiedToken,
 };
@@ -24,7 +25,7 @@ use super::data::{
     CredentialData, CredentialDataError, CredentialDataRequest, CredentialIssuance, Pending,
 };
 use super::notification::NotificationHandler;
-use super::request::{self, ErrorCode, MAX_BODY_BYTES, ResponseEncryptionParams, Selector};
+use super::request::{self, ErrorCode, MAX_BODY_BYTES, Proofs, ResponseEncryptionParams, Selector};
 use super::signer::CredentialSigner;
 use super::store::{IdHash, IssuanceStore, IssuedCredentials, PendingIssuance};
 use crate::configuration::CredentialSigningAlg;
@@ -53,6 +54,8 @@ pub(super) struct Configuration {
     pub(super) kind: Kind,
     pub(super) scope: Option<String>,
     pub(super) key_binding: bool,
+    /// Accepts the `attestation` proof type.
+    key_attestation: bool,
 }
 
 pub(super) enum Kind {
@@ -94,6 +97,8 @@ pub(super) struct Inner {
     pub(super) response_encryption: Option<ResponseEncryption>,
     #[cfg(feature = "status-list")]
     pub(super) status_list: Option<komainu_status_list::StatusListManager>,
+    #[cfg(feature = "status-list")]
+    key_attestation_status: Option<Arc<komainu_status_list::StatusListChecker>>,
 }
 
 /// The Credential Endpoint (OID4VCI 1.0 section 8) for `dc+sd-jwt` and, with the feature
@@ -145,6 +150,9 @@ impl CredentialEndpoint {
             notification_ttl: DEFAULT_TTL,
             #[cfg(feature = "status-list")]
             status_list: None,
+            #[cfg(feature = "status-list")]
+            key_attestation_status: None,
+            key_attestation_anchors: None,
         }
     }
 
@@ -208,6 +216,9 @@ pub struct CredentialEndpointBuilder {
     notification_ttl: Duration,
     #[cfg(feature = "status-list")]
     status_list: Option<komainu_status_list::StatusListManager>,
+    #[cfg(feature = "status-list")]
+    key_attestation_status: Option<Arc<komainu_status_list::StatusListChecker>>,
+    key_attestation_anchors: Option<TrustAnchors>,
 }
 
 impl CredentialEndpointBuilder {
@@ -220,6 +231,29 @@ impl CredentialEndpointBuilder {
     /// Passed to [`ProofVerifier::iat_leeway`].
     pub fn iat_leeway(mut self, leeway: Duration) -> Self {
         self.leeway = Some(leeway);
+        self
+    }
+
+    /// The trust anchors of the signers of Key Attestations (OID4VCI 1.0 Appendix D), shared by
+    /// all configurations. Passed to [`ProofVerifier::key_attestation_trust`]. Required when a
+    /// configuration uses key attestations.
+    pub fn key_attestation_trust(mut self, anchors: TrustAnchors) -> Self {
+        self.key_attestation_anchors = Some(anchors);
+        self
+    }
+
+    /// Checks the `status` of Key Attestations against their Status List. The Status List Token
+    /// is verified with the anchors of
+    /// [`key_attestation_trust`](Self::key_attestation_trust). Without a checker, a Key
+    /// Attestation that has a `status` is an `invalid_proof`; a failure to fetch or verify the
+    /// list is a 503.
+    #[cfg(feature = "status-list")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "status-list")))]
+    pub fn key_attestation_status(
+        mut self,
+        checker: Arc<komainu_status_list::StatusListChecker>,
+    ) -> Self {
+        self.key_attestation_status = Some(checker);
         self
     }
 
@@ -303,6 +337,11 @@ impl CredentialEndpointBuilder {
     /// `ES256`), in this order, and a non-positive [`mdoc_validity`](Self::mdoc_validity) with
     /// `InvalidMdocValidity` before any of them.
     ///
+    /// A configuration that uses key attestations fails with
+    /// [`CredentialEndpointError::KeyAttestationTrustMissing`] when
+    /// [`key_attestation_trust`](Self::key_attestation_trust) was not called (checked after the
+    /// errors above, for the first such configuration).
+    ///
     /// Then, in this order: [`CredentialEndpointError::MissingIssuanceStore`] when the metadata declares the
     /// Deferred Credential or the Notification Endpoint and there is no `issuance_store`, and
     /// [`CredentialEndpointError::UnusedIssuanceStore`] when there is one and the metadata
@@ -317,7 +356,12 @@ impl CredentialEndpointBuilder {
         }
         let algorithm = CredentialSigningAlg::jose(self.signer.algorithm());
         let mut configurations = HashMap::new();
+        let mut trust_missing = None;
         for (id, configuration) in self.metadata.configurations() {
+            let key_attestation = configuration.key_attestation_requirement().is_some();
+            if key_attestation && trust_missing.is_none() {
+                trust_missing = Some(id.to_owned());
+            }
             let kind = if let Some(vct) = configuration.vct() {
                 if configuration
                     .signing_algs()
@@ -347,8 +391,14 @@ impl CredentialEndpointBuilder {
                     kind,
                     scope: configuration.scope_value().map(str::to_owned),
                     key_binding: configuration.proof_signing_algs().is_some(),
+                    key_attestation,
                 },
             );
+        }
+        if let Some(id) = trust_missing
+            && self.key_attestation_anchors.is_none()
+        {
+            return Err(CredentialEndpointError::KeyAttestationTrustMissing(id));
         }
         let deferred = self.metadata.deferred_credential_endpoint().is_some();
         let needs_store = deferred || self.metadata.notification_endpoint().is_some();
@@ -363,10 +413,13 @@ impl CredentialEndpointBuilder {
             (false, true) => return Err(CredentialEndpointError::UnusedNotificationHandler),
             _ => {}
         }
-        let proofs = match self.leeway {
-            Some(leeway) => self.proofs.iat_leeway(leeway),
-            None => self.proofs,
-        };
+        let mut proofs = self.proofs;
+        if let Some(anchors) = self.key_attestation_anchors {
+            proofs = proofs.key_attestation_trust(anchors);
+        }
+        if let Some(leeway) = self.leeway {
+            proofs = proofs.iat_leeway(leeway);
+        }
         let batch_size = self.metadata.batch_size().map_or(1, |n| n as usize);
         Ok(CredentialEndpoint {
             inner: Arc::new(Inner {
@@ -399,6 +452,8 @@ impl CredentialEndpointBuilder {
                 response_encryption: self.metadata.credential_response_encryption().cloned(),
                 #[cfg(feature = "status-list")]
                 status_list: self.status_list,
+                #[cfg(feature = "status-list")]
+                key_attestation_status: self.key_attestation_status,
             }),
         })
     }
@@ -480,10 +535,12 @@ impl Inner {
         let configuration = &self.configurations[configuration_id];
 
         let now = self.now();
-        let keys =
-            self.verify_proofs(configuration, configuration_id, &request.proofs, token, now)?;
+        let proofs = self
+            .verify_proofs(configuration, configuration_id, &request.proofs, token, now)
+            .await?;
 
-        let data_request = CredentialDataRequest::new(configuration_id, identifier, token);
+        let data_request =
+            CredentialDataRequest::new(configuration_id, identifier, token).proofs(&proofs);
         let data = match self.data.credential_data(&data_request).await {
             Ok(CredentialIssuance::Ready(data)) => data,
             Ok(CredentialIssuance::Pending(pending)) => {
@@ -492,7 +549,7 @@ impl Inner {
                         token,
                         configuration_id,
                         identifier,
-                        &keys,
+                        &proofs,
                         &pending,
                         now,
                         response_encryption.as_ref(),
@@ -513,7 +570,7 @@ impl Inner {
             identifier,
             now,
         )?;
-        let keys: Vec<&VerifyingKey> = keys.iter().map(VerifiedProof::key).collect();
+        let keys: Vec<&VerifyingKey> = proofs.iter().flat_map(VerifiedProof::keys).collect();
         let credentials = self
             .issue_all(configuration, &data, &keys, now, context.as_ref())
             .await?;
@@ -620,7 +677,7 @@ impl Inner {
         token: &VerifiedToken,
         configuration_id: &str,
         identifier: Option<&str>,
-        keys: &[VerifiedProof],
+        proofs: &[VerifiedProof],
         pending: &Pending,
         now: OffsetDateTime,
         encryption: Option<&ResponseEncryptionParams>,
@@ -640,9 +697,9 @@ impl Inner {
         {
             return Err(internal(&"Pending reference is longer than 1024 bytes"));
         }
-        let mut holder_keys = Vec::with_capacity(keys.len());
-        for proof in keys {
-            let jwk = proof.key().to_jwk();
+        let mut holder_keys = Vec::new();
+        for key in proofs.iter().flat_map(VerifiedProof::keys) {
+            let jwk = key.to_jwk();
             if jwk.is_empty() {
                 return Err(internal(&"a holder key cannot be written as a JWK"));
             }
@@ -717,8 +774,10 @@ impl Inner {
         }
     }
 
-    /// Step 7: the keys to bind the Credentials to, one per proof. Empty without key binding.
-    fn verify_proofs(
+    /// Step 7: the verified proofs. Empty without key binding.
+    ///
+    /// The keys of all proofs together are at most `batch_size` and have no duplicate.
+    async fn verify_proofs(
         &self,
         configuration: &Configuration,
         configuration_id: &str,
@@ -732,25 +791,99 @@ impl Inner {
             (false, None) => return Ok(Vec::new()),
             (true, Some(proofs)) => proofs,
         };
-        let jwts = request::jwt_proofs(proofs, self.batch_size).map_err(error)?;
-        let context = ProofContext::client(&token.client_id);
-        let mut verified: Vec<VerifiedProof> = Vec::with_capacity(jwts.len());
-        for jwt in jwts {
-            let proof = self
-                .proofs
-                .verify(configuration_id, jwt, &context, now)
-                .map_err(|e| error(e.error_code()))?;
-            verified.push(proof);
-        }
-        let thumbprints: Vec<_> = verified.iter().map(|p| p.key().jwk_thumbprint()).collect();
-        if thumbprints
+        let verified = match request::proofs(proofs, self.batch_size).map_err(error)? {
+            Proofs::Jwt(jwts) => {
+                let context = ProofContext::client(&token.client_id);
+                let mut verified = Vec::with_capacity(jwts.len());
+                for jwt in jwts {
+                    verified.push(
+                        self.proofs
+                            .verify(configuration_id, jwt, &context, now)
+                            .map_err(|e| error(e.error_code()))?,
+                    );
+                }
+                verified
+            }
+            Proofs::Attestation(jwt) => {
+                if !configuration.key_attestation {
+                    return Err(error("invalid_credential_request"));
+                }
+                vec![
+                    self.proofs
+                        .verify_attestation(configuration_id, jwt, now)
+                        .map_err(|e| error(e.error_code()))?,
+                ]
+            }
+        };
+        let thumbprints: Vec<_> = verified
             .iter()
-            .enumerate()
-            .any(|(i, t)| thumbprints[..i].contains(t))
+            .flat_map(VerifiedProof::keys)
+            .map(VerifyingKey::jwk_thumbprint)
+            .collect();
+        if thumbprints.len() > self.batch_size
+            || thumbprints
+                .iter()
+                .enumerate()
+                .any(|(i, t)| thumbprints[..i].contains(t))
         {
             return Err(error("invalid_proof"));
         }
+        for attestation in verified.iter().filter_map(VerifiedProof::key_attestation) {
+            if let Some(status) = attestation.status() {
+                self.check_attestation_status(status, now).await?;
+            }
+        }
         Ok(verified)
+    }
+
+    /// The `status` of a Key Attestation: VALID passes, any other value is an `invalid_proof`,
+    /// and a list that cannot be fetched or verified is a 503.
+    #[cfg(feature = "status-list")]
+    async fn check_attestation_status(
+        &self,
+        status: &crate::key_attestation::AttestationStatus,
+        now: OffsetDateTime,
+    ) -> Result<(), Response> {
+        use komainu_status_list::{CheckError, Status, StatusListRef};
+
+        let (Some(checker), Some(anchors)) = (
+            &self.key_attestation_status,
+            self.proofs.key_attestation_anchors(),
+        ) else {
+            tracing::warn!(
+                reason = "key_attestation_status_unchecked",
+                "key attestation rejected"
+            );
+            return Err(error("invalid_proof"));
+        };
+        let reference =
+            StatusListRef::new(status.idx(), status.uri()).ok_or_else(|| error("invalid_proof"))?;
+        match checker
+            .check("key_attestation", &reference, anchors, now)
+            .await
+        {
+            Ok(Status::VALID) => Ok(()),
+            Ok(_) | Err(CheckError::IndexOutOfRange) => Err(error("invalid_proof")),
+            Err(e) => {
+                tracing::warn!(uri = status.uri(), reason = %e, "key attestation status list unavailable");
+                Err(StatusCode::SERVICE_UNAVAILABLE.into_response())
+            }
+        }
+    }
+
+    /// Without the `status-list` feature there is no checker, so a `status` cannot be checked.
+    #[cfg(not(feature = "status-list"))]
+    #[expect(clippy::unused_async)]
+    async fn check_attestation_status(
+        &self,
+        _status: &crate::key_attestation::AttestationStatus,
+        _now: OffsetDateTime,
+    ) -> Result<(), Response> {
+        tracing::warn!(
+            reason = "key_attestation_status_unchecked",
+            "key attestation rejected"
+        );
+        Err(error("invalid_proof"))
     }
 
     /// The `status` check and the Status List context shared by the Credential and the Deferred

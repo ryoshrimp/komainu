@@ -2,6 +2,7 @@
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+mod check;
 mod encoding;
 mod error;
 mod manager;
@@ -15,6 +16,9 @@ mod status;
 mod store;
 mod token;
 
+pub use check::{
+    CheckError, StatusListChecker, StatusListFetchError, StatusListFetcher, StatusListRef,
+};
 pub use encoding::{Bits, EncodingError, MAX_LEN, StatusList};
 pub use error::{ConfigError, StatusListError};
 pub use manager::{

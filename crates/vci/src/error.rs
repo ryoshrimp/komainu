@@ -79,6 +79,14 @@ pub enum ConfigurationError {
     /// A proof signing algorithm is listed twice.
     #[error("proof signing algorithm is listed twice")]
     DuplicateProofSigningAlgorithm,
+    /// `key_attestations` was set without `key_binding`.
+    #[error("key attestations need key binding")]
+    KeyAttestationWithoutKeyBinding,
+    /// A `key_storage` or `user_authentication` list is empty, or has an empty, control-character or duplicate value.
+    #[error(
+        "key attestation requirement values must be non-empty, unique and have no control characters"
+    )]
+    InvalidKeyAttestationRequirement,
     /// A claim path is empty, or for `mso_mdoc` does not start with a namespace and a name.
     #[error("claim path is empty, or does not start with two names for mso_mdoc")]
     InvalidClaimPath,
@@ -218,6 +226,10 @@ pub enum CredentialEndpointError {
         "a notification handler was given but the metadata does not declare the Notification Endpoint"
     )]
     UnusedNotificationHandler,
+    /// A configuration uses key attestations but `key_attestation_trust` was not called. Holds
+    /// its id.
+    #[error("credential configuration {0:?} uses key attestations but no trust anchors were given")]
+    KeyAttestationTrustMissing(String),
     /// An `mso_mdoc` configuration needs an mdoc signer and the builder has none. Holds its id.
     #[cfg(feature = "mso-mdoc")]
     #[error("mso_mdoc configuration {0} needs an mdoc signer")]

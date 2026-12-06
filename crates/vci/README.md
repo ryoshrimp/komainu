@@ -1,6 +1,6 @@
 # komainu-vci
 
-Credential Issuer support for komainu: the Credential Issuer metadata of [OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §12.2, with the Credential configurations for `dc+sd-jwt` and `mso_mdoc`, their claims and display. `CredentialIssuerMetadata` is built with a builder that checks everything, serializes to the JSON document, and has an axum `Router` that serves it at `/.well-known/openid-credential-issuer` (plus the path of the issuer identifier). The crate also has the Nonce Endpoint (§7), the verification of the `jwt` key proof (Appendix F), the Credential Endpoint (§8), the Deferred Credential Endpoint (§9), the Notification Endpoint (§11) and the Credential Offer (§4).
+Credential Issuer support for komainu: the Credential Issuer metadata of [OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §12.2, with the Credential configurations for `dc+sd-jwt` and `mso_mdoc`, their claims and display. `CredentialIssuerMetadata` is built with a builder that checks everything, serializes to the JSON document, and has an axum `Router` that serves it at `/.well-known/openid-credential-issuer` (plus the path of the issuer identifier). The crate also has the Nonce Endpoint (§7), the verification of key proofs (`jwt` and `attestation`, Appendix F) and Key Attestations (Appendix D), the Credential Endpoint (§8), the Deferred Credential Endpoint (§9), the Notification Endpoint (§11) and the Credential Offer (§4).
 
 ```rust
 use axum::Router;
@@ -169,7 +169,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 # }
 ```
 
-Supported: issuance of `dc+sd-jwt` and (feature `mso-mdoc`, below) `mso_mdoc` with the `jwt` key proof, one Credential or a batch up to the `batch_size` of the metadata, immediately or deferred (see below), and notifications. Not supported: encryption of the request and the response (§10) and the other proof types. A configuration is allowed by the `scope` of the access token or by an `openid_credential` element of its `authorization_details` (the authorization server needs `KomainuBuilder::credential_datasets` for the latter).
+Supported: issuance of `dc+sd-jwt` and (feature `mso-mdoc`, below) `mso_mdoc` with the `jwt` key proof (with an optional Key Attestation in its `key_attestation` header) and the `attestation` proof type (see Key Attestation below), one Credential or a batch up to the `batch_size` of the metadata, immediately or deferred (see below), and notifications. Not supported: encryption of the request and the response (§10) and the other proof types (`di_vp`). A configuration is allowed by the `scope` of the access token or by an `openid_credential` element of its `authorization_details` (the authorization server needs `KomainuBuilder::credential_datasets` for the latter).
+
+## Key Attestation
+
+`CredentialConfiguration::key_attestations(KeyAttestationRequirement::Optional)` or `Required(KeyAttestationsRequired::new()...)` (OpenID4VCI 1.0 Appendix D) lets a wallet send a Key Attestation signed by its key storage provider: in the `key_attestation` header of a `jwt` proof, or as a proof of type `attestation`. The metadata then publishes the `attestation` proof type, and `key_attestations_required` when it is `Required` (with `key_storage` and `user_authentication` values the attestation must hold). Give the trust anchors of the key storage providers to `CredentialEndpointBuilder::key_attestation_trust` (and `ProofVerifier::key_attestation_trust`, which `verify_attestation` also uses); `build()` fails without them. The endpoint then issues one Credential for each attested key, up to the `batch_size`, and your `CredentialDataSource` reads the verified attestation from `CredentialDataRequest::proofs` (`VerifiedProof::key_attestation`). With the feature `status-list`, `CredentialEndpointBuilder::key_attestation_status` (an `Arc<StatusListChecker>`) checks the `status` of an attestation against a Token Status List.
 
 ## Deferred Credential Endpoint and Notification Endpoint
 

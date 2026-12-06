@@ -311,7 +311,7 @@ impl WalletAttestationAuth {
         };
         // Step 8: status.
         if let Some(status) = &attestation.status {
-            let (idx, uri) = parse_status(status).ok_or_else(|| invalid("attestation_status"))?;
+            let reference = parse_status(status).ok_or_else(|| invalid("attestation_status"))?;
             let client_id = request.client.id().as_inner();
             let anchors = self.config.trusted.get(client_id.as_str());
             let (Some(checker), Some(anchors)) = (&self.status, anchors) else {
@@ -319,7 +319,7 @@ impl WalletAttestationAuth {
                     reason: "status_unchecked",
                 });
             };
-            match checker.check(client_id, &uri, idx, anchors).await? {
+            match checker.check(client_id, &reference, anchors).await? {
                 CheckOutcome::Valid => {}
                 CheckOutcome::NotValid => return Err(invalid("attestation_revoked")),
             }

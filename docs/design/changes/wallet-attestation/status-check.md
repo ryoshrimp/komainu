@@ -1,5 +1,7 @@
 # Status List の確認
 
+> 注: 確認器（取得の port、検証、キャッシュ）は後に `komainu-status-list` へ移した（`StatusListChecker`）。置き場は [key-attestation の status-checker.md](../key-attestation/status-checker.md) を参照。`komainu_application::port` は同じパスで再公開している。
+
 - 責務: attestation の `status.status_list`（`idx`、`uri`）が指す Status List Token（JWT）を取得し、署名と
   クレームを確かめ、`idx` の状態が VALID かを返す。結果のリストをキャッシュする。
 - 配置: `crates/application/src/port/status_list.rs`（port）、`crates/application/src/client_attestation/status.rs`

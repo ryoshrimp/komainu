@@ -11,13 +11,17 @@ mod encryption;
 mod error;
 mod future;
 mod jwt_vc_issuer;
+mod key_attestation;
 mod metadata;
 mod nonce;
 mod offer;
 mod proof;
 
 pub use claims::{ClaimDescription, ClaimPathElement};
-pub use configuration::{CredentialConfiguration, CredentialSigningAlg};
+pub use configuration::{
+    CredentialConfiguration, CredentialSigningAlg, KeyAttestationRequirement,
+    KeyAttestationsRequired,
+};
 #[cfg(feature = "postgres")]
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres")))]
 pub use credential::PostgresIssuanceStore;
@@ -46,6 +50,7 @@ pub use error::{
 };
 pub use future::BoxFuture;
 pub use jwt_vc_issuer::JwtVcIssuerMetadata;
+pub use key_attestation::{AttestationStatus, KeyAttestation};
 pub use komainu_jose::VerifyingKey;
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
