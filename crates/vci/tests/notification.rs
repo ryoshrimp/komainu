@@ -219,6 +219,16 @@ async fn notify(h: &Harness, token: &str, body: &Value) -> Response<Body> {
     post_json(h, "/notification", token, body).await
 }
 
+/// The payload of an SD-JWT VC (the signature is not checked).
+fn payload_of(credential: &Value) -> Value {
+    use base64::Engine;
+    let part = credential.as_str().unwrap().split('~').next().unwrap();
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(part.split('.').nth(1).unwrap())
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
 fn id_of(body: &Value) -> String {
     body["notification_id"].as_str().unwrap().to_owned()
 }
@@ -312,7 +322,13 @@ async fn f8_no_notification_id_without_the_endpoint() {
 #[tokio::test]
 async fn f9_every_event_reaches_the_handler_with_the_context() {
     let h = harness();
-    let id = id_of(&issue(&h, "scope").await);
+    let issued = issue(&h, "scope").await;
+    // The default `IssuanceTime` moves `iat` back, while `issued_at` below stays the request time.
+    let iat = payload_of(&issued["credentials"][0]["credential"])["iat"]
+        .as_i64()
+        .unwrap();
+    assert!((NOW - 86_400..=NOW).contains(&iat));
+    let id = id_of(&issued);
     for (wire, event) in [
         ("credential_accepted", NotificationEvent::CredentialAccepted),
         ("credential_failure", NotificationEvent::CredentialFailure),

@@ -247,4 +247,7 @@ pub enum CredentialEndpointError {
     #[cfg(feature = "mso-mdoc")]
     #[error("mdoc validity must be positive")]
     InvalidMdocValidity,
+    /// The `window` or `unit` of `issuance_time` is not positive or is more than 7 days.
+    #[error("issuance_time must be more than 0 and at most 7 days")]
+    InvalidIssuanceTime,
 }

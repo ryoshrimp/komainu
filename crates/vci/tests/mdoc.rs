@@ -20,8 +20,8 @@ use komainu_vci::{
     BearerLayer, BoxFuture, CertificateChain, Clock, CredentialConfiguration, CredentialData,
     CredentialDataError, CredentialDataRequest, CredentialDataSource, CredentialEndpoint,
     CredentialEndpointError, CredentialIssuance, CredentialIssuerMetadata, CredentialSigningAlg,
-    KeySigner, MdocSigner, MdocSigning, NonceIssuer, NonceKey, SignerError, SigningKey,
-    VerifiedToken,
+    IssuanceTime, KeySigner, MdocSigner, MdocSigning, NonceIssuer, NonceKey, SignerError,
+    SigningKey, VerifiedToken,
 };
 use serde_json::{Value as Json, json};
 use time::{Duration, OffsetDateTime};
@@ -140,7 +140,18 @@ fn sd_jwt_signer() -> Arc<KeySigner> {
     Arc::new(KeySigner::new(SigningKey::generate_es256().unwrap()))
 }
 
+/// Most tests check the times against `now`, so they use `IssuanceTime::Exact`.
 fn app_with(
+    builder: impl FnOnce(
+        komainu_vci::CredentialEndpointBuilder,
+    ) -> komainu_vci::CredentialEndpointBuilder,
+    data: MakeData,
+) -> Router {
+    app_timed(IssuanceTime::Exact, builder, data)
+}
+
+fn app_timed(
+    time: IssuanceTime,
     builder: impl FnOnce(
         komainu_vci::CredentialEndpointBuilder,
     ) -> komainu_vci::CredentialEndpointBuilder,
@@ -153,6 +164,7 @@ fn app_with(
         Arc::new(Data(data)),
     ))
     .clock(Arc::new(FixedClock))
+    .issuance_time(time)
     .build()
     .unwrap();
     router(&endpoint)
@@ -975,4 +987,111 @@ mod deferred {
             }
         }
     }
+}
+
+// Issuance time (design batch-issuance-time, F-5 and F-6).
+
+async fn validities(app: &Router, n: usize) -> Vec<komainu_vci::mdoc::ValidityInfo> {
+    let holders: Vec<_> = (0..n).map(|_| holder()).collect();
+    let refs: Vec<_> = holders.iter().collect();
+    issued(send(app, "mdl", &refs).await)
+        .await
+        .iter()
+        .map(|c| c.verify(DOCTYPE).unwrap().validity_info)
+        .collect()
+}
+
+#[tokio::test]
+async fn issuance_time_f5_validity_moves_back_by_the_same_amount() {
+    let ds = ds();
+    let times = [
+        IssuanceTime::Randomized {
+            window: Duration::hours(12),
+        },
+        IssuanceTime::Rounded {
+            unit: Duration::hours(1),
+        },
+    ];
+    for time in times {
+        // Explicit times, and the default validity.
+        let from = now() + Duration::days(1);
+        let until = now() + Duration::days(10);
+        let signer = mdoc_signer(&ds);
+        let explicit = app_timed(
+            time,
+            |b| b.mdoc_signer(signer),
+            with(move |d| d.expires_at(until).not_before(from)),
+        );
+        let mut offsets = Vec::new();
+        for v in validities(&explicit, 2).await {
+            let d = now() - v.signed;
+            offsets.push(d);
+            assert!(d >= Duration::ZERO && d <= Duration::hours(12));
+            assert_eq!(v.valid_from, from - d);
+            assert_eq!(v.valid_until, until - d);
+            assert!(v.signed <= v.valid_from && v.valid_from < v.valid_until);
+        }
+        if matches!(time, IssuanceTime::Rounded { .. }) {
+            assert_eq!(offsets[0], offsets[1]);
+        }
+
+        let signer = mdoc_signer(&ds);
+        let default = app_timed(time, |b| b.mdoc_signer(signer), Box::new(mdl_data));
+        for v in validities(&default, 2).await {
+            let d = now() - v.signed;
+            assert_eq!(v.valid_from, now() - d);
+            assert_eq!(
+                v.valid_until,
+                (v.valid_from + Duration::days(365)).min(ds.chain.not_after())
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn issuance_time_f1_default_mdoc_times_differ_within_a_day() {
+    let ds = ds();
+    let signer = mdoc_signer(&ds);
+    let app = app_timed(
+        IssuanceTime::default(),
+        |b| b.mdoc_signer(signer),
+        Box::new(mdl_data),
+    );
+    let mut signed = Vec::new();
+    for _ in 0..5 {
+        signed.extend(validities(&app, 2).await.iter().map(|v| v.signed));
+    }
+    // The default DS certificate is valid from now - 1 day, which is the bound.
+    assert!(
+        signed
+            .iter()
+            .all(|s| *s >= now() - Duration::days(1) && *s <= now())
+    );
+    assert!(signed.iter().any(|s| *s != signed[0]));
+}
+
+#[tokio::test]
+async fn issuance_time_f6_signed_is_not_before_the_certificate() {
+    let ds = ds_with(&DsOptions {
+        validity: Some((now() - Duration::hours(1), now() + Duration::days(365))),
+        ..DsOptions::default()
+    });
+    let signer = mdoc_signer(&ds);
+    let app = app_timed(
+        IssuanceTime::Randomized {
+            window: Duration::days(1),
+        },
+        |b| b.mdoc_signer(signer),
+        Box::new(mdl_data),
+    );
+    let mut signed = Vec::new();
+    for _ in 0..5 {
+        signed.extend(validities(&app, 2).await.iter().map(|v| v.signed));
+    }
+    assert!(
+        signed
+            .iter()
+            .all(|s| *s >= ds.chain.not_before() && *s <= now())
+    );
+    assert!(signed.contains(&ds.chain.not_before()));
 }

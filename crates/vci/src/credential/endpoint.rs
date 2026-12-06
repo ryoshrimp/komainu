@@ -24,6 +24,7 @@ use super::data::CredentialDataSource;
 use super::data::{
     CredentialData, CredentialDataError, CredentialDataRequest, CredentialIssuance, Pending,
 };
+use super::issuance_time::IssuanceTime;
 use super::notification::NotificationHandler;
 use super::request::{self, ErrorCode, MAX_BODY_BYTES, Proofs, ResponseEncryptionParams, Selector};
 use super::signer::CredentialSigner;
@@ -81,6 +82,7 @@ pub(super) struct Inner {
     mdoc_signer: Option<Arc<dyn super::signer::MdocSigner>>,
     #[cfg(feature = "mso-mdoc")]
     mdoc_validity: time::Duration,
+    issuance_time: IssuanceTime,
     pub(super) data: Arc<dyn CredentialDataSource>,
     pub(super) clock: Arc<dyn Clock>,
     /// Set when the metadata declares the Deferred Credential or the Notification Endpoint.
@@ -141,6 +143,7 @@ impl CredentialEndpoint {
             mdoc_signer: None,
             #[cfg(feature = "mso-mdoc")]
             mdoc_validity: time::Duration::days(365),
+            issuance_time: IssuanceTime::default(),
             data,
             clock: Arc::new(SystemClock),
             leeway: None,
@@ -207,6 +210,7 @@ pub struct CredentialEndpointBuilder {
     mdoc_signer: Option<Arc<dyn super::signer::MdocSigner>>,
     #[cfg(feature = "mso-mdoc")]
     mdoc_validity: time::Duration,
+    issuance_time: IssuanceTime,
     data: Arc<dyn CredentialDataSource>,
     clock: Arc<dyn Clock>,
     leeway: Option<Duration>,
@@ -320,6 +324,15 @@ impl CredentialEndpointBuilder {
         self
     }
 
+    /// How the times of a Credential (`iat`, `nbf`, `exp`, and the validity of an mdoc) are
+    /// chosen (OpenID4VCI 1.0 section 15.4.1). Default: [`IssuanceTime::default`], a random
+    /// move back of up to 24 hours for each Credential. Use [`IssuanceTime::Exact`] for the
+    /// time of the request. A `window` or `unit` outside 1 second to 7 days makes `build` fail.
+    pub fn issuance_time(mut self, time: IssuanceTime) -> Self {
+        self.issuance_time = time;
+        self
+    }
+
     /// Checks every configuration and builds the endpoint.
     ///
     /// # Errors
@@ -335,7 +348,9 @@ impl CredentialEndpointBuilder {
     /// `MdocSignerMissing` (no [`mdoc_signer`](Self::mdoc_signer)), `MdocKeyBindingRequired`
     /// (no key binding) or `MdocProofAlgorithmNotSupported` (a proof algorithm other than
     /// `ES256`), in this order, and a non-positive [`mdoc_validity`](Self::mdoc_validity) with
-    /// `InvalidMdocValidity` before any of them.
+    /// `InvalidMdocValidity` before any of them. An [`issuance_time`](Self::issuance_time) out of
+    /// range fails with `InvalidIssuanceTime` right after `InvalidMdocValidity` (first without
+    /// the feature `mso-mdoc`).
     ///
     /// A configuration that uses key attestations fails with
     /// [`CredentialEndpointError::KeyAttestationTrustMissing`] when
@@ -353,6 +368,9 @@ impl CredentialEndpointBuilder {
         #[cfg(feature = "mso-mdoc")]
         if !self.mdoc_validity.is_positive() {
             return Err(CredentialEndpointError::InvalidMdocValidity);
+        }
+        if !self.issuance_time.is_valid() {
+            return Err(CredentialEndpointError::InvalidIssuanceTime);
         }
         let algorithm = CredentialSigningAlg::jose(self.signer.algorithm());
         let mut configurations = HashMap::new();
@@ -441,6 +459,7 @@ impl CredentialEndpointBuilder {
                 mdoc_signer: self.mdoc_signer,
                 #[cfg(feature = "mso-mdoc")]
                 mdoc_validity: self.mdoc_validity,
+                issuance_time: self.issuance_time,
                 data: self.data,
                 clock: self.clock,
                 store: self.issuance_store,
@@ -888,6 +907,9 @@ impl Inner {
 
     /// The `status` check and the Status List context shared by the Credential and the Deferred
     /// Credential Endpoint. `None` without a status list.
+    ///
+    /// `issued_at` is the time of the request. The times in the Credential can be earlier
+    /// ([`IssuanceTime`]).
     #[cfg(feature = "status-list")]
     pub(super) fn status_context(
         &self,
@@ -937,13 +959,29 @@ impl Inner {
         now: OffsetDateTime,
         context: Option<&StatusContext>,
     ) -> Result<Vec<Issued>, Response> {
+        // Draw every offset before anything is signed or a status index is allocated.
+        let mut offsets = (0..keys.len().max(1))
+            .map(|_| self.issuance_time.offset(now))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| internal(&"the OS random number generator failed"))?;
+        if matches!(configuration.kind, Kind::SdJwtVc { .. })
+            && let Some(not_before) = self.signer.not_before().await.map_err(|e| internal(&e))?
+        {
+            let room = (now - not_before).max(time::Duration::ZERO);
+            for offset in &mut offsets {
+                *offset = (*offset).min(room);
+            }
+        }
         let mut credentials = Vec::new();
         if keys.is_empty() {
-            credentials.push(self.issue(configuration, data, None, now, context).await?);
+            credentials.push(
+                self.issue(configuration, data, None, now, offsets[0], context)
+                    .await?,
+            );
         } else {
-            for key in keys {
+            for (key, offset) in keys.iter().zip(offsets) {
                 credentials.push(
-                    self.issue(configuration, data, Some(key), now, context)
+                    self.issue(configuration, data, Some(key), now, offset, context)
                         .await?,
                 );
             }
@@ -959,18 +997,21 @@ impl Inner {
         data: &CredentialData,
         key: Option<&VerifyingKey>,
         now: OffsetDateTime,
+        offset: time::Duration,
         context: Option<&StatusContext>,
     ) -> Result<Issued, Response> {
         let vct = match &configuration.kind {
             Kind::SdJwtVc { vct } => vct,
             #[cfg(feature = "mso-mdoc")]
             Kind::MsoMdoc { doctype } => {
-                return self.issue_mdoc(doctype, data, key, now, context).await;
+                return self
+                    .issue_mdoc(doctype, data, key, now, offset, context)
+                    .await;
             }
         };
         let mut builder = SdJwtVcBuilder::new(vct.as_str(), Value::Object(data.claims.clone()))
             .issuer(self.credential_issuer.as_str())
-            .issued_at(now);
+            .issued_at(now - offset);
         if let Some(key) = key {
             builder = builder.holder_key(key);
         }
@@ -978,10 +1019,10 @@ impl Inner {
             builder = builder.subject(sub.as_str());
         }
         if let Some(at) = data.expires_at {
-            builder = builder.expires_at(at);
+            builder = builder.expires_at(at - offset);
         }
         if let Some(at) = data.not_before {
-            builder = builder.not_before(at);
+            builder = builder.not_before(at - offset);
         }
         #[cfg_attr(not(feature = "status-list"), allow(unused_mut))]
         let mut status = data.status.clone();
@@ -1027,6 +1068,7 @@ impl Inner {
         data: &CredentialData,
         key: Option<&VerifyingKey>,
         now: OffsetDateTime,
+        offset: time::Duration,
         context: Option<&StatusContext>,
     ) -> Result<Issued, Response> {
         let (Some(signer), Some(key)) = (&self.mdoc_signer, key) else {
@@ -1056,6 +1098,7 @@ impl Inner {
             data,
             key,
             now,
+            offset,
             self.mdoc_validity,
             status,
         )

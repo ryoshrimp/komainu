@@ -11,6 +11,14 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu-vci`: `IssuanceTime` (`Exact`, `Randomized`, `Rounded`) and
+  `CredentialEndpointBuilder::issuance_time`, `CredentialEndpointError::InvalidIssuanceTime`, and
+  `CredentialSigner::not_before` (with an implementation for `KeySigner` and
+  `komainu::StoreCredentialSigner`), so the time claims of a batch of Credentials can differ
+  (OpenID4VCI 1.0 section 15.4.1).
+- `komainu-server`: `issuance_time` (`"randomized"`, `"rounded"` or `"exact"`) and
+  `issuance_time_secs` in `[credential_issuer]`, to choose how the times of a Credential are moved
+  back.
 - `conformance/vci/`: a script that runs the OpenID Foundation `oid4vci-1_0-issuer-haip-test-plan`
   (SD-JWT VC and mdoc, wallet-initiated and issuer-initiated) against `komainu-server` in Docker,
   the manual and weekly workflow `conformance-vci.yml`, and the guide
@@ -493,6 +501,11 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `komainu-vci`: the times of a Credential (`iat`, `nbf`, `exp`, and `signed`, `validFrom` and
+  `validUntil` of an mdoc) are by default moved back by up to 24 hours, by a different random amount
+  for each Credential of a batch. The `expires_at` and `not_before` of `CredentialData` move by the
+  same amount. Use `IssuanceTime::Exact` for the previous behavior. `komainu-server` does the same
+  by default; set `issuance_time = "exact"` in `[credential_issuer]` for the previous behavior.
 - Breaking (new values): `komainu_domain::CredentialKeyUsage` (also `komainu::CredentialKeyUsage`) has a new
   variant `StatusList` (`"status-list"`) and is now `#[non_exhaustive]`. An exhaustive `match`
   outside komainu needs a `_` arm.

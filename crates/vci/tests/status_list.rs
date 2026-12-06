@@ -321,6 +321,10 @@ async fn references(res: Response<Body>) -> Vec<(ListId, u32)> {
         .map(|c| {
             let credential = c["credential"].as_str().unwrap();
             let payload = payload_of(credential.split('~').next().unwrap());
+            // The default `IssuanceTime` moves `iat` back by up to a day, while the entry
+            // context keeps the time of the request.
+            let iat = payload["iat"].as_i64().unwrap();
+            assert!((NOW - 86_400..=NOW).contains(&iat));
             let list = &payload["status"]["status_list"];
             let uri = list["uri"].as_str().unwrap();
             let id = uri

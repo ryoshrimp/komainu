@@ -32,8 +32,8 @@ pub use credential::PostgresIssuanceStore;
 pub use credential::{
     CredentialData, CredentialDataError, CredentialDataRequest, CredentialDataSource,
     CredentialEndpoint, CredentialEndpointBuilder, CredentialIssuance, CredentialSigner, IdHash,
-    InMemoryIssuanceStore, IssuanceStore, IssuanceStoreError, IssuedCredentials, KeySigner,
-    Notification, NotificationError, NotificationEvent, NotificationHandler, Pending,
+    InMemoryIssuanceStore, IssuanceStore, IssuanceStoreError, IssuanceTime, IssuedCredentials,
+    KeySigner, Notification, NotificationError, NotificationEvent, NotificationHandler, Pending,
     PendingIssuance, SignerError,
 };
 #[cfg(feature = "mso-mdoc")]

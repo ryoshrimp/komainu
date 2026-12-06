@@ -130,7 +130,8 @@ pub struct IssuedCredentials {
     pub client_id: String,
     /// The subject of the token.
     pub subject: Option<String>,
-    /// The issue time of the Credentials.
+    /// The time of the request. The times in the Credentials can be earlier
+    /// ([`IssuanceTime`](crate::IssuanceTime)).
     pub issued_at: OffsetDateTime,
     /// The `status` claim of every Credential of the response, in order (`None` without one).
     pub statuses: Vec<Option<Map<String, Value>>>,

@@ -10,13 +10,15 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use http_body_util::BodyExt;
 use komainu_jose::jws::{self, SignOptions, VerifyOptions};
+use komainu_jose::x509::test_util::{DsOptions, TestCa, TestCurve};
 use komainu_jose::{Kid, Secret};
 use komainu_resource_server::{BearerConfig, BearerToken, TokenVerifier, VerifyError};
 use komainu_vci::{
     BearerLayer, BoxFuture, Clock, CredentialConfiguration, CredentialData, CredentialDataError,
     CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialEndpointError,
     CredentialIssuance, CredentialIssuerMetadata, CredentialSigner, CredentialSigningAlg,
-    KeySigner, NonceIssuer, NonceKey, SignerError, SigningKey, VerifiedToken, VerifyingKey,
+    IssuanceTime, KeySigner, NonceIssuer, NonceKey, SignerError, SigningKey, VerifiedToken,
+    VerifyingKey,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -97,6 +99,8 @@ enum Mode {
     Denied,
     Unavailable,
     SubClaim,
+    /// `expires_at = NOW + 1000` and `not_before = NOW + 10`.
+    Times,
 }
 
 struct Data {
@@ -124,6 +128,11 @@ impl CredentialDataSource for Data {
                 .into()),
                 Mode::Denied => Err(CredentialDataError::Denied),
                 Mode::Unavailable => Err(CredentialDataError::Unavailable("db down".into())),
+                Mode::Times => Ok(CredentialData::new(claims(json!({ "a": 1 })))
+                    .disclosable("/a")
+                    .expires_at(at(NOW + 1000))
+                    .not_before(at(NOW + 10))
+                    .into()),
                 Mode::SubClaim => Ok(CredentialData::new(claims(json!({ "sub": "x" }))).into()),
             }
         })
@@ -178,6 +187,15 @@ struct Harness {
 }
 
 fn harness_with(batch_size: Option<u32>, mode: Mode, signer: Arc<dyn CredentialSigner>) -> Harness {
+    harness_time(batch_size, mode, signer, IssuanceTime::default())
+}
+
+fn harness_time(
+    batch_size: Option<u32>,
+    mode: Mode,
+    signer: Arc<dyn CredentialSigner>,
+    time: IssuanceTime,
+) -> Harness {
     let data = Arc::new(Data {
         mode,
         calls: Mutex::new(Vec::new()),
@@ -185,6 +203,7 @@ fn harness_with(batch_size: Option<u32>, mode: Mode, signer: Arc<dyn CredentialS
     let endpoint =
         CredentialEndpoint::builder(&metadata(batch_size), nonces(), signer, data.clone())
             .clock(Arc::new(FixedClock))
+            .issuance_time(time)
             .build()
             .unwrap();
     let bearer = BearerLayer::new(
@@ -337,7 +356,8 @@ async fn f9_scope_issues_a_credential() {
     let vc = parse(&list[0]);
     assert_eq!(vc.payload["vct"], "https://issuer.example/pid");
     assert_eq!(vc.payload["iss"], ISSUER);
-    assert_eq!(vc.payload["iat"], NOW);
+    let iat = vc.payload["iat"].as_i64().unwrap();
+    assert!((NOW - 86_400..=NOW).contains(&iat));
     assert_eq!(vc.payload["sub"], "holder-1");
     assert_eq!(vc.payload["family_name"], "Doe");
     assert!(vc.payload.get("given_name").is_none());
@@ -607,4 +627,223 @@ async fn unauthenticated_is_401_and_get_is_405() {
         .unwrap();
     let res = h.app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+// Issuance time (design batch-issuance-time).
+
+const DAY: i64 = 86_400;
+
+/// Issues one batch of `n` Credentials with `time` and returns their payloads.
+async fn batch_payloads(h: &Harness, n: usize) -> Vec<Value> {
+    let jwt: Vec<_> = (0..n).map(|_| proof(&holder())).collect();
+    let body = json!({ "credential_configuration_id": "pid", "proofs": { "jwt": jwt } });
+    credentials(send(h, Some("scope"), &body).await)
+        .await
+        .iter()
+        .map(|c| parse(c).payload)
+        .collect()
+}
+
+fn iats(payloads: &[Value]) -> Vec<i64> {
+    payloads
+        .iter()
+        .map(|p| p["iat"].as_i64().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn issuance_time_f1_default_batch_times_differ() {
+    let h = harness(Some(10));
+    let iats = iats(&batch_payloads(&h, 10).await);
+    assert!(iats.iter().all(|iat| (NOW - DAY..=NOW).contains(iat)));
+    assert!(iats.iter().any(|iat| *iat != iats[0]));
+}
+
+#[tokio::test]
+async fn issuance_time_f2_exact_uses_the_time_of_the_request() {
+    let h = harness_time(
+        Some(3),
+        Mode::Ok,
+        Arc::new(KeySigner::new(issuer_key())),
+        IssuanceTime::Exact,
+    );
+    assert_eq!(iats(&batch_payloads(&h, 3).await), [NOW; 3]);
+}
+
+#[tokio::test]
+async fn issuance_time_f3_rounded_to_the_start_of_the_day() {
+    let h = harness_time(
+        Some(3),
+        Mode::Ok,
+        Arc::new(KeySigner::new(issuer_key())),
+        IssuanceTime::Rounded {
+            unit: time::Duration::days(1),
+        },
+    );
+    let start = NOW - NOW.rem_euclid(DAY);
+    assert_eq!(iats(&batch_payloads(&h, 3).await), [start; 3]);
+}
+
+#[tokio::test]
+async fn issuance_time_f4_data_source_times_move_by_the_same_amount() {
+    let times = [
+        IssuanceTime::default(),
+        IssuanceTime::Exact,
+        IssuanceTime::Rounded {
+            unit: time::Duration::hours(1),
+        },
+    ];
+    for time in times {
+        let h = harness_time(
+            Some(5),
+            Mode::Times,
+            Arc::new(KeySigner::new(issuer_key())),
+            time,
+        );
+        for p in batch_payloads(&h, 5).await {
+            let d = NOW - p["iat"].as_i64().unwrap();
+            assert!((0..=DAY).contains(&d));
+            assert_eq!(p["exp"], NOW + 1000 - d);
+            assert_eq!(p["nbf"], NOW + 10 - d);
+        }
+    }
+}
+
+#[test]
+fn issuance_time_f7_range() {
+    let build = |time| {
+        let data = Arc::new(Data {
+            mode: Mode::Ok,
+            calls: Mutex::new(Vec::new()),
+        });
+        CredentialEndpoint::builder(
+            &metadata(None),
+            nonces(),
+            Arc::new(KeySigner::new(issuer_key())),
+            data,
+        )
+        .issuance_time(time)
+        .build()
+    };
+    let ms = time::Duration::milliseconds;
+    let secs = time::Duration::seconds;
+    let week = time::Duration::days(7);
+    for d in [secs(0), ms(500), week + secs(1), secs(-1)] {
+        for time in [
+            IssuanceTime::Randomized { window: d },
+            IssuanceTime::Rounded { unit: d },
+        ] {
+            assert!(
+                matches!(
+                    build(time),
+                    Err(CredentialEndpointError::InvalidIssuanceTime)
+                ),
+                "{d:?}"
+            );
+        }
+    }
+    for d in [secs(1), week, week + ms(500)] {
+        assert!(
+            build(IssuanceTime::Randomized { window: d }).is_ok(),
+            "{d:?}"
+        );
+        assert!(build(IssuanceTime::Rounded { unit: d }).is_ok(), "{d:?}");
+    }
+    assert!(build(IssuanceTime::Exact).is_ok());
+}
+
+/// A signer that reports a fixed `notBefore`.
+struct BoundedSigner(KeySigner, Option<OffsetDateTime>);
+
+impl CredentialSigner for BoundedSigner {
+    fn algorithm(&self) -> &str {
+        self.0.algorithm()
+    }
+
+    fn sign<'a>(&'a self, payload: &'a [u8]) -> BoxFuture<'a, Result<String, SignerError>> {
+        self.0.sign(payload)
+    }
+
+    fn not_before<'a>(&'a self) -> BoxFuture<'a, Result<Option<OffsetDateTime>, SignerError>> {
+        Box::pin(async move { Ok(self.1) })
+    }
+}
+
+#[tokio::test]
+async fn issuance_time_f11_iat_is_not_before_the_certificate() {
+    let bounded = |nb| {
+        harness_time(
+            Some(10),
+            Mode::Times,
+            Arc::new(BoundedSigner(KeySigner::new(issuer_key()), Some(nb))),
+            IssuanceTime::default(),
+        )
+    };
+    // notBefore an hour ago: every iat is within the hour, and the bound is reached.
+    let h = bounded(at(NOW - 3600));
+    let mut all = Vec::new();
+    for _ in 0..5 {
+        all.extend(iats(&batch_payloads(&h, 10).await));
+    }
+    assert!(all.iter().all(|iat| (NOW - 3600..=NOW).contains(iat)));
+    assert!(all.contains(&(NOW - 3600)));
+
+    // notBefore in the future: nothing moves.
+    let h = bounded(at(NOW + 5));
+    assert_eq!(iats(&batch_payloads(&h, 10).await), [NOW; 10]);
+
+    // The data source's times move by the same amount.
+    let h = bounded(at(NOW - 60));
+    for p in batch_payloads(&h, 10).await {
+        let d = NOW - p["iat"].as_i64().unwrap();
+        assert!((0..=60).contains(&d));
+        assert_eq!(p["exp"], NOW + 1000 - d);
+    }
+
+    // Without a bound, the whole window is used.
+    let h = harness_time(
+        Some(10),
+        Mode::Ok,
+        Arc::new(BoundedSigner(KeySigner::new(issuer_key()), None)),
+        IssuanceTime::Randomized {
+            window: time::Duration::days(1),
+        },
+    );
+    let iats = iats(&batch_payloads(&h, 10).await);
+    assert!(iats.iter().any(|iat| *iat < NOW - 3600));
+}
+
+#[tokio::test]
+async fn issuance_time_f11_x5c_iat_is_not_before_the_certificate() {
+    // A certificate that has been valid for an hour only.
+    let ca = TestCa::iaca(TestCurve::P256, at(NOW));
+    let key = SigningKey::generate_es256().unwrap();
+    let chain = ca.issue(
+        &key.verifying_key(),
+        &DsOptions {
+            validity: Some((at(NOW - 3600), at(NOW + 365 * DAY))),
+            ..DsOptions::default()
+        },
+        at(NOW),
+    );
+    let not_before = chain.not_before().unix_timestamp();
+    assert_eq!(not_before, NOW - 3600);
+    let h = harness_time(
+        Some(10),
+        Mode::Ok,
+        Arc::new(KeySigner::new(key).with_x5c(chain)),
+        IssuanceTime::default(),
+    );
+    let mut all = Vec::new();
+    for _ in 0..5 {
+        let jwt: Vec<_> = (0..10).map(|_| proof(&holder())).collect();
+        let body = json!({ "credential_configuration_id": "pid", "proofs": { "jwt": jwt } });
+        for c in credentials(send(&h, Some("scope"), &body).await).await {
+            let part = c.split('~').next().unwrap().split('.').nth(1).unwrap();
+            let payload: Value = serde_json::from_slice(&B64.decode(part).unwrap()).unwrap();
+            all.push(payload["iat"].as_i64().unwrap());
+        }
+    }
+    assert!(all.iter().all(|iat| (not_before..=NOW).contains(iat)));
+    assert!(all.contains(&not_before));
 }

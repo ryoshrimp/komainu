@@ -76,6 +76,19 @@ impl CredentialSigner for StoreCredentialSigner {
                 .await
         })
     }
+
+    /// The `notBefore` of the chain of the current key. A key that changes between this and
+    /// `sign` can make the bound slightly off; the `notBefore` of a new certificate is normally
+    /// in the past, so that is accepted.
+    fn not_before<'a>(
+        &'a self,
+    ) -> BoxFuture<'a, Result<Option<time::OffsetDateTime>, SignerError>> {
+        Box::pin(async move {
+            self.expect(CredentialKeyUsage::SdJwtVc)?;
+            let current = self.current().await.map_err(SignerError::new)?;
+            Ok(Some(current.chain.not_before()))
+        })
+    }
 }
 
 #[cfg(feature = "mso-mdoc")]

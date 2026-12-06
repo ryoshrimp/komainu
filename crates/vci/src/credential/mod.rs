@@ -3,6 +3,7 @@
 mod data;
 mod deferred;
 mod endpoint;
+mod issuance_time;
 #[cfg(feature = "mso-mdoc")]
 mod mdoc;
 mod notification;
@@ -17,6 +18,7 @@ pub use data::{
     CredentialIssuance, Pending,
 };
 pub use endpoint::{CredentialEndpoint, CredentialEndpointBuilder};
+pub use issuance_time::IssuanceTime;
 pub use notification::{Notification, NotificationError, NotificationEvent, NotificationHandler};
 #[cfg(feature = "postgres")]
 pub use postgres::PostgresIssuanceStore;

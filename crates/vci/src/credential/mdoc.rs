@@ -19,12 +19,14 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 /// that does not use up a status list index.
 ///
 /// Every error is a 500 of the endpoint, so none may contain element values.
+#[allow(clippy::too_many_arguments)] // one private call site, each argument is a distinct input
 pub(super) async fn issue(
     signer: &dyn MdocSigner,
     doctype: &str,
     data: &CredentialData,
     holder: &VerifyingKey,
     now: OffsetDateTime,
+    offset: Duration,
     default_validity: Duration,
     status: impl Future<Output = Result<Option<Value>, Error>>,
 ) -> Result<String, Error> {
@@ -35,19 +37,22 @@ pub(super) async fn issue(
         return Err("the signing certificate is not valid now".into());
     }
 
-    let valid_from = data.not_before.map_or(now, |at| at.max(now));
+    // Never move anything before the certificate's notBefore (`now >= not_before` here).
+    let offset = offset.min(now - not_before);
+    if data.expires_at.is_some_and(|at| at > not_after) {
+        return Err("expires_at is after the signing certificate's notAfter".into());
+    }
+    let signed = now - offset;
+    let valid_from = data.not_before.map_or(now, |at| at.max(now)) - offset;
     let valid_until = match data.expires_at {
-        Some(at) if at > not_after => {
-            return Err("expires_at is after the signing certificate's notAfter".into());
-        }
-        Some(at) => at,
+        Some(at) => at - offset,
         None => (valid_from + default_validity).min(not_after),
     };
     if valid_until <= valid_from {
         return Err("validUntil is not after validFrom".into());
     }
     let validity = ValidityInfo {
-        signed: now,
+        signed,
         valid_from,
         valid_until,
     };
