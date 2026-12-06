@@ -313,7 +313,7 @@ mod e2e {
             };
             let mut body = std::fs::read_to_string(&config).unwrap();
             body.push_str(&format!(
-                "\n[signing]\nencryption_key = \"{KEY}\"\n\n[credential_keys]\nmdoc_trust_anchors = \"{0}\"\nsd_jwt_vc_trust_anchors = \"{0}\"\n\n[credential_issuer]\n{attestation}{1}\n{2}\n{3}\n",
+                "\n[signing]\nencryption_key = \"{KEY}\"\n\n[credential_keys]\nmdoc_trust_anchors = \"{0}\"\nsd_jwt_vc_trust_anchors = \"{0}\"\nstatus_list_trust_anchors = \"{0}\"\n\n[credential_issuer]\n{attestation}{1}\n{2}\n{3}\n",
                 anchors.display(),
                 options.issuer,
                 options.configurations,
@@ -322,7 +322,7 @@ mod e2e {
             std::fs::write(&config, body).unwrap();
             cli(&config, &["migrate"], None);
 
-            for (usage, basic) in [("mdoc", false), ("sd-jwt-vc", true)] {
+            for (usage, basic) in [("mdoc", false), ("sd-jwt-vc", true), ("status-list", true)] {
                 let out = cli(
                     &config,
                     &[
@@ -1504,4 +1504,164 @@ async fn credential_offer_create_needs_the_secret_the_section_and_a_known_config
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("cannot keep the offer"), "{stderr}");
+}
+
+fn cli_in(issuer: &e2e::Issuer, args: &[&str]) -> String {
+    let out = common::run(&issuer.config, args, None);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    common::stdout(&out)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_list_entries_are_issued_served_and_revoked_with_the_cli() {
+    use base64::Engine as _;
+    use e2e::*;
+    use serde_json::json;
+    let issuer = Issuer::start(&Options {
+        configurations: SD_JWT_CONFIGURATION.to_owned(),
+        extra: "[credential_issuer.status_list]\nbits = 1\nlist_size = 64\nttl_secs = 1\nvalidity_secs = 3600\n".to_owned(),
+        ..Options::default()
+    })
+    .await;
+    issuer.set_data("pid", &Issuer::sd_jwt_claims(), false);
+    let (token, key, _) = issuer.token(None).await;
+    let holder = komainu_jose::SigningKey::generate_es256().unwrap();
+    let proof = issuer.proof(&holder, None).await;
+    let (status, body) = issuer
+        .post_json(
+            "/credential",
+            &token,
+            &key,
+            &json!({ "credential_configuration_id": "pid", "proofs": { "jwt": [proof] } }),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let payload = sd_jwt_payload(body["credentials"][0]["credential"].as_str().unwrap());
+    let reference = &payload["status"]["status_list"];
+    let idx = reference["idx"].as_u64().expect("idx");
+    let uri = reference["uri"].as_str().expect("uri").to_owned();
+
+    // The Status List Token: `statuslist+jwt`, signed with the status-list key (x5c).
+    let fetch = async || {
+        let response = issuer.http.get(&uri).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.headers()["content-type"],
+            "application/statuslist+jwt"
+        );
+        response.text().await.unwrap()
+    };
+    let bit = |token: &str| {
+        let part = |n: usize| -> serde_json::Value {
+            let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(token.split('.').nth(n).unwrap())
+                .unwrap();
+            serde_json::from_slice(&raw).unwrap()
+        };
+        assert_eq!(part(0)["typ"], "statuslist+jwt");
+        assert!(part(0)["x5c"].as_array().is_some_and(|c| !c.is_empty()));
+        let list = &part(1)["status_list"];
+        assert_eq!(list["bits"], 1);
+        let list = komainu_status_list::StatusList::from_lst(
+            komainu_status_list::Bits::One,
+            list["lst"].as_str().unwrap(),
+        )
+        .unwrap();
+        u64::from(list.get(idx as u32).unwrap().value())
+    };
+    assert_eq!(bit(&fetch().await), 0);
+
+    let listing = cli_in(&issuer, &["credential-status", "list", "--user", "alice"]);
+    let line = listing
+        .lines()
+        .find(|l| l.contains(&format!("  {idx}  valid  pid  ")))
+        .unwrap_or_else(|| panic!("{listing}"));
+    let list_id = line.split_whitespace().next().unwrap().to_owned();
+    assert!(uri.ends_with(&list_id), "{uri} {list_id}");
+    let other = cli_in(
+        &issuer,
+        &[
+            "credential-status",
+            "list",
+            "--user",
+            "alice",
+            "--configuration",
+            "none",
+        ],
+    );
+    assert_eq!(other, "");
+
+    cli_in(
+        &issuer,
+        &[
+            "credential-status",
+            "set",
+            "--list",
+            &list_id,
+            "--index",
+            &idx.to_string(),
+            "--status",
+            "invalid",
+        ],
+    );
+    // The token is cached for `ttl_secs` (1).
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(bit(&fetch().await), 1);
+    assert!(
+        cli_in(&issuer, &["credential-status", "list", "--user", "alice"]).contains("  invalid  ")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn credential_status_needs_the_status_list_section() {
+    use e2e::*;
+    let issuer = Issuer::start(&Options {
+        configurations: SD_JWT_CONFIGURATION.to_owned(),
+        ..Options::default()
+    })
+    .await;
+    let out = common::run(
+        &issuer.config,
+        &["credential-status", "list", "--user", "alice"],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("credential_issuer.status_list"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn credential_status_failures_exit_with_1() {
+    use e2e::*;
+    let issuer = Issuer::start(&Options {
+        configurations: SD_JWT_CONFIGURATION.to_owned(),
+        extra: "[credential_issuer.status_list]\nbits = 1\n".to_owned(),
+        ..Options::default()
+    })
+    .await;
+    let missing_user = common::run(
+        &issuer.config,
+        &["credential-status", "list", "--user", "nobody"],
+        None,
+    );
+    assert_eq!(missing_user.status.code(), Some(1));
+    let unknown_list = common::run(
+        &issuer.config,
+        &[
+            "credential-status",
+            "set",
+            "--list",
+            "AAAAAAAAAAAAAAAAAAAAAA",
+            "--index",
+            "0",
+            "--status",
+            "suspended",
+        ],
+        None,
+    );
+    assert_eq!(unknown_list.status.code(), Some(1));
 }

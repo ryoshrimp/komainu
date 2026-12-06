@@ -5,6 +5,7 @@ mod client;
 pub(crate) mod credential_data;
 pub(crate) mod credential_key;
 pub(crate) mod credential_offer;
+pub(crate) mod credential_status;
 mod issuer;
 pub(crate) mod key;
 mod output;
@@ -63,6 +64,9 @@ pub enum Command {
     /// Make Credential Offers.
     #[command(subcommand)]
     CredentialOffer(credential_offer::CredentialOfferCommand),
+    /// List the Status List entries of a user's Credentials and change their status.
+    #[command(subcommand)]
+    CredentialStatus(credential_status::CredentialStatusCommand),
     /// Manage initial access tokens for dynamic client registration.
     #[command(subcommand)]
     AccessToken(access_token::AccessTokenCommand),

@@ -126,6 +126,9 @@ pub use builder::{BuildError, Komainu, KomainuBuilder};
 #[cfg(feature = "vci")]
 pub use credential_signer::StoreCredentialSigner;
 
+#[cfg(feature = "status-list")]
+pub use credential_signer::StoreStatusListSigner;
+
 #[cfg(feature = "vci")]
 pub use request_decryption::StoreRequestDecryptionKeys;
 

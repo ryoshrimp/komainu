@@ -64,6 +64,58 @@ async fn create_attach_current_revoke() {
     ));
 }
 
+/// A `status-list` key: 0027 lets the row in, and it has a certificate like the other signing
+/// usages.
+#[tokio::test]
+async fn status_list_key_is_stored_with_its_certificate() {
+    let db = common::start().await;
+    let now = Date::from_calendar_date(2026, Month::January, 1)
+        .unwrap()
+        .midnight()
+        .assume_utc();
+    let ca = TestCa::iaca(TestCurve::P256, now);
+    let usage = CredentialKeyUsage::StatusList;
+    let service = CredentialKeyService::new(
+        Arc::new(db.factory.clone()),
+        Arc::new(TestKeySealer),
+        Arc::new(FixedClock::new(now)),
+        Arc::new(OsSecureRandom),
+        CredentialKeyConfig::default().trust_anchors(usage, ca.trust_anchors()),
+    );
+    let created = service
+        .create(usage, "CN=Test Status List,C=JP", AuditActor::Admin)
+        .await
+        .unwrap();
+    let stored: String =
+        sqlx::query_scalar("SELECT usage FROM credential_signing_keys WHERE kid = $1")
+            .bind(&created.kid)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, "status-list");
+    let basic = DsOptions {
+        basic: true,
+        ..Default::default()
+    };
+    let pem = ca.issue_csr(&created.csr_pem, &basic, now);
+    let summary = service
+        .attach_certificate(&created.kid, &pem, AuditActor::Admin)
+        .await
+        .unwrap();
+    assert_eq!(summary.status, CredentialKeyStatus::Active);
+    assert_eq!(summary.usage, usage);
+    assert_eq!(
+        service
+            .current(usage)
+            .await
+            .unwrap()
+            .chain
+            .leaf_key()
+            .thumbprint(),
+        created.kid
+    );
+}
+
 /// create_request_encryption_key and decryption_keys through PostgreSQL, and the CHECK that
 /// keeps a certificate off a `request-encryption` row.
 #[tokio::test]

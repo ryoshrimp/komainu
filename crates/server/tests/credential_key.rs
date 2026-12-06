@@ -37,7 +37,7 @@ async fn env(signing: bool) -> Env {
     append(
         &config,
         &format!(
-            "\n{key}[credential_keys]\nmdoc_trust_anchors = \"{0}\"\nsd_jwt_vc_trust_anchors = \"{0}\"\n",
+            "\n{key}[credential_keys]\nmdoc_trust_anchors = \"{0}\"\nsd_jwt_vc_trust_anchors = \"{0}\"\nstatus_list_trust_anchors = \"{0}\"\n",
             anchors.display()
         ),
     );
@@ -134,6 +134,42 @@ async fn create_attach_list_and_revoke() {
     assert_eq!(
         env.run(&["credential-key", "revoke", &kid]).status.code(),
         Some(3)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_status_list_key_is_created_certified_and_listed() {
+    let env = env(true).await;
+    let (kid, csr) = create(&env, "status-list");
+    let listed = common::stdout(&env.run(&["credential-key", "list"]));
+    assert!(
+        listed.starts_with(&format!(
+            "{kid}  status-list  pending_certificate  created="
+        )),
+        "{listed}"
+    );
+    let chain = env.ca.issue_csr(
+        &csr,
+        &DsOptions {
+            basic: true,
+            ..Default::default()
+        },
+        OffsetDateTime::now_utc(),
+    );
+    let chain_file = env.config.with_file_name("chain.pem");
+    std::fs::write(&chain_file, chain).expect("write");
+    let output = env.run(&[
+        "credential-key",
+        "attach-cert",
+        &kid,
+        "--chain",
+        chain_file.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        common::stdout(&output).starts_with(&format!("{kid}  status-list  active  not_before=")),
+        "{}",
+        common::stdout(&output)
     );
 }
 

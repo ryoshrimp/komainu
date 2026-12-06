@@ -260,6 +260,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0026_credential_data.sql").into_sql_str(),
         false,
     );
+    let credential_key_status_list = Migration::new(
+        27,
+        Cow::Borrowed("credential_key_status_list"),
+        MigrationType::Simple,
+        include_str!("../migrations/0027_credential_key_status_list.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -287,6 +294,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         access_token_jti,
         client_introspection_encryption,
         credential_data,
+        credential_key_status_list,
     ])
     .run(pool)
     .await

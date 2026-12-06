@@ -56,7 +56,7 @@ pub enum CredentialDataCommand {
 }
 
 /// The `sub` of the user's tokens: the user ID. Exit code 1 when there is no such user.
-async fn subject(admin: &AdminService, user: &str) -> Result<String, Exit> {
+pub(crate) async fn subject(admin: &AdminService, user: &str) -> Result<String, Exit> {
     let name = Username::try_new(user.to_owned()).map_err(Exit::usage)?;
     let view = admin
         .get_user(&background_context(), &name)

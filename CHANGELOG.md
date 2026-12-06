@@ -11,6 +11,23 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- Token Status List in `komainu-server`. With `[credential_issuer.status_list]` (`bits`,
+  `list_size`, `ttl_secs`, `validity_secs`), every issued SD-JWT VC carries `status.status_list`
+  (`idx`, `uri`) and the server serves the lists at `/status-lists/{id}` as `statuslist+jwt`. The
+  tokens are signed with a new `status-list` credential key: create it with
+  `komainu credential-key create --usage status-list`, certify it, and set
+  `[credential_keys] status_list_trust_anchors` (required by the section). `komainu
+  credential-status list --user <name> [--configuration <id>]` shows the entries and
+  `komainu credential-status set --list <id> --index <idx> --status valid|invalid|suspended`
+  changes one (`invalid` is final). `komainu migrate` and `serve --migrate` now also create the
+  tables of the Status List store (`_komainu_status_list_migrations`), whether or not
+  `[credential_issuer]` is set. Migration `0027` allows `status-list` rows in
+  `credential_signing_keys`.
+- `komainu`: `StoreStatusListSigner` (feature `status-list`) signs Status List Tokens with the
+  current `status-list` key and puts its certificate chain in `x5c`.
+- `komainu-status-list`: `StatusListSigner::for_token` (default: `None`) lets a signer choose the
+  key, `kid` and `x5c` for each token. `build_jwt` and `build_cwt` use it when it returns `Some`;
+  `KeySigner` output is unchanged.
 - `komainu-server` serves a Credential Issuer when the configuration has a `[credential_issuer]`
   section: the metadata (`/.well-known/openid-credential-issuer`), the Nonce and Credential
   Endpoints, Deferred and Notification Endpoints (`deferred`, `notification`), encrypted Credential
@@ -21,7 +38,7 @@ a breaking change bumps the minor version.
   section nothing changes. `credential-data` now checks the claims against the format of the
   configuration. The Credential Endpoint (and the Deferred and Notification Endpoints) requires
   DPoP-bound access tokens: a Bearer credential gets 401. With `[dpop] nonce_secret` set, its
-  proofs must also carry a server-provided DPoP nonce. Status Lists are not served yet.
+  proofs must also carry a server-provided DPoP nonce.
 - `komainu credential-offer create --configuration <id>... [--by-reference] [--output uri|json]`
   makes a Credential Offer for the authorization code grant. Its `issuer_state` is signed with
   `[credential_issuer] issuer_state_secret` (32 bytes or more in base64, valid for
@@ -472,6 +489,9 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- Breaking (new values): `komainu_domain::CredentialKeyUsage` (also `komainu::CredentialKeyUsage`) has a new
+  variant `StatusList` (`"status-list"`) and is now `#[non_exhaustive]`. An exhaustive `match`
+  outside komainu needs a `_` arm.
 - Breaking (arguments): `PushedAuthorizationService::push` takes the `DPoP` header value
   (`dpop_proof: Option<&str>`); pass `None` for no proof.
 - Breaking (new values): `PushedAuthorizationError::InvalidDpopProof` and

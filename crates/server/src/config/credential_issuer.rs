@@ -9,6 +9,7 @@ use komainu::domain::Secret;
 use komainu::jose::Kid;
 use komainu::jose::jwe::{ContentEncryptionAlgorithm, DecryptionKey, KeyManagementAlgorithm};
 use komainu::jose::x509::TrustAnchors;
+use komainu::status_list::{Bits, MAX_LEN};
 use serde::Deserialize;
 
 use super::{Config, ConfigError, invalid};
@@ -42,6 +43,8 @@ pub struct CredentialIssuerSection {
     pub display_locale: String,
     pub response_encryption: Option<EncryptionSection>,
     pub request_encryption: Option<EncryptionSection>,
+    /// `[credential_issuer.status_list]`. Absent: Credentials carry no `status`.
+    pub status_list: Option<StatusListSection>,
     pub configurations: Vec<ConfigurationSection>,
 }
 
@@ -62,9 +65,44 @@ impl Default for CredentialIssuerSection {
             display_locale: String::new(),
             response_encryption: None,
             request_encryption: None,
+            status_list: None,
             configurations: Vec::new(),
         }
     }
+}
+
+/// `[credential_issuer.status_list]` (Token Status List).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct StatusListSection {
+    /// Bits per status: 1, 2, 4 or 8.
+    pub bits: u8,
+    /// The number of statuses of a new list: 8 to 16777216, and `list_size * bits` a multiple of 8.
+    pub list_size: u32,
+    /// The `ttl` of Status List Tokens, and how long they are cached (at least 1).
+    pub ttl_secs: u64,
+    /// The `exp - iat` of Status List Tokens (more than `ttl_secs`).
+    pub validity_secs: u64,
+}
+
+impl Default for StatusListSection {
+    fn default() -> Self {
+        Self {
+            bits: 1,
+            list_size: 1024,
+            ttl_secs: 300,
+            validity_secs: 86400,
+        }
+    }
+}
+
+/// A checked `[credential_issuer.status_list]`.
+#[derive(Debug, Clone)]
+pub struct StatusListSettings {
+    pub bits: Bits,
+    pub list_size: u32,
+    pub ttl: Duration,
+    pub validity: Duration,
 }
 
 /// `[credential_issuer.request_encryption]` and `[credential_issuer.response_encryption]`.
@@ -140,6 +178,7 @@ pub struct CredentialIssuerSettings {
     pub display: Option<(String, Option<String>)>,
     pub request_encryption: Option<RequestEncryptionSettings>,
     pub response_encryption: Option<ResponseEncryptionSettings>,
+    pub status_list: Option<StatusListSettings>,
     pub configurations: Vec<ConfigurationSettings>,
 }
 
@@ -346,6 +385,17 @@ pub fn credential_issuer_settings(
         }
     }
 
+    let status_list = section
+        .status_list
+        .as_ref()
+        .map(status_list_settings)
+        .transpose()?;
+    if status_list.is_some() && anchors.status_list_trust_anchors.trim().is_empty() {
+        return Err(invalid(
+            "credential_keys.status_list_trust_anchors is required by credential_issuer.status_list",
+        ));
+    }
+
     Ok(Some(CredentialIssuerSettings {
         issuer: config.server.public_base_url.clone(),
         dpop_iat_leeway: Duration::from_secs(config.dpop.iat_leeway_secs),
@@ -363,8 +413,38 @@ pub fn credential_issuer_settings(
             .map(|name| (name, non_empty(&section.display_locale))),
         request_encryption,
         response_encryption,
+        status_list,
         configurations,
     }))
+}
+
+fn status_list_settings(section: &StatusListSection) -> Result<StatusListSettings, ConfigError> {
+    let name = |item: &str| format!("credential_issuer.status_list.{item}");
+    let bits = Bits::new(section.bits)
+        .ok_or_else(|| invalid(format!("{} must be 1, 2, 4 or 8", name("bits"))))?;
+    if !(8..=MAX_LEN).contains(&section.list_size)
+        || u64::from(section.list_size) * u64::from(bits.get()) % 8 != 0
+    {
+        return Err(invalid(format!(
+            "{} must be between 8 and {MAX_LEN}, and list_size * bits a multiple of 8",
+            name("list_size")
+        )));
+    }
+    if section.ttl_secs < 1 {
+        return Err(invalid(format!("{} must be at least 1", name("ttl_secs"))));
+    }
+    if section.validity_secs <= section.ttl_secs {
+        return Err(invalid(format!(
+            "{} must be greater than ttl_secs",
+            name("validity_secs")
+        )));
+    }
+    Ok(StatusListSettings {
+        bits,
+        list_size: section.list_size,
+        ttl: Duration::from_secs(section.ttl_secs),
+        validity: Duration::from_secs(section.validity_secs),
+    })
 }
 
 fn configuration_settings(

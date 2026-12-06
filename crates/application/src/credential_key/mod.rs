@@ -307,11 +307,12 @@ impl CredentialKeyService {
             .ok_or(CredentialKeyError::TrustAnchorsNotConfigured(usage))?;
         let profile = match usage {
             CredentialKeyUsage::Mdoc => CertificateProfile::MdocDocumentSigner,
-            CredentialKeyUsage::SdJwtVc => CertificateProfile::Basic,
-            // Not reached: `has_certificate()` was checked above. Kept for exhaustiveness.
-            CredentialKeyUsage::RequestEncryption => {
-                return Err(CredentialKeyError::CertificateNotUsed);
+            CredentialKeyUsage::SdJwtVc | CredentialKeyUsage::StatusList => {
+                CertificateProfile::Basic
             }
+            // `RequestEncryption` is not reached (`has_certificate()` was checked above); a usage
+            // added later has to choose its profile here.
+            _ => return Err(CredentialKeyError::CertificateNotUsed),
         };
         // A certificate that is not valid yet is checked as of its `notBefore`, so it can be
         // attached in advance (the whole chain must be valid then).

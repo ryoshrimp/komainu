@@ -66,6 +66,10 @@ name = "credential_keys"
 required-features = ["http", "std", "mso-mdoc", "test-util"]
 
 [[test]]
+name = "status_list_signer"
+required-features = ["http", "std", "status-list", "test-util"]
+
+[[test]]
 name = "pre_authorized_flow"
 required-features = ["http", "std", "vci"]
 

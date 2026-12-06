@@ -18,13 +18,13 @@ use komainu::vci::{
     PostgresCredentialOfferStore, PostgresIssuanceStore, RequestEncryption, ResponseEncryption,
     StaticDecryptionKeys,
 };
-use komainu::{Komainu, StoreCredentialSigner};
+use komainu::{Komainu, StoreCredentialSigner, StoreStatusListSigner};
 use komainu_resource_server::{
     BearerConfig, BearerLayer, DpopConfig, DpopMode, InMemoryDpopReplayCache,
 };
 use sqlx::PgPool;
 
-use crate::config::{CredentialIssuerSettings, KeyAttestations};
+use crate::config::{CredentialIssuerSettings, KeyAttestations, StatusListSettings};
 use crate::credential_data::{
     ConfigurationFormat, CredentialDataRepository, DbCredentialDataSource,
 };
@@ -216,6 +216,27 @@ pub(crate) fn build_metadata(
     Ok(metadata.build()?)
 }
 
+/// The Status List manager of `[credential_issuer.status_list]`, on the server's database and
+/// the `status-list` key of the issuer key store. The CLI builds it too.
+pub(crate) fn status_list_manager(
+    issuer: &str,
+    status: &StatusListSettings,
+    pool: &PgPool,
+    credential_keys: &komainu::CredentialKeyService,
+) -> anyhow::Result<komainu_status_list::StatusListManager> {
+    let config = komainu_status_list::StatusListConfig::new(Url::parse(issuer)?)
+        .bits(status.bits)
+        .list_size(status.list_size)
+        .ttl(status.ttl)
+        .validity(status.validity);
+    Ok(komainu_status_list::StatusListManager::builder(
+        config,
+        Arc::new(komainu_status_list::PostgresStore::new(pool.clone())),
+        Arc::new(StoreStatusListSigner::new(credential_keys.clone())),
+    )
+    .build()?)
+}
+
 /// Assembles metadata, Nonce, Credential, Deferred, Notification and Credential Offer Endpoints.
 pub(crate) fn build(
     settings: &CredentialIssuerSettings,
@@ -252,6 +273,11 @@ pub(crate) fn build(
         formats,
         settings.deferred,
     ));
+    let status_list = settings
+        .status_list
+        .as_ref()
+        .map(|status| status_list_manager(&settings.issuer, status, pool, &credential_keys))
+        .transpose()?;
     let mut endpoint = CredentialEndpoint::builder(
         &metadata,
         nonces.clone(),
@@ -265,6 +291,9 @@ pub(crate) fn build(
         .any(|c| c.format == ConfigurationFormat::MsoMdoc)
     {
         endpoint = endpoint.mdoc_signer(Arc::new(StoreCredentialSigner::mdoc(credential_keys)));
+    }
+    if let Some(manager) = &status_list {
+        endpoint = endpoint.status_list(manager.clone());
     }
     if let Some(anchors) = &settings.key_attestation_trust {
         endpoint = endpoint.key_attestation_trust(anchors.clone());
@@ -312,12 +341,15 @@ pub(crate) fn build(
     let offer_store = Arc::new(PostgresCredentialOfferStore::new(pool.clone()));
     let offers = CredentialOfferEndpoint::new(&metadata, offer_store.clone());
 
-    let router = Router::new()
+    let mut router = Router::new()
         .merge(metadata.router())
         .merge(offers.router())
         .merge(nonces.router(&metadata))
         .merge(endpoint.router(bearer))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
+    if let Some(manager) = &status_list {
+        router = router.merge(manager.router());
+    }
     Ok(CredentialIssuer {
         router,
         issuance_store,

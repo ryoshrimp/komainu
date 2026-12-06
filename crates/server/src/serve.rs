@@ -19,7 +19,11 @@ use crate::{Exit, cleanup, ops, rotation};
 pub(crate) async fn run_migrate(settings: Settings) -> Result<(), Exit> {
     let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
     migrate(&pool).await.map_err(Exit::runtime)?;
-    PostgresIssuanceStore::new(pool)
+    PostgresIssuanceStore::new(pool.clone())
+        .migrate()
+        .await
+        .map_err(Exit::runtime)?;
+    komainu_status_list::PostgresStore::new(pool)
         .migrate()
         .await
         .map_err(Exit::runtime)?;
@@ -49,6 +53,14 @@ pub(crate) async fn run_serve(
     }
     if migrate_first && let Err(error) = PostgresIssuanceStore::new(pool.clone()).migrate().await {
         tracing::error!(%error, "migration of the issuance store failed");
+        return Err(Exit::runtime(error));
+    }
+    if migrate_first
+        && let Err(error) = komainu_status_list::PostgresStore::new(pool.clone())
+            .migrate()
+            .await
+    {
+        tracing::error!(%error, "migration of the status list store failed");
         return Err(Exit::runtime(error));
     }
 

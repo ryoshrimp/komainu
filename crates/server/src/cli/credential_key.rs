@@ -16,6 +16,9 @@ pub enum Usage {
     /// The issuer key of an SD-JWT VC.
     #[value(name = "sd-jwt-vc")]
     SdJwtVc,
+    /// The key that signs Status List Tokens.
+    #[value(name = "status-list")]
+    StatusList,
     /// The key that decrypts Credential Requests (no certificate).
     #[value(name = "request-encryption")]
     RequestEncryption,
@@ -26,6 +29,7 @@ impl From<Usage> for CredentialKeyUsage {
         match usage {
             Usage::Mdoc => Self::Mdoc,
             Usage::SdJwtVc => Self::SdJwtVc,
+            Usage::StatusList => Self::StatusList,
             Usage::RequestEncryption => Self::RequestEncryption,
         }
     }
@@ -33,12 +37,12 @@ impl From<Usage> for CredentialKeyUsage {
 
 #[derive(Debug, Subcommand)]
 pub enum CredentialKeyCommand {
-    /// Make a key. For `mdoc` and `sd-jwt-vc`, print its certificate signing request.
+    /// Make a key. For `mdoc`, `sd-jwt-vc` and `status-list`, print its certificate signing request.
     Create {
         #[arg(long, value_enum)]
         usage: Usage,
         /// Subject of the certificate, an RFC 4514 string (for example `CN=DS,O=Example,C=JP`).
-        /// Required for `mdoc` and `sd-jwt-vc`, and not used with `request-encryption`.
+        /// Required for `mdoc`, `sd-jwt-vc` and `status-list`, and not used with `request-encryption`.
         #[arg(long)]
         subject: Option<String>,
         #[arg(long, value_enum, default_value = "text")]

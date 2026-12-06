@@ -55,6 +55,7 @@ require_state = false
 # PEM files with the CA certificates an attached chain must end in. Empty: not set.
 # mdoc_trust_anchors = ""       # IACA certificates
 # sd_jwt_vc_trust_anchors = ""
+# status_list_trust_anchors = ""  # CA certificates for `status-list` keys; required by [credential_issuer.status_list]
 
 # OpenID4VCI Credential Issuer. Off unless this section is present; then the server also serves
 # /.well-known/openid-credential-issuer, /nonce, /credential and /credential-offer/{id}. It needs signing.encryption_key
@@ -78,6 +79,13 @@ require_state = false
 # key_attestation_status_check = false # true: fetch and check the Status List of a Key Attestation that has `status` (needs the anchors above)
 # display_name = "Example Issuer"
 # display_locale = "en"
+# [credential_issuer.status_list]           # Token Status List: Credentials carry `status`, lists are served at /status-lists/{id}
+# bits = 1                           # bits per status: 1, 2, 4 or 8
+# list_size = 1024                   # statuses per list: 8 to 16777216, list_size * bits a multiple of 8
+# ttl_secs = 300                     # `ttl` of Status List Tokens (also how long they are cached)
+# validity_secs = 86400              # `exp - iat` of Status List Tokens; more than ttl_secs
+# Needs a `status-list` key: `komainu credential-key create --usage status-list --subject ...`.
+# Revoke with `komainu credential-status set --list <id> --index <idx> --status invalid`.
 # [credential_issuer.request_encryption]    # Credential Request encryption (JWE)
 # keys = "/etc/komainu/credential-request-keys.jwks"   # JWK Set with P-256 private keys, alg ECDH-ES, unique kid
 # enc_values = ["A128GCM", "A256GCM"]

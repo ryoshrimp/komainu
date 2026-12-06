@@ -145,6 +145,28 @@ async fn execute(cli: Cli) -> Result<(), Exit> {
             let services = services_on(settings, pool, credential_keys)?;
             cli::credential_data::run(services.komainu.admin(), &repository, formats, command).await
         }
+        Command::CredentialStatus(command) => {
+            let Some((issuer, status)) = settings.credential_issuer.as_ref().and_then(|issuer| {
+                issuer
+                    .status_list
+                    .clone()
+                    .map(|status| (issuer.issuer.clone(), status))
+            }) else {
+                return Err(Exit::usage(
+                    "credential-status needs [credential_issuer.status_list] in the configuration",
+                ));
+            };
+            let config = settings.credential_keys.load().map_err(Exit::usage)?;
+            let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
+            let services = services_on(settings, pool.clone(), Some(config))?;
+            let keys = services
+                .komainu
+                .credential_keys()
+                .expect("credential keys are enabled");
+            let manager = credential_issuer::status_list_manager(&issuer, &status, &pool, keys)
+                .map_err(Exit::runtime)?;
+            cli::credential_status::run(services.komainu.admin(), &manager, command).await
+        }
         Command::CredentialOffer(command) => {
             let pg = settings.pg;
             cli::credential_offer::run(

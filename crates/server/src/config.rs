@@ -32,7 +32,8 @@ mod credential_issuer;
 
 pub use credential_issuer::{
     ClaimSection, ConfigurationSection, CredentialIssuerSection, CredentialIssuerSettings,
-    EncryptionSection, KeyAttestations, credential_issuer_settings,
+    EncryptionSection, KeyAttestations, StatusListSection, StatusListSettings,
+    credential_issuer_settings,
 };
 
 /// Defaults of every item that has one. `server.public_base_url` and `database.url` have
@@ -78,6 +79,7 @@ rotation_interval_secs = 3600
 # PEM files of the trust anchors an attached certificate chain must end in. Empty: not set.
 mdoc_trust_anchors = ""
 sd_jwt_vc_trust_anchors = ""
+status_list_trust_anchors = ""
 
 [dpop]
 # Empty disables server-provided nonces. Same format as signing.encryption_key (standard base64,
@@ -244,6 +246,8 @@ pub struct CredentialKeysSection {
     pub mdoc_trust_anchors: String,
     /// CA certificates for `sd-jwt-vc` keys. Empty: not set.
     pub sd_jwt_vc_trust_anchors: String,
+    /// CA certificates for `status-list` keys. Empty: not set.
+    pub status_list_trust_anchors: String,
 }
 
 impl CredentialKeysSection {
@@ -264,6 +268,11 @@ impl CredentialKeysSection {
                 "credential_keys.sd_jwt_vc_trust_anchors",
                 &self.sd_jwt_vc_trust_anchors,
                 CredentialKeyUsage::SdJwtVc,
+            ),
+            (
+                "credential_keys.status_list_trust_anchors",
+                &self.status_list_trust_anchors,
+                CredentialKeyUsage::StatusList,
             ),
         ] {
             if path.trim().is_empty() {
@@ -2113,7 +2122,7 @@ vct = "https://issuer.example/pid"
 
     #[test]
     fn credential_issuer_rejections() {
-        let cases: [(&str, &str); 18] = [
+        let cases: [(&str, &str); 27] = [
             ("[credential_issuer]\n", "at least one configuration"),
             (
                 "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nbatch_size = 1\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
@@ -2182,6 +2191,42 @@ vct = "https://issuer.example/pid"
             (
                 "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\noffer_ttl_secs = 86401\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
                 "offer_ttl_secs",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\nstatus_list_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[credential_issuer.status_list]\nbits = 3\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "status_list.bits",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\nstatus_list_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[credential_issuer.status_list]\nbits = 0\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "status_list.bits",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\nstatus_list_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[credential_issuer.status_list]\nlist_size = 4\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "status_list.list_size",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\nstatus_list_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[credential_issuer.status_list]\nlist_size = 16777217\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "status_list.list_size",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\nstatus_list_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[credential_issuer.status_list]\nbits = 2\nlist_size = 9\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "status_list.list_size",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\nstatus_list_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[credential_issuer.status_list]\nttl_secs = 0\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "status_list.ttl_secs",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\nstatus_list_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[credential_issuer.status_list]\nttl_secs = 300\nvalidity_secs = 300\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "status_list.validity_secs",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[credential_issuer.status_list]\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "status_list_trust_anchors",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\nstatus_list_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[credential_issuer.status_list]\nunknown = 1\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "unknown",
             ),
         ];
         for (extra, expected) in cases {

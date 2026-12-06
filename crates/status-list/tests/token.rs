@@ -267,3 +267,59 @@ fn media_types() {
     assert_eq!(TokenFormat::Jwt.media_type(), "application/statuslist+jwt");
     assert_eq!(TokenFormat::Cwt.media_type(), "application/statuslist+cwt");
 }
+
+/// Does not sign by itself: `for_token` fetches the signer for each token.
+struct Fetching {
+    key: SigningKey,
+    chain: CertificateChain,
+}
+
+impl StatusListSigner for Fetching {
+    fn algorithm(&self) -> Algorithm {
+        panic!("the fetched signer decides the algorithm")
+    }
+
+    fn sign<'a>(&'a self, _: &'a [u8]) -> BoxFuture<'a, Result<Vec<u8>, SignerError>> {
+        panic!("the fetched signer signs")
+    }
+
+    fn for_token<'a>(
+        &'a self,
+    ) -> BoxFuture<'a, Result<Option<Box<dyn StatusListSigner>>, SignerError>> {
+        Box::pin(async move {
+            let signer = KeySigner::new(self.key.clone()).with_x5c(self.chain.clone())?;
+            Ok(Some(Box::new(signer) as Box<dyn StatusListSigner>))
+        })
+    }
+}
+
+#[tokio::test]
+async fn for_token_signer_supplies_key_and_x5c() {
+    let list = list();
+    let key = key(ES);
+    let chain = CertificateChain::from_pem(&format!("{LEAF_PEM}{CA_PEM}")).unwrap();
+    let signer = Fetching {
+        key: key.clone(),
+        chain: chain.clone(),
+    };
+
+    let token = build_jwt(&claims(&list, None), &signer).await.unwrap();
+    let header = json_part(&token, 0);
+    assert_eq!(header["alg"], "ES256");
+    let x5c: Vec<Vec<u8>> = header["x5c"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| STANDARD.decode(c.as_str().unwrap()).unwrap())
+        .collect();
+    assert_eq!(x5c, chain.certificates());
+    let options = VerifyOptions::new().require_typ("statuslist+jwt");
+    jws::verify(&token, &[key.verifying_key()], &options).unwrap();
+
+    let cwt = build_cwt(&claims(&list, None), &signer).await.unwrap();
+    let sign1 = CoseSign1::from_slice(&cwt).unwrap();
+    assert_eq!(
+        sign1.protected().x5chain().unwrap().unwrap().certificates(),
+        chain.certificates()
+    );
+}
