@@ -11,6 +11,11 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu-status-list` has a Status List checker for the verifying side: `StatusListChecker::check`
+  fetches a Status List Token through a `StatusListFetcher`, verifies it against `TrustAnchors`,
+  caches the list and returns the `Status` at a `StatusListRef` (`CheckError` says why not). It does
+  not log. `StatusListFetcher` and `StatusListFetchError` now live there; `komainu_application::port`
+  re-exports them at the same paths.
 - Encrypted introspection responses (RFC 9701 §5): a client with `introspection_encryption` (a JWE
   `alg` and `enc`, and `keys`) gets the JWT introspection response as a JWE (`cty` `JWT`) that
   holds the signed `token-introspection+jwt`, encrypted to its keys. The CLI has
