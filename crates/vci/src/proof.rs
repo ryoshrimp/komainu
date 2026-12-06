@@ -187,6 +187,12 @@ impl ProofVerifier {
         self
     }
 
+    /// The trust anchors of Key Attestations, if set.
+    #[cfg(feature = "status-list")]
+    pub(crate) fn key_attestation_anchors(&self) -> Option<&TrustAnchors> {
+        self.key_attestation_anchors.as_ref()
+    }
+
     /// Sets the tolerance. It is cut to whole seconds and kept within 0 to 300 seconds.
     #[must_use]
     pub fn iat_leeway(mut self, leeway: Duration) -> Self {

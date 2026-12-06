@@ -226,6 +226,10 @@ pub enum CredentialEndpointError {
         "a notification handler was given but the metadata does not declare the Notification Endpoint"
     )]
     UnusedNotificationHandler,
+    /// A configuration uses key attestations but `key_attestation_trust` was not called. Holds
+    /// its id.
+    #[error("credential configuration {0:?} uses key attestations but no trust anchors were given")]
+    KeyAttestationTrustMissing(String),
     /// An `mso_mdoc` configuration needs an mdoc signer and the builder has none. Holds its id.
     #[cfg(feature = "mso-mdoc")]
     #[error("mso_mdoc configuration {0} needs an mdoc signer")]

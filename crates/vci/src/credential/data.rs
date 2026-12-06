@@ -5,6 +5,8 @@ use serde_json::{Map, Value};
 use std::time::Duration;
 use time::OffsetDateTime;
 
+use crate::proof::VerifiedProof;
+
 /// Supplies the claims of a Credential.
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub trait CredentialDataSource: Send + Sync + 'static {
@@ -96,7 +98,7 @@ impl Pending {
 
 /// What the endpoint knows about the Credential Request when it asks for the claims.
 ///
-/// `Debug` does not show the `reference`.
+/// `Debug` does not show the `reference`, and shows only the number of `proofs`.
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Clone, Copy)]
 #[non_exhaustive]
@@ -112,6 +114,9 @@ pub struct CredentialDataRequest<'a> {
     pub deferred: bool,
     /// The `reference` of the [`Pending`] that started this transaction (Deferred only).
     pub reference: Option<&'a str>,
+    /// The verified proofs, in the order of the request. Empty without key binding and on a
+    /// Deferred Credential Request.
+    pub proofs: &'a [VerifiedProof],
 }
 
 impl std::fmt::Debug for CredentialDataRequest<'_> {
@@ -125,6 +130,7 @@ impl std::fmt::Debug for CredentialDataRequest<'_> {
             .field("token", &self.token)
             .field("deferred", &self.deferred)
             .field("reference", &self.reference.map(|_| "<redacted>"))
+            .field("proofs", &self.proofs.len())
             .finish()
     }
 }
@@ -142,7 +148,15 @@ impl<'a> CredentialDataRequest<'a> {
             token,
             deferred: false,
             reference: None,
+            proofs: &[],
         }
+    }
+
+    /// The verified proofs of the request.
+    #[must_use]
+    pub fn proofs(mut self, proofs: &'a [VerifiedProof]) -> Self {
+        self.proofs = proofs;
+        self
     }
 
     /// The request of a Deferred Credential Request, with the `reference` of the transaction.

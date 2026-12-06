@@ -118,21 +118,42 @@ fn non_empty_string(value: Value) -> Result<String, ErrorCode> {
     }
 }
 
-/// The `jwt` proofs of a `proofs` member: an object with the one key `jwt`, whose value is a
-/// non-empty array of at most `max` strings.
-pub(crate) fn jwt_proofs(proofs: &Value, max: usize) -> Result<Vec<&str>, ErrorCode> {
-    let Value::Object(object) = proofs else {
-        return Err("invalid_credential_request");
-    };
-    let Some(Value::Array(list)) = single_member(object, "jwt") else {
-        return Err("invalid_credential_request");
-    };
-    if list.is_empty() || list.len() > max {
-        return Err("invalid_credential_request");
+/// The proofs of a `proofs` member.
+pub(crate) enum Proofs<'a> {
+    /// `jwt`: 1 to `max_jwt` strings.
+    Jwt(Vec<&'a str>),
+    /// `attestation`: exactly one string (OID4VCI 1.0 Appendix F.3).
+    Attestation(&'a str),
+}
+
+/// The `proofs` member: an object with the one key `jwt` (a non-empty array of at most `max_jwt`
+/// strings) or `attestation` (an array of exactly one string).
+pub(crate) fn proofs(proofs: &Value, max_jwt: usize) -> Result<Proofs<'_>, ErrorCode> {
+    const INVALID: ErrorCode = "invalid_credential_request";
+    fn strings(list: &Value) -> Result<Vec<&str>, ErrorCode> {
+        list.as_array()
+            .ok_or(INVALID)?
+            .iter()
+            .map(|p| p.as_str().ok_or(INVALID))
+            .collect()
     }
-    list.iter()
-        .map(|p| p.as_str().ok_or("invalid_credential_request"))
-        .collect()
+    let Value::Object(object) = proofs else {
+        return Err(INVALID);
+    };
+    if let Some(list) = single_member(object, "jwt") {
+        let list = strings(list)?;
+        if list.is_empty() || list.len() > max_jwt {
+            return Err(INVALID);
+        }
+        Ok(Proofs::Jwt(list))
+    } else if let Some(list) = single_member(object, "attestation") {
+        match strings(list)?.as_slice() {
+            [one] => Ok(Proofs::Attestation(one)),
+            _ => Err(INVALID),
+        }
+    } else {
+        Err(INVALID)
+    }
 }
 
 /// The value of `name` when it is the only member.
