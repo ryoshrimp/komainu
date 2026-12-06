@@ -145,7 +145,7 @@ komainu resource-server list [--limit 100] [--after <URI>] [--format text|json]
 
 ### データ
 
-`crates/adapter-postgres/migrations/0022_resource_servers.sql`（T5 が作る。`crates/adapter-postgres/src/lib.rs` の `Migrator::with_migrations` に `Migration::new(22, Cow::Borrowed("resource_servers"), ..)` を足す）。
+`crates/adapter-postgres/migrations/0023_resource_servers.sql`（T5 が作る。`crates/adapter-postgres/src/lib.rs` の `Migrator::with_migrations` に `Migration::new(23, Cow::Borrowed("resource_servers"), ..)` を足す）。
 
 ```sql
 CREATE TABLE resource_servers (
@@ -296,7 +296,7 @@ Introspection の応答の `jti` は、暗号化の有無にかかわらず保�
 - ドメイン（`crates/domain/src/token/access_token.rs`）: `AccessToken` に `jti: Option<String>` を足す。`pub fn with_jti(self, jti: String) -> Self`（1〜255 バイトでなければ `DomainError::invalid("jti", ..)` にするため `Result<Self, DomainError>` を返す）、`pub fn jti(&self) -> Option<&str>`。`AccessTokenRecord` に `pub jti: Option<String>`（公開フィールドなので、構造体リテラルで作っている `crates/adapter-postgres/src/access_token.rs` と `crates/testkit/src/conformance/cases.rs` を直す）。opaque のアクセストークンは `None`。
 - 発行: `issue_access_jwt` が作った jti（今の UUID の文字列）を `IssuedAccessJwt.jti` で返し、`issue_tokens` が `with_jti` で付けて保存する。
 - Introspection: `IntrospectedToken.jti` に `access.jti().map(str::to_owned)` を入れる。
-- 保存: `crates/adapter-postgres/migrations/0023_access_token_jti.sql`（T6 が作る。`crates/adapter-postgres/src/lib.rs` に `Migration::new(23, Cow::Borrowed("access_token_jti"), ..)` を足す）。
+- 保存: `crates/adapter-postgres/migrations/0024_access_token_jti.sql`（T6 が作る。`crates/adapter-postgres/src/lib.rs` に `Migration::new(24, Cow::Borrowed("access_token_jti"), ..)` を足す）。
 
   ```sql
   ALTER TABLE access_tokens
@@ -388,7 +388,7 @@ CLI（`crates/server/src/cli/client.rs`）:
 
 ### データ
 
-`crates/adapter-postgres/migrations/0024_client_introspection_encryption.sql`（T7 が作る。`crates/adapter-postgres/src/lib.rs` に `Migration::new(24, Cow::Borrowed("client_introspection_encryption"), ..)` を足す）。
+`crates/adapter-postgres/migrations/0025_client_introspection_encryption.sql`（T7 が作る。`crates/adapter-postgres/src/lib.rs` に `Migration::new(25, Cow::Borrowed("client_introspection_encryption"), ..)` を足す）。
 
 ```sql
 ALTER TABLE clients

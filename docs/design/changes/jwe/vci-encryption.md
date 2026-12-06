@@ -340,7 +340,7 @@ CLI（`crates/server/src/cli/credential_key.rs`）:
 
 ### データ
 
-`crates/adapter-postgres/migrations/0021_credential_key_request_encryption.sql`（T3 が作る。`crates/adapter-postgres/src/lib.rs` に `Migration::new(21, Cow::Borrowed("credential_key_request_encryption"), ..)` を足す）:
+`crates/adapter-postgres/migrations/0022_credential_key_request_encryption.sql`（T3 が作る。`crates/adapter-postgres/src/lib.rs` に `Migration::new(22, Cow::Borrowed("credential_key_request_encryption"), ..)` を足す）:
 
 ```sql
 ALTER TABLE credential_signing_keys DROP CONSTRAINT <usage の CHECK の名前>;

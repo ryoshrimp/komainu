@@ -78,7 +78,7 @@
 
 - Rust 2024、MSRV と依存の版はワークスペースの `Cargo.toml` に従う。依存の足し方は [jose-jwe.md](jose-jwe.md) の「実装メモ」に書く。`rsa` 0.10（`oaep` を持つ）、`p256` 0.14、`aes-gcm` 0.11、`aes` 0.9、`sha2` 0.11。
 - 0.x のアルファなので、公開 API とトレイトの破壊的変更は CHANGELOG に書けば許す（`UnitOfWork` への追加など）。
-- DB のマイグレーションはスキーマを変えるタスクごとに 1 本にする（既存の最後は `0020_credential_signing_keys.sql`）。`0021_credential_key_request_encryption.sql`（T3）、`0022_resource_servers.sql`（T5）、`0023_access_token_jti.sql`（T6）、`0024_client_introspection_encryption.sql`（T7）。各タスクはファイルを作り、`crates/adapter-postgres/src/lib.rs` の `Migrator::with_migrations` の列に `Migration::new(<番号>, ..)` を番号順に足す。4 本は別のテーブル（`credential_signing_keys` は T3、`resource_servers` は T5、`access_tokens` は T6、`clients` は T7 だけ）を変えるので、マージの順が番号と違っても結果は同じ（sqlx はまだ適用していない版を適用する）。`lib.rs` の列の衝突は番号順に並べて解く。
+- DB のマイグレーションはスキーマを変えるタスクごとに 1 本にする（既存の最後は `0021_extension_client_authentication.sql`）。`0022_credential_key_request_encryption.sql`（T3）、`0023_resource_servers.sql`（T5）、`0024_access_token_jti.sql`（T6）、`0025_client_introspection_encryption.sql`（T7）。各タスクはファイルを作り、`crates/adapter-postgres/src/lib.rs` の `Migrator::with_migrations` の列に `Migration::new(<番号>, ..)` を番号順に足す。4 本は別のテーブル（`credential_signing_keys` は T3、`resource_servers` は T5、`access_tokens` は T6、`clients` は T7 だけ）を変えるので、マージの順が番号と違っても結果は同じ（sqlx はまだ適用していない版を適用する）。`lib.rs` の列の衝突は番号順に並べて解く。
 - `jwks_uri` の取得は既存の `JwksFetcher` port（SSRF 対策ずみ）を使う。
 - 利用者に見える変更は、その変更をしたタスク（T1〜T7）が自分の分を `CHANGELOG.md` の `[Unreleased]` に書く（§6 の各タスクの「CHANGELOG」）。`docs/` の文書の更新は T8 がまとめて行う。
 
@@ -89,7 +89,7 @@ graph TD
   jose["komainu-jose::jwe"]
   vci["komainu-vci（要求の復号・応答の暗号化・メタデータ）"]
   app["komainu-application（発行者鍵の新用途、RS 登録簿、トークンと Introspection の暗号化）"]
-  pg["komainu-adapter-postgres（0021、RS 登録簿のリポジトリ）"]
+  pg["komainu-adapter-postgres（0022〜0025、RS 登録簿のリポジトリ）"]
   http["komainu-http（Introspection の応答、AS メタデータ）"]
   rs["komainu-resource-server（JwtVerifier の復号）"]
   facade["komainu（ファサード：StoreRequestDecryptionKeys）"]
@@ -207,10 +207,10 @@ sequenceDiagram
 
 | ファイル | タスク | 変更 |
 |---|---|---|
-| `0021_credential_key_request_encryption.sql` | T3 | `credential_signing_keys.usage` の `CHECK` に `'request-encryption'` を足し、`request-encryption` の行は証明書を持たない `CHECK` を足す |
-| `0022_resource_servers.sql` | T5 | `resource_servers` テーブルを作る |
-| `0023_access_token_jti.sql` | T6 | `access_tokens` に `jti text NULL`（1〜255 バイト）を足す。既存の行は NULL のまま |
-| `0024_client_introspection_encryption.sql` | T7 | `clients` に `introspection_encrypted_response_alg text NULL` と `introspection_encrypted_response_enc text NULL` を足し、両方 NULL か両方非 NULL の `CHECK` を付ける。`clients_keys_check`（0004 / 0019）は secret 認証のクライアントの keys を禁じているので、暗号化を設定したクライアントだけ keys を持てるように作り直す |
+| `0022_credential_key_request_encryption.sql` | T3 | `credential_signing_keys.usage` の `CHECK` に `'request-encryption'` を足し、`request-encryption` の行は証明書を持たない `CHECK` を足す |
+| `0023_resource_servers.sql` | T5 | `resource_servers` テーブルを作る |
+| `0024_access_token_jti.sql` | T6 | `access_tokens` に `jti text NULL`（1〜255 バイト）を足す。既存の行は NULL のまま |
+| `0025_client_introspection_encryption.sql` | T7 | `clients` に `introspection_encrypted_response_alg text NULL` と `introspection_encrypted_response_enc text NULL` を足し、両方 NULL か両方非 NULL の `CHECK` を付ける。`clients_keys_check`（0004 / 0019）は secret 認証のクライアントの keys を禁じているので、暗号化を設定したクライアントだけ keys を持てるように作り直す |
 
 ## 5. コンポーネント詳細
 
@@ -263,7 +263,7 @@ graph LR
 ### T3. 発行者鍵ストアの `request-encryption`
 
 - 依存: T1
-- 対象: `crates/domain/src/credential_key/key.rs`、`crates/application/src/credential_key/{mod.rs,error.rs}`、`crates/adapter-postgres/migrations/0021_credential_key_request_encryption.sql`（新規）、`crates/adapter-postgres/src/lib.rs`（`Migrator` への登録）、`crates/adapter-postgres/src/credential_signing_key.rs`、`crates/testkit/src/conformance/{cases.rs,fixtures.rs}`（`request-encryption` の行の保存と読み戻し）、関係するテスト
+- 対象: `crates/domain/src/credential_key/key.rs`、`crates/application/src/credential_key/{mod.rs,error.rs}`、`crates/adapter-postgres/migrations/0022_credential_key_request_encryption.sql`（新規）、`crates/adapter-postgres/src/lib.rs`（`Migrator` への登録）、`crates/adapter-postgres/src/credential_signing_key.rs`、`crates/testkit/src/conformance/{cases.rs,fixtures.rs}`（`request-encryption` の行の保存と読み戻し）、関係するテスト
 - 内容: [vci-encryption.md](vci-encryption.md) の「発行者鍵ストア」の章のうち、ドメインとアプリケーションと DB。F-8 のうち鍵の作成・一覧・失効・取り出し
 - 完了条件: 同章の受け入れ条件（ストア側）がテストで通る。適合テストがメモリと PostgreSQL の両方で通る
 - CHANGELOG: `Added` に `CredentialKeyUsage::RequestEncryption` と、そのための管理 API
@@ -286,7 +286,7 @@ graph LR
   - ポート: `crates/application/src/port/repository.rs`（`ResourceServerRepository`）、`crates/application/src/port/store.rs`（`UnitOfWork::resource_servers`）
   - 管理と監査: `crates/application/src/admin/resource_server.rs`（新規）、`crates/application/src/admin/mod.rs`、`crates/application/src/audit.rs`（`ResourceServer*`）
   - 鍵の解決: `crates/application/src/encryption/`（新規。`EncryptionKeyResolver`、`jose_alg`、`jose_enc`）、`crates/application/src/lib.rs`（`EncryptionKeyResolver` の再公開）、`crates/application/src/deps.rs`（`Dependencies::encryption_keys`）と `Dependencies` を作る箇所すべて（`crates/komainu/src/builder.rs`、`crates/testkit/src/env.rs`、`crates/adapter-postgres/tests/postgres.rs`、`crates/http/tests/revoke.rs`、`crates/application/tests/common/mod.rs`）
-  - 保存: `crates/adapter-postgres/migrations/0022_resource_servers.sql`（新規）、`crates/adapter-postgres/src/lib.rs`（`Migrator` への登録）、`crates/adapter-postgres/src/resource_server.rs`（新規）、`crates/adapter-postgres/src/uow.rs`、`crates/testkit/src/store.rs`（`InMemoryUnitOfWork`）、`crates/testkit/tests/in_memory_conformance.rs`（`BrokenUow`）、`crates/testkit/src/conformance/{cases.rs,fixtures.rs}`
+  - 保存: `crates/adapter-postgres/migrations/0023_resource_servers.sql`（新規）、`crates/adapter-postgres/src/lib.rs`（`Migrator` への登録）、`crates/adapter-postgres/src/resource_server.rs`（新規）、`crates/adapter-postgres/src/uow.rs`、`crates/testkit/src/store.rs`（`InMemoryUnitOfWork`）、`crates/testkit/tests/in_memory_conformance.rs`（`BrokenUow`）、`crates/testkit/src/conformance/{cases.rs,fixtures.rs}`
   - CLI: `crates/server/src/cli/resource_server.rs`（新規）、`crates/server/src/cli/mod.rs`（`Command` と `AdminCommand`）、`crates/server/src/lib.rs`（振り分け）、`crates/server/src/cli/output.rs`、`crates/server/tests/`
 - 内容: [as-encryption.md](as-encryption.md) の「共通の型」「RS 登録簿」「鍵の解決」の章。F-9
 - 完了条件: 「RS 登録簿」の受け入れ条件と CLI の終了コードの表がテストで通る。`EncryptionKeyResolver` の単体テスト（`jwks` の選択、`jwks_uri` のキャッシュと最短再取得間隔、フェッチャーなしで `NoFetcher`）と `jose_alg` / `jose_enc` の全変種の対応のテストが通る。適合テストがメモリと PostgreSQL の両方で通る
@@ -298,7 +298,7 @@ graph LR
 - 依存: T5
 - 対象:
   - 発行: `crates/application/src/token/mod.rs`（`issue_tokens` と `issue_access_jwt` のシグネチャ、`IssueError`、`IssuedAccessJwt`、呼び出し 6 か所、`:631-636` の `peek_unverified` を消して保存した jti を使う）、`crates/application/src/token/access_jwt.rs`（`MAX_ISSUED_ACCESS_TOKEN_LEN = 15360`）、`crates/application/src/token/extension.rs`（`issue_tokens` の呼び出し）、`crates/application/src/token/error.rs`（`InvalidTargetReason::EncryptionRequiresSingleAudience`）、`crates/application/src/audit.rs`（`TokenEncryptionFailed`）
-  - jti の保存: `crates/domain/src/token/access_token.rs`（`AccessToken::with_jti` / `jti`、`AccessTokenRecord::jti`）、`crates/adapter-postgres/migrations/0023_access_token_jti.sql`（新規）、`crates/adapter-postgres/src/lib.rs`（`Migrator` への登録）、`crates/adapter-postgres/src/access_token.rs`、`crates/testkit/src/conformance/cases.rs`
+  - jti の保存: `crates/domain/src/token/access_token.rs`（`AccessToken::with_jti` / `jti`、`AccessTokenRecord::jti`）、`crates/adapter-postgres/migrations/0024_access_token_jti.sql`（新規）、`crates/adapter-postgres/src/lib.rs`（`Migrator` への登録）、`crates/adapter-postgres/src/access_token.rs`、`crates/testkit/src/conformance/cases.rs`
   - HTTP: `crates/http/src/oauth_error.rs`（`error_description` とそのテスト）
   - 長さの上限: `crates/domain/src/shared/token.rs`、`crates/resource-server/src/lib.rs`（`DEFAULT_MAX_ACCESS_TOKEN_LEN`）、`crates/resource-server/src/jwt/verifier.rs`（`:86` の既定値、`:201` の rustdoc「Default 8192」）、`crates/resource-server/src/introspection/{verifier.rs,mod.rs}`、`crates/komainu/src/builder.rs`（doc）、`crates/application/tests/jwt_access_token.rs`（置き換えるテストの表のとおり）。`crates/jose/src/jws.rs` は変えない
   - 検証器: `crates/resource-server/src/jwt/`、`crates/resource-server/src/lib.rs`（`#[cfg(feature = "jwt")]` の再公開）、`crates/resource-server/tests/jwt_verify.rs`
@@ -311,7 +311,7 @@ graph LR
 ### T7. Introspection 応答の暗号化
 
 - 依存: T1、T5（鍵の解決）、T6（どちらも `crates/application/src/token/mod.rs` と `crates/application/src/audit.rs` を変えるので、T6 の後に載せる）
-- 対象: `crates/domain/src/client/client.rs`、`crates/application/src/token/mod.rs`（`introspect_jwt`。変換は `jose_alg` / `jose_enc`）、`crates/application/src/admin/mod.rs`、`crates/application/src/registration/validate.rs` と `crates/application/src/client_metadata/document.rs`（DCR と CIMD で `None`）、`crates/adapter-postgres/migrations/0024_client_introspection_encryption.sql`（新規）、`crates/adapter-postgres/src/lib.rs`（`Migrator` への登録）、`crates/adapter-postgres/src/client.rs`、`crates/testkit/src/store.rs`、`crates/testkit/src/conformance/{cases.rs,fixtures.rs}`、`crates/http/src/{metadata.rs,state.rs}`、`crates/server/src/cli/{client.rs,output.rs}`、関係するテスト
+- 対象: `crates/domain/src/client/client.rs`、`crates/application/src/token/mod.rs`（`introspect_jwt`。変換は `jose_alg` / `jose_enc`）、`crates/application/src/admin/mod.rs`、`crates/application/src/registration/validate.rs` と `crates/application/src/client_metadata/document.rs`（DCR と CIMD で `None`）、`crates/adapter-postgres/migrations/0025_client_introspection_encryption.sql`（新規）、`crates/adapter-postgres/src/lib.rs`（`Migrator` への登録）、`crates/adapter-postgres/src/client.rs`、`crates/testkit/src/store.rs`、`crates/testkit/src/conformance/{cases.rs,fixtures.rs}`、`crates/http/src/{metadata.rs,state.rs}`、`crates/server/src/cli/{client.rs,output.rs}`、関係するテスト
 - 内容: [as-encryption.md](as-encryption.md) の「Introspection 応答の暗号化」の章。F-12
 - 完了条件: 同章の受け入れ条件が通る。適合テストがメモリと PostgreSQL の両方で通る
 - CHANGELOG: `Added` に Introspection 応答の暗号化（`client create` / `client update` の 2 つのオプション、AS メタデータの 2 項目）
