@@ -313,6 +313,31 @@ export const specGroups: SpecGroup[] = [
         guides: [],
       },
       {
+        id: 'wallet-attestation',
+        numbers: ['Attestation-Based Client Auth draft-12', 'HAIP 1.0 §4.4.1'],
+        urls: [
+          'https://datatracker.ietf.org/doc/html/draft-ietf-oauth-attestation-based-client-auth-12',
+          'https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html',
+        ],
+        title: { en: 'Attestation-Based Client Authentication', ja: 'Attestation-Based Client Authentication' },
+        summary: {
+          en: 'A wallet proves who it is with a Client Attestation signed by its wallet provider, plus a proof that it holds the key in the attestation.',
+          ja: 'ウォレットが、Wallet Provider の署名した Client Attestation と、その中の鍵を持っている証明で、クライアント認証します。',
+        },
+        plain: {
+          en: [
+            'A wallet app is installed on millions of phones, so it cannot keep one shared secret. Instead the wallet provider vouches for each installed copy: it signs a short document (the Client Attestation) that holds the public key of that copy. When the wallet calls the authorization server, it sends the attestation and a second JWT signed with the private key of that copy, so the server knows the call comes from a copy that the provider vouches for.',
+            'komainu checks both JWTs for the clients you register, with the wallet provider\'s CA as the trust anchor of each one (attest_jwt_client_auth, and attest_jwt_client_auth_dpop to reuse the DPoP proof). It can hand out challenges, checks the status claim against a Token Status List, and binds refresh tokens to the key of the copy. Key attestation, the other HAIP items and the checks of a resource server are not part of it.',
+          ],
+          ja: [
+            'ウォレットアプリは何百万台もの端末にインストールされるため、共有シークレットを 1 つ持たせることはできません。代わりに Wallet Provider がインストールされたコピーごとに保証します。そのコピーの公開鍵を含む短い文書（Client Attestation）に署名します。ウォレットが認可サーバーを呼ぶときは、この attestation と、そのコピーの秘密鍵で署名した 2 つめの JWT を送り、認可サーバーは、Provider が保証したコピーからの呼び出しだと確かめられます。',
+            'komainu は、登録されたクライアントについて 2 つの JWT を検証します。クライアントごとに Wallet Provider の CA をトラストアンカーとして設定します（attest_jwt_client_auth と、DPoP の Proof をそのまま使う attest_jwt_client_auth_dpop）。challenge の発行、status クレームの Token Status List での確認、Refresh Token のコピーの鍵への結び付けもします。Key Attestation、HAIP のほかの項目、リソースサーバー側の確認は対象外です。',
+          ],
+        },
+        related: ['rfc7523', 'oid4vci', 'status-list'],
+        guides: [],
+      },
+      {
         id: 'rfc7591',
         numbers: ['RFC 7591'],
         urls: [rfc(7591)],
@@ -545,7 +570,7 @@ export const specGroups: SpecGroup[] = [
             'komainu が対応しているのは前半と、SD-JWT VC と mdoc に限った後半の大部分です。komainu-vci クレートがメタデータのドキュメントを組み立てて仕様に沿っているかを検査し、Credential Issuer の識別子から決まる well-known の URL（識別子にパスがあれば、/.well-known/openid-credential-issuer のあとにパスが続きます）で配信します。あわせて、ウォレットが新しい c_nonce を受け取る Nonce エンドポイントを配信し、ウォレットがその nonce を入れて署名した jwt 形式の鍵の証明（key proof）を検証して、Credential を結びつける鍵を取り出します。さらに Credential エンドポイントがあり、アクセストークンを確認し、鍵の証明を検証して、SD-JWT VC と mdoc（mso_mdoc）の Credential を（1 つまたはまとめて）発行します。クレームは利用者側のコードが渡し、その場で発行することも、後で発行することもできます。クレームがまだ用意できないときは、エンドポイントがトランザクション ID を返し、ウォレットは Deferred Credential エンドポイントで Credential を受け取ります。Notification エンドポイントは、ウォレットが Credential を受け取れたか、保存に失敗したか、削除したかを利用者側のコードに知らせます。開始の部分では、Credential Offer（ウォレットが QR コードやリンクで読み取る JSON）を組み立て、参照渡しで配信し、QR コードも描きます。認可サーバーは、Pre-Authorized Code グラント（利用者が入力するトランザクションコードつき）と、認可リクエストの issuer_state を受け付けます。クライアント ID のない匿名のウォレット（トークン要求に client_id がないもの）は受け付けません。暗号化はまだできず、これらは komainu-server では配信しない、ライブラリーとしての提供です。足りない部分はチェックリストに 1 つずつ載せています。',
           ],
         },
-        related: ['rfc9728', 'rfc8414', 'iso18013-5'],
+        related: ['rfc9728', 'rfc8414', 'iso18013-5', 'wallet-attestation'],
         guides: [],
       },
       {

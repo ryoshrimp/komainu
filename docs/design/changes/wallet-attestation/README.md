@@ -1,7 +1,7 @@
 # Wallet Attestation（Attestation-Based Client Authentication）設計書
 
-- 状態: レビュー済み
-- 最終更新: 2026-12-05
+- 状態: 実装済み
+- 最終更新: 2026-12-06
 - 関連: Issue #39（トラッキング #35）、[拡張ポイント（keys）](../../keys/README.md)、[JWT アサーション（clients §4.11）](../../clients/README.md#411-jwt-アサーション)、[DPoP](../rfc9449-dpop/README.md)、[Token Status List](../token-status-list/README.md)、draft-ietf-oauth-attestation-based-client-auth-12、OpenID4VC HAIP 1.0 §4.4.1、OpenID4VCI 1.0 付録 E、draft-ietf-oauth-status-list
 
 ## 1. 概要
@@ -357,7 +357,8 @@ graph LR
   `crates/http/tests/common/mod.rs` ほか `crates/http/tests/*`、`crates/komainu/tests/*`、
   `crates/adapter-postgres/tests/postgres.rs`、`crates/server/src/cli/client.rs`。約 50 か所。`Default` や builder は足さず
   `client_id: None` を書き足す）、`config/komainu.example.toml`、
-  `crates/http/tests/`（エンドツーエンドのテスト）
+  `crates/komainu/tests/wallet_attestation.rs`（エンドツーエンドのテスト。`komainu-http` は facade に依存できないため、http ではなく facade に置く）、
+  `crates/http/tests/challenge.rs`（`POST /challenge`）
 - 内容: [wiring.md](wiring.md)。F-10、F-13
 - 完了条件: wiring.md の受け入れ条件のテストが通る
 - 検証: T1 と同じ＋ `cargo test --doc --workspace --features pg-tests`

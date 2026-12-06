@@ -313,6 +313,45 @@ a breaking change bumps the minor version.
   by `purge_expired`, counted in `PurgeCounts::pushed_authorization_requests`) and the client
   column `require_pushed_authorization_requests`.
 
+- Attestation-Based Client Authentication
+  ([draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-attestation-based-client-auth-12),
+  HAIP 1.0 §4.4.1), so a wallet can authenticate at `/token`, `/par`, `/revoke` and `/introspect` with
+  the `OAuth-Client-Attestation` and `OAuth-Client-Attestation-PoP` headers. `WalletAttestationAuth`
+  (`komainu-application`, re-exported by `komainu`) is an `ExtensionClientAuth` with the methods
+  `attest_jwt_client_auth` and `attest_jwt_client_auth_dpop`. The attestation is checked with its
+  `x5c` chain against the trust anchors of that client (`ES256` and `RS256`); the PoP is checked with
+  the `cnf` key (`iat` window, `aud`, `jti` replay). With `attest_jwt_client_auth_dpop`, a `/token`
+  request with an attestation and a `DPoP` proof and no PoP is authenticated by the DPoP key
+  (the combined mode); the other endpoints do not read a `DPoP` header. The checklist is
+  [docs/security/wallet-attestation.md](docs/security/wallet-attestation.md).
+- The challenge of the attestation: `POST /challenge` and `challenge_endpoint` in the metadata, a
+  stateless HMAC value (`AttestationChallengeConfig`, `ChallengeSecret`, `AttestationChallenges`),
+  optional or required, and the errors `use_attestation_challenge` (400, with the
+  `OAuth-Client-Attestation-Challenge` header) and `use_fresh_attestation` (400, set by
+  `max_attestation_age_secs`).
+- A check of the attestation's `status` claim against a Token Status List (JWT form): the
+  `StatusListFetcher` port, `ReqwestStatusListFetcher` and `StatusListFetcherConfig` in
+  `komainu-adapter-reqwest`, and a cache of at most `status_max_cache_secs`. A status that is not
+  valid is `invalid_client`; a list that cannot be fetched or verified is `temporarily_unavailable`
+  (503).
+- The metadata members `client_attestation_signing_alg_values_supported`,
+  `client_attestation_pop_signing_alg_values_supported`, `challenge_endpoint` and, with
+  `advertise_pop_methods`, `client_attestation_pop_methods_supported`.
+- `KomainuBuilder::wallet_attestation` and `KomainuBuilder::status_list_fetcher`, and the server
+  section `[wallet_attestation]` (`pop_iat_window_secs`, `max_attestation_age_secs`, `combined_mode`,
+  `advertise_pop_methods`, `status_check`, `status_max_cache_secs`, `challenge_secret`,
+  `challenge_lifetime_secs`, `challenge_required` and `[wallet_attestation.clients]`, a PEM file of
+  trust anchors per `client_id`). It is on when `clients` has an entry. See `docs/getting-started.md`.
+- `komainu client create --client-id` and `--auth-method attest_jwt_client_auth` or
+  `attest_jwt_client_auth_dpop` (for a confidential client; also in `client update`).
+- An administrator can register a client with a `client_id` of their choice (`RegisterClient::client_id`),
+  and a URL `client_id` such as `https://wallet.example/product`. The server does not fetch a client
+  ID metadata document for such a client.
+- `ExtensionClientAuth` has new methods for an extension that needs them: `additional_methods`
+  (more method names), `advertised_methods` (the names in the metadata) and `metadata` (members of the
+  authorization server metadata, which must not be one of `RESERVED_METADATA_MEMBERS`). A verification
+  can return the `jti` that the core records against replay and the instance key (`ClientAuthVerified`).
+
 ### Changed
 
 - `BuildError::MissingKeySealer` now reads "a key sealer is required when signing or credential keys are enabled; call KomainuBuilder::key_sealer", because `KomainuBuilder::credential_keys` needs a key sealer too.
@@ -403,6 +442,34 @@ a breaking change bumps the minor version.
   `authorization_details`, `allowed_authorization_details_types`) do not break a caller. A
   custom `ScreenRenderer` that does not show `ConsentScreen::authorization_details` hides the
   elements from the user, so it should show them.
+- Breaking (Wallet Attestation): `ExtensionClientAuth::verify` returns
+  `Result<ClientAuthVerified, ClientAuthRejection>` (it was `Result<(), ClientAuthRejection>`). Return
+  `Ok(ClientAuthVerified::new())`. The trait has the new methods `additional_methods`,
+  `advertised_methods` and `metadata`, all with a default.
+  The authentication runs without holding the database transaction.
+- Breaking: `TokenError`, `RevocationError`, `IntrospectionError`, `PushedAuthorizationError` and
+  `AssertionKind` are now `#[non_exhaustive]`. New values: `UseAttestationChallenge` and
+  `UseFreshAttestation` of the four error enums, and `AssertionKind::ExtensionClientAuthentication`.
+  A `match` needs a wildcard arm.
+- `ClientAuthRejection` (already `#[non_exhaustive]`) has the new values `UseChallenge`,
+  `UseFreshAttestation` and `Unavailable`, and `ClientAuthRequest` (also `#[non_exhaustive]`, built by
+  the library) has the new fields `method` and `dpop_jkt`. Neither breaks a caller.
+- Breaking: `RegisterClient` has the new field `client_id: Option<ClientId>`; a struct literal sets
+  `client_id: None`.
+- Breaking: `RefreshTokenRecord::instance_jkt` is new, and `RefreshToken::issue` takes one more
+  argument (`instance_jkt: Option<Jkt>`, last). A refresh token issued to a client that authenticated
+  with an instance key (a Client Attestation) is bound to that key, and a refresh with another key is
+  rejected. A custom store must keep the field. The migration `0021_extension_client_authentication`
+  adds the column `refresh_tokens.instance_jkt` and the kind `extension_client_authentication` of
+  `used_assertions`.
+- Breaking: `komainu_server::wiring::services` takes the new argument
+  `wallet_attestation: Option<WalletAttestationConfig>`, and `komainu_server::wiring::Settings` and
+  `komainu_server::config::Config` have the new public field `wallet_attestation` (a struct literal
+  must set it).
+- `BuildError` (already `#[non_exhaustive]`) has the new values `WalletAttestation`,
+  `MissingStatusListFetcher`, `StatusListFetcher` and `AttestationChallengeWithoutDpopNonce`.
+- `validate_extensions` (and so `KomainuBuilder::build`) rejects an extension whose metadata member is
+  in `RESERVED_METADATA_MEMBERS` or is returned by another extension.
 
 ## [0.1.0-alpha.4] - 2026-12-01
 

@@ -3,7 +3,7 @@
 - 責務: facade の `KomainuBuilder`、サーバー設定 `[wallet_attestation]`、CLI の `client create` から
   `WalletAttestationAuth` と challenge と Status List の確認を使えるようにする。
 - 配置: `crates/komainu/src/builder.rs`・`lib.rs`、`crates/server/src/config.rs`・`wiring.rs`・`cli/client.rs`、
-  `crates/application/src/admin/checks.rs`、`config/komainu.example.toml`、`crates/http/tests/`
+  `crates/application/src/admin/checks.rs`、`config/komainu.example.toml`、`crates/komainu/tests/wallet_attestation.rs`、`crates/http/tests/challenge.rs`
 - 関連要件: F-10、N-2
 
 ## 公開インターフェース
@@ -169,7 +169,7 @@ pub struct WalletAttestationSection {
 
 ## 受け入れ条件
 
-- `crates/http/tests/wallet_attestation.rs`（facade の builder、メモリの store、`TestCa`）で、`/token`
+- `crates/komainu/tests/wallet_attestation.rs`（facade の builder、メモリの store、`TestCa`）で、`/token`
   （pre-authorized_code か client_credentials）と `/par` に attestation と PoP のヘッダーを付けて成功する。
   challenge を有効にすると `POST /challenge` が使え、`challenge_required` で challenge なしは 400 と
   `OAuth-Client-Attestation-Challenge` ヘッダー。メタデータに README §4.5 のメンバーが出る（F-10、F-9）。

@@ -99,7 +99,7 @@ allow_private_use_redirect_schemes = false   # true accepts native-app schemes s
 # max_attestation_age_secs = 0      # 0: only the attestation's exp limits it
 # combined_mode = true              # also accept attest_jwt_client_auth_dpop
 # advertise_pop_methods = false     # add the PoP methods to the metadata
-# status_check = true               # check the attestation's status claim against its Status List
+# status_check = true               # false: an attestation with a status claim fails with 503
 # status_max_cache_secs = 300       # 1 to 3600
 # challenge_secret = ""             # 32 bytes or more in standard base64; empty: no POST /challenge
 #                                   # (prefer KOMAINU_WALLET_ATTESTATION__CHALLENGE_SECRET)
