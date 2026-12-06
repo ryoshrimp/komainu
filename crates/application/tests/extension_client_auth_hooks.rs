@@ -431,6 +431,7 @@ fn the_new_rejections_map_at_every_endpoint() {
             &ctx(),
             present(&id, mode),
             params(&komainu_domain::ClientId::try_new(id.clone()).unwrap(), &[]),
+            None,
         ))
     };
 

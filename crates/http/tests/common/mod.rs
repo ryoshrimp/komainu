@@ -304,6 +304,11 @@ impl DpopKey {
 
     /// A proof for `POST {BASE}/token` made now (the test clock).
     pub fn proof(&self, h: &Harness, jti: &str, nonce: Option<&str>) -> String {
+        self.proof_for(h, "/token", jti, nonce)
+    }
+
+    /// A proof for `POST {BASE}{path}` (`"/token"`, `"/par"`) made now (the test clock).
+    pub fn proof_for(&self, h: &Harness, path: &str, jti: &str, nonce: Option<&str>) -> String {
         use base64::Engine as _;
         use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
         use p256::ecdsa::signature::Signer;
@@ -311,7 +316,7 @@ impl DpopKey {
         let mut claims = serde_json::json!({
             "jti": jti,
             "htm": "POST",
-            "htu": format!("{BASE}/token"),
+            "htu": format!("{BASE}{path}"),
             "iat": h.env.deps.clock.now().unix_timestamp(),
         });
         if let Some(nonce) = nonce {

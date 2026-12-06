@@ -409,9 +409,24 @@ a breaking change bumps the minor version.
   (more method names), `advertised_methods` (the names in the metadata) and `metadata` (members of the
   authorization server metadata, which must not be one of `RESERVED_METADATA_MEMBERS`). A verification
   can return the `jti` that the core records against replay and the instance key (`ClientAuthVerified`).
+- `POST /par` accepts a DPoP proof (RFC 9449 §10.1). The proof in the `DPoP` header is checked
+  as at `/token` (`htm` `POST`, `htu` `{issuer}/par`, `iat`, the nonce, and the `jti` against
+  replay), and the thumbprint of its key becomes the `dpop_jkt` of the pushed request, so the
+  authorization code is bound to that key with no `dpop_jkt` in the body. A body `dpop_jkt` that is
+  not the key of the proof is `invalid_dpop_proof`. Every response of `/par` has `DPoP-Nonce` (when
+  a nonce is configured) and `Access-Control-Expose-Headers: DPoP-Nonce`. A client registered with
+  `attest_jwt_client_auth_dpop` can authenticate at `/par` with the proof too. The audit event
+  `authorization_request.pushed` has the `dpop_jkt` in its detail. A proof is not required.
 
 ### Changed
 
+- Breaking (arguments): `PushedAuthorizationService::push` takes the `DPoP` header value
+  (`dpop_proof: Option<&str>`); pass `None` for no proof.
+- Breaking (new values): `PushedAuthorizationError::InvalidDpopProof` and
+  `PushedAuthorizationError::UseDpopNonce` (`400`). Add the new arm where you match them.
+- `ClientAuthRequest::dpop_jkt` is now also set at `/par`.
+- A `DPoP` header sent to `/par` was ignored and is now verified: a proof for `/token`, without the
+  nonce, or reused, is refused with `400`.
 - Breaking (new members): `NewClient::introspection_encryption`, `ClientRecord::introspection_encryption`,
   `ClientUpdate::introspection_encryption`, `RegisterClient::introspection_encryption` and
   `ClientView::introspection_encryption`. Code that builds these with a struct literal no longer

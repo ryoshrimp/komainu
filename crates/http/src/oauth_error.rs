@@ -199,6 +199,13 @@ pub(crate) fn pushed_authorization_error_response(error: &PushedAuthorizationErr
             StatusCode::INTERNAL_SERVER_ERROR,
             "Temporarily unavailable.",
         ),
+        PushedAuthorizationError::InvalidDpopProof => {
+            (StatusCode::BAD_REQUEST, "The DPoP proof is invalid.")
+        }
+        PushedAuthorizationError::UseDpopNonce => (
+            StatusCode::BAD_REQUEST,
+            "The DPoP proof must contain the server-provided nonce.",
+        ),
         _ => (StatusCode::BAD_REQUEST, "The request failed."),
     };
     let mut headers = token_headers();
