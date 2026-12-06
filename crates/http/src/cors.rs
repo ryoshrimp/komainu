@@ -58,7 +58,7 @@ pub(crate) async fn apply(
     }
 }
 
-/// `OPTIONS /token` and `OPTIONS /revoke`.
+/// `OPTIONS /token`, `OPTIONS /revoke` and `OPTIONS /par`.
 pub(crate) async fn preflight(headers: HeaderMap) -> Response {
     let mut response = StatusCode::NO_CONTENT.into_response();
     if let Some(origin) = request_origin(&headers) {

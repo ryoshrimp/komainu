@@ -3,7 +3,7 @@
 mod common;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{HeaderValue, Request, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::*;
@@ -191,12 +191,20 @@ async fn an_oversized_body_is_413() {
 /// Pushes `pushed_params(extra)` for `c`, then goes through `/authorize` with the `request_uri`
 /// as alice. Returns the code and the `/authorize` URI.
 async fn push_and_authorize(h: &Harness, c: &Registered, extra: &str) -> (String, String) {
-    let pushed = h
-        .send(form(
-            Some(&basic(&c.id(), &c.secret())),
-            &pushed_params(extra),
-        ))
-        .await;
+    push_and_authorize_with(h, c, extra, None).await
+}
+
+async fn push_and_authorize_with(
+    h: &Harness,
+    c: &Registered,
+    extra: &str,
+    proof: Option<String>,
+) -> (String, String) {
+    let mut request = form(Some(&basic(&c.id(), &c.secret())), &pushed_params(extra));
+    if let Some(proof) = proof {
+        request.headers_mut().insert("dpop", value(&proof));
+    }
+    let pushed = h.send(request).await;
     assert_eq!(pushed.status, StatusCode::CREATED);
     let request_uri = json(&pushed.body)["request_uri"]
         .as_str()
@@ -348,4 +356,161 @@ async fn preflight_answers_any_origin() {
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
     assert_eq!(reply.header("access-control-allow-origin"), Some(EVIL));
     assert_eq!(reply.header("access-control-allow-methods"), Some("POST"));
+}
+
+// ---- DPoP proof at /par (RFC 9449 section 10.1; design F-1, F-3, F-4, F-6, F-8) ----
+
+fn dpop_par(auth: &str, proofs: &[HeaderValue], body: &str) -> Request<Body> {
+    let mut request = form(Some(auth), body);
+    for proof in proofs {
+        request.headers_mut().append("dpop", proof.clone());
+    }
+    request
+}
+
+fn value(proof: &str) -> HeaderValue {
+    proof.parse().unwrap()
+}
+
+#[tokio::test]
+async fn a_proof_binds_the_code_to_its_key() {
+    let h = Harness::new();
+    h.create_user("alice").await;
+    let c = h
+        .register(confidential(&[GrantType::AuthorizationCode]))
+        .await;
+    let key = DpopKey::new();
+    let proof = key.proof_for(&h, "/par", "p1", None);
+    let (code, _) = push_and_authorize_with(&h, &c, "", Some(proof)).await;
+    let auth = basic(&c.id(), &c.secret());
+    let body = format!("{CODE_EXCHANGE}&code={code}");
+    let other = DpopKey::new();
+    let mut request = form_to("/token", Some(&auth), &body);
+    request
+        .headers_mut()
+        .insert("dpop", value(&other.proof(&h, "t1", None)));
+    let wrong = h.send(request).await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+    assert_eq!(json(&wrong.body)["error"], "invalid_grant");
+    let mut request = form_to("/token", Some(&auth), &body);
+    request
+        .headers_mut()
+        .insert("dpop", value(&key.proof(&h, "t2", None)));
+    let ok = h.send(request).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.body);
+    assert_eq!(json(&ok.body)["token_type"], "DPoP");
+}
+
+#[tokio::test]
+async fn a_proof_for_token_is_invalid_and_a_par_proof_is_not_valid_at_token() {
+    let h = Harness::new();
+    let c = h
+        .register(confidential(&[
+            GrantType::AuthorizationCode,
+            GrantType::ClientCredentials,
+        ]))
+        .await;
+    let auth = basic(&c.id(), &c.secret());
+    let key = DpopKey::new();
+    let reply = h
+        .send(dpop_par(
+            &auth,
+            &[value(&key.proof(&h, "j1", None))],
+            &pushed_params(""),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(json(&reply.body)["error"], "invalid_dpop_proof");
+    assert_eq!(h.env.store.state().pushed_authorization_requests.len(), 0);
+
+    let mut request = form_to("/token", Some(&auth), "grant_type=client_credentials");
+    request
+        .headers_mut()
+        .insert("dpop", value(&key.proof_for(&h, "/par", "j2", None)));
+    let reply = h.send(request).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(json(&reply.body)["error"], "invalid_dpop_proof");
+}
+
+#[tokio::test]
+async fn a_repeated_or_non_ascii_dpop_header_is_invalid_dpop_proof() {
+    let h = Harness::new();
+    let c = h
+        .register(confidential(&[GrantType::AuthorizationCode]))
+        .await;
+    let auth = basic(&c.id(), &c.secret());
+    let key = DpopKey::new();
+    let two = [
+        value(&key.proof_for(&h, "/par", "j1", None)),
+        value(&key.proof_for(&h, "/par", "j2", None)),
+    ];
+    let non_ascii = [HeaderValue::from_bytes(b"caf\xe9").unwrap()];
+    for proofs in [&two[..], &non_ascii[..]] {
+        let reply = h.send(dpop_par(&auth, proofs, &pushed_params(""))).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+        let body = json(&reply.body);
+        assert_eq!(body["error"], "invalid_dpop_proof");
+        assert_eq!(body["error_description"], "The DPoP proof is invalid.");
+    }
+    assert_eq!(h.env.store.state().pushed_authorization_requests.len(), 0);
+}
+
+#[tokio::test]
+async fn a_nonce_is_required_and_announced_when_configured() {
+    let h = nonce_harness();
+    let c = h
+        .register(confidential(&[GrantType::AuthorizationCode]))
+        .await;
+    let auth = basic(&c.id(), &c.secret());
+    let key = DpopKey::new();
+    let reply = h
+        .send(dpop_par(
+            &auth,
+            &[value(&key.proof_for(&h, "/par", "j1", None))],
+            &pushed_params(""),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let body = json(&reply.body);
+    assert_eq!(body["error"], "use_dpop_nonce");
+    assert_eq!(
+        body["error_description"],
+        "The DPoP proof must contain the server-provided nonce."
+    );
+    let nonce = reply.header("dpop-nonce").expect("DPoP-Nonce").to_owned();
+    let retry = h
+        .send(dpop_par(
+            &auth,
+            &[value(&key.proof_for(&h, "/par", "j2", Some(&nonce)))],
+            &pushed_params(""),
+        ))
+        .await;
+    assert_eq!(retry.status, StatusCode::CREATED, "{}", retry.body);
+    assert!(retry.header("dpop-nonce").is_some());
+}
+
+#[tokio::test]
+async fn the_nonce_header_is_on_every_response_only_when_configured() {
+    for (h, configured) in [(nonce_harness(), true), (Harness::new(), false)] {
+        let c = h
+            .register(confidential(&[GrantType::AuthorizationCode]))
+            .await;
+        let auth = basic(&c.id(), &c.secret());
+        let created = h.send(form(Some(&auth), &pushed_params(""))).await;
+        let invalid = h.send(form(Some(&auth), "response_type=code")).await;
+        let denied = h
+            .send(form(Some(&basic(&c.id(), "wrong")), &pushed_params("")))
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED);
+        assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+        assert_eq!(json(&invalid.body)["error"], "invalid_request");
+        assert_eq!(denied.status, StatusCode::UNAUTHORIZED);
+        for reply in [created, invalid, denied] {
+            assert_eq!(reply.header("dpop-nonce").is_some(), configured);
+            assert_eq!(
+                reply.header("access-control-expose-headers"),
+                Some("DPoP-Nonce")
+            );
+        }
+    }
 }

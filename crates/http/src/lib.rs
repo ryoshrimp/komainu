@@ -12,6 +12,7 @@ mod consent;
 mod cookies;
 mod cors;
 mod csp;
+mod dpop;
 mod form;
 mod introspect;
 mod jwks;

@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::client_auth::client_authentication_with_extensions;
 use crate::cors;
+use crate::dpop::{add_nonce_headers, proof_header};
 use crate::form::{is_form_content_type, split_client_credentials};
 use crate::metrics::count_pushed_authorization_request;
 use crate::middleware::Ctx;
@@ -78,6 +79,7 @@ pub(crate) async fn par(
 ) -> Response {
     let origin = cors::request_origin(&headers);
     let (mut response, client_id) = par_inner(&state, &ctx, &headers, &body).await;
+    add_nonce_headers(&state.token, &mut response);
     cors::apply(&state.token, origin, client_id, &mut response).await;
     response
 }
@@ -106,10 +108,16 @@ async fn par_inner(
         Err(error) => return (failure(&authentication_failure(error)), None),
     };
     let client_id = cors::public_client_id(&authentication);
+    let Ok(proof) = proof_header(headers) else {
+        return (
+            failure(&PushedAuthorizationError::InvalidDpopProof),
+            client_id,
+        );
+    };
     let params = AuthorizeParams::from_pairs(rest);
     let response = match state
         .pushed_authorization
-        .push(ctx, authentication, params, None)
+        .push(ctx, authentication, params, proof)
         .await
     {
         Ok(pushed) => success(pushed),
