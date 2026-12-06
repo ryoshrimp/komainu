@@ -139,7 +139,24 @@ pub struct CredentialIssuerServices {
    - `deferred` か `notification` なら `issuance_store(PostgresIssuanceStore)`
    - `notification` なら `notification_handler(LoggingNotificationHandler)`
    - T4: `status_list(manager)`
-6. Bearer: `BearerLayer::new(BearerConfig::new(format!("{base}/credential"))` に `[dpop]` と同じ DPoP 設定、`TokenServiceVerifier`）
+6. Bearer: `BearerLayer::new(BearerConfig::new(format!("{base}/credential")).with_dpop(dpop)`、`TokenServiceVerifier`）。
+   `dpop` は `DpopMode::Required`（DPoP 必須。HAIP に合わせ、設定では変えない）、`iat_leeway` は `[dpop] iat_leeway_secs`、
+   `[dpop] nonce_secret` があれば下の「リソースサーバーの DPoP nonce」で `with_nonces(komainu.dpop_nonces())` を付ける
+
+### リソースサーバーの DPoP nonce（ライブラリの追加）
+
+`/credential` などでも、トークンエンドポイントと同じ秘密で作った DPoP nonce（RFC 9449 9 章）を求められるようにする。
+
+- `komainu-resource-server`: `pub trait DpopNonces: Send + Sync { fn issue(&self, now: OffsetDateTime) -> String;
+  fn verify(&self, value: &str, now: OffsetDateTime) -> bool; }` と `DpopConfig::with_nonces(Arc<dyn DpopNonces>) -> Self` を足す。
+  nonce が設定されていると、DPoP proof に `nonce` がない、または `verify` が偽のとき 401 で
+  `WWW-Authenticate: DPoP error="use_dpop_nonce", ...` と `DPoP-Nonce: <issue(now)>` を返す（検証器は呼ばない）。
+  成功した応答にも `DPoP-Nonce` を付けない（必要になるまで足さない）。`DpopConfig` はフィールドが非公開の構造体なので、メソッドの追加は非破壊
+- `komainu-application`: いまの `issue_nonce`／`verify_nonce`（`crates/application/src/dpop.rs`、`pub(crate)`）を
+  `DpopNonceConfig::issue(&self, now) -> String`／`verify(&self, value, now) -> bool` として公開する（形式は変えない。
+  トークンエンドポイントで得た nonce を `/credential` でも使える）
+- facade `komainu`: `Komainu::dpop_nonces() -> Option<Arc<dyn komainu_resource_server::DpopNonces>>`（`[dpop]` の nonce が
+  無効なら `None`）。`DpopNonceConfig` を包むアダプターを facade に置く（resource-server は application に依存しない）
 7. `Komainu::builder().credential_datasets(Arc<ServerCredentialDatasets>)`（下）を足す。T3 で `issuer_state` の照合を足す
 8. ルーター: `metadata.router()`、`nonces.router(&metadata)`、`endpoint.router(bearer)` を merge。本文の上限は既存の
    `MAX_BODY_BYTES` を超えるので、Credential Issuer のルーターには 256 KiB の上限を別に掛ける（暗号化された要求と batch の proof のため）
@@ -164,11 +181,21 @@ AS の `CredentialDatasets`（`crates/application/src/port/credential_datasets.r
 
 ### `LoggingNotificationHandler`
 
-`notify` で `event`、`notification_id` の先頭 8 文字、`event_description` の有無を `info` で出し、`Ok` を返す。
+`notify` で `event` と `event_description` の有無を `info` で出し、`Ok` を返す（vci の `Notification` 型は `notification_id` を
+持たないので出さない）。
 
 ### 掃除
 
-`[cleanup]` が有効なら、既存の掃除のジョブで `PostgresIssuanceStore::delete_expired` を呼ぶ（T3 で `PostgresCredentialOfferStore` も）。
+`[cleanup]` が有効なら、`serve.rs` で既存の掃除のジョブと同じ間隔の別のループを回し、`PostgresIssuanceStore::delete_expired` を
+呼ぶ（T3 で `PostgresCredentialOfferStore` も）。既存のジョブ（`cleanup.rs`）は application の掃除だけを扱うので、vci のストアは
+混ぜずに分ける。
+
+### 実装上の補足
+
+- `wiring.rs` には `services` と、`ServerCredentialDatasets` を渡す `services_with_datasets` の 2 つの入口がある。
+  `[credential_issuer]` があるときは全コマンドで後者を使う（`client create --authorization-details-types openid_credential` が
+  通るように）。重複の解消は後回しにする
+- Key Attestation の状態確認（`key_attestation_status_check`）の Status List のキャッシュ時間は 300 秒固定（定数）で、設定にはしない
 
 ### 起動時のマイグレーション
 
@@ -187,6 +214,10 @@ AS の `CredentialDatasets`（`crates/application/src/port/credential_datasets.r
 
 ## 受け入れ条件
 
+- [ ] `/credential` に Bearer（`Authorization: Bearer`）でアクセスすると 401（DPoP 必須）
+- [ ] `[dpop] nonce_secret` があるとき、nonce なしの DPoP proof で `/credential` が 401 `use_dpop_nonce` と `DPoP-Nonce` を返し、
+      その nonce（またはトークンエンドポイントが返した nonce）を付けた proof で発行できる
+- [ ] `komainu-resource-server` の単体テスト: nonce なし・不正な nonce で 401 `use_dpop_nonce`、正しい nonce で通る、nonce 未設定なら従来どおり
 - [ ] `[credential_issuer]` があり `signing.encryption_key` がない設定で、serve が終了コード 2 で止まる
       （`config/komainu.example.toml` のコメントにもこの前提を書く）
 - [ ] `[credential_issuer]` がない設定で、`/.well-known/openid-credential-issuer`、`/credential`、`/nonce` が 404（N-1）

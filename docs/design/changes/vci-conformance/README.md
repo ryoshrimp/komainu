@@ -92,7 +92,9 @@ Issue #39 の残り「OpenID Foundation の OpenID4VCI 適合テストに通す�
   同意画面はクライアントの `skip_consent` で出さない。
 - ライブラリの API（`CredentialEndpoint`、`CredentialOfferEndpoint`、`StatusListManager` など）は既存のものを使う。
   ライブラリに足すのは `komainu-vci` の `PostgresCredentialOfferStore`、`komainu-status-list` の `StatusListSigner::for_token`
-  （既定実装つき）、facade の `StoreStatusListSigner`、`CredentialKeyUsage::StatusList`（破壊的変更）だけ。
+  （既定実装つき）、facade の `StoreStatusListSigner`、`CredentialKeyUsage::StatusList`（破壊的変更）、リソースサーバーの
+  DPoP nonce（`komainu-resource-server` の `DpopNonces` と `DpopConfig::with_nonces`、application の `DpopNonceConfig::issue`／`verify`
+  の公開、facade の `Komainu::dpop_nonces`）だけ。`/credential` は DPoP 必須（`DpopMode::Required`）。
 
 ## 3. 全体構成
 
@@ -301,7 +303,8 @@ graph LR
 - 依存: T1
 - 対象: `crates/server/Cargo.toml`、`crates/server/src/config.rs`、`crates/server/src/config/credential_issuer.rs`（新規）、
   `crates/server/src/wiring.rs`、`crates/server/src/serve.rs`、`crates/server/src/lib.rs`、`crates/server/src/cli/credential_data.rs`、
-  `config/komainu.example.toml`、`crates/server/tests/`、`CHANGELOG.md`、`README.md`
+  `config/komainu.example.toml`、`crates/server/tests/`、`CHANGELOG.md`、`README.md`、`crates/resource-server/src/`（DPoP nonce）、
+  `crates/application/src/dpop.rs`、`crates/application/src/config.rs`、`crates/komainu/src/`（`dpop_nonces`）
 - 内容: [config-wiring.md](config-wiring.md)（オファーと Status List の節を除く）、credential-data.md の `DbCredentialDataSource` と
   Deferred、`connect_services` で serve にも `CredentialKeyConfig` を渡す変更
 - 完了条件: config-wiring.md と credential-data.md の受け入れ条件のテストが通る
