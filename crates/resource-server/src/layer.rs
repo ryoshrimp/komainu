@@ -4,7 +4,7 @@ use std::task::{Context, Poll};
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{Method, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use http_body_util::LengthLimitError;
 
@@ -277,6 +277,17 @@ async fn authenticate_dpop(
         }
     };
     let jkt = proof.jkt().to_string();
+
+    if let Some(nonces) = dpop.nonces() {
+        let now = OffsetDateTime::now_utc();
+        if !proof.nonce().is_some_and(|n| nonces.verify(n, now)) {
+            let mut response = challenge.response_for(&BearerError::UseDpopNonce, AuthScheme::Dpop);
+            if let Ok(value) = HeaderValue::from_str(&nonces.issue(now)) {
+                response.headers_mut().insert("dpop-nonce", value);
+            }
+            return Err(Box::new(response));
+        }
+    }
 
     let verified = match layer.verifier.verify(&token).await {
         Err(e) => {

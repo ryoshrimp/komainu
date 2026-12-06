@@ -204,7 +204,10 @@ impl Challenge {
             &BearerError::Missing
         };
         match error {
-            BearerError::Missing | BearerError::InvalidToken | BearerError::InvalidDpopProof => {
+            BearerError::Missing
+            | BearerError::InvalidToken
+            | BearerError::InvalidDpopProof
+            | BearerError::UseDpopNonce => {
                 if !self.scope.is_empty() {
                     attrs.push(format!("scope=\"{}\"", self.scope.join(" ")));
                 }

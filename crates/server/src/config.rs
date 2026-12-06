@@ -28,6 +28,13 @@ use komainu::jose::x509::TrustAnchors;
 use komainu::{CredentialKeyConfig, CredentialKeyUsage};
 use serde::Deserialize;
 
+mod credential_issuer;
+
+pub use credential_issuer::{
+    ClaimSection, ConfigurationSection, CredentialIssuerSection, CredentialIssuerSettings,
+    EncryptionSection, KeyAttestations, credential_issuer_settings,
+};
+
 /// Defaults of every item that has one. `server.public_base_url` and `database.url` have
 /// none and must come from the file or the environment.
 const DEFAULTS: &str = r#"
@@ -157,6 +164,9 @@ pub struct Config {
     pub scopes: Vec<ScopeConfig>,
     #[serde(default)]
     pub authorization_details_types: Vec<AuthorizationDetailsTypeConfig>,
+    /// `[credential_issuer]`: absent, the server is an authorization server only.
+    #[serde(default)]
+    pub credential_issuer: Option<CredentialIssuerSection>,
     pub cleanup: CleanupConfig,
     pub log: LogConfig,
 }
@@ -647,6 +657,7 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
     dpop_policy(&config.dpop)?;
     wallet_attestation_config(&config.wallet_attestation, &config.dpop)?;
     metadata_config(&config.metadata)?;
+    credential_issuer_settings(config)?;
     if config.metadata.signed_metadata && !config.signing.enabled() {
         return Err(invalid(
             "metadata.signed_metadata requires signing to be enabled (set signing.encryption_key)",
@@ -1390,7 +1401,9 @@ mod tests {
     /// The example file with `extra` added to `section`. `[signing]` is added by the test itself.
     fn with_section(section: &str, extra: &str) -> String {
         if section == "[signing]" {
-            let base = EXAMPLE.replace("[signing]\n", "");
+            let base = EXAMPLE
+                .replace("[signing]\n", "")
+                .replace("[credential_keys]\n", "");
             format!("{base}\n[signing]\n{extra}\n")
         } else if section == "[dpop]" || section == "[wallet_attestation]" {
             format!("{EXAMPLE}\n{section}\n{extra}\n")
@@ -2048,5 +2061,108 @@ mod tests {
             assert!(config.clients.allow_private_use_redirect_schemes);
             Ok(())
         });
+    }
+
+    fn issuer_config(extra: &str) -> Result<Config, ConfigError> {
+        let base = format!(
+            "{}\n[signing]\nencryption_key = \"{KEY}\"\n",
+            EXAMPLE
+                .replace("[signing]\n", "")
+                .replace("[credential_keys]\n", "")
+        );
+        load_text(&format!("{base}\n{extra}\n"))
+    }
+
+    const SD_JWT_ISSUER: &str = r#"
+[credential_keys]
+sd_jwt_vc_trust_anchors = "/dev/null"
+[credential_issuer]
+[[credential_issuer.configurations]]
+id = "pid"
+format = "dc+sd-jwt"
+vct = "https://issuer.example/pid"
+"#;
+
+    #[test]
+    fn credential_issuer_is_off_without_the_section() {
+        let config = issuer_config("").expect("valid");
+        assert!(credential_issuer_settings(&config).expect("ok").is_none());
+    }
+
+    #[test]
+    fn credential_issuer_requires_the_encryption_key() {
+        let file = format!(
+            "{}\n{SD_JWT_ISSUER}\n",
+            EXAMPLE
+                .replace("[signing]\n", "")
+                .replace("[credential_keys]\n", "")
+        );
+        let error = load_text(&file).expect_err("rejected").to_string();
+        assert!(error.contains("signing.encryption_key"), "{error}");
+    }
+
+    #[test]
+    fn credential_issuer_minimal_is_accepted() {
+        let config = issuer_config(SD_JWT_ISSUER).expect("valid");
+        let settings = credential_issuer_settings(&config)
+            .expect("ok")
+            .expect("some");
+        assert_eq!(settings.configurations.len(), 1);
+        assert_eq!(settings.batch_size, None);
+    }
+
+    #[test]
+    fn credential_issuer_rejections() {
+        let cases: [(&str, &str); 12] = [
+            ("[credential_issuer]\n", "at least one configuration"),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nbatch_size = 1\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "batch_size",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nbatch_size = 101\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "batch_size",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nnonce_secret = \"AAAA\"\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "nonce_secret",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"w\"\n",
+                "duplicate id",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\n",
+                "vct is required",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\ndoctype=\"d\"\n",
+                "doctype must be empty",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"mso_mdoc\"\ndoctype=\"d\"\n",
+                "mdoc_trust_anchors",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\nscope=\"nope\"\n",
+                "not defined in [[scopes]]",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\nkey_attestations=\"required\"\nproof_signing_algs=[\"ES256\"]\n",
+                "key_attestation_trust_anchors",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\nkey_storage=[\"x\"]\n",
+                "key_attestations",
+            ),
+            (
+                "[[authorization_details_types]]\ntype=\"openid_credential\"\ndescription=\"d\"\n[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "openid_credential",
+            ),
+        ];
+        for (extra, expected) in cases {
+            let error = issuer_config(extra).expect_err(extra).to_string();
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
     }
 }

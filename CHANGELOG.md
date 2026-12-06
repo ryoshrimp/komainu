@@ -11,6 +11,24 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu-server` serves a Credential Issuer when the configuration has a `[credential_issuer]`
+  section: the metadata (`/.well-known/openid-credential-issuer`), the Nonce and Credential
+  Endpoints, Deferred and Notification Endpoints (`deferred`, `notification`), encrypted Credential
+  Requests and Responses (`request_encryption`, `response_encryption`), Key Attestation
+  (`key_attestation_trust_anchors`, `key_attestations`) and `batch_size`, for `dc+sd-jwt` and
+  `mso_mdoc` Credential configurations. It issues the claims set with `komainu credential-data`
+  (to users, not to `client_credentials` tokens) and needs `signing.encryption_key`. Without the
+  section nothing changes. `credential-data` now checks the claims against the format of the
+  configuration. The Credential Endpoint (and the Deferred and Notification Endpoints) requires
+  DPoP-bound access tokens: a Bearer credential gets 401. With `[dpop] nonce_secret` set, its
+  proofs must also carry a server-provided DPoP nonce. Credential offers and Status Lists are not
+  served yet.
+- `komainu-resource-server`: DPoP nonces (RFC 9449 section 9). `DpopConfig::with_nonces` takes a
+  `DpopNonces` (`issue`, `verify`); a proof without a valid nonce is answered with 401
+  `use_dpop_nonce` and a `DPoP-Nonce` header. `BearerError::UseDpopNonce` is new.
+  `komainu_application::DpopNonceConfig` gains `issue` and `verify`, and `Komainu::dpop_nonces()`
+  returns them as a `DpopNonces`, so a nonce from the token endpoint is also valid at a resource
+  server.
 - `komainu credential-data` (`set`, `show`, `list`, `ready`, `delete`) manages the claims that Credentials
   are issued with, kept per user and Credential configuration in the new `credential_data` table
   (run `komainu migrate`). `set` reads a JSON object from standard input and rejects the claims the

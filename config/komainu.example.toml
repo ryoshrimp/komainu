@@ -56,6 +56,45 @@ require_state = false
 # mdoc_trust_anchors = ""       # IACA certificates
 # sd_jwt_vc_trust_anchors = ""
 
+# OpenID4VCI Credential Issuer. Off unless this section is present; then the server also serves
+# /.well-known/openid-credential-issuer, /nonce and /credential. It needs signing.encryption_key
+# (the issuer keys are sealed with it), [credential_keys] trust anchors for the formats used, and
+# issuer keys made with `komainu credential-key`. Claims are stored per user with
+# `komainu credential-data`. A scope used by a configuration must be listed in [[scopes]].
+# /credential accepts only DPoP-bound access tokens (create the wallet client with --dpop-bound-access-tokens true).
+# [credential_issuer]
+# nonce_secret = ""                  # 32 bytes or more in standard base64; empty: a key per start (not shared between instances)
+#                                    # (prefer KOMAINU_CREDENTIAL_ISSUER__NONCE_SECRET)
+# nonce_ttl_secs = 300               # 1 to 3600
+# batch_size = 0                     # 0: no batch issuance; 2 to 100
+# deferred = false                   # true: a row stored with `credential-data set --pending` is issued after `credential-data ready`
+# notification = false               # true: serve the Notification Endpoint
+# key_attestation_trust_anchors = "" # PEM file; empty: Key Attestations are not accepted
+# key_attestation_status_check = false # true: fetch and check the Status List of a Key Attestation that has `status` (needs the anchors above)
+# display_name = "Example Issuer"
+# display_locale = "en"
+# [credential_issuer.request_encryption]    # Credential Request encryption (JWE)
+# keys = "/etc/komainu/credential-request-keys.jwks"   # JWK Set with P-256 private keys, alg ECDH-ES, unique kid
+# enc_values = ["A128GCM", "A256GCM"]
+# required = false
+# [credential_issuer.response_encryption]   # Credential Response encryption (the keys are the wallet's)
+# enc_values = ["A128GCM", "A256GCM"]
+# required = false
+# [[credential_issuer.configurations]]
+# id = "pid"                         # credential_configuration_id
+# format = "dc+sd-jwt"               # "dc+sd-jwt" (set vct) or "mso_mdoc" (set doctype)
+# vct = "https://issuer.example/pid"
+# scope = "read"
+# proof_signing_algs = ["ES256"]     # empty: no key binding
+# key_attestations = ""              # "", "optional" or "required"; needs key_attestation_trust_anchors
+# key_storage = []                   # with key_attestations = "required"
+# user_authentication = []           # with key_attestations = "required"
+# display_name = "Personal ID"
+# [[credential_issuer.configurations.claims]]
+# path = ["family_name"]             # mso_mdoc: [namespace, element]
+# display_name = "Family name"
+# mandatory = true
+
 [clients]
 allow_public = false
 allow_private_use_redirect_schemes = false   # true accepts native-app schemes such as com.example.app:/cb (RFC 8252); MCP allows only https and localhost
@@ -85,6 +124,7 @@ allow_private_use_redirect_schemes = false   # true accepts native-app schemes s
 # unused_client_ttl_secs = 86400  # delete never-used clients after this; 0 turns it off, else 3600 to 3153600000
 
 # DPoP (RFC 9449). Proofs are always accepted; these tune the checks.
+# nonce_secret also applies to /credential when [credential_issuer] is on.
 # [dpop]
 # iat_leeway_secs = 60          # 1 to 600: how far a proof's iat may be from the server clock
 # nonce_secret = ""             # 32 bytes or more in standard base64; empty turns server-provided nonces off

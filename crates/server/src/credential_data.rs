@@ -1,10 +1,17 @@
 //! Per-user, per-configuration Credential claims (`credential_data` table) and the
 //! format-independent check that `komainu credential-data set` applies to them.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use komainu::vci::mdoc::Value as CborValue;
+use komainu::vci::{
+    BoxFuture, CredentialData, CredentialDataError, CredentialDataRequest, CredentialDataSource,
+    CredentialIssuance, Pending,
+};
 use serde_json::Value;
 use sqlx::PgPool;
 use time::format_description::well_known::Rfc3339;
@@ -207,6 +214,239 @@ fn validate_value(value: &Value) -> Result<(), String> {
             }
         }
         _ => Ok(()),
+    }
+}
+
+/// The Credential format of a configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigurationFormat {
+    SdJwtVc,
+    MsoMdoc,
+}
+
+impl ConfigurationFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SdJwtVc => "dc+sd-jwt",
+            Self::MsoMdoc => "mso_mdoc",
+        }
+    }
+}
+
+/// Checks the claims for the format of the configuration: everything [`validate_claims`]
+/// checks, and that they can be converted (an mdoc needs `{namespace: {element: value}}` with
+/// at least one element and no floating point number). The error never contains a claim value.
+pub(crate) fn validate_claims_for(
+    format: ConfigurationFormat,
+    claims: &Value,
+) -> Result<(), String> {
+    validate_claims(claims)?;
+    to_credential_data(format, claims).map(drop)
+}
+
+/// The configurations of `[credential_issuer]` and their formats. `None` without the section.
+pub(crate) fn formats(
+    settings: Option<&crate::config::CredentialIssuerSettings>,
+) -> Option<HashMap<String, ConfigurationFormat>> {
+    settings.map(|s| {
+        s.configurations
+            .iter()
+            .map(|c| (c.id.clone(), c.format))
+            .collect()
+    })
+}
+
+fn pointer_token(name: &str) -> String {
+    name.replace('~', "~0").replace('/', "~1")
+}
+
+/// SD-JWT VC has no date or byte type: `$full_date` and `$tdate` become their string and
+/// `$bytes` its base64url string.
+fn plain(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(plain).collect()),
+        Value::Object(map) => match special(map) {
+            Some((_, text)) => Value::String(text.to_owned()),
+            None => Value::Object(map.iter().map(|(k, v)| (k.clone(), plain(v))).collect()),
+        },
+        other => other.clone(),
+    }
+}
+
+/// `($full_date | $tdate | $bytes, text)` of a validated special object.
+fn special(map: &serde_json::Map<String, Value>) -> Option<(&str, &str)> {
+    let mut entries = map.iter();
+    match (entries.next(), entries.next()) {
+        (Some((key, Value::String(text))), None)
+            if matches!(key.as_str(), "$full_date" | "$tdate" | "$bytes") =>
+        {
+            Some((key.as_str(), text.as_str()))
+        }
+        _ => None,
+    }
+}
+
+fn to_cbor(value: &Value) -> Result<CborValue, String> {
+    Ok(match value {
+        Value::Null => CborValue::Null,
+        Value::Bool(b) => CborValue::Bool(*b),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                CborValue::Integer(i.into())
+            } else if let Some(u) = n.as_u64() {
+                CborValue::Integer(u.into())
+            } else {
+                return Err("floating point numbers are not supported in an mdoc".to_owned());
+            }
+        }
+        Value::String(text) => CborValue::Text(text.clone()),
+        Value::Array(items) => {
+            CborValue::Array(items.iter().map(to_cbor).collect::<Result<_, _>>()?)
+        }
+        Value::Object(map) => match special(map) {
+            Some(("$full_date", text)) => {
+                CborValue::Tag(1004, Box::new(CborValue::Text(text.to_owned())))
+            }
+            Some(("$tdate", text)) => CborValue::Tag(0, Box::new(CborValue::Text(text.to_owned()))),
+            Some((_, text)) => CborValue::Bytes(
+                URL_SAFE_NO_PAD
+                    .decode(text)
+                    .map_err(|_| "invalid value for `$bytes`".to_owned())?,
+            ),
+            None => CborValue::Map(
+                map.iter()
+                    .map(|(k, v)| Ok((CborValue::Text(k.clone()), to_cbor(v)?)))
+                    .collect::<Result<_, String>>()?,
+            ),
+        },
+    })
+}
+
+/// Converts validated claims. Errors never contain a claim value.
+fn to_credential_data(
+    format: ConfigurationFormat,
+    claims: &Value,
+) -> Result<CredentialData, String> {
+    let Value::Object(map) = claims else {
+        return Err("claims must be a JSON object".to_owned());
+    };
+    match format {
+        ConfigurationFormat::SdJwtVc => {
+            if map.contains_key("aka_vcts") {
+                return Err("claim `aka_vcts` is set by the issuer and cannot be used".to_owned());
+            }
+            let mut data =
+                CredentialData::new(map.iter().map(|(k, v)| (k.clone(), plain(v))).collect());
+            for name in map.keys() {
+                data = data.disclosable(format!("/{}", pointer_token(name)));
+            }
+            Ok(data)
+        }
+        ConfigurationFormat::MsoMdoc => {
+            let mut data = CredentialData::mdoc();
+            let mut elements = 0usize;
+            for (namespace, items) in map {
+                let Value::Object(items) = items else {
+                    return Err(format!(
+                        "mdoc claims must be {{namespace: {{element: value}}}}; `{namespace}` is not an object"
+                    ));
+                };
+                let mut converted = Vec::with_capacity(items.len());
+                for (element, value) in items {
+                    converted.push((element.clone(), to_cbor(value)?));
+                }
+                elements += converted.len();
+                data = data.mdoc_namespace(namespace.clone(), converted);
+            }
+            if elements == 0 {
+                return Err("an mdoc needs at least one data element".to_owned());
+            }
+            Ok(data)
+        }
+    }
+}
+
+/// [`CredentialDataSource`] on the `credential_data` table.
+pub(crate) struct DbCredentialDataSource {
+    repository: CredentialDataRepository,
+    formats: HashMap<String, ConfigurationFormat>,
+    deferred: bool,
+}
+
+impl DbCredentialDataSource {
+    pub(crate) fn new(
+        repository: CredentialDataRepository,
+        formats: HashMap<String, ConfigurationFormat>,
+        deferred: bool,
+    ) -> Self {
+        Self {
+            repository,
+            formats,
+            deferred,
+        }
+    }
+}
+
+impl fmt::Debug for DbCredentialDataSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DbCredentialDataSource")
+            .field("deferred", &self.deferred)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How long a Wallet is told to wait before it asks for a deferred Credential again.
+const DEFERRED_INTERVAL: Duration = Duration::from_secs(5);
+
+fn unavailable(error: impl std::error::Error + Send + Sync + 'static) -> CredentialDataError {
+    CredentialDataError::Unavailable(Box::new(error))
+}
+
+#[derive(Debug)]
+struct ConvertError(String);
+
+impl fmt::Display for ConvertError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "stored claims cannot be converted: {}", self.0)
+    }
+}
+
+impl std::error::Error for ConvertError {}
+
+impl CredentialDataSource for DbCredentialDataSource {
+    fn credential_data<'a>(
+        &'a self,
+        request: &'a CredentialDataRequest<'a>,
+    ) -> BoxFuture<'a, Result<CredentialIssuance, CredentialDataError>> {
+        Box::pin(async move {
+            // Tokens of client_credentials have no subject: they cannot name a user's data.
+            let Some(subject) = request.token.subject.as_deref() else {
+                return Err(CredentialDataError::Denied);
+            };
+            let id = request.credential_configuration_id;
+            let Some(format) = self.formats.get(id).copied() else {
+                return Err(CredentialDataError::Denied);
+            };
+            let row = self
+                .repository
+                .get(subject, id)
+                .await
+                .map_err(unavailable)?
+                .ok_or(CredentialDataError::Denied)?;
+            if !row.ready {
+                if self.deferred {
+                    return Ok(Pending::new(DEFERRED_INTERVAL).into());
+                }
+                tracing::warn!(
+                    configuration = id,
+                    "credential data is not ready and deferred issuance is off"
+                );
+                return Err(CredentialDataError::Denied);
+            }
+            let data = to_credential_data(format, &row.claims)
+                .map_err(|e| unavailable(ConvertError(e)))?;
+            Ok(CredentialIssuance::Ready(data))
+        })
     }
 }
 

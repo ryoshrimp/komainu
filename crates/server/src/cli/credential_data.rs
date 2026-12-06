@@ -1,5 +1,6 @@
 //! `komainu credential-data ...`
 
+use std::collections::HashMap;
 use std::io::Read;
 
 use clap::Subcommand;
@@ -9,7 +10,7 @@ use komainu::domain::{Subject, Username};
 use super::admin_exit;
 use super::output::rfc3339;
 use crate::Exit;
-use crate::credential_data::{CredentialDataRepository, validate_claims};
+use crate::credential_data::{ConfigurationFormat, CredentialDataRepository, validate_claims_for};
 use crate::wiring::background_context;
 
 #[derive(Debug, Subcommand)]
@@ -80,8 +81,28 @@ fn no_row() -> Exit {
 pub(crate) async fn run(
     admin: &AdminService,
     repository: &CredentialDataRepository,
+    formats: Option<HashMap<String, ConfigurationFormat>>,
     command: CredentialDataCommand,
 ) -> Result<(), Exit> {
+    let formats = formats.ok_or_else(|| {
+        Exit::usage("credential-data needs [credential_issuer] in the configuration")
+    })?;
+    let configuration_of = |id: &str| {
+        formats.get(id).copied().ok_or_else(|| {
+            Exit::usage(format!(
+                "configuration \"{id}\" is not in [credential_issuer].configurations"
+            ))
+        })
+    };
+    match &command {
+        CredentialDataCommand::Set { configuration, .. }
+        | CredentialDataCommand::Show { configuration, .. }
+        | CredentialDataCommand::Ready { configuration, .. }
+        | CredentialDataCommand::Delete { configuration, .. } => {
+            configuration_of(configuration)?;
+        }
+        CredentialDataCommand::List { .. } => {}
+    }
     match command {
         CredentialDataCommand::Set {
             user,
@@ -94,7 +115,7 @@ pub(crate) async fn run(
                 .map_err(|e| Exit::usage(format!("cannot read standard input: {e}")))?;
             let claims = serde_json::from_str(&input)
                 .map_err(|e| Exit::usage(format!("standard input is not JSON: {e}")))?;
-            validate_claims(&claims).map_err(Exit::usage)?;
+            validate_claims_for(configuration_of(&configuration)?, &claims).map_err(Exit::usage)?;
             let subject = subject(admin, &user).await?;
             repository
                 .upsert(&subject, &configuration, &claims, !pending)

@@ -18,7 +18,11 @@ path = "src/main.rs"
 pg-tests = []
 
 [dependencies]
-komainu.workspace = true
+komainu = { workspace = true, features = ["vci", "mso-mdoc"] }
+komainu-vci = { workspace = true, features = ["postgres", "status-list"] }
+komainu-status-list.workspace = true
+komainu-adapter-reqwest.workspace = true
+komainu-resource-server = { workspace = true, features = ["dpop"] }
 tokio = { workspace = true, features = ["full"] }
 axum.workspace = true
 clap.workspace = true
@@ -43,6 +47,7 @@ reqwest = { workspace = true, features = ["cookies"] }
 testcontainers-modules.workspace = true
 komainu-testkit.workspace = true
 komainu-jose = { workspace = true, features = ["test-util"] }
+sha2.workspace = true
 
 [lints]
 workspace = true

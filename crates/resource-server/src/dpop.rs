@@ -37,6 +37,17 @@ pub struct DpopConfig {
     origin: Url,
     replay: Arc<dyn DpopReplayCache>,
     iat_leeway: Duration,
+    nonces: Option<Arc<dyn DpopNonces>>,
+}
+
+/// Server-provided DPoP nonces (RFC 9449 §9) for a resource server; see
+/// [`DpopConfig::with_nonces`].
+pub trait DpopNonces: Send + Sync {
+    /// A fresh nonce valid at `now`.
+    fn issue(&self, now: OffsetDateTime) -> String;
+
+    /// Whether `value` is a nonce this server issued that is still valid at `now`.
+    fn verify(&self, value: &str, now: OffsetDateTime) -> bool;
 }
 
 impl fmt::Debug for DpopConfig {
@@ -45,6 +56,7 @@ impl fmt::Debug for DpopConfig {
             .field("mode", &self.mode)
             .field("origin", &self.origin.as_str())
             .field("iat_leeway", &self.iat_leeway)
+            .field("nonces", &self.nonces.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -97,6 +109,7 @@ impl DpopConfig {
             origin,
             replay,
             iat_leeway: DEFAULT_IAT_LEEWAY,
+            nonces: None,
         })
     }
 
@@ -111,6 +124,19 @@ impl DpopConfig {
         }
         self.iat_leeway = leeway;
         Ok(self)
+    }
+
+    /// Requires every proof to carry a nonce that `nonces` accepts. A proof without one, or with
+    /// one that does not verify, is answered with 401 `use_dpop_nonce` and a `DPoP-Nonce` header
+    /// (the token verifier is not asked).
+    #[must_use]
+    pub fn with_nonces(mut self, nonces: Arc<dyn DpopNonces>) -> Self {
+        self.nonces = Some(nonces);
+        self
+    }
+
+    pub(crate) fn nonces(&self) -> Option<&dyn DpopNonces> {
+        self.nonces.as_deref()
     }
 
     /// The mode.

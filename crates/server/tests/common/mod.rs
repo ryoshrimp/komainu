@@ -165,3 +165,33 @@ pub fn run(config: &std::path::Path, args: &[&str], stdin: Option<&str>) -> Outp
 pub fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
+
+/// Adds `[signing]`, `[credential_keys]` and a `[credential_issuer]` with the configuration
+/// `pid` (SD-JWT VC) to a configuration file.
+pub fn append_issuer(config: &std::path::Path) {
+    use komainu_jose::x509::test_util::{TestCa, TestCurve};
+    let ca = TestCa::iaca(TestCurve::P256, time::OffsetDateTime::now_utc());
+    let anchors = config.with_file_name("anchors.pem");
+    std::fs::write(&anchors, ca.certificate_pem()).expect("write anchors");
+    let mut body = std::fs::read_to_string(config).expect("read config");
+    body.push_str(&format!(
+        r#"
+[signing]
+encryption_key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+[credential_keys]
+sd_jwt_vc_trust_anchors = "{}"
+
+[credential_issuer]
+display_name = "Test Issuer"
+
+[[credential_issuer.configurations]]
+id = "pid"
+format = "dc+sd-jwt"
+vct = "https://issuer.example/pid"
+proof_signing_algs = ["ES256"]
+"#,
+        anchors.display()
+    ));
+    std::fs::write(config, body).expect("write config");
+}

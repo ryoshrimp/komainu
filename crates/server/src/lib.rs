@@ -5,6 +5,7 @@ pub mod cleanup;
 pub mod cli;
 pub mod config;
 pub(crate) mod credential_data;
+pub(crate) mod credential_issuer;
 pub mod ops;
 pub mod rotation;
 pub mod serve;
@@ -134,8 +135,14 @@ async fn execute(cli: Cli) -> Result<(), Exit> {
         Command::CredentialData(command) => {
             let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
             let repository = credential_data::CredentialDataRepository::new(pool.clone());
-            let services = services_on(settings, pool, None)?;
-            cli::credential_data::run(services.komainu.admin(), &repository, command).await
+            let formats = credential_data::formats(settings.credential_issuer.as_ref());
+            let credential_keys = if settings.credential_issuer.is_some() {
+                Some(settings.credential_keys.load().map_err(Exit::usage)?)
+            } else {
+                None
+            };
+            let services = services_on(settings, pool, credential_keys)?;
+            cli::credential_data::run(services.komainu.admin(), &repository, formats, command).await
         }
     }
 }
@@ -153,7 +160,12 @@ fn services_on(
     pool: sqlx::PgPool,
     credential_keys: Option<komainu::CredentialKeyConfig>,
 ) -> Result<wiring::Services, Exit> {
-    wiring::services(
+    // The CLI knows the `openid_credential` authorization details type like `serve` does.
+    let datasets = settings.credential_issuer.as_ref().map(|issuer| {
+        std::sync::Arc::new(credential_issuer::ServerCredentialDatasets::new(issuer))
+            as std::sync::Arc<dyn komainu::application::port::CredentialDatasets>
+    });
+    wiring::services_with_datasets(
         PgUnitOfWorkFactory::new(pool),
         settings.application,
         settings.http,
@@ -162,6 +174,7 @@ fn services_on(
         settings.metadata,
         credential_keys,
         settings.wallet_attestation,
+        datasets,
     )
     .map_err(Exit::runtime)
 }

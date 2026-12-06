@@ -1,21 +1,28 @@
 //! The `serve` and `migrate` commands: listeners, background jobs and graceful shutdown.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use komainu::adapter_postgres::{PgUnitOfWorkFactory, connect, migrate};
+use komainu::vci::PostgresIssuanceStore;
 use metrics_exporter_prometheus::PrometheusHandle;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use crate::wiring::{Settings, background_context, services};
+use crate::credential_issuer::{self, ServerCredentialDatasets};
+use crate::wiring::{Settings, background_context, services_with_datasets};
 use crate::{Exit, cleanup, ops, rotation};
 
 /// `komainu migrate`: applies the embedded migrations.
 pub(crate) async fn run_migrate(settings: Settings) -> Result<(), Exit> {
     let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
     migrate(&pool).await.map_err(Exit::runtime)?;
+    PostgresIssuanceStore::new(pool)
+        .migrate()
+        .await
+        .map_err(Exit::runtime)?;
     Ok(())
 }
 
@@ -40,6 +47,10 @@ pub(crate) async fn run_serve(
         tracing::error!(%error, "migration failed");
         return Err(Exit::runtime(error));
     }
+    if migrate_first && let Err(error) = PostgresIssuanceStore::new(pool.clone()).migrate().await {
+        tracing::error!(%error, "migration of the issuance store failed");
+        return Err(Exit::runtime(error));
+    }
 
     let Settings {
         application,
@@ -53,17 +64,28 @@ pub(crate) async fn run_serve(
         metadata_document_fetcher,
         metadata,
         wallet_attestation,
+        credential_issuer,
+        credential_keys,
         ..
     } = settings;
-    let services = services(
-        PgUnitOfWorkFactory::new(pool),
+    let (credential_key_config, datasets) = match &credential_issuer {
+        Some(issuer) => (
+            Some(credential_keys.load().map_err(Exit::usage)?),
+            Some(Arc::new(ServerCredentialDatasets::new(issuer))
+                as Arc<dyn komainu::application::port::CredentialDatasets>),
+        ),
+        None => (None, None),
+    };
+    let services = services_with_datasets(
+        PgUnitOfWorkFactory::new(pool.clone()),
         application,
         http,
         key_sealer,
         metadata_document_fetcher,
         metadata,
-        None,
+        credential_key_config,
         wallet_attestation,
+        datasets,
     )
     .map_err(Exit::runtime)?;
     let signing_keys = services.komainu.signing_keys().cloned();
@@ -112,10 +134,19 @@ pub(crate) async fn run_serve(
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let mut tasks = JoinSet::new();
-    let app = services
-        .komainu
-        .router()
-        .into_make_service_with_connect_info::<SocketAddr>();
+    let mut router = services.komainu.router();
+    let mut issuance_store = None;
+    if let Some(issuer) = &credential_issuer {
+        let built = credential_issuer::build(issuer, &services.komainu, &pool).map_err(|e| {
+            tracing::error!(error = %e, "cannot set up the Credential Issuer");
+            Exit::runtime(e)
+        })?;
+        // The body limit of these routes is set by the issuer router (`DefaultBodyLimit` of
+        // 256 KiB and the `MAX_BODY_BYTES` of komainu-vci), not by the layers of the AS router.
+        router = router.merge(built.router);
+        issuance_store = built.issuance_store;
+    }
+    let app = router.into_make_service_with_connect_info::<SocketAddr>();
     let stop = stopped(stop_rx.clone());
     tasks.spawn(async move {
         axum::serve(main_listener, app)
@@ -136,6 +167,27 @@ pub(crate) async fn run_serve(
         tasks.spawn(async move {
             cleanup::run_periodic(maintenance, interval, stop).await;
             Ok(())
+        });
+    }
+
+    if cleanup_config.enabled
+        && let Some(store) = issuance_store
+    {
+        let interval = std::time::Duration::from_secs(cleanup_config.interval_secs);
+        let stop = stopped(stop_rx.clone());
+        tasks.spawn(async move {
+            let mut stop = std::pin::pin!(stop);
+            loop {
+                tokio::select! {
+                    () = &mut stop => return Ok(()),
+                    () = tokio::time::sleep(interval) => {
+                        match store.delete_expired(time::OffsetDateTime::now_utc()).await {
+                            Ok(count) => tracing::info!(count, "expired issuance records deleted"),
+                            Err(error) => tracing::warn!(%error, "cannot delete expired issuance records"),
+                        }
+                    }
+                }
+            }
         });
     }
 

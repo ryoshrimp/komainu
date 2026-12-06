@@ -68,6 +68,13 @@ impl Key {
         self.proof_at(htm, htu, token, jti, now())
     }
 
+    fn get_with_nonce(&self, token: &str, jti: &str, nonce: &str) -> String {
+        self.sign(&json!({
+            "jti": jti, "htm": "GET", "htu": format!("{RESOURCE}/items"), "iat": now(),
+            "ath": ath(token), "nonce": nonce,
+        }))
+    }
+
     /// A proof for `GET /items` with the token `token`.
     fn get(&self, token: &str, jti: &str) -> String {
         self.proof("GET", &format!("{RESOURCE}/items"), token, jti)
@@ -914,4 +921,64 @@ fn dpop_config_validation() {
         DpopConfigError::IatLeewayOutOfRange
     );
     assert_eq!(DpopMode::default(), DpopMode::Disabled);
+}
+
+struct FixedNonces;
+
+impl komainu_resource_server::DpopNonces for FixedNonces {
+    fn issue(&self, _now: OffsetDateTime) -> String {
+        "server-nonce".to_owned()
+    }
+
+    fn verify(&self, value: &str, _now: OffsetDateTime) -> bool {
+        value == "server-nonce"
+    }
+}
+
+fn nonce_setup() -> Setup {
+    let key = Key::new();
+    let verifier = Fake::new(&key.jkt);
+    let cache = Recorder::new();
+    let dpop = dpop_config(DpopMode::Required, cache.clone()).with_nonces(Arc::new(FixedNonces));
+    let app = router(
+        BearerConfig::new(RESOURCE).unwrap().with_dpop(dpop),
+        verifier.clone(),
+    );
+    Setup {
+        key,
+        verifier,
+        cache,
+        app,
+    }
+}
+
+#[tokio::test]
+async fn a_missing_or_wrong_nonce_is_use_dpop_nonce() {
+    let s = nonce_setup();
+    for (jti, proof) in [
+        ("j1", s.key.get("dpop", "j1")),
+        ("j2", s.key.get_with_nonce("dpop", "j2", "other")),
+    ] {
+        let res = send(&s.app, request("/items", Some("DPoP dpop"), &[&proof])).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{jti}");
+        assert_eq!(res.headers()["dpop-nonce"], "server-nonce");
+        let challenge = res.headers()[header::WWW_AUTHENTICATE].to_str().unwrap();
+        assert!(
+            challenge.contains("error=\"use_dpop_nonce\""),
+            "{challenge}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_right_nonce_passes_and_without_nonces_nothing_changes() {
+    let s = nonce_setup();
+    let proof = s.key.get_with_nonce("dpop", "j1", "server-nonce");
+    let res = send(&s.app, request("/items", Some("DPoP dpop"), &[&proof])).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers().get("dpop-nonce").is_none());
+
+    // Without `with_nonces`, a proof without a nonce is fine.
+    let s = setup(DpopMode::Required);
+    assert_eq!(dpop_get(&s, "dpop", "j1").await.status(), StatusCode::OK);
 }

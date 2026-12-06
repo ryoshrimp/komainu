@@ -96,7 +96,9 @@ Grants and endpoints:
   [Encrypted Credential Requests and Responses](docs/getting-started.md#encrypted-credential-requests-and-responses-optional).
   The authorization server accepts `authorization_details` of type
   `openid_credential` and returns `credential_identifiers` when you give
-  `KomainuBuilder::credential_datasets`. A library only: `komainu-server` does not serve it.
+  `KomainuBuilder::credential_datasets`. `komainu-server` serves a Credential Issuer when the
+  configuration has a `[credential_issuer]` section
+  ([config/komainu.example.toml](config/komainu.example.toml)).
 - mdoc issuance (ISO/IEC 18013-5, issuer side; checklist
   [docs/security/iso18013-5.md](docs/security/iso18013-5.md)): the `komainu-mdoc` crate builds
   `IssuerSigned` (items, MSO, `issuerAuth`), and with the feature `mso-mdoc` the Credential Endpoint
