@@ -329,3 +329,87 @@ async fn attach_cert_to_an_unknown_kid_exits_with_3() {
     ]);
     assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn request_encryption_keys_have_no_subject_and_no_certificate() {
+    let env = env(true).await;
+
+    let output = env.run(&["credential-key", "create", "--usage", "request-encryption"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let out = common::stdout(&output);
+    let kid = out
+        .strip_prefix("kid: ")
+        .and_then(|rest| rest.strip_suffix('\n'))
+        .expect("one kid line")
+        .to_owned();
+    assert!(!kid.contains('\n'), "{out}");
+
+    let output = env.run(&[
+        "credential-key",
+        "create",
+        "--usage",
+        "request-encryption",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let value: serde_json::Value = serde_json::from_str(&common::stdout(&output)).expect("json");
+    assert_eq!(value.as_object().unwrap().len(), 1);
+    assert!(value["kid"].is_string());
+
+    let listed = common::stdout(&env.run(&["credential-key", "list"]));
+    assert!(
+        listed
+            .lines()
+            .any(|l| l.starts_with(&format!("{kid}  request-encryption  active  created="))),
+        "{listed}"
+    );
+
+    let output = env.run(&[
+        "credential-key",
+        "create",
+        "--usage",
+        "request-encryption",
+        "--subject",
+        "CN=x",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("error: --subject is not used with request-encryption"),
+        "{}",
+        stderr(&output)
+    );
+
+    let chain = env.config.with_file_name("re-chain.pem");
+    std::fs::write(&chain, env.ca.certificate_pem()).unwrap();
+    let output = env.run(&[
+        "credential-key",
+        "attach-cert",
+        &kid,
+        "--chain",
+        chain.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("error: this key does not use a certificate"),
+        "{}",
+        stderr(&output)
+    );
+
+    let revoked = env.run(&["credential-key", "revoke", &kid]);
+    assert_eq!(common::stdout(&revoked), format!("revoked {kid}\n"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_certificate_usage_needs_a_subject() {
+    let env = env(true).await;
+    for usage in ["mdoc", "sd-jwt-vc"] {
+        let output = env.run(&["credential-key", "create", "--usage", usage]);
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains(&format!("error: --subject is required for {usage}")),
+            "{}",
+            stderr(&output)
+        );
+    }
+}

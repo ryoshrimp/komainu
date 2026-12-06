@@ -1,6 +1,7 @@
 //! Parsing of the Credential Request (OID4VCI 1.0 section 8.2).
 
 use axum::http::{HeaderMap, header};
+use komainu_jose::jwe::{ContentEncryptionAlgorithm, EncryptionKey};
 use serde_json::{Map, Value};
 
 use super::notification::NotificationEvent;
@@ -23,29 +24,79 @@ pub(crate) struct CredentialRequest {
     pub(crate) selector: Selector,
     /// The value of `proofs`, if the member is there.
     pub(crate) proofs: Option<Value>,
+    /// The value of `credential_response_encryption`, if the member is there.
+    pub(crate) response_encryption: Option<ResponseEncryptionParams>,
+}
+
+/// The recipient's key and `enc`. The shape and the JWK have been checked.
+#[derive(Debug, Clone)]
+pub(crate) struct ResponseEncryptionParams {
+    /// `EncryptionKey::from_jwk(jwk, None)`.
+    pub(crate) key: EncryptionKey,
+    pub(crate) enc: ContentEncryptionAlgorithm,
+}
+
+/// The members of a Deferred Credential Request.
+#[derive(Debug)]
+pub(crate) struct DeferredCredentialRequest {
+    pub(crate) transaction_id: String,
+    pub(crate) response_encryption: Option<ResponseEncryptionParams>,
 }
 
 /// The `error` of a request that cannot be served.
 pub(crate) type ErrorCode = &'static str;
 
-/// `Content-Type` is `application/json`, ignoring parameters and case.
-pub(crate) fn is_json(headers: &HeaderMap) -> bool {
+/// The media type of `Content-Type`, without parameters.
+fn media_type(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').next())
-        .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"))
+        .map(str::trim)
 }
 
-/// Steps 3 to 5 of the processing order: a JSON object, no response encryption, exactly one of
-/// the two selectors.
+/// `Content-Type` is `application/json`, ignoring parameters and case.
+pub(crate) fn is_json(headers: &HeaderMap) -> bool {
+    media_type(headers).is_some_and(|t| t.eq_ignore_ascii_case("application/json"))
+}
+
+/// `Content-Type` is `application/jwt`, ignoring parameters and case.
+pub(crate) fn is_jwt(headers: &HeaderMap) -> bool {
+    media_type(headers).is_some_and(|t| t.eq_ignore_ascii_case("application/jwt"))
+}
+
+/// The `credential_response_encryption` member: an object with a `jwk` object, a string `enc`
+/// the library knows and a usable key, and no `zip`. Other members are ignored.
+fn response_encryption(
+    members: &mut Map<String, Value>,
+) -> Result<Option<ResponseEncryptionParams>, ErrorCode> {
+    const INVALID: ErrorCode = "invalid_encryption_parameters";
+    let Some(value) = members.remove("credential_response_encryption") else {
+        return Ok(None);
+    };
+    let Value::Object(object) = value else {
+        return Err(INVALID);
+    };
+    if object.contains_key("zip") {
+        return Err(INVALID);
+    }
+    let (Some(jwk @ Value::Object(_)), Some(Value::String(enc))) =
+        (object.get("jwk"), object.get("enc"))
+    else {
+        return Err(INVALID);
+    };
+    let enc = enc.parse().map_err(|_| INVALID)?;
+    let key = EncryptionKey::from_jwk(&jwk.to_string(), None).map_err(|_| INVALID)?;
+    Ok(Some(ResponseEncryptionParams { key, enc }))
+}
+
+/// Steps 3 to 5 of the processing order: a JSON object, the shape of the response encryption,
+/// exactly one of the two selectors.
 pub(crate) fn parse(body: &[u8]) -> Result<CredentialRequest, ErrorCode> {
     let Ok(Value::Object(mut members)) = serde_json::from_slice::<Value>(body) else {
         return Err("invalid_credential_request");
     };
-    if members.contains_key("credential_response_encryption") {
-        return Err("invalid_encryption_parameters");
-    }
+    let response_encryption = response_encryption(&mut members)?;
     let identifier = members.remove("credential_identifier");
     let configuration = members.remove("credential_configuration_id");
     let selector = match (identifier, configuration) {
@@ -56,6 +107,7 @@ pub(crate) fn parse(body: &[u8]) -> Result<CredentialRequest, ErrorCode> {
     Ok(CredentialRequest {
         selector,
         proofs: members.remove("proofs"),
+        response_encryption,
     })
 }
 
@@ -92,17 +144,18 @@ fn single_member<'a>(object: &'a Map<String, Value>, name: &str) -> Option<&'a V
     }
 }
 
-/// Steps 4 to 6 of a Deferred Credential Request: a JSON object, no response encryption, and the
-/// `transaction_id` string.
-pub(crate) fn parse_deferred(body: &[u8]) -> Result<String, ErrorCode> {
+/// Steps 4 to 6 of a Deferred Credential Request: a JSON object, the shape of the response
+/// encryption, and the `transaction_id` string.
+pub(crate) fn parse_deferred(body: &[u8]) -> Result<DeferredCredentialRequest, ErrorCode> {
     let Ok(Value::Object(mut members)) = serde_json::from_slice::<Value>(body) else {
         return Err("invalid_credential_request");
     };
-    if members.contains_key("credential_response_encryption") {
-        return Err("invalid_encryption_parameters");
-    }
+    let response_encryption = response_encryption(&mut members)?;
     match members.remove("transaction_id") {
-        Some(Value::String(id)) => Ok(id),
+        Some(Value::String(transaction_id)) => Ok(DeferredCredentialRequest {
+            transaction_id,
+            response_encryption,
+        }),
         _ => Err("invalid_credential_request"),
     }
 }

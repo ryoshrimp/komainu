@@ -113,6 +113,7 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         access_token_signing_alg: SigningAlgorithm::Rs256,
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_encryption: None,
         introspection_resources: Vec::new(),
         dpop_bound_access_tokens: false,
         require_pushed_authorization_requests: false,
@@ -211,6 +212,7 @@ fn insert_dynamic(
             access_token_signing_alg: template.access_token_signing_alg,
             introspection_allowed: false,
             introspection_signed_response_alg: template.introspection_signed_response_alg,
+            introspection_encryption: None,
             introspection_resources: Vec::new(),
             dpop_bound_access_tokens: false,
             require_pushed_authorization_requests: false,
@@ -666,4 +668,74 @@ pub fn require_dpop(fx: &Fixture, client: &ClientId) {
         },
     ))
     .unwrap();
+}
+
+// ---- encrypting resource servers (access token encryption, T6) ----
+
+/// The resource server that encrypts in the per-grant tests.
+pub const ENCRYPTING_RS: &str = "https://rs.example";
+
+/// A fresh ECDH-ES key and a JWKS document with its public key.
+pub fn ecdh_rs_keys() -> (komainu_jose::jwe::DecryptionKey, komainu_domain::ClientKeys) {
+    let key = komainu_jose::jwe::DecryptionKey::generate_p256(
+        komainu_jose::jwe::KeyManagementAlgorithm::EcdhEs,
+    )
+    .unwrap();
+    let set = serde_json::json!({ "keys": [key.public_jwk()] });
+    let keys = komainu_domain::ClientKeys::Jwks(
+        komainu_domain::JwksDocument::try_new(set.to_string()).unwrap(),
+    );
+    (key, keys)
+}
+
+/// A JWKS URI the (404 by default) fetcher cannot serve: every encryption for it fails.
+pub fn unreachable_rs_keys() -> komainu_domain::ClientKeys {
+    komainu_domain::ClientKeys::JwksUri(
+        komainu_domain::JwksUri::try_new("https://rs.example/jwks".to_owned()).unwrap(),
+    )
+}
+
+/// Registers [`ENCRYPTING_RS`] with ECDH-ES and A128GCM.
+pub fn register_encrypting_rs(fx: &Fixture, keys: komainu_domain::ClientKeys) {
+    block_on(fx.admin.register_resource_server(
+        &ctx(),
+        komainu_application::RegisterResourceServer {
+            uri: ENCRYPTING_RS.to_owned(),
+            keys,
+            alg: komainu_domain::JweAlgorithm::EcdhEs,
+            enc: komainu_domain::JweEncryption::A128Gcm,
+        },
+    ))
+    .unwrap();
+}
+
+/// Checks that `token` is a JWE (five parts) that `key` opens into a JWS (three parts).
+pub fn assert_encrypted_for(token: &str, key: &komainu_jose::jwe::DecryptionKey) {
+    assert_eq!(token.matches('.').count(), 4, "not a JWE");
+    let opened = komainu_jose::jwe::decrypt(
+        token,
+        key,
+        &[komainu_jose::jwe::ContentEncryptionAlgorithm::A128Gcm],
+    )
+    .unwrap();
+    assert_eq!(opened.header.cty.as_deref(), Some("JWT"));
+    assert_eq!(opened.plaintext.iter().filter(|b| **b == b'.').count(), 2);
+}
+
+/// Checks the failure of an encryption: one `token.encryption_failed` audit, no `token.issued`,
+/// and no stored access token. `grant_type` is the one the request named.
+pub fn assert_encryption_refused(fx: &Fixture, grant_type: &str) {
+    use komainu_application::AuditKind;
+    let events = fx.env.store.audit_events();
+    let failed: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == AuditKind::TokenEncryptionFailed)
+        .collect();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(
+        failed[0].details.get("grant_type").map(String::as_str),
+        Some(grant_type)
+    );
+    assert!(events.iter().all(|e| e.kind != AuditKind::TokenIssued));
+    assert!(fx.env.store.state().access_tokens.is_empty());
 }

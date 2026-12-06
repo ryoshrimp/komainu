@@ -7,8 +7,10 @@ use std::sync::Arc;
 use common::block_on;
 use komainu_application::{
     AuditActor, Clock, CredentialKeyConfig, CredentialKeyError, CredentialKeyService,
+    UnitOfWorkFactory as _,
 };
 use komainu_domain::{CredentialKeyStatus, CredentialKeyUsage};
+use komainu_jose::jwe::{self, ContentEncryptionAlgorithm, EncryptOptions};
 use komainu_jose::x509::X509Error;
 use komainu_jose::x509::test_util::{DsOptions, DsViolation, TestCa, TestCurve};
 use komainu_testkit::{FixedClock, InMemoryUnitOfWorkFactory, SequenceRandom, TestKeySealer};
@@ -338,4 +340,119 @@ fn audit_details_hold_no_secret() {
         assert_eq!(event.actor, AuditActor::Admin);
     }
     assert_eq!(Clock::now(&env.clock), start());
+}
+
+const REQUEST_ENCRYPTION: CredentialKeyUsage = CredentialKeyUsage::RequestEncryption;
+
+fn kids(env: &Env) -> Vec<String> {
+    block_on(env.service.decryption_keys())
+        .unwrap()
+        .iter()
+        .map(|k| k.kid().unwrap().as_inner().clone())
+        .collect()
+}
+
+#[test]
+fn a_request_encryption_key_is_created_listed_and_decrypts() {
+    let env = env(CredentialKeyConfig::default());
+    assert!(block_on(env.service.decryption_keys()).unwrap().is_empty());
+
+    let kid = block_on(env.service.create_request_encryption_key(AuditActor::Admin)).unwrap();
+    assert_eq!(kid.len(), 43);
+
+    let listed = block_on(env.service.list()).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].kid, kid);
+    assert_eq!(listed[0].usage, REQUEST_ENCRYPTION);
+    assert_eq!(listed[0].status, CredentialKeyStatus::Active);
+    assert!(listed[0].not_before.is_none() && listed[0].subject.is_none());
+
+    let keys = block_on(env.service.decryption_keys()).unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].kid().unwrap().as_inner(), &kid);
+    let enc = ContentEncryptionAlgorithm::A256Gcm;
+    let compact = jwe::encrypt(
+        b"hello",
+        &keys[0].encryption_key(),
+        enc,
+        &EncryptOptions::default(),
+    )
+    .unwrap();
+    let decrypted = jwe::decrypt(&compact, &keys[0], &[enc]).unwrap();
+    assert_eq!(&**decrypted.plaintext, b"hello");
+    assert_eq!(keys[0].public_jwk()["kid"], kid.as_str());
+
+    let events = env.store.audit_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].details.get("usage").unwrap(),
+        "request-encryption"
+    );
+    assert_eq!(events[0].details.get("kid").unwrap(), &kid);
+}
+
+#[test]
+fn decryption_keys_are_newest_first_and_revoke_shows_at_once() {
+    let env = env(CredentialKeyConfig::default());
+    let old = block_on(env.service.create_request_encryption_key(AuditActor::Admin)).unwrap();
+    env.clock.advance(Duration::seconds(1));
+    let new = block_on(env.service.create_request_encryption_key(AuditActor::Admin)).unwrap();
+    assert_eq!(kids(&env), vec![new.clone(), old.clone()]);
+
+    // Cached now: a revoke clears the cache.
+    block_on(env.service.revoke(&new, AuditActor::Admin)).unwrap();
+    assert_eq!(kids(&env), vec![old.clone()]);
+
+    // A key made after the cache was filled is seen at once too.
+    let third = block_on(env.service.create_request_encryption_key(AuditActor::Admin)).unwrap();
+    assert_eq!(kids(&env).len(), 2);
+    assert!(kids(&env).contains(&third));
+}
+
+#[test]
+fn decryption_keys_are_cached_for_60_seconds() {
+    let env = env(CredentialKeyConfig::default());
+    let kid = block_on(env.service.create_request_encryption_key(AuditActor::Admin)).unwrap();
+    assert_eq!(kids(&env), vec![kid.clone()]);
+    // Removed behind the service's back: still served from the cache until it expires.
+    let mut uow = block_on(env.store.begin()).unwrap();
+    let id = komainu_domain::SigningKeyId::try_new(kid).unwrap();
+    assert!(block_on(uow.credential_signing_keys().delete(&id)).unwrap());
+    block_on(uow.commit()).unwrap();
+    assert_eq!(kids(&env).len(), 1);
+    env.clock.advance(Duration::seconds(59));
+    assert_eq!(kids(&env).len(), 1);
+    env.clock.advance(Duration::seconds(2));
+    assert!(kids(&env).is_empty());
+}
+
+#[test]
+fn request_encryption_is_not_supported_by_create_current_or_attach() {
+    let ca = iaca();
+    let env = mdoc_env(&ca);
+    assert!(matches!(
+        block_on(
+            env.service
+                .create(REQUEST_ENCRYPTION, SUBJECT, AuditActor::Admin)
+        ),
+        Err(CredentialKeyError::UnsupportedUsage(REQUEST_ENCRYPTION))
+    ));
+    assert!(matches!(
+        block_on(env.service.current(REQUEST_ENCRYPTION)),
+        Err(CredentialKeyError::UnsupportedUsage(REQUEST_ENCRYPTION))
+    ));
+    let kid = block_on(env.service.create_request_encryption_key(AuditActor::Admin)).unwrap();
+    let (_, csr) = create(&env);
+    let pem = issued(&ca, &csr, start());
+    assert!(matches!(
+        block_on(
+            env.service
+                .attach_certificate(&kid, &pem, AuditActor::Admin)
+        ),
+        Err(CredentialKeyError::CertificateNotUsed)
+    ));
+    assert_eq!(
+        CredentialKeyError::UnsupportedUsage(REQUEST_ENCRYPTION).to_string(),
+        "request-encryption is not supported by this operation"
+    );
 }

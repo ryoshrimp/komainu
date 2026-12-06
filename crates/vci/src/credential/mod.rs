@@ -20,6 +20,7 @@ pub use endpoint::{CredentialEndpoint, CredentialEndpointBuilder};
 pub use notification::{Notification, NotificationError, NotificationEvent, NotificationHandler};
 #[cfg(feature = "postgres")]
 pub use postgres::PostgresIssuanceStore;
+pub(crate) use request::{ErrorCode, ResponseEncryptionParams};
 pub use signer::{CredentialSigner, KeySigner, SignerError};
 #[cfg(feature = "mso-mdoc")]
 pub use signer::{MdocSigner, MdocSigning};

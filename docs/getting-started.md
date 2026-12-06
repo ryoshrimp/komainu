@@ -283,6 +283,60 @@ malformed or the certificate is refused, and with code 3 for an unknown `KID`. `
 not issue Credentials; see [crates/komainu/examples/mdoc_issuance.rs](../crates/komainu/examples/mdoc_issuance.rs)
 for a library setup.
 
+## Encrypted Credential Requests and Responses (optional)
+
+A Wallet can send the Credential Request as a JWE and ask for the Credential Response as a JWE
+([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §8.2,
+§10). This is for a program that embeds `komainu-vci` or the `komainu` facade with the feature
+`vci`; the server has no VCI configuration of its own. komainu supports:
+
+| Part | Values |
+|---|---|
+| Key of the issuer (`request-encryption`) | P-256, `alg` `ECDH-ES`, `use` `enc` |
+| Response `alg` (the Wallet's key) | `ECDH-ES`, `ECDH-ES+A128KW`, `ECDH-ES+A256KW` (P-256) and `RSA-OAEP-256` |
+| `enc` | `A128GCM` and `A256GCM` |
+
+Not supported: `A128CBC-HS256` and the other CBC-HMAC `enc` values, `zip` and `crit` (a JWE that
+has either is refused), JWE JSON Serialization, other curves (P-384, P-521, X25519), `RSA1_5`,
+`RSA-OAEP` (SHA-1), `dir`, `A*GCMKW` and `PBES2`. The Notification Endpoint is not encrypted (the
+specification does not ask for it). Error responses stay plaintext JSON.
+
+1. Make the issuer's decryption key. It is sealed like the other issuer keys, so
+   `signing.encryption_key` must be set (see [Issuer keys](#issuer-keys-for-mdoc-and-sd-jwt-vc-optional)).
+   It has no certificate and no `--subject`, and it is active at once:
+
+   ```sh
+   komainu credential-key create --usage request-encryption   # kid: ...  ({"kid": ...} with --format json)
+   komainu credential-key list
+   ```
+
+2. Set the encryption on the metadata builder. The endpoints take no encryption setting of their
+   own: `CredentialEndpoint::builder(&metadata, ...)` (and the Deferred Credential Endpoint) copy it
+   from the metadata. The response encryption needs the request encryption:
+
+   ```rust,ignore
+   let keys = std::sync::Arc::new(komainu::StoreRequestDecryptionKeys::new(credential_keys));
+   let metadata = builder
+       .credential_request_encryption(RequestEncryption::new(keys.clone()).required(true))
+       .credential_response_encryption(ResponseEncryption::new())
+       .build()?;
+   ```
+
+   `RequestEncryption::enc_values`, `ResponseEncryption::alg_values` and `enc_values` narrow the
+   advertised values (the defaults are the full lists above). `required(true)` makes
+   `credential_request_encryption.encryption_required` true, and a plaintext request is then
+   `400 invalid_encryption_parameters`. Serve the metadata with `router()` or `document()` of `CredentialIssuerMetadata`:
+   it lists the public keys in `credential_request_encryption.jwks` (`use: "enc"`, `alg`, `kid`).
+
+3. Rotating the key is by hand, because a Wallet may have cached the metadata (its
+   `Cache-Control` is `max-age=3600`). Create a new key, wait until Wallets have read the new
+   metadata (more than an hour; the server caches the key list for 60 seconds), and then
+   `komainu credential-key revoke OLD_KID`. Every key that is not revoked still decrypts, newest first.
+
+A request that cannot be decrypted, a `kid` that is not in the metadata, an `alg` or `enc` that
+is not allowed, or a missing encryption when it is required is `400 invalid_encryption_parameters`.
+See the [OpenID4VCI checklist](security/oid4vci.md).
+
 ## JWT access tokens
 
 By default the access token is an opaque string that only komainu can check. A client can get an
@@ -322,6 +376,64 @@ with the keys of `GET /jwks`.
    (`jwt access token client uses a signing algorithm that is not enabled`). The server still
    starts. `komainu client update CLIENT_ID --access-token-signing-alg ...` or putting the
    algorithm back fixes it. Registering or updating such a client is refused (exit code 2).
+
+### Encrypted access tokens
+
+A JWT access token can be encrypted ([RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) §6) so
+that the client cannot read the claims (`sub`, `authorization_details` and so on). Register the
+resource server with its public key. Any token whose audience is that resource server is then
+signed and encrypted to it (a JWE with `cty` `JWT`); other tokens do not change.
+
+```sh
+komainu resource-server register --uri https://api.example --jwks-file api-jwks.json \
+  --alg ECDH-ES --enc A256GCM         # or --jwks-uri https://api.example/jwks.json
+komainu resource-server show https://api.example
+komainu resource-server update https://api.example --alg ECDH-ES+A256KW --enc A256GCM
+komainu resource-server list
+komainu resource-server remove https://api.example
+```
+
+- `--alg` is `ECDH-ES`, `ECDH-ES+A128KW`, `ECDH-ES+A256KW` (P-256) or `RSA-OAEP-256`, `--enc` is
+  `A128GCM` or `A256GCM`. The JWK Set must contain a key for the `alg`. With `--jwks-uri`, komainu
+  fetches the keys when a token is issued. `--uri` is the resource URI that appears in the token's `aud`.
+  `register`, `update` and `remove` are audited without any key material.
+- Only a JWT client is affected (`--access-token-format jwt`), and the token must be for exactly
+  one resource: a request for several resources that includes a registered one is
+  `400 invalid_target`. If komainu cannot encrypt (no key, the `jwks_uri` cannot be fetched, the
+  token is too long) the token request is `500 server_error`, nothing is stored, and the audit log
+  has `token.encryption_failed`.
+- The resource server decrypts with the `komainu-resource-server` crate (feature `jwt`). Without
+  `decryption_keys` it rejects every JWE; with them it still accepts a plain JWT, so you can
+  migrate one side at a time:
+
+  ```rust,ignore
+  use komainu_resource_server::{DecryptionKey, KeyManagementAlgorithm};
+  let key = DecryptionKey::from_pkcs8_pem(&pem, KeyManagementAlgorithm::EcdhEs)?
+      .with_kid(komainu_jose::Kid::try_new("rs-key-1".to_owned())?);
+  let verifier = JwtVerifier::builder(/* ... */).decryption_keys(vec![key]).build()?;
+  ```
+
+  `decryption_enc` narrows the accepted `enc` values (default `A128GCM` and `A256GCM`).
+- Rotating the resource server's key: komainu caches the keys of a `--jwks-uri` for 3600 seconds
+  (`JWKS_CACHE_TTL`) and, when none of the cached keys fits the `alg`, fetches them again, at most
+  once every 60 seconds. It uses the first key of the JWK Set that fits the `alg`. So put the new
+  key first, and keep the old private key in `decryption_keys` for the cache time plus the access
+  token lifetime (one hour plus `oauth.access_token_ttl_secs`), because tokens made with the old
+  key stay valid until they expire. Do it in this order: first add the new private key to the
+  resource server's `decryption_keys`, then publish the new key first in the JWK Set. With
+  `--jwks-file` there is no cache (the file's contents are stored by `resource-server register` or
+  `update`, and `komainu resource-server update URI --jwks-file ...` takes effect at once), so
+  keep the old key only for the access token lifetime.
+- Introspection returns `jti` from the value komainu stored with the token. An access token issued
+  before the update has none, so its Introspection answer has no `jti` until it expires.
+
+Length limits: komainu accepts a token of up to 16384 bytes (`/revoke`, `/introspect`,
+`JwtVerifier`, `IntrospectionVerifier`), the same as the form body limit, and it issues one of up
+to 15360 bytes, so every token it issues fits in a form. A token that long travels in
+`Authorization: Bearer`, so check the header limits of what stands in front of the resource server:
+the HTTP/2 `SETTINGS_MAX_HEADER_LIST_SIZE` and the header limit of a proxy (for example nginx
+`large_client_header_buffers 4 16k;`, whose default 8k line limit is too small).
+A JWE is larger than the JWT it holds, so keep the audience list and the scope short.
 
 ## Rich authorization requests (optional)
 
@@ -493,9 +605,40 @@ for a JWT ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)):
    `[signing]` is off, the client's algorithm is not in `[signing].algorithms`, there is no active
    key for it, or signing failed. With the default `[signing].algorithms = ["ES256"]` and the
    default client algorithm `RS256` every request for a JWT gets this `500`, so do step 1 first.
-   The answer is not encrypted. See the [RFC 9701 checklist](security/rfc9701.md).
+   The answer is encrypted only for a client with an encryption setting (next section). See the
+   [RFC 9701 checklist](security/rfc9701.md).
 
 A request with no client authentication at all gets `400 invalid_request`, not `401`.
+
+### An encrypted JWT answer
+
+A resource server can also ask that the signed JWT be encrypted to it
+([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701) §5), so that nothing between komainu and the
+resource server can read it. Only an administrator sets this (dynamic registration and Client ID
+Metadata Documents do not). Give the client its public keys and the `alg` and `enc`; both
+options are needed, and `--jwks-file` or `--jwks-uri` is allowed for a secret-authenticated client
+only for this purpose:
+
+```sh
+komainu client create --name api --grant-type client_credentials --introspection-allowed \
+  --introspection-resource https://api.example --introspection-signed-response-alg ES256 \
+  --jwks-file api-jwks.json \
+  --introspection-encrypted-response-alg ECDH-ES --introspection-encrypted-response-enc A256GCM
+komainu client update CLIENT_ID --introspection-encrypted-response-alg ECDH-ES+A256KW \
+  --introspection-encrypted-response-enc A128GCM
+komainu client update CLIENT_ID --no-introspection-encryption
+```
+
+`--no-introspection-encryption` also removes the keys of a secret-authenticated client (a client
+that uses `private_key_jwt` keeps them). The `alg` and `enc` values are those of the access
+tokens above. The request is the same as for a signed answer (`Accept:
+application/token-introspection+jwt`); the body is then a JWE whose plaintext is the signed
+`token-introspection+jwt` (`cty` `JWT`), and the `Content-Type` is unchanged. A request for
+plain JSON is answered with plain JSON. If komainu cannot encrypt, the answer is `500 server_error`
+and the cause is in the log. Error responses are not encrypted. The authorization server metadata
+lists `introspection_encryption_alg_values_supported` and
+`introspection_encryption_enc_values_supported`. `IntrospectionVerifier` does not ask for an
+encrypted answer.
 
 ## Native apps
 

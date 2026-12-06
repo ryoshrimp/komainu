@@ -21,6 +21,7 @@ pub struct AccessToken {
     dpop_jkt: Option<Jkt>,
     issued_at: OffsetDateTime,
     expires_at: OffsetDateTime,
+    jti: Option<String>,
     #[aggregate(events)]
     events: Vec<AccessTokenEvent>,
 }
@@ -38,6 +39,9 @@ pub struct AccessTokenRecord {
     pub dpop_jkt: Option<Jkt>,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
+    /// The `jti` of a JWT access token. `None` for an opaque token and for a row stored before
+    /// the `jti` was kept.
+    pub jti: Option<String>,
 }
 
 impl AccessToken {
@@ -74,6 +78,7 @@ impl AccessToken {
             dpop_jkt,
             issued_at: now,
             expires_at: now.saturating_add(ttl),
+            jti: None,
             events: Vec::new(),
         };
         token.record_event(AccessTokenEvent::Issued {
@@ -84,6 +89,21 @@ impl AccessToken {
             expires_at: token.expires_at,
         });
         Ok(token)
+    }
+
+    /// Keeps the `jti` of the JWT access token. 1 to 255 bytes.
+    pub fn with_jti(mut self, jti: String) -> Result<Self, DomainError> {
+        if jti.is_empty() || jti.len() > 255 {
+            return Err(DomainError::invalid("jti", "length must be 1 to 255 bytes"));
+        }
+        self.jti = Some(jti);
+        Ok(self)
+    }
+
+    /// The `jti` of a JWT access token; `None` for an opaque token or a token stored before the
+    /// `jti` was kept.
+    pub fn jti(&self) -> Option<&str> {
+        self.jti.as_deref()
     }
 
     pub fn grant_id(&self) -> GrantId {
@@ -140,6 +160,7 @@ impl AccessToken {
             dpop_jkt: self.dpop_jkt.clone(),
             issued_at: self.issued_at,
             expires_at: self.expires_at,
+            jti: self.jti.clone(),
         }
     }
 
@@ -156,6 +177,7 @@ impl AccessToken {
             dpop_jkt: record.dpop_jkt,
             issued_at: record.issued_at,
             expires_at: record.expires_at,
+            jti: record.jti,
             events: Vec::new(),
         }
     }

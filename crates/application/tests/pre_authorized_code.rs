@@ -540,3 +540,48 @@ fn an_allowed_resource_is_accepted() {
     let got: Vec<&str> = response.audiences.iter().map(|a| a.as_str()).collect();
     assert_eq!(got, ["https://other.example/api"]);
 }
+
+// ---- access token encryption (T6) ----
+
+/// A world whose client gets JWT access tokens for the encrypting resource server.
+fn encrypting_world(keys: komainu_domain::ClientKeys) -> World {
+    let signing = komainu_application::SigningConfig::new(
+        vec![komainu_domain::SigningAlgorithm::Rs256],
+        komainu_domain::SigningPolicy::default(),
+    )
+    .unwrap();
+    let env = TestEnv::new(config())
+        .with_credential_datasets(Arc::new(Datasets))
+        .with_jwks_fetcher(Arc::new(komainu_testkit::StaticJwksFetcher::new()))
+        .with_signing(signing);
+    let fx = Fixture::with_env(env);
+    let service = fx.env.deps.signing_keys.clone().unwrap();
+    block_on(service.rotate_due(&ctx())).unwrap();
+    register_encrypting_rs(&fx, keys);
+    let mut input = credential_client(&[GrantType::PreAuthorizedCode]);
+    input.access_token_format = komainu_domain::AccessTokenFormat::Jwt;
+    input.access_token_audiences =
+        vec![komainu_domain::ResourceUri::try_new(ENCRYPTING_RS).unwrap()];
+    input.access_token_signing_alg = komainu_domain::SigningAlgorithm::Rs256;
+    let client = register(&fx, input);
+    let pre = PreAuthorizationService::new(fx.env.deps.clone());
+    World { fx, client, pre }
+}
+
+#[test]
+fn the_pre_authorized_code_grant_issues_an_encrypted_access_token() {
+    let (key, keys) = ecdh_rs_keys();
+    let w = encrypting_world(keys);
+    let issued = issue(&w, request());
+    let tokens = redeem(&w, code_of(&issued), None).unwrap();
+    assert_encrypted_for(tokens.access_token.expose(), &key);
+}
+
+#[test]
+fn a_failed_encryption_refuses_the_pre_authorized_code_grant() {
+    let w = encrypting_world(unreachable_rs_keys());
+    let issued = issue(&w, request());
+    let err = redeem(&w, code_of(&issued), None).unwrap_err();
+    assert!(matches!(err, TokenError::Server(_)), "{err:?}");
+    assert_encryption_refused(&w.fx, URN);
+}

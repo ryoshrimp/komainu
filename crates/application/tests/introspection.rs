@@ -12,7 +12,8 @@ use komainu_application::{
     UnitOfWorkFactory,
 };
 use komainu_domain::{
-    AccessTokenFormat, Client, GrantType, ResourceUri, SigningAlgorithm, SigningPolicy,
+    AccessTokenFormat, Client, ClientUpdate, GrantType, JweAlgorithm, JweEncryption, JweSettings,
+    ResourceUri, SigningAlgorithm, SigningPolicy,
 };
 use komainu_jose::jwt::{self, Audience};
 use komainu_testkit::{StaticJwksFetcher, TestEnv};
@@ -732,4 +733,112 @@ fn jwt_response_for_a_dpop_bound_token_has_token_type_and_cnf() {
     assert_eq!(inner["active"], true);
     assert_eq!(inner["token_type"], "DPoP");
     assert_eq!(inner["cnf"]["jkt"], key.jkt);
+}
+
+// ---- encrypted responses (jwe design, T7) ----
+
+fn encrypting_introspector(keys: komainu_domain::ClientKeys) -> RegisterClient {
+    RegisterClient {
+        keys: Some(keys),
+        introspection_encryption: Some(JweSettings {
+            alg: JweAlgorithm::EcdhEs,
+            enc: JweEncryption::A256Gcm,
+        }),
+        ..introspector_with(SigningAlgorithm::Rs256)
+    }
+}
+
+fn issue_for(fx: &Fixture) -> String {
+    let client = register(fx, target());
+    create_user(fx, "alice");
+    let code = obtain_code(fx, &client.id, "alice", &[("scope", "read")]);
+    access_of(&exchange(fx, client.basic(), code_request(&code)).unwrap())
+}
+
+#[test]
+fn jwt_response_is_encrypted_to_the_clients_key() {
+    let fx = response_env(&[SigningAlgorithm::Es256, SigningAlgorithm::Rs256]);
+    let key = komainu_jose::jwe::DecryptionKey::generate_p256(
+        komainu_jose::jwe::KeyManagementAlgorithm::EcdhEs,
+    )
+    .unwrap()
+    .with_kid(komainu_jose::Kid::try_new("rs-1".to_owned()).unwrap());
+    let set = serde_json::json!({ "keys": [key.public_jwk()] });
+    let keys = komainu_domain::ClientKeys::Jwks(
+        komainu_domain::JwksDocument::try_new(set.to_string()).unwrap(),
+    );
+    let rs = register(&fx, encrypting_introspector(keys));
+    let access = issue_for(&fx);
+    let signed = introspect_jwt(&fx, rs.basic(), request(&access, None)).unwrap();
+    let plain = introspect(&fx, rs.basic(), request(&access, None)).unwrap();
+    assert_eq!(signed.introspection, plain);
+    assert_eq!(signed.jwt.matches('.').count(), 4, "not a JWE");
+    let opened = komainu_jose::jwe::decrypt(
+        &signed.jwt,
+        &key,
+        &[komainu_jose::jwe::ContentEncryptionAlgorithm::A256Gcm],
+    )
+    .unwrap();
+    assert_eq!(opened.header.cty.as_deref(), Some("JWT"));
+    assert_eq!(opened.header.typ, None);
+    assert_eq!(
+        opened.header.alg,
+        komainu_jose::jwe::KeyManagementAlgorithm::EcdhEs
+    );
+    assert_eq!(
+        opened.header.kid,
+        Some(komainu_jose::Kid::try_new("rs-1".to_owned()).unwrap())
+    );
+    let inner = String::from_utf8(opened.plaintext.to_vec()).unwrap();
+    let (header, payload) = verify_response(&fx, &inner);
+    assert_eq!(header["typ"], "token-introspection+jwt");
+    assert_eq!(
+        payload["token_introspection"],
+        serde_json::to_value(&plain).unwrap()
+    );
+    assert!(!signed.jwt.contains(&access));
+}
+
+#[test]
+fn plain_clients_keep_the_signed_response() {
+    let (fx, rs, _, access) = response_setup(SigningAlgorithm::Rs256);
+    let signed = introspect_jwt(&fx, rs.basic(), request(&access, None)).unwrap();
+    assert_eq!(signed.jwt.matches('.').count(), 2);
+}
+
+#[test]
+fn unresolvable_encryption_key_is_a_server_error_without_audit() {
+    let fx = response_env(&[SigningAlgorithm::Es256, SigningAlgorithm::Rs256]);
+    let rs = register(&fx, encrypting_introspector(unreachable_rs_keys()));
+    let access = issue_for(&fx);
+    let before = audit_count(&fx);
+    let err = introspect_jwt(&fx, rs.basic(), request(&access, None)).unwrap_err();
+    assert!(matches!(err, IntrospectionError::Server(_)), "{err:?}");
+    assert_eq!(audit_count(&fx), before);
+}
+
+#[test]
+fn encryption_needs_keys_and_can_be_removed() {
+    let fx = response_env(&[SigningAlgorithm::Es256, SigningAlgorithm::Rs256]);
+    let settings = JweSettings {
+        alg: JweAlgorithm::EcdhEs,
+        enc: JweEncryption::A256Gcm,
+    };
+    let no_keys = RegisterClient {
+        introspection_encryption: Some(settings),
+        ..introspector()
+    };
+    let err = block_on(fx.admin.register_client(&ctx(), no_keys)).unwrap_err();
+    assert!(
+        matches!(err, komainu_application::AdminError::Invalid(_)),
+        "{err:?}"
+    );
+    let (_, keys) = ecdh_rs_keys();
+    let rs = register(&fx, encrypting_introspector(keys));
+    let off = ClientUpdate {
+        introspection_encryption: Some(None),
+        ..ClientUpdate::default()
+    };
+    let view = block_on(fx.admin.update_client(&ctx(), &rs.id, off)).unwrap();
+    assert_eq!(view.introspection_encryption, None);
 }

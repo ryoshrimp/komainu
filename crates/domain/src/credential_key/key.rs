@@ -14,15 +14,23 @@ pub enum CredentialKeyUsage {
     Mdoc,
     /// SD-JWT VC signed with an `x5c` header.
     SdJwtVc,
+    /// P-256 key that decrypts VCI Credential Requests (JWE, `ECDH-ES`). It has no certificate.
+    RequestEncryption,
 }
 
 impl CredentialKeyUsage {
-    /// "mdoc" / "sd-jwt-vc"
+    /// "mdoc" / "sd-jwt-vc" / "request-encryption"
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Mdoc => "mdoc",
             Self::SdJwtVc => "sd-jwt-vc",
+            Self::RequestEncryption => "request-encryption",
         }
+    }
+
+    /// Whether keys of this usage carry a certificate (all but `RequestEncryption`).
+    pub fn has_certificate(&self) -> bool {
+        !matches!(self, Self::RequestEncryption)
     }
 }
 
@@ -38,6 +46,7 @@ impl FromStr for CredentialKeyUsage {
         match s {
             "mdoc" => Ok(Self::Mdoc),
             "sd-jwt-vc" => Ok(Self::SdJwtVc),
+            "request-encryption" => Ok(Self::RequestEncryption),
             _ => Err(DomainError::invalid(
                 "credential_key_usage",
                 "unknown value",
@@ -120,13 +129,19 @@ pub struct CredentialSigningKey {
 }
 
 impl CredentialSigningKey {
-    /// Fails for an algorithm other than ES256, a chain of 0 or more than 10 certificates, or
-    /// `not_before >= not_after`.
+    /// Fails for an algorithm other than ES256, a chain of 0 or more than 10 certificates,
+    /// `not_before >= not_after`, or a certificate on a `RequestEncryption` key.
     pub fn new(record: CredentialSigningKeyRecord) -> Result<Self, DomainError> {
         if record.algorithm != SigningAlgorithm::Es256 {
             return Err(DomainError::invalid(
                 "credential_signing_key",
                 "only ES256 is supported",
+            ));
+        }
+        if !record.usage.has_certificate() && record.certificate.is_some() {
+            return Err(DomainError::invalid(
+                "credential_signing_key",
+                "a request-encryption key has no certificate",
             ));
         }
         if let Some(certificate) = &record.certificate {
@@ -172,9 +187,13 @@ impl CredentialSigningKey {
         self.record.created_at
     }
 
-    /// Status at `now`: `PendingCertificate` without a certificate; `NotYetValid` if
-    /// `now < not_before`; `Active` if `not_before <= now < not_after`; else `Expired`.
+    /// Status at `now`: always `Active` for `RequestEncryption`. Otherwise `PendingCertificate`
+    /// without a certificate; `NotYetValid` if `now < not_before`; `Active` if
+    /// `not_before <= now < not_after`; else `Expired`.
     pub fn status(&self, now: OffsetDateTime) -> CredentialKeyStatus {
+        if !self.record.usage.has_certificate() {
+            return CredentialKeyStatus::Active;
+        }
         match &self.record.certificate {
             None => CredentialKeyStatus::PendingCertificate,
             Some(c) if now < c.not_before => CredentialKeyStatus::NotYetValid,
@@ -237,7 +256,11 @@ mod tests {
 
     #[test]
     fn usage_roundtrips_through_its_name() {
-        for usage in [CredentialKeyUsage::Mdoc, CredentialKeyUsage::SdJwtVc] {
+        for usage in [
+            CredentialKeyUsage::Mdoc,
+            CredentialKeyUsage::SdJwtVc,
+            CredentialKeyUsage::RequestEncryption,
+        ] {
             assert_eq!(usage.as_str().parse::<CredentialKeyUsage>().unwrap(), usage);
             assert_eq!(usage.to_string(), usage.as_str());
         }
@@ -305,5 +328,27 @@ mod tests {
         let keys = vec![key("a", Some((10, 100))), key("b", Some((10, 100)))];
         let current = CredentialSigningKey::select_current(&keys, CredentialKeyUsage::Mdoc, t(30));
         assert_eq!(current.unwrap().kid().as_inner(), "b");
+    }
+
+    #[test]
+    fn a_request_encryption_key_has_no_certificate_and_is_always_active() {
+        assert!(CredentialKeyUsage::Mdoc.has_certificate());
+        assert!(CredentialKeyUsage::SdJwtVc.has_certificate());
+        assert!(!CredentialKeyUsage::RequestEncryption.has_certificate());
+
+        let key =
+            CredentialSigningKey::new(record("a", CredentialKeyUsage::RequestEncryption, None))
+                .unwrap();
+        assert_eq!(key.status(t(0)), CredentialKeyStatus::Active);
+        assert_eq!(key.status(t(1_000_000)), CredentialKeyStatus::Active);
+
+        assert!(
+            CredentialSigningKey::new(record(
+                "a",
+                CredentialKeyUsage::RequestEncryption,
+                Some((1, 2))
+            ))
+            .is_err()
+        );
     }
 }

@@ -154,6 +154,7 @@ fn client_input(format: AccessTokenFormat) -> RegisterClient {
         access_token_signing_alg: SigningAlgorithm::Es256,
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Es256,
+        introspection_encryption: None,
         introspection_resources: Vec::new(),
         dpop_bound_access_tokens: false,
         require_pushed_authorization_requests: false,

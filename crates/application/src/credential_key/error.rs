@@ -25,6 +25,12 @@ pub enum CredentialKeyError {
     /// No key of the usage has a valid certificate.
     #[error("no active credential signing key for {0}")]
     NoActiveKey(CredentialKeyUsage),
+    /// The operation does not support the usage.
+    #[error("{0} is not supported by this operation")]
+    UnsupportedUsage(CredentialKeyUsage),
+    /// The key's usage has no certificate.
+    #[error("this key does not use a certificate")]
+    CertificateNotUsed,
     /// A sealing, key or certificate operation failed. Holds only the source error's `Display`.
     #[error("key operation failed: {0}")]
     Crypto(String),

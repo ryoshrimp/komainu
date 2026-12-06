@@ -50,6 +50,10 @@ pub enum JoseError {
     /// Writing PEM, DER or JSON failed, or signing failed.
     #[error("encoding failed: {0}")]
     Encoding(&'static str),
+    /// A JWE could not be decrypted: the tag does not match, a key could not be unwrapped or
+    /// the RSA decryption failed. The causes are deliberately not told apart.
+    #[error("decryption failed")]
+    DecryptionFailed,
     /// A required claim is missing.
     #[error("missing claim: {0}")]
     MissingClaim(&'static str),
@@ -123,6 +127,7 @@ mod tests {
             JoseError::Encoding("pem").to_string(),
             "encoding failed: pem"
         );
+        assert_eq!(JoseError::DecryptionFailed.to_string(), "decryption failed");
         assert_eq!(
             JoseError::MissingClaim("exp").to_string(),
             "missing claim: exp"

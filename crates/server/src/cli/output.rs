@@ -2,8 +2,8 @@
 
 use clap::ValueEnum;
 use komainu::application::{
-    ClientView, InitialAccessTokenView, IssuedInitialAccessToken, IssuerView, SubjectMappingView,
-    UserView,
+    ClientView, InitialAccessTokenView, IssuedInitialAccessToken, IssuerView, ResourceServerView,
+    SubjectMappingView, UserView,
 };
 use komainu::domain::{ClientKeys, JwksDocument, OpaqueToken};
 use serde::Serialize;
@@ -101,6 +101,8 @@ struct ClientJson<'a> {
     skip_consent: bool,
     introspection_allowed: bool,
     introspection_signed_response_alg: &'static str,
+    introspection_encrypted_response_alg: Option<&'static str>,
+    introspection_encrypted_response_enc: Option<&'static str>,
     introspection_resources: Vec<&'a str>,
     dpop_bound_access_tokens: bool,
     require_pushed_authorization_requests: bool,
@@ -145,6 +147,12 @@ impl<'a> ClientJson<'a> {
             skip_consent: view.skip_consent,
             introspection_allowed: view.introspection_allowed,
             introspection_signed_response_alg: view.introspection_signed_response_alg.as_str(),
+            introspection_encrypted_response_alg: view
+                .introspection_encryption
+                .map(|e| e.alg.as_str()),
+            introspection_encrypted_response_enc: view
+                .introspection_encryption
+                .map(|e| e.enc.as_str()),
             introspection_resources: view
                 .introspection_resources
                 .iter()
@@ -229,6 +237,79 @@ impl<'a> SubjectMappingJson<'a> {
             updated_at: rfc3339(view.updated_at),
         }
     }
+}
+
+#[derive(Serialize)]
+struct ResourceServerJson<'a> {
+    uri: &'a str,
+    alg: &'static str,
+    enc: &'static str,
+    jwks: Option<serde_json::Value>,
+    jwks_uri: Option<&'a str>,
+    created_at: String,
+    updated_at: String,
+}
+
+impl<'a> ResourceServerJson<'a> {
+    fn new(view: &'a ResourceServerView) -> Self {
+        let (jwks, jwks_uri) = match &view.keys {
+            ClientKeys::Jwks(doc) => (Some(jwks_value(doc)), None),
+            ClientKeys::JwksUri(uri) => (None, Some(uri.as_str())),
+        };
+        Self {
+            uri: view.uri.as_str(),
+            alg: view.encryption.alg.as_str(),
+            enc: view.encryption.enc.as_str(),
+            jwks,
+            jwks_uri,
+            created_at: rfc3339(view.created_at),
+            updated_at: rfc3339(view.updated_at),
+        }
+    }
+}
+
+/// Prints one resource server (`register`, `update` and `show`).
+pub fn print_resource_server(format: OutputFormat, view: &ResourceServerView) -> Result<(), Exit> {
+    match format {
+        OutputFormat::Json => println!("{}", to_json(&ResourceServerJson::new(view))?),
+        OutputFormat::Text => {
+            println!("uri: {}", view.uri.as_str());
+            println!("alg: {}", view.encryption.alg.as_str());
+            println!("enc: {}", view.encryption.enc.as_str());
+            println!("{}", keys_line(&view.keys));
+            println!("created_at: {}", rfc3339(view.created_at));
+            println!("updated_at: {}", rfc3339(view.updated_at));
+        }
+    }
+    Ok(())
+}
+
+/// Prints a list of resource servers: a JSON array, or one tab-separated line each.
+pub fn print_resource_server_list(
+    format: OutputFormat,
+    views: &[ResourceServerView],
+) -> Result<(), Exit> {
+    match format {
+        OutputFormat::Json => {
+            let items: Vec<_> = views.iter().map(ResourceServerJson::new).collect();
+            println!("{}", to_json(&items)?);
+        }
+        OutputFormat::Text => {
+            for view in views {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    view.uri.as_str(),
+                    view.encryption.alg.as_str(),
+                    view.encryption.enc.as_str(),
+                    match view.keys {
+                        ClientKeys::Jwks(_) => "jwks",
+                        ClientKeys::JwksUri(_) => "jwks_uri",
+                    }
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn to_json<T: Serialize>(value: &T) -> Result<String, Exit> {
@@ -324,6 +405,16 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
                 "introspection_signed_response_alg: {}",
                 view.introspection_signed_response_alg.as_str()
             );
+            if let Some(encryption) = view.introspection_encryption {
+                println!(
+                    "introspection_encrypted_response_alg: {}",
+                    encryption.alg.as_str()
+                );
+                println!(
+                    "introspection_encrypted_response_enc: {}",
+                    encryption.enc.as_str()
+                );
+            }
             println!(
                 "introspection_resources: {}",
                 join(

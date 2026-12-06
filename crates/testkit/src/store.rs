@@ -26,6 +26,7 @@ pub struct InMemoryState {
     pub initial_access_tokens: BTreeMap<InitialAccessTokenId, InitialAccessTokenRecord>,
     pub trusted_issuers: BTreeMap<IssuerId, TrustedIssuerRecord>,
     pub subject_mappings: BTreeMap<(IssuerId, ExternalSubject), SubjectMapping>,
+    pub resource_servers: BTreeMap<ResourceUri, ResourceServerRecord>,
     /// Keyed by `(kind, issuer, jti)`; the value is `expires_at`.
     pub used_assertions: BTreeMap<(AssertionKind, String, String), OffsetDateTime>,
     /// Keyed by `kid`.
@@ -56,6 +57,12 @@ impl InMemoryUnitOfWorkFactory {
     /// Committed state, for assertions.
     pub fn state(&self) -> InMemoryState {
         self.committed.lock().unwrap().clone()
+    }
+
+    /// Edits the committed state directly, to set up rows that no operation creates (for
+    /// example a record stored before a migration).
+    pub fn modify_state(&self, f: impl FnOnce(&mut InMemoryState)) {
+        f(&mut self.committed.lock().unwrap());
     }
 
     /// How many times `begin()` has been called (`ping()` does not count).
@@ -180,6 +187,9 @@ impl UnitOfWork for InMemoryUnitOfWork {
         self
     }
     fn subject_mappings(&mut self) -> &mut dyn SubjectMappingRepository {
+        self
+    }
+    fn resource_servers(&mut self) -> &mut dyn ResourceServerRepository {
         self
     }
     fn used_assertions(&mut self) -> &mut dyn UsedAssertionRepository {
@@ -932,6 +942,80 @@ impl TrustedIssuerRepository for InMemoryUnitOfWork {
     }
 }
 
+impl ResourceServerRepository for InMemoryUnitOfWork {
+    fn find(
+        &mut self,
+        uri: &ResourceUri,
+    ) -> BoxFuture<'_, Result<Option<ResourceServer>, StoreError>> {
+        let found = self
+            .working
+            .resource_servers
+            .get(uri)
+            .cloned()
+            .map(ResourceServer::from_record);
+        ready(Ok(found))
+    }
+
+    fn find_for_update(
+        &mut self,
+        uri: &ResourceUri,
+    ) -> BoxFuture<'_, Result<Option<ResourceServer>, StoreError>> {
+        ResourceServerRepository::find(self, uri)
+    }
+
+    fn find_many(
+        &mut self,
+        uris: &[ResourceUri],
+    ) -> BoxFuture<'_, Result<Vec<ResourceServer>, StoreError>> {
+        let found = self
+            .working
+            .resource_servers
+            .iter()
+            .filter(|(uri, _)| uris.contains(uri))
+            .map(|(_, r)| ResourceServer::from_record(r.clone()))
+            .collect();
+        ready(Ok(found))
+    }
+
+    fn insert(&mut self, rs: &ResourceServer) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = rs.to_record();
+        ready(insert_unique(
+            &mut self.working.resource_servers,
+            record.uri.clone(),
+            record,
+        ))
+    }
+
+    fn update(&mut self, rs: &ResourceServer) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = rs.to_record();
+        ready(replace_existing(
+            &mut self.working.resource_servers,
+            record.uri.clone(),
+            record,
+            "resource server",
+        ))
+    }
+
+    fn delete(&mut self, uri: &ResourceUri) -> BoxFuture<'_, Result<bool, StoreError>> {
+        ready(Ok(self.working.resource_servers.remove(uri).is_some()))
+    }
+
+    fn list(
+        &mut self,
+        page: &ListPage<ResourceUri>,
+    ) -> BoxFuture<'_, Result<Vec<ResourceServer>, StoreError>> {
+        let items = self
+            .working
+            .resource_servers
+            .iter()
+            .filter(|(uri, _)| page.after.as_ref().is_none_or(|after| *uri > after))
+            .take(page.limit as usize)
+            .map(|(_, r)| ResourceServer::from_record(r.clone()))
+            .collect();
+        ready(Ok(items))
+    }
+}
+
 impl SubjectMappingRepository for InMemoryUnitOfWork {
     fn find(
         &mut self,
@@ -1259,6 +1343,7 @@ mod tests {
                 access_token_signing_alg: SigningAlgorithm::Rs256,
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
+                introspection_encryption: None,
                 introspection_resources: Vec::new(),
                 dpop_bound_access_tokens: false,
                 require_pushed_authorization_requests: false,

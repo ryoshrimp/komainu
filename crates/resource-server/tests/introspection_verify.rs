@@ -217,6 +217,26 @@ async fn long_token_is_not_sent() {
     assert_eq!(a.hits(), 1);
 }
 
+#[tokio::test]
+async fn default_token_limit_is_16384() {
+    let a = FakeAs::start(Reply::json(&active())).await;
+    let v = builder(&a, &TestClock::new(NOW)).build().unwrap();
+    assert!(
+        v.verify(&bearer("a".repeat(16385)))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(a.hits(), 0);
+    assert!(
+        v.verify(&bearer("a".repeat(16384)))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(a.hits(), 1);
+}
+
 // ---- F-4, F-5, F-6 ----
 
 #[tokio::test]

@@ -6,6 +6,7 @@ pub(crate) mod credential_key;
 mod issuer;
 pub(crate) mod key;
 mod output;
+mod resource_server;
 mod user;
 
 use std::path::PathBuf;
@@ -45,6 +46,9 @@ pub enum Command {
     /// Manage trusted external assertion issuers.
     #[command(subcommand)]
     Issuer(issuer::IssuerCommand),
+    /// Manage the resource servers that tokens are encrypted for.
+    #[command(subcommand)]
+    ResourceServer(resource_server::ResourceServerCommand),
     /// Manage the authorization server's signing keys.
     #[command(subcommand)]
     Key(key::KeyCommand),
@@ -62,6 +66,7 @@ pub enum AdminCommand {
     Client(client::ClientCommand),
     User(user::UserCommand),
     Issuer(issuer::IssuerCommand),
+    ResourceServer(resource_server::ResourceServerCommand),
     AccessToken(access_token::AccessTokenCommand),
 }
 
@@ -71,6 +76,7 @@ pub(crate) async fn run_admin(admin: &AdminService, command: AdminCommand) -> Re
         AdminCommand::Client(command) => client::run(admin, command).await,
         AdminCommand::User(command) => user::run(admin, command).await,
         AdminCommand::Issuer(command) => issuer::run(admin, command).await,
+        AdminCommand::ResourceServer(command) => resource_server::run(admin, command).await,
         AdminCommand::AccessToken(command) => access_token::run(admin, command).await,
     }
 }

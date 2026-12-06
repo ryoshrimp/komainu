@@ -4,13 +4,14 @@ pub(crate) mod checks;
 mod error;
 mod initial_access_token;
 mod issuer;
+mod resource_server;
 
 use std::collections::BTreeSet;
 
 use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
-    ClientOrigin, ClientType, ClientUpdate, GrantType, NewClient, NewPassword, OpaqueToken, Origin,
-    RedirectUri, ResourceUri, RevocationReason, ScopeSet, SigningAlgorithm,
+    ClientOrigin, ClientType, ClientUpdate, GrantType, JweSettings, NewClient, NewPassword,
+    OpaqueToken, Origin, RedirectUri, ResourceUri, RevocationReason, ScopeSet, SigningAlgorithm,
     TokenEndpointAuthMethod, User, UserId, Username,
 };
 use time::OffsetDateTime;
@@ -20,6 +21,7 @@ pub use initial_access_token::{
     InitialAccessTokenView, IssueInitialAccessToken, IssuedInitialAccessToken,
 };
 pub use issuer::{IssuerView, RegisterIssuer, SubjectMappingView};
+pub use resource_server::{RegisterResourceServer, ResourceServerView, UpdateResourceServer};
 
 use crate::audit::AuditActor;
 use crate::context::RequestContext;
@@ -41,7 +43,8 @@ pub struct RegisterClient {
     pub allowed_scopes: ScopeSet,
     pub default_scopes: ScopeSet,
     pub skip_consent: bool,
-    /// Required for `private_key_jwt`, forbidden otherwise.
+    /// Required for `private_key_jwt` and when `introspection_encryption` is set, forbidden
+    /// otherwise (extension methods may have them).
     pub keys: Option<ClientKeys>,
     pub allowed_origins: Vec<Origin>,
     /// Origins that may frame the login and consent screens.
@@ -53,6 +56,8 @@ pub struct RegisterClient {
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    /// Encrypts JWT introspection responses to `keys`.
+    pub introspection_encryption: Option<JweSettings>,
     pub introspection_resources: Vec<ResourceUri>,
     /// RFC 9449 `dpop_bound_access_tokens`.
     pub dpop_bound_access_tokens: bool,
@@ -83,6 +88,8 @@ pub struct ClientView {
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    /// Encrypts JWT introspection responses to `keys`.
+    pub introspection_encryption: Option<JweSettings>,
     pub introspection_resources: Vec<ResourceUri>,
     pub dpop_bound_access_tokens: bool,
     pub require_pushed_authorization_requests: bool,
@@ -123,6 +130,7 @@ impl ClientView {
             access_token_signing_alg: client.access_token_signing_alg(),
             introspection_allowed: client.introspection_allowed(),
             introspection_signed_response_alg: client.introspection_signed_response_alg(),
+            introspection_encryption: client.introspection_encryption(),
             introspection_resources: client.introspection_resources().to_vec(),
             dpop_bound_access_tokens: client.dpop_bound_access_tokens(),
             require_pushed_authorization_requests: client.require_pushed_authorization_requests(),
@@ -336,7 +344,12 @@ impl AdminService {
         .map_err(AdminError::Invalid)?;
         checks::check_scopes(deps, &input.allowed_scopes)?;
         checks::check_authorization_details_types(deps, &input.authorization_details_types)?;
-        checks::check_keys(deps, input.keys.as_ref())?;
+        checks::check_keys(
+            deps,
+            &input.auth_method,
+            input.keys.as_ref(),
+            input.introspection_encryption,
+        )?;
         let secret = matches!(
             input.auth_method,
             TokenEndpointAuthMethod::ClientSecretBasic | TokenEndpointAuthMethod::ClientSecretPost
@@ -368,6 +381,7 @@ impl AdminService {
                 access_token_signing_alg: input.access_token_signing_alg,
                 introspection_allowed: input.introspection_allowed,
                 introspection_signed_response_alg: input.introspection_signed_response_alg,
+                introspection_encryption: input.introspection_encryption,
                 introspection_resources: input.introspection_resources,
                 dpop_bound_access_tokens: input.dpop_bound_access_tokens,
                 require_pushed_authorization_requests: input.require_pushed_authorization_requests,
@@ -408,11 +422,21 @@ impl AdminService {
         if let Some(types) = &update.authorization_details_types {
             checks::check_authorization_details_types(deps, types)?;
         }
-        checks::check_keys(deps, update.keys.as_ref())?;
+        checks::check_fetcher(deps, update.keys.as_ref())?;
         let mut uow = deps.store.begin().await?;
         let mut client = Self::load_client_for_edit(uow.as_mut(), id).await?;
         let checks_redirects = update.redirect_uris.is_some();
+        let rechecks_keys =
+            update.keys.is_some() || matches!(update.introspection_encryption, Some(Some(_)));
         client.update(update, deps.clock.now())?;
+        if rechecks_keys {
+            checks::check_keys(
+                deps,
+                &client.auth_method(),
+                client.keys(),
+                client.introspection_encryption(),
+            )?;
+        }
         if checks_redirects {
             let grants: Vec<GrantType> = client.grant_types().iter().cloned().collect();
             Client::check_redirect_uris(

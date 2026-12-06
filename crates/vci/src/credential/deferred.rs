@@ -9,8 +9,9 @@ use komainu_resource_server::Authenticated;
 
 use super::data::{CredentialDataError, CredentialDataRequest, CredentialIssuance};
 use super::endpoint::{Inner, Rejected, check_data, error, internal, no_store, pending_response};
-use super::request::{self, MAX_BODY_BYTES, Selector};
+use super::request::{self, Selector};
 use super::store::{IdHash, PendingIssuance};
+use crate::encryption::response_encryption;
 
 impl Inner {
     pub(super) async fn handle_deferred(
@@ -28,13 +29,15 @@ impl Inner {
         headers: &HeaderMap,
         body: Body,
     ) -> Result<Response, Response> {
-        if !request::is_json(headers) {
-            return Err(error("invalid_credential_request"));
-        }
-        let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
-            .await
-            .map_err(|_| error("invalid_credential_request"))?;
-        let id = request::parse_deferred(&bytes).map_err(error)?;
+        let (bytes, encrypted) = self.read_request(headers, body).await?;
+        let request = request::parse_deferred(&bytes).map_err(error)?;
+        let encryption = response_encryption(
+            request.response_encryption,
+            self.response_encryption.as_ref(),
+            encrypted,
+        )
+        .map_err(error)?;
+        let id = request.transaction_id;
         if !request::is_id(&id) {
             return Err(error("invalid_transaction_id"));
         }
@@ -65,7 +68,7 @@ impl Inner {
         let data = match self.data.credential_data(&data_request).await {
             Ok(CredentialIssuance::Ready(data)) => data,
             Ok(CredentialIssuance::Pending(pending)) => {
-                return Ok(pending_response(&id, pending.interval_secs()));
+                return pending_response(&id, pending.interval_secs(), encryption.as_ref());
             }
             Err(CredentialDataError::Denied) => {
                 store
@@ -112,6 +115,7 @@ impl Inner {
             &record.client_id,
             record.subject.as_deref(),
             now,
+            encryption.as_ref(),
         )
         .await
     }

@@ -5,7 +5,7 @@ OAuth 2.0 authorization server. It exists so that komainu can issue and verify J
 and OpenID Connect ID tokens. It is published on its own and usable without komainu, but its scope
 is whatever komainu needs, not a general-purpose JOSE library.
 
-Cryptography is done by RustCrypto (`rsa`, `p256`, `sha2`); nothing is implemented by hand.
+Cryptography is done by RustCrypto (`rsa`, `p256`, `sha2`, `aes-gcm`); the only primitives written here are the Concat KDF and the AES Key Wrap (RFC 3394) of JWE, on top of `sha2` and `aes`.
 
 ## What it does
 
@@ -19,6 +19,9 @@ Cryptography is done by RustCrypto (`rsa`, `p256`, `sha2`); nothing is implement
   signing key's public key. The chain is only parsed, never validated (no signatures, validity
   periods or trust anchors). A token with `x5c` is larger, so raise `max_token_len` (default
   8192 bytes) when verifying one
+- JWE Compact Serialization: encrypt and decrypt with `ECDH-ES`, `ECDH-ES+A128KW`,
+  `ECDH-ES+A256KW` (P-256) or `RSA-OAEP-256`, and `A128GCM` or `A256GCM`. `zip` and `crit` are
+  rejected
 - JWT: encode and decode with `iss`, `aud` and `exp` required, `nbf` and `iat` checked when
   present, optional `typ` requirement. The current time is passed in by the caller
 

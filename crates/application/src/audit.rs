@@ -129,6 +129,14 @@ pub enum AuditKind {
     CredentialKeyCertificateAttached,
     /// An issuer signing key was revoked (deleted on request).
     CredentialKeyRevoked,
+    /// A resource server was registered.
+    ResourceServerRegistered,
+    /// A resource server's keys or encryption settings were changed.
+    ResourceServerUpdated,
+    /// A resource server was removed.
+    ResourceServerRemoved,
+    /// An access token could not be encrypted for its resource server.
+    TokenEncryptionFailed,
 }
 
 impl AuditKind {
@@ -184,6 +192,10 @@ impl AuditKind {
             Self::CredentialKeyCreated => "credential_key.created",
             Self::CredentialKeyCertificateAttached => "credential_key.certificate_attached",
             Self::CredentialKeyRevoked => "credential_key.revoked",
+            Self::ResourceServerRegistered => "resource_server.registered",
+            Self::ResourceServerUpdated => "resource_server.updated",
+            Self::ResourceServerRemoved => "resource_server.removed",
+            Self::TokenEncryptionFailed => "token.encryption_failed",
         }
     }
 }

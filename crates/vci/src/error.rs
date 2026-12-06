@@ -41,6 +41,13 @@ pub enum MetadataError {
     /// `batch_size` is less than 2.
     #[error("batch_size must be 2 or more")]
     InvalidBatchSize,
+    /// `credential_response_encryption` is set but `credential_request_encryption` is not
+    /// (OID4VCI 1.0 section 8.2: a response can be encrypted only if the request is too).
+    #[error("credential_response_encryption needs credential_request_encryption")]
+    ResponseEncryptionWithoutRequestEncryption,
+    /// The `enc_values` or the `alg_values` of an encryption setting is empty.
+    #[error("encryption {0} must not be empty")]
+    EmptyEncryptionValues(&'static str),
 }
 
 /// Why a `CredentialConfiguration` is not acceptable.

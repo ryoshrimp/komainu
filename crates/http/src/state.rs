@@ -239,7 +239,8 @@ impl AppState {
     }
 
     /// Passes the signing key service. `GET /jwks` then serves its keys and the metadata gets
-    /// a `jwks_uri` (`{public_base_url}/jwks`) and `introspection_signing_alg_values_supported`;
+    /// a `jwks_uri` (`{public_base_url}/jwks`), `introspection_signing_alg_values_supported` and the
+    /// two `introspection_encryption_*_values_supported` members;
     /// the metadata is derived again.
     #[must_use]
     pub fn with_signing_keys(mut self, service: Arc<SigningKeyService>) -> Self {
@@ -251,6 +252,13 @@ impl AppState {
             .iter()
             .map(|algorithm| algorithm.as_str())
             .collect();
+        metadata.introspection_encryption_alg_values_supported = vec![
+            "ECDH-ES",
+            "ECDH-ES+A128KW",
+            "ECDH-ES+A256KW",
+            "RSA-OAEP-256",
+        ];
+        metadata.introspection_encryption_enc_values_supported = vec!["A128GCM", "A256GCM"];
         self.metadata = Arc::new(metadata);
         self.signing_keys = Some(service);
         self.rebuild_metadata();

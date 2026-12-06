@@ -9,8 +9,8 @@ use time::OffsetDateTime;
 use super::event::ClientEvent;
 use crate::error::DomainError;
 use crate::{
-    AuthorizationDetailType, ClientId, ClientKeys, ClientName, IssuerId, OpaqueToken, Origin,
-    RedirectUri, ResourceUri, ScopeSet, SigningAlgorithm, TokenHash,
+    AuthorizationDetailType, ClientId, ClientKeys, ClientName, IssuerId, JweSettings, OpaqueToken,
+    Origin, RedirectUri, ResourceUri, ScopeSet, SigningAlgorithm, TokenHash,
 };
 
 /// How the token endpoint issues access tokens to a client.
@@ -450,6 +450,8 @@ pub struct NewClient {
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    /// Encrypts JWT introspection responses to the client's `keys` (RFC 9701 §5). `Some` needs `keys`.
+    pub introspection_encryption: Option<JweSettings>,
     pub introspection_resources: Vec<ResourceUri>,
     /// RFC 9449 `dpop_bound_access_tokens`.
     pub dpop_bound_access_tokens: bool,
@@ -485,6 +487,10 @@ pub struct ClientUpdate {
     pub introspection_allowed: Option<bool>,
     /// `Some` replaces the introspection response signing algorithm.
     pub introspection_signed_response_alg: Option<SigningAlgorithm>,
+    /// `Some(Some(..))` replaces the introspection response encryption, `Some(None)` removes it.
+    /// Removing it also removes the `keys` of a client whose authentication method has none of
+    /// its own (a secret-authenticated client); `private_key_jwt` and extension clients keep them.
+    pub introspection_encryption: Option<Option<JweSettings>>,
     /// `Some` replaces the resources an introspection client may introspect tokens for.
     pub introspection_resources: Option<Vec<ResourceUri>>,
     /// `Some` replaces `dpop_bound_access_tokens`.
@@ -528,6 +534,7 @@ pub struct Client {
     access_token_signing_alg: SigningAlgorithm,
     introspection_allowed: bool,
     introspection_signed_response_alg: SigningAlgorithm,
+    introspection_encryption: Option<JweSettings>,
     introspection_resources: Vec<ResourceUri>,
     dpop_bound_access_tokens: bool,
     require_pushed_authorization_requests: bool,
@@ -567,6 +574,8 @@ pub struct ClientRecord {
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    /// Encrypts JWT introspection responses to the client's `keys` (RFC 9701 §5). `Some` needs `keys`.
+    pub introspection_encryption: Option<JweSettings>,
     pub introspection_resources: Vec<ResourceUri>,
     /// RFC 9449 §5.2: every access token issued to the client is DPoP-bound.
     pub dpop_bound_access_tokens: bool,
@@ -672,6 +681,7 @@ impl Client {
             access_token_signing_alg: new.access_token_signing_alg,
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
+            introspection_encryption: new.introspection_encryption,
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
@@ -748,6 +758,7 @@ impl Client {
             access_token_signing_alg: new.access_token_signing_alg,
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
+            introspection_encryption: new.introspection_encryption,
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
@@ -812,6 +823,7 @@ impl Client {
             access_token_signing_alg: new.access_token_signing_alg,
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
+            introspection_encryption: new.introspection_encryption,
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
@@ -897,7 +909,11 @@ impl Client {
                 ));
             }
         }
+        let encryption = update
+            .introspection_encryption
+            .unwrap_or(self.introspection_encryption);
         if update.keys.is_some()
+            && encryption.is_none()
             && !matches!(
                 self.auth_method,
                 TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
@@ -905,9 +921,25 @@ impl Client {
         {
             return Err(DomainError::invalid(
                 "keys",
-                "only private_key_jwt and extension clients have keys",
+                "only private_key_jwt, extension and introspection-encrypting clients have keys",
             ));
         }
+        if encryption.is_some() && update.keys.is_none() && self.keys.is_none() {
+            return Err(DomainError::invalid(
+                "keys",
+                "introspection encryption requires keys",
+            ));
+        }
+        // Keys that were kept only for the introspection encryption go away with it.
+        let auth_method_has_keys = matches!(
+            update.auth_method.as_ref().unwrap_or(&self.auth_method),
+            TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
+        );
+        let keys_after_update = match update.keys {
+            Some(keys) => Some(keys),
+            None if encryption.is_none() && !auth_method_has_keys => None,
+            None => self.keys.clone(),
+        };
         let mut next = Client {
             id: self.id.clone(),
             name: update.name.unwrap_or_else(|| self.name.clone()),
@@ -929,7 +961,7 @@ impl Client {
                 .default_scopes
                 .unwrap_or_else(|| self.default_scopes.clone()),
             skip_consent: update.skip_consent.unwrap_or(self.skip_consent),
-            keys: update.keys.or_else(|| self.keys.clone()),
+            keys: keys_after_update,
             allowed_origins: update
                 .allowed_origins
                 .unwrap_or_else(|| self.allowed_origins.clone()),
@@ -954,6 +986,9 @@ impl Client {
             introspection_signed_response_alg: update
                 .introspection_signed_response_alg
                 .unwrap_or(self.introspection_signed_response_alg),
+            introspection_encryption: update
+                .introspection_encryption
+                .unwrap_or(self.introspection_encryption),
             introspection_resources: update
                 .introspection_resources
                 .unwrap_or_else(|| self.introspection_resources.clone()),
@@ -1151,6 +1186,11 @@ impl Client {
         self.introspection_signed_response_alg
     }
 
+    /// The `alg` and `enc` that encrypt JWT introspection responses, if any.
+    pub fn introspection_encryption(&self) -> Option<JweSettings> {
+        self.introspection_encryption
+    }
+
     pub fn dpop_bound_access_tokens(&self) -> bool {
         self.dpop_bound_access_tokens
     }
@@ -1251,6 +1291,7 @@ impl Client {
             access_token_signing_alg: self.access_token_signing_alg,
             introspection_allowed: self.introspection_allowed,
             introspection_signed_response_alg: self.introspection_signed_response_alg,
+            introspection_encryption: self.introspection_encryption,
             introspection_resources: self.introspection_resources.clone(),
             dpop_bound_access_tokens: self.dpop_bound_access_tokens,
             require_pushed_authorization_requests: self.require_pushed_authorization_requests,
@@ -1288,6 +1329,7 @@ impl Client {
             access_token_signing_alg: record.access_token_signing_alg,
             introspection_allowed: record.introspection_allowed,
             introspection_signed_response_alg: record.introspection_signed_response_alg,
+            introspection_encryption: record.introspection_encryption,
             introspection_resources: record.introspection_resources,
             dpop_bound_access_tokens: record.dpop_bound_access_tokens,
             require_pushed_authorization_requests: record.require_pushed_authorization_requests,
@@ -1410,6 +1452,9 @@ impl Client {
         if self.grant_types.is_empty() {
             return Err(violation("grant_types must not be empty"));
         }
+        if self.introspection_encryption.is_some() && self.keys.is_none() {
+            return Err(violation("introspection encryption requires keys"));
+        }
         match self.client_type {
             ClientType::Confidential => match &self.auth_method {
                 TokenEndpointAuthMethod::ClientSecretBasic
@@ -1417,7 +1462,7 @@ impl Client {
                     if self.secret_hash.is_none() {
                         return Err(violation("confidential client requires a secret"));
                     }
-                    if self.keys.is_some() {
+                    if self.keys.is_some() && self.introspection_encryption.is_none() {
                         return Err(violation("secret authentication must not have keys"));
                     }
                 }
@@ -1599,6 +1644,7 @@ mod tests {
             access_token_signing_alg: SigningAlgorithm::Rs256,
             introspection_allowed: false,
             introspection_signed_response_alg: SigningAlgorithm::Rs256,
+            introspection_encryption: None,
             introspection_resources: Vec::new(),
             dpop_bound_access_tokens: false,
             require_pushed_authorization_requests: false,
@@ -2537,6 +2583,73 @@ mod tests {
             client.introspection_signed_response_alg(),
             SigningAlgorithm::Rs256
         );
+    }
+
+    #[test]
+    fn introspection_encryption_needs_keys_and_round_trips() {
+        let settings = JweSettings {
+            alg: crate::JweAlgorithm::EcdhEs,
+            enc: crate::JweEncryption::A256Gcm,
+        };
+        // Without keys it cannot be registered.
+        let mut new = new_client(ClientType::Confidential);
+        new.introspection_encryption = Some(settings);
+        assert!(Client::register(new, Some(secret("s3cret").hash()), now()).is_err());
+
+        // A secret client may hold keys when it encrypts.
+        let mut new = new_client(ClientType::Confidential);
+        new.keys = Some(jwks());
+        new.introspection_encryption = Some(settings);
+        let mut client = Client::register(new, Some(secret("s3cret").hash()), now()).unwrap();
+        assert_eq!(client.introspection_encryption(), Some(settings));
+        let restored = Client::from_record(client.to_record());
+        assert_eq!(restored.introspection_encryption(), Some(settings));
+
+        // Unchanged by a plain update; the keys stay while it is set.
+        client.update(ClientUpdate::default(), now()).unwrap();
+        assert_eq!(client.introspection_encryption(), Some(settings));
+
+        // Some(None) removes it.
+        let remove = ClientUpdate {
+            introspection_encryption: Some(None),
+            ..Default::default()
+        };
+        client.update(remove, now()).unwrap();
+        assert_eq!(client.introspection_encryption(), None);
+
+        // Keys without encryption are rejected for a secret client again.
+        let mut new = new_client(ClientType::Confidential);
+        new.keys = Some(jwks());
+        assert!(Client::register(new, Some(secret("s3cret").hash()), now()).is_err());
+    }
+
+    #[test]
+    fn introspection_encryption_update_requires_keys() {
+        let settings = JweSettings {
+            alg: crate::JweAlgorithm::RsaOaep256,
+            enc: crate::JweEncryption::A128Gcm,
+        };
+        let mut client = Client::register(
+            new_client(ClientType::Confidential),
+            Some(secret("s3cret").hash()),
+            now(),
+        )
+        .unwrap();
+        let enable = ClientUpdate {
+            introspection_encryption: Some(Some(settings)),
+            ..Default::default()
+        };
+        assert!(matches!(
+            client.update(enable, now()),
+            Err(DomainError::InvalidValue { field: "keys", .. })
+        ));
+        let enable_with_keys = ClientUpdate {
+            keys: Some(jwks()),
+            introspection_encryption: Some(Some(settings)),
+            ..Default::default()
+        };
+        client.update(enable_with_keys, now()).unwrap();
+        assert_eq!(client.introspection_encryption(), Some(settings));
     }
 
     #[test]

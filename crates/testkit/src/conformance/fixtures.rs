@@ -65,6 +65,7 @@ pub(super) fn client_record(id: &str) -> ClientRecord {
         access_token_signing_alg: SigningAlgorithm::Rs256,
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_encryption: None,
         introspection_resources: Vec::new(),
         require_pushed_authorization_requests: false,
         status: ClientStatus::Active,
@@ -185,6 +186,23 @@ pub(super) fn issuer_record(id: &str, clients: &[&str]) -> TrustedIssuerRecord {
     }
 }
 
+pub(super) fn resource_uri(s: &str) -> ResourceUri {
+    ResourceUri::try_new(s.to_owned()).unwrap()
+}
+
+pub(super) fn resource_server_record(uri: &str) -> ResourceServerRecord {
+    ResourceServerRecord {
+        uri: resource_uri(uri),
+        keys: ClientKeys::Jwks(jwks_document()),
+        encryption: JweSettings {
+            alg: JweAlgorithm::EcdhEs,
+            enc: JweEncryption::A128Gcm,
+        },
+        created_at: t(0),
+        updated_at: t(1),
+    }
+}
+
 pub(super) fn mapping(issuer: &str, sub: &str, user: u128, at: i64) -> SubjectMapping {
     SubjectMapping {
         issuer_id: issuer_id(issuer),
@@ -244,9 +262,18 @@ pub(super) fn credential_key(
     created: i64,
     certificate: Option<CredentialCertificate>,
 ) -> CredentialSigningKey {
+    credential_key_for(kid, CredentialKeyUsage::Mdoc, created, certificate)
+}
+
+pub(super) fn credential_key_for(
+    kid: &str,
+    usage: CredentialKeyUsage,
+    created: i64,
+    certificate: Option<CredentialCertificate>,
+) -> CredentialSigningKey {
     CredentialSigningKey::from_record(CredentialSigningKeyRecord {
         kid: credential_kid(kid),
-        usage: CredentialKeyUsage::Mdoc,
+        usage,
         algorithm: SigningAlgorithm::Es256,
         sealed_private_key: SealedPrivateKey::new(vec![1, 2, 3, 4]).unwrap(),
         public_jwk: PublicJwk::try_new(format!(r#"{{"kid":"{kid}"}}"#)).unwrap(),

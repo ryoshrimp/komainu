@@ -50,6 +50,13 @@ pub struct AuthorizationServerMetadata {
     /// RFC 9701 §7. The `[signing]` algorithms; empty (and omitted) when signing is off.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub introspection_signing_alg_values_supported: Vec<&'static str>,
+    /// RFC 9701 §7. The `alg` values of an encrypted introspection response; present with the
+    /// signing algorithms.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub introspection_encryption_alg_values_supported: Vec<&'static str>,
+    /// RFC 9701 §7. The `enc` values of an encrypted introspection response.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub introspection_encryption_enc_values_supported: Vec<&'static str>,
     pub code_challenge_methods_supported: Vec<&'static str>,
     /// Always `true` (RFC 9207). Serialized after `code_challenge_methods_supported`.
     pub authorization_response_iss_parameter_supported: bool,
@@ -154,6 +161,8 @@ impl AuthorizationServerMetadata {
                 .chain(capabilities.extension_auth_signing_algs.iter().cloned())
                 .collect(),
             introspection_signing_alg_values_supported: Vec::new(),
+            introspection_encryption_alg_values_supported: Vec::new(),
+            introspection_encryption_enc_values_supported: Vec::new(),
             code_challenge_methods_supported: capabilities
                 .code_challenge_methods
                 .iter()

@@ -11,6 +11,54 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- Encrypted introspection responses (RFC 9701 §5): a client with `introspection_encryption` (a JWE
+  `alg` and `enc`, and `keys`) gets the JWT introspection response as a JWE (`cty` `JWT`) that
+  holds the signed `token-introspection+jwt`, encrypted to its keys. The CLI has
+  `client create` / `client update --introspection-encrypted-response-alg` and
+  `--introspection-encrypted-response-enc` (both or neither; `--jwks-file` / `--jwks-uri` can now
+  be used with them on a secret-authenticated client) and `client update
+  --no-introspection-encryption`. If the encryption fails the endpoint answers `server_error`.
+  The authorization server metadata has `introspection_encryption_alg_values_supported` and
+  `introspection_encryption_enc_values_supported`. Dynamic registration never sets it. The
+  PostgreSQL schema needs migration 0025.
+- Encrypted access tokens: when the client's JWT access token is for a resource server in the
+  registry, the token is a JWE (`cty` `JWT`) that holds the signed JWT, encrypted to that resource
+  server's key. A token for several resources is `invalid_target` (`a resource that requires
+  encrypted access tokens must be the only resource`) when one of them is a registered resource
+  server. If the encryption fails (no key, the `jwks_uri` cannot be fetched, the token is too long)
+  the token endpoint answers `server_error`, nothing is stored and the audit log gets
+  `token.encryption_failed`. Without registered resource servers nothing changes.
+- `komainu-resource-server`: `JwtVerifierBuilder::decryption_keys` and `decryption_enc` accept
+  encrypted access tokens (JWE with `cty` `JWT`; the default `enc` values are `A128GCM` and
+  `A256GCM`). `JwtVerifier` still accepts a plain JWT when it has keys. The crate re-exports
+  `DecryptionKey`, `KeyManagementAlgorithm` and `ContentEncryptionAlgorithm` with the feature
+  `jwt`, and `DEFAULT_MAX_ACCESS_TOKEN_LEN` (16384) is the default length limit of `JwtVerifier`
+  and `IntrospectionVerifier`.
+- The resource server registry: a resource server is registered per resource URI with its public
+  keys (`jwks` or `jwks_uri`) and the JWE `alg` and `enc` to encrypt to. `AdminService` has
+  `register_resource_server`, `update_resource_server`, `remove_resource_server`,
+  `get_resource_server` and `list_resource_servers`, and the audit kinds are
+  `resource_server.registered`, `resource_server.updated` and `resource_server.removed`
+  (no key material). `komainu resource-server register|update|remove|show|list` manages it.
+  `EncryptionKeyResolver` is the new `Dependencies::encryption_keys`; it takes an optional
+  `JwksFetcher` and a `Clock`, and has no public methods yet. The migration `0023` adds the table
+  `resource_servers`.
+- `StoreRequestDecryptionKeys` (feature `vci`): the `request-encryption` keys of the issuer key
+  store as a `DecryptionKeySource`, for `RequestEncryption::new`. `komainu credential-key create
+  --usage request-encryption` makes such a key; it takes no `--subject` and prints only the `kid`
+  (`{"kid": ...}` with `--format json`).
+- `CredentialKeyUsage::RequestEncryption` (`request-encryption`): an issuer key that decrypts VCI
+  Credential Requests. It is a P-256 key with no certificate, active from creation.
+  `CredentialKeyService::create_request_encryption_key` makes one and `decryption_keys` returns
+  them all, newest first, as `ECDH-ES` `DecryptionKey`s (cached for 60 seconds). `create` and
+  `current` with this usage fail with `CredentialKeyError::UnsupportedUsage`, and
+  `attach_certificate` with `CertificateNotUsed`. The migration `0022` allows the usage in
+  `credential_signing_keys` and keeps a certificate off its rows.
+- `komainu-jose` has the module `jwe`: JWE Compact Serialization (RFC 7516) with `encrypt`,
+  `decrypt`, `decrypt_with_any` and `peek_header`. The key management algorithms are `ECDH-ES`,
+  `ECDH-ES+A128KW` and `ECDH-ES+A256KW` on P-256 and `RSA-OAEP-256`; the content encryption
+  algorithms are `A128GCM` and `A256GCM`. `EncryptionKey`, `EncryptionKeySet` (which selects the
+  key to encrypt to) and `DecryptionKey` hold the keys. `zip` and `crit` are rejected.
 - The `komainu-status-list` crate: Token Status List
   ([draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21))
   for the Status Issuer and the Status Provider. `StatusList` packs 1, 2, 4 or 8 bits per status
@@ -312,6 +360,16 @@ a breaking change bumps the minor version.
   `0018_pushed_authorization_requests` adds the table of pushed requests (deleted when used and
   by `purge_expired`, counted in `PurgeCounts::pushed_authorization_requests`) and the client
   column `require_pushed_authorization_requests`.
+- `komainu-vci` encrypts the Credential Request and the Credential Response (OID4VCI 1.0
+  sections 8.2 and 8.3). `RequestEncryption` (with `DecryptionKeySource` and
+  `StaticDecryptionKeys`) and `ResponseEncryption` go to the metadata builder as
+  `credential_request_encryption` and `credential_response_encryption`. A Credential Request or a
+  Deferred Credential Request of `Content-Type: application/jwt` is a JWE that is decrypted with
+  the keys of the source, and `credential_response_encryption` encrypts the 200 and the 202 of both
+  endpoints as `application/jwt`; errors stay plaintext JSON. `CredentialIssuerMetadata::document`
+  gives the document with the public `jwks`, and the new accessors and
+  `MetadataError::ResponseEncryptionWithoutRequestEncryption` and
+  `MetadataError::EmptyEncryptionValues` go with them.
 
 - Attestation-Based Client Authentication
   ([draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-attestation-based-client-auth-12),
@@ -354,6 +412,45 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- Breaking (new members): `NewClient::introspection_encryption`, `ClientRecord::introspection_encryption`,
+  `ClientUpdate::introspection_encryption`, `RegisterClient::introspection_encryption` and
+  `ClientView::introspection_encryption`. Code that builds these with a struct literal no longer
+  compiles.
+- A client that authenticates with a secret can now have `keys` when it has
+  `introspection_encryption` (before, only `private_key_jwt` and extension methods could). The
+  migration `0025` rebuilds the `clients_keys_check` constraint for this. Removing the encryption
+  (`ClientUpdate::introspection_encryption: Some(None)`, `client update
+  --no-introspection-encryption`) also removes the keys of a secret-authenticated client.
+- Access token length: a token is now accepted up to 16384 bytes (`OpaqueToken`,
+  `JwtVerifier` and `IntrospectionVerifier`, was 8192), and the server issues a token of up to
+  15360 bytes at most (a longer one is `server_error`; with encryption, audit
+  `token.encryption_failed` with `reason` `too_long`). The limits of DPoP proofs and VCI proofs stay
+  8192. The form body limit stays 16384.
+- Introspection returns `jti` from the value stored with the access token. Tokens issued before
+  the migration `0024` have no stored `jti`, so Introspection omits `jti` for them until they expire
+  (`access_token_ttl`). The migration `0024` adds the nullable column `access_tokens.jti`.
+- Breaking (new members): `AccessTokenRecord::jti` (a new public field), `AuditKind::TokenEncryptionFailed`
+  and `InvalidTargetReason::EncryptionRequiresSingleAudience`. Code that builds an
+  `AccessTokenRecord` with a struct literal or matches `AuditKind` exhaustively no longer compiles.
+- Breaking (new members; `AuditKind` is exhaustive): `UnitOfWork::resource_servers` (implement it
+  in your own unit of work), `Dependencies::encryption_keys`, and
+  `AuditKind::ResourceServerRegistered`, `ResourceServerUpdated` and `ResourceServerRemoved`. An
+  exhaustive `match` on `AuditKind` no longer compiles.
+- `komainu credential-key create` without `--subject` for `mdoc` or `sd-jwt-vc` now fails with
+  `error: --subject is required for <usage>` (exit code 2) from the command, not with the usage
+  message of the argument parser.
+- **Breaking:** `komainu-vci`: `CredentialIssuerMetadata` is no longer `Eq` (it is still
+  `PartialEq`) and no longer implements `IntoResponse`, because the keys of the request encryption
+  are read asynchronously. `router()` serves `document()`. `Serialize` leaves out
+  `credential_request_encryption.jwks`; serve `document()` instead.
+- `komainu-vci`: `komainu_vci::BoxFuture` is available when neither the feature
+  `credential-offer` nor `credential-endpoint` is on (it is the same type as `komainu_resource_server::BoxFuture`).
+- `komainu_jose::JoseError` has a new variant, `DecryptionFailed` (the type is `#[non_exhaustive]`,
+  so adding it is compatible).
+- Breaking (new value; `CredentialKeyUsage` is exhaustive): `CredentialKeyUsage::RequestEncryption`.
+  An exhaustive `match` on this enum no longer compiles. `CredentialKeyError` is
+  `#[non_exhaustive]`, so its new variants `UnsupportedUsage` and `CertificateNotUsed` are
+  compatible.
 - `BuildError::MissingKeySealer` now reads "a key sealer is required when signing or credential keys are enabled; call KomainuBuilder::key_sealer", because `KomainuBuilder::credential_keys` needs a key sealer too.
 - Breaking: `GrantType`, `TokenEndpointAuthMethod`, `GrantOrigin`, `AuthorizationDetailStage` and
   `AuthorizationDetailContext` are no longer `Copy` (they have new values that hold a name). Use

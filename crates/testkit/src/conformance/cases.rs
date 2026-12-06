@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 42] = [
+pub(super) static CASES: [StoreCase; 45] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -60,6 +60,7 @@ pub(super) static CASES: [StoreCase; 42] = [
     case!(client_access_token_format_roundtrip),
     case!(client_introspection_allowed_roundtrip),
     case!(client_introspection_signed_response_alg_roundtrip),
+    case!(client_introspection_encryption_roundtrip),
     case!(client_introspection_resources_roundtrip),
     case!(client_require_pushed_authorization_requests_roundtrip),
     case!(deferred_authorization_error_roundtrip),
@@ -77,6 +78,7 @@ pub(super) static CASES: [StoreCase; 42] = [
     case!(private_key_jwt_client_and_jwt_bearer_grant_roundtrip),
     case!(trusted_issuer_roundtrip),
     case!(subject_mapping_roundtrip),
+    case!(resource_server_roundtrip),
     case!(used_assertion_replay),
     case!(dpop_client_and_jkt_updates_roundtrip),
     case!(signing_key_roundtrip_and_order),
@@ -88,6 +90,7 @@ pub(super) static CASES: [StoreCase; 42] = [
     case!(credential_signing_key_roundtrip_and_order),
     case!(credential_signing_key_duplicate_kid_is_conflict),
     case!(credential_signing_key_set_certificate_and_delete),
+    case!(credential_signing_key_request_encryption_roundtrip),
 ];
 
 async fn seed_client_in(uow: &mut dyn UnitOfWork, id: &str) -> CaseResult {
@@ -279,6 +282,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         authorization_details: AuthorizationDetails::none(),
         issued_at: t(0),
         expires_at: t(3600),
+        jti: Some("jti-1".to_owned()),
     };
     let refresh = RefreshTokenRecord {
         dpop_jkt: Some(jkt()),
@@ -640,6 +644,7 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
         authorization_details: AuthorizationDetails::none(),
         issued_at: t(0),
         expires_at: t(3600),
+        jti: None,
     };
     {
         let mut uow = store.begin().await?;
@@ -783,6 +788,7 @@ async fn authorization_details_roundtrip(store: Store) -> CaseResult {
         authorization_details: details.clone(),
         issued_at: t(0),
         expires_at: t(3600),
+        jti: None,
     };
     {
         let mut uow = store.begin().await?;
@@ -1172,6 +1178,64 @@ async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> Cas
     Ok(())
 }
 
+async fn client_introspection_encryption_roundtrip(store: Store) -> CaseResult {
+    let mut record = client_record("c1");
+    record.keys = Some(ClientKeys::Jwks(jwks_document()));
+    record.introspection_encryption = Some(JweSettings {
+        alg: JweAlgorithm::EcdhEsA128Kw,
+        enc: JweEncryption::A256Gcm,
+    });
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert with introspection_encryption"
+    );
+    record.introspection_encryption = Some(JweSettings {
+        alg: JweAlgorithm::RsaOaep256,
+        enc: JweEncryption::A128Gcm,
+    });
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after changing introspection_encryption"
+    );
+    // `Some(None)` of `ClientUpdate`: the settings go away and the client reads back without them.
+    let mut client = uow
+        .clients()
+        .find(&record.id)
+        .await?
+        .ok_or_else(|| CaseFailure::new("the client is missing"))?;
+    client
+        .update(
+            ClientUpdate {
+                introspection_encryption: Some(None),
+                ..Default::default()
+            },
+            t(2),
+        )
+        .map_err(|e| CaseFailure::new(format!("Client::update failed: {e}")))?;
+    uow.clients().update(&client).await?;
+    record.introspection_encryption = None;
+    let read = uow.clients().find(&record.id).await?.map(|c| c.to_record());
+    ensure_eq!(
+        read.as_ref().map(|r| r.introspection_encryption),
+        Some(None),
+        "clients().find after removing introspection_encryption"
+    );
+    Ok(())
+}
+
 async fn client_introspection_resources_roundtrip(store: Store) -> CaseResult {
     let uri = |v: &str| ResourceUri::try_new(v).unwrap();
     let mut record = client_record("c1");
@@ -1241,6 +1305,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(expires),
+            jti: None,
         })
     };
     let code = |n: u8, expires: i64| {
@@ -1957,6 +2022,141 @@ async fn trusted_issuer_roundtrip(store: Store) -> CaseResult {
     Ok(())
 }
 
+async fn resource_server_roundtrip(store: Store) -> CaseResult {
+    let first = resource_server_record("https://a.example.com");
+    let second = resource_server_record("https://b.example.com/v1");
+    {
+        let mut uow = store.begin().await?;
+        uow.resource_servers()
+            .insert(&ResourceServer::from_record(first.clone()))
+            .await?;
+        uow.resource_servers()
+            .insert(&ResourceServer::from_record(second.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.resource_servers()
+            .find(&first.uri)
+            .await?
+            .map(|r| r.to_record()),
+        Some(first.clone()),
+        "resource_servers().find"
+    );
+    ensure_eq!(
+        uow.resource_servers()
+            .find_for_update(&first.uri)
+            .await?
+            .map(|r| r.to_record()),
+        Some(first.clone()),
+        "resource_servers().find_for_update"
+    );
+    ensure!(
+        uow.resource_servers()
+            .find(&resource_uri("https://none.example.com"))
+            .await?
+            .is_none(),
+        "resource_servers().find of an unknown URI returned a row"
+    );
+    ensure!(
+        matches!(
+            uow.resource_servers()
+                .insert(&ResourceServer::from_record(first.clone()))
+                .await,
+            Err(StoreError::Conflict)
+        ),
+        "inserting a resource server with an existing URI must return StoreError::Conflict"
+    );
+    drop(uow);
+
+    // find_many returns the registered ones in ascending URI order; empty input is empty.
+    let mut uow = store.begin().await?;
+    let found: Vec<_> = uow
+        .resource_servers()
+        .find_many(&[
+            second.uri.clone(),
+            resource_uri("https://none.example.com"),
+            first.uri.clone(),
+        ])
+        .await?
+        .iter()
+        .map(|r| r.to_record().uri)
+        .collect();
+    ensure_eq!(
+        found,
+        vec![first.uri.clone(), second.uri.clone()],
+        "resource_servers().find_many"
+    );
+    ensure!(
+        uow.resource_servers().find_many(&[]).await?.is_empty(),
+        "resource_servers().find_many of no URIs must be empty"
+    );
+
+    // update replaces the keys and the encryption settings
+    let mut changed = first.clone();
+    changed.keys =
+        ClientKeys::JwksUri(JwksUri::try_new("https://a.example.com/jwks".to_owned()).unwrap());
+    changed.encryption = JweSettings {
+        alg: JweAlgorithm::RsaOaep256,
+        enc: JweEncryption::A256Gcm,
+    };
+    changed.updated_at = t(5);
+    uow.resource_servers()
+        .update(&ResourceServer::from_record(changed.clone()))
+        .await?;
+    ensure_eq!(
+        uow.resource_servers()
+            .find(&first.uri)
+            .await?
+            .map(|r| r.to_record()),
+        Some(changed.clone()),
+        "resource_servers().find after update"
+    );
+    let uris = |rows: Vec<ResourceServer>| -> Vec<ResourceUri> {
+        rows.iter().map(|r| r.uri().clone()).collect()
+    };
+    let rows = uow
+        .resource_servers()
+        .list(&ListPage {
+            after: None,
+            limit: 1,
+        })
+        .await?;
+    ensure_eq!(
+        uris(rows),
+        vec![first.uri.clone()],
+        "resource_servers().list limit 1"
+    );
+    let rows = uow
+        .resource_servers()
+        .list(&ListPage {
+            after: Some(first.uri.clone()),
+            limit: 10,
+        })
+        .await?;
+    ensure_eq!(
+        uris(rows),
+        vec![second.uri.clone()],
+        "resource_servers().list after the first URI"
+    );
+
+    // delete reports whether a row was removed
+    ensure!(
+        uow.resource_servers().delete(&first.uri).await?,
+        "resource_servers().delete of an existing row must return true"
+    );
+    ensure!(
+        !uow.resource_servers().delete(&first.uri).await?,
+        "resource_servers().delete of a missing row must return false"
+    );
+    ensure!(
+        uow.resource_servers().find(&first.uri).await?.is_none(),
+        "resource_servers().find after delete"
+    );
+    Ok(())
+}
+
 async fn subject_mapping_roundtrip(store: Store) -> CaseResult {
     let issuer = issuer_id("https://a.example.com");
     {
@@ -2235,6 +2435,29 @@ async fn credential_signing_key_set_certificate_and_delete(store: Store) -> Case
     Ok(())
 }
 
+async fn credential_signing_key_request_encryption_roundtrip(store: Store) -> CaseResult {
+    // A `request-encryption` key has no certificate and is stored and read back as it is.
+    let key = credential_key_for("e", CredentialKeyUsage::RequestEncryption, 5, None);
+    let mut uow = store.begin().await?;
+    uow.credential_signing_keys().insert(&key).await?;
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.credential_signing_keys().list().await?,
+        vec![key.clone()],
+        "list of a request-encryption key"
+    );
+    ensure_eq!(
+        uow.credential_signing_keys()
+            .get(&credential_kid("e"))
+            .await?,
+        Some(key),
+        "get of a request-encryption key"
+    );
+    Ok(())
+}
+
 async fn signing_key_duplicate_kid_is_conflict(store: Store) -> CaseResult {
     let mut uow = store.begin().await?;
     uow.signing_keys()
@@ -2507,6 +2730,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
             authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(5000),
+            jti: None,
         }))
         .await?;
     uow.authorization_requests()
@@ -2854,6 +3078,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
             authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(5000),
+            jti: None,
         }))
         .await?;
     uow.refresh_tokens()

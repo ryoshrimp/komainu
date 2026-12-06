@@ -61,6 +61,8 @@ pub enum InvalidTargetReason {
     NoLongerAllowed,
     /// The client gets JWT access tokens, which need an audience, and there is none.
     JwtRequiresResource,
+    /// The audience includes a resource server that wants encrypted tokens, and has more than one value.
+    EncryptionRequiresSingleAudience,
 }
 
 impl TokenError {

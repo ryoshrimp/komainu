@@ -101,6 +101,9 @@ async fn execute(cli: Cli) -> Result<(), Exit> {
         Command::Client(command) => admin(settings, AdminCommand::Client(command)).await,
         Command::User(command) => admin(settings, AdminCommand::User(command)).await,
         Command::Issuer(command) => admin(settings, AdminCommand::Issuer(command)).await,
+        Command::ResourceServer(command) => {
+            admin(settings, AdminCommand::ResourceServer(command)).await
+        }
         Command::AccessToken(command) => admin(settings, AdminCommand::AccessToken(command)).await,
         Command::Key(command) => {
             if settings.key_sealer.is_none() {

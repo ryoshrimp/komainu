@@ -34,7 +34,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - Introspection 応答のキャッシュ。キャッシュすると失効の反映が遅れる。
 - JWT 検証での失効の検知。手元の検証では分からない。寿命を短くするか Introspection を使う。
 - JWT 検証での、期限切れ鍵の使い続け、`Cache-Control` の解釈、背景での鍵の取得。期限切れの鍵は取得に失敗しても使わない。取得は検証の要求で遅延して行う。
-- JWE の復号。
+- `IntrospectionVerifier` が暗号化した Introspection 応答を求めること。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（[changes/jwe](../changes/jwe/README.md)）。
 - 取得先アドレスの制限（SSRF 対策）。URL は RS の運用者が設定する値で、プライベートアドレスの AS も使えるようにする。
 - ファサード crate `komainu` からの JWT・Introspection の検証器の再エクスポート。別プロセスの RS が AS 一式に依存しなくて済むようにする。
 - 認証が任意の（匿名を許す）エンドポイント。
@@ -164,7 +164,7 @@ MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_s
 
 #### 検証の手順
 
-RFC 9068 §4 に沿う。`jws::peek_header` で署名を確かめずにヘッダーを読み（`max_token_len`、既定 8192 を超えるトークンは `None`）、次を確かめる。
+RFC 9068 §4 に沿う。トークンの `.` が 4 つ（5 部分）なら JWE として先に復号する（`decryption_keys` がないか長さが上限を超えれば `None`。`decrypt_with_any` に失敗するか、ヘッダーの `cty` が `JWT`（大文字小文字を区別しない）でなければ `None`。中身の JWT を次の手順にかける）。`jws::peek_header` で署名を確かめずにヘッダーを読み（`max_token_len`、既定 16384（`DEFAULT_MAX_ACCESS_TOKEN_LEN`）を超えるトークンは `None`）、次を確かめる。
 
 - `typ` が `at+jwt`（`application/at+jwt` も可、大文字小文字を区別しない）。
 - `alg` が、ビルダーに必須で渡した許可リスト（`Algorithm::Rs256`、`Es256` のみ）にある。既定のアルゴリズムはない。許可したアルゴリズムの鍵だけを署名の検証に渡す。
@@ -210,7 +210,7 @@ RFC 9068 §4 に沿う。`jws::peek_header` で署名を確かめずにヘッダ
 - `active` が false なら `None`。`active` が欠ける、bool でない、`client_id` と `exp` と `aud` のどれかがない、`token_type` が `Bearer` でない（あるときだけ、大文字小文字を区別しない）、`exp` が leeway（既定 60 秒、最大 3600 秒）を超えて過去、もまた `None`。
 - `cnf` は JWT と同じ規則で読む。ただし `introspection` の feature は `komainu-jose` に依存しないので、`jwk` は `Unsupported` にする。
 - `sub` がないか `client_id` と同じなら `subject` は `None`。scope は JWT 検証と同じ解析を使う。
-- `max_token_len`（既定 8192）を超えるトークンは AS に問い合わせず `None`。
+- `max_token_len`（既定 16384）を超えるトークンは AS に問い合わせず `None`。
 - 接続、timeout、200 以外（3xx、400、401 を含む）、本文が大きすぎる、JSON のオブジェクトでないときは `IntrospectionError`（`Unavailable`、`Status` など）を `VerifyError` に包み、500 にする。
 - 応答はキャッシュしない。検証 2 回は AS への要求 2 回で、失効が即座に効く。
 

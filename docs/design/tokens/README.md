@@ -32,19 +32,19 @@
 ### やらないこと
 
 - JWT に `auth_time`・`acr`・`amr`・`groups`・`roles`・`entitlements` などの任意クレームを入れない。認証コンテキストは #34 が扱う
-- JWT アクセストークンと JWT 形式の Introspection 応答を暗号化（JWE）しない。`komainu-jose` に JWE がなく、新しい依存を足さない方針である。RFC 9701 §6 の暗号化応答のメタデータには対応しない（#145）
+- JWE の暗号化は、リソースサーバー（RS）の登録簿に載せた RS 向けの JWT アクセストークンと、`introspection_encrypted_response_alg` / `enc` を設定したクライアント向けの JWT 形式の Introspection 応答だけである。設計と契約は [changes/jwe](../changes/jwe/README.md)（#145）。それ以外のトークンは署名だけで、暗号化しない。DCR と CIMD で Introspection の暗号化を登録することはできない
 - resource に応じて scope を縮小（downscoping）しない。トークンの `scope` は認可した値のままである（#146）
 - アクセストークンの有効期間をクライアントごとに持たない。全クライアントで `access_token_ttl` を共通に使う（#144）
 - リフレッシュトークンを Introspection の対象にしない。リソースサーバーはリフレッシュトークンを持たず、他人のリフレッシュトークンの状態を見せないためである
 - Bearer トークンによる Introspection 呼び出し元の認証、public client による呼び出しを許さない
 - `/introspect` に CORS、レート制限、応答のキャッシュを付けない。成功した Introspection は監査に残さない。リソースサーバーが要求ごとに呼ぶので、監査の表が膨らむためである。メトリクスで数える
 - `resource` の正規化をしない。入力のまま保存し、バイト単位で完全一致を見る
-- サーバー全体のリソースの登録簿を持たない。許可する resource はクライアントごとの一覧である
+- 許可する resource を決めるサーバー全体の登録簿を持たない。許可する resource はクライアントごとの一覧である。RS の登録簿（`resource_servers`）はアクセストークンの暗号化の鍵を引くためだけにあり、許可の判定には使わない（[changes/jwe](../changes/jwe/README.md)）
 - クライアントによる形式の選択（登録メタデータで選ぶこと）を認めない。リソースサーバーが検証できる形式は運用者が知っている
 
 ## 3. 構成
 
-- `komainu-domain`: `Client` の不変条件、`ResourceUri`（Resource URI の検証）、`OpaqueToken`（1〜8192 バイト）、`AccessToken`（audience を持つ）、`Grant`（対象 resource を持つ）。
+- `komainu-domain`: `Client` の不変条件、`ResourceUri`（Resource URI の検証）、`OpaqueToken`（1〜16384 バイト）、`AccessToken`（audience を持つ）、`Grant`（対象 resource を持つ）。
 - `komainu-application`: `TokenService`（`token/` にトークン発行、`introspect`、`introspect_jwt`、`revoke`、`verify_access_token`）。JWT の組み立ては `token/access_jwt.rs`、audience の決定は `token/target.rs`。`admin`（クライアントの登録・更新と、起動時の検査用の問い合わせ）、`config`（DCR と CIMD のポリシーの検査）。
 - `komainu-http`: `POST /introspect`、`POST /revoke`、エラー応答の組み立て（`oauth_error.rs`）、メトリクス。`/revoke` は CORS に対応する（→ [core §4.21](../core/README.md#ブラウザベースのアプリcors)）。
 - `komainu-jose`: JWT の署名と、提示された JWT のペイロードの署名なしの読み取り（`jwt::peek_unverified`）。
@@ -101,7 +101,7 @@ flowchart LR
 
 #### 発行できないとき
 
-署名サービスがない、アルゴリズムが有効でない、有効な鍵がない、署名に失敗した、トークンが 8192 バイトを超える、のどれでも `server_error`（500）になる。作業単位を commit しないので、グラントもトークンも残らず、認可コードは未使用のままである。目安として、audience 10 件（各 255 バイト）、RS256、短いスコープは 8192 バイトに収まる。
+署名サービスがない、アルゴリズムが有効でない、有効な鍵がない、署名に失敗した、トークンが 15360 バイト（受け取り側の上限 16384 から 1024 を引いた値）を超える、暗号化する RS の鍵を得られない・暗号化に失敗した、のどれでも `server_error`（500）になる。作業単位を commit しないので、グラントもトークンも残らず、認可コードは未使用のままである。目安として、audience 10 件（各 255 バイト）、RS256、短いスコープは 8192 バイトに収まる。暗号化したトークン（JWE）は鍵の包み方と enc で長さが変わるが、同じ 15360 バイトを超えたら発行しない（[changes/jwe](../changes/jwe/README.md)）。
 
 署名鍵の取り出し（`AccessTokenSigners::prepare`）は、作業単位を開く前に行う。鍵のキャッシュ（60 秒）が切れると接続をもう 1 本使うため、作業単位の中で呼ぶと、同時要求で接続プールが詰まる。代わりに、`[signing]` が有効なら opaque の要求にもキャッシュの確認がかかる（60 秒に 1 回、DB を読む）。
 
@@ -174,7 +174,7 @@ JWT のハッシュも `access_tokens` に保存するので、`/revoke`、認�
 
 `ApplicationConfig::validate` は、`signing.retire_overlap >= access_token_ttl` を求める。退役した鍵でも、発行済みの JWT が期限まで検証できるためである。
 
-`OpaqueToken` の上限は 8192 バイトである。提示されたトークンを解析する入口が 1 つなので、JWT 用の別の型を作らない。client secret・認可コード・リフレッシュトークン・cookie・フォームの解析にもこの上限が及ぶが、いずれもハッシュで照合するだけなので害はない。
+`OpaqueToken` の上限は 16384 バイトである（暗号化したアクセストークンを受け取れるように 8192 から上げた。発行するトークンの上限は 15360 バイトで、フォームの本文の上限 16384 の中に必ず収まる）。提示されたトークンを解析する入口が 1 つなので、JWT 用の別の型を作らない。client secret・認可コード・リフレッシュトークン・cookie・フォームの解析にもこの上限が及ぶが、いずれもハッシュで照合するだけなので害はない。
 
 ### 4.4 Introspection
 
@@ -390,7 +390,7 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 
 ### 長いトークンを `OpaqueToken` の上限の拡張で受ける
 
-- 決めたこと: `OpaqueToken` の上限を 512 から 8192 バイトにする。
+- 決めたこと: `OpaqueToken` の上限を 512 から 8192 バイトにする（のちに JWE のアクセストークンのために 16384 バイトに上げた。[changes/jwe](../changes/jwe/README.md)）。
 - 理由: 提示されたトークンを解析する入口が 1 つなので、最小の変更で済む。
 - 却下した案: JWT 用の別の型を作る（`/revoke` で形式の判別が要る）。
 - 出どころ: #29
@@ -523,9 +523,9 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 
 ### JWT 応答を暗号化しない
 
-- 決めたこと: 暗号化（JWE）をしない。
-- 理由: `komainu-jose` に JWE がなく、新しい依存を足さない方針である。
-- 却下した案: JWE を自作する。
+- 決めたこと: 当初は暗号化（JWE）をしなかった。のちに、Introspection 応答はクライアントの `introspection_encrypted_response_alg` / `enc` で暗号化できるようにした（[changes/jwe](../changes/jwe/README.md)）。
+- 当初の理由: `komainu-jose` に JWE がなく、新しい依存を足さない方針だった。
+- 当初却下した案: JWE を自作する。のちに `komainu-jose::jwe` として RustCrypto の部品で自作した（新しい crate は足していない）。
 - 出どころ: #29（PR #65）
 
 ### トークンの失効をグラント単位にする
@@ -560,4 +560,4 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 | `AuditKind` と `RevocationReason` を `#[non_exhaustive]` にするかを、0.1.0 の前に決める | #92 |
 | resource に応じて scope を縮小するかを決める | #146 |
 | アクセストークンの有効期間をクライアントごとに持たせるかを決める | #144 |
-| JWT アクセストークンと JWT 形式の Introspection 応答の暗号化（RFC 9701 §6 の `introspection_encrypted_response_alg` / `enc`）と JWE に対応するかを決める | #145 |
+| ~~JWT アクセストークンと JWT 形式の Introspection 応答の暗号化に対応するかを決める~~ 解決: 対応した（[changes/jwe](../changes/jwe/README.md)） | #145 |
