@@ -135,6 +135,8 @@ pub enum AuditKind {
     ResourceServerUpdated,
     /// A resource server was removed.
     ResourceServerRemoved,
+    /// An access token could not be encrypted for its resource server.
+    TokenEncryptionFailed,
 }
 
 impl AuditKind {
@@ -193,6 +195,7 @@ impl AuditKind {
             Self::ResourceServerRegistered => "resource_server.registered",
             Self::ResourceServerUpdated => "resource_server.updated",
             Self::ResourceServerRemoved => "resource_server.removed",
+            Self::TokenEncryptionFailed => "token.encryption_failed",
         }
     }
 }

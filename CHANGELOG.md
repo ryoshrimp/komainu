@@ -11,6 +11,19 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- Encrypted access tokens: when the client's JWT access token is for a resource server in the
+  registry, the token is a JWE (`cty` `JWT`) that holds the signed JWT, encrypted to that resource
+  server's key. A token for several resources is `invalid_target` (`a resource that requires
+  encrypted access tokens must be the only resource`) when one of them is a registered resource
+  server. If the encryption fails (no key, the `jwks_uri` cannot be fetched, the token is too long)
+  the token endpoint answers `server_error`, nothing is stored and the audit log gets
+  `token.encryption_failed`. Without registered resource servers nothing changes.
+- `komainu-resource-server`: `JwtVerifierBuilder::decryption_keys` and `decryption_enc` accept
+  encrypted access tokens (JWE with `cty` `JWT`; the default `enc` values are `A128GCM` and
+  `A256GCM`). `JwtVerifier` still accepts a plain JWT when it has keys. The crate re-exports
+  `DecryptionKey`, `KeyManagementAlgorithm` and `ContentEncryptionAlgorithm` with the feature
+  `jwt`, and `DEFAULT_MAX_ACCESS_TOKEN_LEN` (16384) is the default length limit of `JwtVerifier`
+  and `IntrospectionVerifier`.
 - The resource server registry: a resource server is registered per resource URI with its public
   keys (`jwks` or `jwks_uri`) and the JWE `alg` and `enc` to encrypt to. `AdminService` has
   `register_resource_server`, `update_resource_server`, `remove_resource_server`,
@@ -389,6 +402,17 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- Access token length: a token is now accepted up to 16384 bytes (`OpaqueToken`,
+  `JwtVerifier` and `IntrospectionVerifier`, was 8192), and the server issues a token of up to
+  15360 bytes at most (a longer one is `server_error`; with encryption, audit
+  `token.encryption_failed` with `reason` `too_long`). The limits of DPoP proofs and VCI proofs stay
+  8192. The form body limit stays 16384.
+- Introspection returns `jti` from the value stored with the access token. Tokens issued before
+  the migration `0024` have no stored `jti`, so Introspection omits `jti` for them until they expire
+  (`access_token_ttl`). The migration `0024` adds the nullable column `access_tokens.jti`.
+- Breaking (new members): `AccessTokenRecord::jti` (a new public field), `AuditKind::TokenEncryptionFailed`
+  and `InvalidTargetReason::EncryptionRequiresSingleAudience`. Code that builds an
+  `AccessTokenRecord` with a struct literal or matches `AuditKind` exhaustively no longer compiles.
 - Breaking (new members; `AuditKind` is exhaustive): `UnitOfWork::resource_servers` (implement it
   in your own unit of work), `Dependencies::encryption_keys`, and
   `AuditKind::ResourceServerRegistered`, `ResourceServerUpdated` and `ResourceServerRemoved`. An

@@ -675,14 +675,16 @@ impl TokenService {
                 .with_grant_type(&GrantType::Extension(name.clone())),
         )
         .await?;
-        let response = self
+        let response = match self
             .issue_tokens(
+                ctx,
                 uow,
                 client,
                 &grant,
                 (scope, audiences, issued_details),
                 decision.refresh_token,
                 IssueAt {
+                    grant_type: &GrantType::Extension(name.clone()),
                     now,
                     signers,
                     access_jkt: dpop,
@@ -690,7 +692,11 @@ impl TokenService {
                     instance_jkt: instance_key,
                 },
             )
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return error.into_step(),
+        };
         Ok(self.issued(ctx, client, &grant, response))
     }
 

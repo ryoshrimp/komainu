@@ -24,7 +24,6 @@ pub(crate) fn jose_alg(alg: JweAlgorithm) -> KeyManagementAlgorithm {
 }
 
 /// Converts the domain's `enc` to the JOSE type.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn jose_enc(enc: JweEncryption) -> ContentEncryptionAlgorithm {
     match enc {
         JweEncryption::A128Gcm => ContentEncryptionAlgorithm::A128Gcm,
@@ -34,7 +33,6 @@ pub(crate) fn jose_enc(enc: JweEncryption) -> ContentEncryptionAlgorithm {
 
 /// Why no encryption key could be selected.
 #[derive(Debug, thiserror::Error)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum EncryptionKeyError {
     #[error("no fetcher is configured for jwks_uri")]
     NoFetcher,
@@ -81,7 +79,6 @@ impl EncryptionKeyResolver {
     /// the cache (valid for `JWKS_CACHE_TTL`); when the cached keys hold none that fits, the
     /// JWK Set is fetched once more, unless the last fetch was less than
     /// `JWKS_MIN_REFETCH_INTERVAL` ago.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn key_for(
         &self,
         keys: &ClientKeys,

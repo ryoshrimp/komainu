@@ -310,8 +310,9 @@ impl KomainuBuilder {
     ///
     /// `credential_identifiers` make the access token larger: with up to 10 elements of 10
     /// identifiers of 64 bytes each, a JWT access token can reach about 9 KB. The default token
-    /// length limit of the `komainu-resource-server` JWT and introspection verifiers is 8192
-    /// bytes, so raise it there when you use many elements and identifiers.
+    /// length limit of the `komainu-resource-server` JWT and introspection verifiers is 16384
+    /// bytes, and the server refuses to issue an access token longer than 15360 bytes (a
+    /// `server_error`), so keep the elements and identifiers within that.
     pub fn credential_datasets(mut self, datasets: Arc<dyn CredentialDatasets>) -> Self {
         self.credential_datasets = Some(datasets);
         self

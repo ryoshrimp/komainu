@@ -137,7 +137,7 @@ impl IntrospectionVerifier {
             endpoint,
             credentials,
             leeway: Duration::from_secs(60),
-            max_token_len: 8192,
+            max_token_len: crate::DEFAULT_MAX_ACCESS_TOKEN_LEN,
             cache_ttl: Duration::from_secs(3600),
             min_refetch_interval: Duration::from_secs(60),
             http_timeout: Duration::from_secs(5),
@@ -237,7 +237,7 @@ impl IntrospectionVerifierBuilder {
     }
 
     /// Longest token sent to the endpoint, in bytes. Longer tokens are rejected without a
-    /// request. Default 8192, at least 1.
+    /// request. Default 16384, at least 1.
     pub fn max_token_len(mut self, len: usize) -> Self {
         self.max_token_len = len;
         self

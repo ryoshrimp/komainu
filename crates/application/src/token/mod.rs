@@ -16,6 +16,7 @@ use komainu_domain::{
     Secret, Subject, TokenEndpointAuthMethod, UserId,
 };
 use komainu_jose::dpop::{DpopValidation, normalize_htu, verify_proof};
+use komainu_jose::jwe::{self, EncryptOptions};
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
 use komainu_jose::{JwkSet, jwt};
 
@@ -41,6 +42,7 @@ use crate::authorization_details::{narrow, validate_new};
 use crate::client_metadata::{ResolveEndpoint, ResolveError};
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
+use crate::encryption::{EncryptionKeyError, jose_enc};
 use crate::ids::{new_opaque_token, new_uuid_v7};
 use crate::port::{
     AssertionKind, AuthorizationDetailEnrichContext, AuthorizationDetailEnrichError,
@@ -56,7 +58,10 @@ use komainu_domain::{ClientType, TokenHash};
 use std::sync::Arc;
 use time::OffsetDateTime;
 
-use access_jwt::{ACCESS_TOKEN_TYP, AccessTokenClaims, AccessTokenSigners, IssueAt};
+use access_jwt::{
+    ACCESS_TOKEN_TYP, AccessTokenClaims, AccessTokenSigners, IssueAt, MAX_ISSUED_ACCESS_TOKEN_LEN,
+    within_issue_limit,
+};
 use auth::presented_method;
 pub(crate) use auth::{AuthMethodRegistry, AuthenticatedClient};
 pub(crate) use grant::GrantRegistry;
@@ -654,12 +659,6 @@ impl TokenService {
             .iter()
             .map(|a| a.as_str().to_owned())
             .collect();
-        let mut jti = None;
-        if raw.contains('.')
-            && let Ok(claims) = jwt::peek_unverified(&raw, 8192)
-        {
-            jti = claims.jti;
-        }
         let introspection = Introspection::Active(IntrospectedToken {
             dpop_jkt: access.dpop_jkt().cloned(),
             scope: access.scope().clone(),
@@ -670,7 +669,7 @@ impl TokenService {
             issuer: self.own_issuer().to_owned(),
             audiences,
             authorization_details: access.authorization_details().clone(),
-            jti,
+            jti: access.jti().map(str::to_owned),
         });
         Ok((introspection, client, now))
     }
@@ -1180,14 +1179,16 @@ impl TokenService {
         // The grant goes first: tokens and the code reference it.
         uow.grants().insert(&grant).await?;
         uow.authorization_codes().update(&code).await?;
-        let response = self
+        let response = match self
             .issue_tokens(
+                ctx,
                 uow,
                 client,
                 &grant,
                 (grant.scope().clone(), audiences, issued_details),
                 true,
                 IssueAt {
+                    grant_type: &GrantType::AuthorizationCode,
                     now,
                     signers,
                     access_jkt: dpop,
@@ -1195,7 +1196,11 @@ impl TokenService {
                     instance_jkt: instance_key,
                 },
             )
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return error.into_step(),
+        };
         Ok(self.issued(ctx, client, &grant, response))
     }
 
@@ -1315,14 +1320,16 @@ impl TokenService {
         // The grant goes first: the code references it.
         uow.grants().insert(&grant).await?;
         uow.pre_authorized_codes().update(&code).await?;
-        let response = self
+        let response = match self
             .issue_tokens(
+                ctx,
                 uow,
                 client,
                 &grant,
                 (ScopeSet::empty(), audiences, issued_details),
                 true,
                 IssueAt {
+                    grant_type: &GrantType::PreAuthorizedCode,
                     now,
                     signers,
                     access_jkt: dpop,
@@ -1330,7 +1337,11 @@ impl TokenService {
                     instance_jkt: instance_key,
                 },
             )
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return error.into_step(),
+        };
         Ok(self.issued(ctx, client, &grant, response))
     }
 
@@ -1377,14 +1388,16 @@ impl TokenService {
                 .with_grant_type(&GrantType::ClientCredentials),
         )
         .await?;
-        let response = self
+        let response = match self
             .issue_tokens(
+                ctx,
                 uow,
                 client,
                 &grant,
                 (scope, audiences, issued_details),
                 false,
                 IssueAt {
+                    grant_type: &GrantType::ClientCredentials,
                     now,
                     signers,
                     access_jkt: dpop,
@@ -1392,7 +1405,11 @@ impl TokenService {
                     instance_jkt: instance_key,
                 },
             )
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return error.into_step(),
+        };
         Ok(self.issued(ctx, client, &grant, response))
     }
 
@@ -1477,14 +1494,16 @@ impl TokenService {
                 .with_grant_type(&GrantType::JwtBearer),
         )
         .await?;
-        let response = self
+        let response = match self
             .issue_tokens(
+                ctx,
                 uow,
                 client,
                 &grant,
                 (scope, audiences, issued_details),
                 false,
                 IssueAt {
+                    grant_type: &GrantType::JwtBearer,
                     now,
                     signers,
                     access_jkt: dpop,
@@ -1492,7 +1511,11 @@ impl TokenService {
                     instance_jkt: instance_key,
                 },
             )
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return error.into_step(),
+        };
         let audit = self
             .issued_event(ctx, client, &grant)
             .detail("issuer", verified.issuer);
@@ -1677,14 +1700,16 @@ impl TokenService {
             client.access_token_audiences(),
             client.access_token_format() == AccessTokenFormat::Jwt,
         )?;
-        let response = self
+        let response = match self
             .issue_tokens(
+                ctx,
                 uow,
                 client,
                 &grant,
                 (scope, audiences, issued_details),
                 true,
                 IssueAt {
+                    grant_type: &GrantType::RefreshToken,
                     now,
                     signers,
                     access_jkt: dpop,
@@ -1694,31 +1719,44 @@ impl TokenService {
                     instance_jkt: old.instance_jkt(),
                 },
             )
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return error.into_step(),
+        };
         uow.refresh_tokens().update(&old).await?;
         Ok(self.issued(ctx, client, &grant, response))
     }
 
     /// Creates and stores the access token for `(scope, audiences, details)` (and the refresh token
     /// when `refresh` and the client may use it).
+    // the context, the unit of work, the client, the grant and its three outputs are all needed
+    // together; grouping them would only add a type used here
+    #[allow(clippy::too_many_arguments)]
     async fn issue_tokens(
         &self,
+        ctx: &RequestContext,
         uow: &mut dyn UnitOfWork,
         client: &Client,
         grant: &Grant,
         (scope, audiences, details): (ScopeSet, Vec<ResourceUri>, AuthorizationDetails),
         refresh: bool,
         at: IssueAt<'_>,
-    ) -> Result<TokenResponse, TokenError> {
+    ) -> Result<TokenResponse, IssueError> {
         let deps = &self.deps;
         let now = at.now;
+        let mut jti = None;
         let access = match client.access_token_format() {
             AccessTokenFormat::Opaque => new_opaque_token(deps.random.as_ref()),
             AccessTokenFormat::Jwt => {
-                self.issue_access_jwt(client, grant, (&scope, &audiences, &details), at)?
+                let issued = self
+                    .issue_access_jwt(ctx, uow, client, grant, (&scope, &audiences, &details), at)
+                    .await?;
+                jti = Some(issued.jti);
+                issued.token
             }
         };
-        let record = AccessToken::issue(
+        let mut record = AccessToken::issue(
             access.hash(),
             grant,
             scope.clone(),
@@ -1729,6 +1767,9 @@ impl TokenService {
             deps.config.access_token_ttl,
         )
         .map_err(domain_failure)?;
+        if let Some(jti) = jti {
+            record = record.with_jti(jti).map_err(domain_failure)?;
+        }
         uow.access_tokens().insert(&record).await?;
         let mut refresh_token = None;
         if refresh
@@ -1804,19 +1845,22 @@ impl TokenService {
 
     /// An RFC 9068 JWT access token. Signs with a key taken out beforehand (never touches the
     /// store).
-    fn issue_access_jwt(
+    async fn issue_access_jwt(
         &self,
+        ctx: &RequestContext,
+        uow: &mut dyn UnitOfWork,
         client: &Client,
         grant: &Grant,
         (scope, audiences, details): (&ScopeSet, &[ResourceUri], &AuthorizationDetails),
         at: IssueAt<'_>,
-    ) -> Result<OpaqueToken, TokenError> {
+    ) -> Result<IssuedAccessJwt, IssueError> {
         let deps = &self.deps;
         let aud = match audiences {
             [] => {
                 return Err(TokenError::Server(StoreError::Other(
                     "jwt access token client has no audience".to_owned(),
-                )));
+                ))
+                .into());
             }
             [one] => Audience::One(one.as_str().to_owned()),
             many => Audience::Many(many.iter().map(|a| a.as_str().to_owned()).collect()),
@@ -1838,7 +1882,7 @@ impl TokenService {
                 exp: Some(at.now.saturating_add(deps.config.access_token_ttl)),
                 nbf: None,
                 iat: Some(at.now),
-                jti: Some(jti),
+                jti: Some(jti.clone()),
             },
             custom: AccessTokenClaims {
                 client_id: client.id().as_inner().clone(),
@@ -1859,7 +1903,79 @@ impl TokenService {
                     "access token signing failed: {e}"
                 )))
             })?;
-        OpaqueToken::try_new(Secret::new(jwt)).map_err(domain_failure)
+        let mut servers = uow.resource_servers().find_many(audiences).await?;
+        let token = match servers.pop() {
+            None => {
+                if !within_issue_limit(jwt.len()) {
+                    return Err(too_long().into());
+                }
+                jwt
+            }
+            Some(_) if audiences.len() > 1 => {
+                return Err(TokenError::InvalidTarget(
+                    InvalidTargetReason::EncryptionRequiresSingleAudience,
+                )
+                .into());
+            }
+            Some(rs) => {
+                let settings = rs.encryption();
+                let refuse = |reason: &'static str, detail: &dyn std::fmt::Display| {
+                    tracing::error!(
+                        resource_server = rs.uri().as_str(),
+                        reason,
+                        "access token encryption failed: {detail}"
+                    );
+                    let audit = audit_event(
+                        &self.deps,
+                        ctx,
+                        AuditKind::TokenEncryptionFailed,
+                        AuditOutcome::Failure,
+                        AuditActor::Client,
+                    )
+                    .client(client.id())
+                    .detail("grant_type", at.grant_type.as_str())
+                    .detail("resource_server", rs.uri().as_str())
+                    .detail("alg", settings.alg.as_str())
+                    .detail("enc", settings.enc.as_str())
+                    .detail("reason", reason);
+                    IssueError::Refused {
+                        audit: Box::new(audit),
+                        error: TokenError::Server(StoreError::Other(format!(
+                            "access token encryption failed: {reason}"
+                        ))),
+                    }
+                };
+                let key = deps
+                    .encryption_keys
+                    .key_for(rs.keys(), settings.alg)
+                    .await
+                    .map_err(|e| {
+                        let reason = match &e {
+                            EncryptionKeyError::NoFetcher => "no_fetcher",
+                            EncryptionKeyError::Fetch(_) => "fetch_failed",
+                            EncryptionKeyError::InvalidJwks => "invalid_jwks",
+                            EncryptionKeyError::NoKey(_) => "no_key",
+                        };
+                        refuse(reason, &e)
+                    })?;
+                let jwe = jwe::encrypt(
+                    jwt.as_bytes(),
+                    &key,
+                    jose_enc(settings.enc),
+                    &EncryptOptions {
+                        typ: None,
+                        cty: Some("JWT".to_owned()),
+                    },
+                )
+                .map_err(|e| refuse("encryption_failed", &e))?;
+                if !within_issue_limit(jwe.len()) {
+                    return Err(refuse("too_long", &"the token is too long"));
+                }
+                jwe
+            }
+        };
+        let token = OpaqueToken::try_new(Secret::new(token)).map_err(domain_failure)?;
+        Ok(IssuedAccessJwt { token, jti })
     }
 
     fn issued(
@@ -1875,6 +1991,49 @@ impl TokenService {
             response,
         }
     }
+}
+
+/// Why `issue_tokens` failed. `Refused` commits only the audit (in another unit of work).
+pub(crate) enum IssueError {
+    Token(TokenError),
+    Refused {
+        audit: Box<AuditEvent>,
+        error: TokenError,
+    },
+}
+
+impl From<TokenError> for IssueError {
+    fn from(error: TokenError) -> Self {
+        Self::Token(error)
+    }
+}
+
+impl From<StoreError> for IssueError {
+    fn from(error: StoreError) -> Self {
+        Self::Token(TokenError::Server(error))
+    }
+}
+
+/// The access token string (a JWE when encrypted) and the `jti` of the JWT.
+pub(crate) struct IssuedAccessJwt {
+    pub(crate) token: OpaqueToken,
+    pub(crate) jti: String,
+}
+
+impl IssueError {
+    /// `Token` is an error of the request; `Refused` commits only the audit.
+    fn into_step(self) -> Result<Step, TokenError> {
+        match self {
+            Self::Token(error) => Err(error),
+            Self::Refused { audit, error } => Ok(Step::Refused { audit, error }),
+        }
+    }
+}
+
+fn too_long() -> TokenError {
+    TokenError::Server(StoreError::Other(format!(
+        "access token exceeds {MAX_ISSUED_ACCESS_TOKEN_LEN} bytes"
+    )))
 }
 
 /// The verified external issuer and the local user its subject maps to.

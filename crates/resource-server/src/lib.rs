@@ -26,6 +26,12 @@ pub mod introspection;
 #[cfg(feature = "jwt")]
 pub mod jwt;
 
+/// The default longest access token that `JwtVerifier` and `IntrospectionVerifier` accept, in bytes.
+pub const DEFAULT_MAX_ACCESS_TOKEN_LEN: usize = 16384;
+
+#[cfg(feature = "jwt")]
+pub use komainu_jose::jwe::{ContentEncryptionAlgorithm, DecryptionKey, KeyManagementAlgorithm};
+
 pub use authenticated::{AuthScheme, Authenticated, BearerRejection};
 pub use challenge::{Challenge, ChallengeError};
 pub use clock::{Clock, SystemClock};

@@ -59,6 +59,12 @@ impl InMemoryUnitOfWorkFactory {
         self.committed.lock().unwrap().clone()
     }
 
+    /// Edits the committed state directly, to set up rows that no operation creates (for
+    /// example a record stored before a migration).
+    pub fn modify_state(&self, f: impl FnOnce(&mut InMemoryState)) {
+        f(&mut self.committed.lock().unwrap());
+    }
+
     /// How many times `begin()` has been called (`ping()` does not count).
     pub fn begin_count(&self) -> usize {
         self.begin_count.load(Ordering::SeqCst)

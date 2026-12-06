@@ -281,6 +281,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         authorization_details: AuthorizationDetails::none(),
         issued_at: t(0),
         expires_at: t(3600),
+        jti: Some("jti-1".to_owned()),
     };
     let refresh = RefreshTokenRecord {
         dpop_jkt: Some(jkt()),
@@ -642,6 +643,7 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
         authorization_details: AuthorizationDetails::none(),
         issued_at: t(0),
         expires_at: t(3600),
+        jti: None,
     };
     {
         let mut uow = store.begin().await?;
@@ -785,6 +787,7 @@ async fn authorization_details_roundtrip(store: Store) -> CaseResult {
         authorization_details: details.clone(),
         issued_at: t(0),
         expires_at: t(3600),
+        jti: None,
     };
     {
         let mut uow = store.begin().await?;
@@ -1243,6 +1246,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(expires),
+            jti: None,
         })
     };
     let code = |n: u8, expires: i64| {
@@ -2667,6 +2671,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
             authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(5000),
+            jti: None,
         }))
         .await?;
     uow.authorization_requests()
@@ -3014,6 +3019,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
             authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(5000),
+            jti: None,
         }))
         .await?;
     uow.refresh_tokens()

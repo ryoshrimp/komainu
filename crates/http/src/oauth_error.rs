@@ -50,6 +50,9 @@ fn description(error: &TokenError) -> &'static str {
             InvalidTargetReason::Required => "resource is required for this client",
             InvalidTargetReason::NoLongerAllowed => "resource is no longer allowed for this client",
             InvalidTargetReason::JwtRequiresResource => "a jwt access token requires a resource",
+            InvalidTargetReason::EncryptionRequiresSingleAudience => {
+                "a resource that requires encrypted access tokens must be the only resource"
+            }
         },
         TokenError::InvalidAuthorizationDetails(reason) => reason.description(),
         TokenError::TemporarilyUnavailable => {
@@ -307,6 +310,10 @@ mod tests {
         assert_eq!(
             text(InvalidTargetReason::JwtRequiresResource),
             "a jwt access token requires a resource"
+        );
+        assert_eq!(
+            text(InvalidTargetReason::EncryptionRequiresSingleAudience),
+            "a resource that requires encrypted access tokens must be the only resource"
         );
     }
 }

@@ -16,7 +16,7 @@ impl AccessTokenRepository for PgUnitOfWork {
         Box::pin(async move {
             let row = sqlx::query(
                 "SELECT id, grant_id, client_id, subject, scope, audiences, \
-                 authorization_details, issued_at, expires_at, dpop_jkt \
+                 authorization_details, issued_at, expires_at, dpop_jkt, jti \
                  FROM access_tokens WHERE id = $1",
             )
             .bind(hash_to_db(&id))
@@ -47,6 +47,7 @@ impl AccessTokenRepository for PgUnitOfWork {
                     )?,
                     issued_at: col(&row, "issued_at")?,
                     expires_at: col(&row, "expires_at")?,
+                    jti: col(&row, "jti")?,
                 }))
             })
             .transpose()
@@ -58,8 +59,8 @@ impl AccessTokenRepository for PgUnitOfWork {
         Box::pin(async move {
             sqlx::query(
                 "INSERT INTO access_tokens (id, grant_id, client_id, subject, scope, issued_at, \
-                 expires_at, audiences, authorization_details, dpop_jkt) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                 expires_at, audiences, authorization_details, dpop_jkt, jti) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             )
             .bind(hash_to_db(&r.id))
             .bind(r.grant_id.as_inner())
@@ -71,6 +72,7 @@ impl AccessTokenRepository for PgUnitOfWork {
             .bind(resources_to_db(&r.audiences))
             .bind(details_to_db(&r.authorization_details))
             .bind(jkt_to_db(&r.dpop_jkt))
+            .bind(r.jti.as_deref())
             .execute(&mut *self.tx)
             .await
             .map(|_| ())

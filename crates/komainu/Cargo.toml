@@ -77,11 +77,16 @@ name = "resource_server"
 required-features = ["http", "std"]
 
 [[test]]
+name = "encrypted_access_token"
+required-features = ["http", "std"]
+
+[[test]]
 name = "credential_datasets"
 required-features = ["http", "std"]
 
 [dev-dependencies]
 komainu-testkit.workspace = true
+komainu-resource-server = { workspace = true, features = ["jwt"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 tower.workspace = true
 http-body-util.workspace = true

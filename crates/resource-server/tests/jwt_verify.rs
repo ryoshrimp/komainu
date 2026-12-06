@@ -8,10 +8,16 @@ use std::time::Duration;
 
 use common::*;
 use komainu_jose::SigningKey;
+use komainu_jose::jwe::{
+    self, ContentEncryptionAlgorithm, DecryptionKey, EncryptOptions, EncryptionKey,
+    KeyManagementAlgorithm,
+};
 use komainu_resource_server::jwt::{
     Algorithm, BuildError, JwkSet, JwtVerifier, JwtVerifierBuilder, KeySource,
 };
-use komainu_resource_server::{Confirmation, TokenVerifier, VerifiedToken};
+use komainu_resource_server::{
+    Confirmation, DEFAULT_MAX_ACCESS_TOKEN_LEN, TokenVerifier, VerifiedToken,
+};
 use serde_json::{Value, json};
 
 fn set(keys: &[&SigningKey]) -> JwkSet {
@@ -555,4 +561,157 @@ async fn a_non_object_authorization_detail_makes_the_token_invalid() {
             "{value}"
         );
     }
+}
+
+// ---- encrypted access tokens ----
+
+fn recipient() -> (DecryptionKey, EncryptionKey) {
+    let key = DecryptionKey::generate_p256(KeyManagementAlgorithm::EcdhEs).unwrap();
+    let public = EncryptionKey::from_jwk(&key.public_jwk().to_string(), None).unwrap();
+    (key, public)
+}
+
+fn encrypt(plain: &str, key: &EncryptionKey, cty: Option<&str>) -> String {
+    jwe::encrypt(
+        plain.as_bytes(),
+        key,
+        ContentEncryptionAlgorithm::A128Gcm,
+        &EncryptOptions {
+            typ: None,
+            cty: cty.map(str::to_owned),
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn encrypted_access_tokens() {
+    let es = es_key("es");
+    let (private, public) = recipient();
+    let plain = sign(&claims(), &es);
+    let jwe_token = encrypt(&plain, &public, Some("JWT"));
+    assert_eq!(jwe_token.matches('.').count(), 4);
+
+    let without = verifier(&[&es], &[Algorithm::Es256]);
+    assert!(!accepted(&without, &jwe_token).await, "no keys");
+
+    let with = builder(&[&es], &[Algorithm::Es256])
+        .decryption_keys(vec![private])
+        .build()
+        .unwrap();
+    let expected = with.verify(&bearer(plain.clone())).await.unwrap();
+    assert!(expected.is_some());
+    let got = with.verify(&bearer(jwe_token.clone())).await.unwrap();
+    assert_eq!(got, expected);
+    assert!(
+        accepted(&with, &plain).await,
+        "a plain JWS is still accepted"
+    );
+    assert!(accepted(&with, &encrypt(&plain, &public, Some("jwt"))).await);
+
+    assert!(
+        !accepted(&with, &encrypt(&plain, &public, None)).await,
+        "no cty"
+    );
+    assert!(
+        !accepted(&with, &encrypt(&plain, &public, Some("JSON"))).await,
+        "other cty"
+    );
+    let (_, other) = recipient();
+    assert!(
+        !accepted(&with, &encrypt(&plain, &other, Some("JWT"))).await,
+        "other key"
+    );
+    let mut tampered = jwe_token.clone().into_bytes();
+    let last = tampered.len() - 2;
+    tampered[last] = if tampered[last] == b'A' { b'B' } else { b'A' };
+    assert!(!accepted(&with, &String::from_utf8(tampered).unwrap()).await);
+    let not_jwt = encrypt("not a jwt", &public, Some("JWT"));
+    assert!(!accepted(&with, &not_jwt).await);
+
+    let a256_only = builder(&[&es], &[Algorithm::Es256])
+        .decryption_keys(vec![recipient().0])
+        .decryption_enc([ContentEncryptionAlgorithm::A256Gcm])
+        .build()
+        .unwrap();
+    assert!(!accepted(&a256_only, &jwe_token).await, "enc not allowed");
+}
+
+#[tokio::test]
+async fn token_length_defaults_to_16384() {
+    assert_eq!(DEFAULT_MAX_ACCESS_TOKEN_LEN, 16384);
+    let es = es_key("es");
+    let v = verifier(&[&es], &[Algorithm::Es256]);
+    let sized = |len: usize| {
+        let mut c = claims();
+        c["pad"] = json!("a".repeat(len));
+        sign(&c, &es)
+    };
+    // About 12 KB of padding: base64url makes the token ~16 KB, under the limit.
+    let under = sized(12000);
+    assert!(under.len() < DEFAULT_MAX_ACCESS_TOKEN_LEN);
+    assert!(accepted(&v, &under).await);
+    let big = sized(16384);
+    assert!(big.len() > DEFAULT_MAX_ACCESS_TOKEN_LEN);
+    assert!(!accepted(&v, &big).await);
+}
+
+/// A signed token of exactly `target` bytes. The `pad` claim and the `kid` length set the size
+/// (base64url skips some sizes for a given `kid`).
+fn jws_of_len(target: usize) -> (SigningKey, String) {
+    for kid_len in 1..=8 {
+        let key = es_key(&"k".repeat(kid_len));
+        let sized = |pad: usize| {
+            let mut c = claims();
+            c["pad"] = json!("a".repeat(pad));
+            sign(&c, &key)
+        };
+        let (mut lo, mut hi) = (0, target);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if sized(mid).len() <= target {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let token = sized(lo);
+        if token.len() == target {
+            return (key, token);
+        }
+    }
+    panic!("no token of {target} bytes");
+}
+
+#[tokio::test]
+async fn the_default_limit_is_exactly_16384_bytes() {
+    let (key, at_limit) = jws_of_len(16384);
+    let v = verifier(&[&key], &[Algorithm::Es256]);
+    assert!(accepted(&v, &at_limit).await);
+
+    let (key, over) = jws_of_len(16385);
+    let v = verifier(&[&key], &[Algorithm::Es256]);
+    assert!(!accepted(&v, &over).await, "16385 bytes");
+    // The length is the only reason: with a larger limit the same token is accepted.
+    let relaxed = builder(&[&key], &[Algorithm::Es256])
+        .max_token_len(16385)
+        .build()
+        .unwrap();
+    assert!(accepted(&relaxed, &over).await);
+}
+
+#[tokio::test]
+async fn the_limit_applies_to_the_length_of_the_jwe() {
+    let es = es_key("es");
+    let (private, public) = recipient();
+    let jwe_token = encrypt(&sign(&claims(), &es), &public, Some("JWT"));
+    let with_limit = |len: usize| {
+        builder(&[&es], &[Algorithm::Es256])
+            .decryption_keys(vec![private.clone()])
+            .max_token_len(len)
+            .build()
+            .unwrap()
+    };
+    assert!(accepted(&with_limit(jwe_token.len()), &jwe_token).await);
+    assert!(!accepted(&with_limit(jwe_token.len() - 1), &jwe_token).await);
 }
