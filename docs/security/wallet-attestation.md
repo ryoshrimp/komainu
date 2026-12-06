@@ -49,7 +49,7 @@ names at least one wallet and its trust anchors. A wallet is registered by the a
 | §5.1 | MUST: `iat` is present | Met | Required, and checked against the window (§7.2) |
 | §5.1 | `challenge` MAY be present | Met | Checked when the server has a challenge secret (§6) |
 | §5.1 | The PoP is sent in the `OAuth-Client-Attestation-PoP` header | Met | One header only (§7.1) |
-| §5.2 | The combined mode: the DPoP proof of RFC 9449 replaces the PoP JWT, and its key is the key of `cnf` | Met when configured | For a client registered with `attest_jwt_client_auth_dpop`, at `/token` only, when `combined_mode` is `true` (the default). The proof is checked as RFC 9449 (nonce, `jti` replay) before it is compared. `/par`, `/revoke` and `/introspect` do not read a `DPoP` header, so a `_dpop` client sends the PoP JWT there |
+| §5.2 | The combined mode: the DPoP proof of RFC 9449 replaces the PoP JWT, and its key is the key of `cnf` | Met when configured | For a client registered with `attest_jwt_client_auth_dpop`, at `/token` and `/par`, when `combined_mode` is `true` (the default). The proof is checked as RFC 9449 (nonce, `jti` replay) before it is compared. `/revoke` and `/introspect` do not read a `DPoP` header, so a `_dpop` client sends the PoP JWT there. Tests at `/par`: `par_takes_the_combined_mode` |
 | §6 | Challenges are OPTIONAL | Met when configured | `challenge_secret` turns them on, and `challenge_required` makes them mandatory. A PoP without a challenge is accepted when they are optional |
 | §6.1 | MUST: the server answers a request with a missing, wrong or expired challenge with `use_attestation_challenge` and a fresh challenge in `OAuth-Client-Attestation-Challenge` | Met when configured | HTTP 400 at `/token`, `/par`, `/revoke` and `/introspect` ([oauth_error.rs](../../crates/http/src/oauth_error.rs)). A challenge is an HMAC value that lives for `challenge_lifetime_secs` (10 to 3600) |
 | §6.1 | In the combined mode, the DPoP nonce is used instead of a challenge | Met | The combined mode has no challenge. `use_dpop_nonce` comes from the existing DPoP code |
@@ -57,9 +57,9 @@ names at least one wallet and its trust anchors. A wallet is registered by the a
 | §6.3 | MUST: `challenge_endpoint` is in the metadata when there is a challenge endpoint | Met when configured | `https://issuer/challenge` when `challenge_secret` is set |
 | §6.3 | MUST: the challenge endpoint is `POST`, and answers 200 with `attestation_challenge` in a JSON object | Met when configured | [challenge.rs](../../crates/http/src/challenge.rs) |
 | §6.3 | MUST: the response has `Cache-Control: no-store` | Met when configured | `Cache-Control: no-store` (and `Pragma: no-cache`) |
-| §6.3 | MUST: the response has `DPoP-Nonce` when the server uses DPoP nonces | Met when configured | The current DPoP nonce is added when `dpop.nonce_secret` is set. `challenge_required` with `combined_mode` needs the nonce secret, or the server does not start (`BuildError::AttestationChallengeWithoutDpopNonce`) |
+| §6.3 | MUST: the response has `DPoP-Nonce` when the server uses DPoP nonces | Met when configured | The current DPoP nonce is added to the response of `POST /challenge` when `dpop.nonce_secret` is set (as it is to every response of `/token` and `/par`). `challenge_required` with `combined_mode` needs the nonce secret, or the server does not start (`BuildError::AttestationChallengeWithoutDpopNonce`) |
 | §7 | MUST: the mode follows the request: a PoP header means the normal mode, and an attestation with a `DPoP` header and no PoP means the combined mode | Met | A request with neither is `invalid_client`. A combined request from a client registered with `attest_jwt_client_auth`, or when `combined_mode` is `false`, is `invalid_client` |
-| §7 | In the normal mode a `DPoP` header is independent of the attestation | Met | At `/token` the DPoP proof binds the access token as RFC 9449 says |
+| §7 | In the normal mode a `DPoP` header is independent of the attestation | Met | At `/token` the DPoP proof binds the access token as RFC 9449 says. At `/par` it binds the authorization code: the key of the proof becomes the `dpop_jkt` of the pushed request |
 | §7.1 | MUST: exactly one `OAuth-Client-Attestation` header | Met | A repeated header is `invalid_request` ([client_auth.rs](../../crates/http/src/client_auth.rs)) |
 | §7.1 | MUST: the attestation has the required claims | Met | See §4 |
 | §7.1 | MUST: `alg` is registered, not `none`, and supported | Met | `ES256` and `RS256` |
@@ -74,7 +74,7 @@ names at least one wallet and its trust anchors. A wallet is registered by the a
 | §7.2 | MUST: `iat` is inside a window | Met | `pop_iat_window_secs` (default 60, 1 to 600), both directions. The window is checked before the `jti` is recorded |
 | §7.2 | MUST: `aud` is the issuer | Met | See §5.1 |
 | §7.2 | MUST: a PoP is not accepted twice | Met | The `jti` is kept in `used_assertions` (kind `extension_client_authentication`, [0021_extension_client_authentication.sql](../../crates/adapter-postgres/migrations/0021_extension_client_authentication.sql)) until the `iat` can no longer pass the window, so it holds across instances. A repeat is `invalid_client` |
-| §7.3 | MUST: the combined mode has no PoP header and exactly one `DPoP` header | Met | A repeated or unreadable `DPoP` header is `invalid_dpop_proof` at `/token` |
+| §7.3 | MUST: the combined mode has no PoP header and exactly one `DPoP` header | Met | A repeated or unreadable `DPoP` header is `invalid_dpop_proof` at `/token` and `/par` |
 | §7.3 | MUST: the DPoP proof is valid as RFC 9449, with the nonce when the server requires it | Met | See the [RFC 9449 checklist](rfc9449.md) |
 | §7.3 | MUST: the thumbprint of the proof's key is that of the `cnf` key | Met | Otherwise `invalid_client` |
 | §7.4 | MUST: `use_attestation_challenge` when a challenge is needed, with a fresh one in `OAuth-Client-Attestation-Challenge` | Met when configured | See §6.1 |
@@ -112,7 +112,7 @@ names at least one wallet and its trust anchors. A wallet is registered by the a
 
 - One trust-anchor file per `client_id`, in the configuration file. There is no CLI or database for
   anchors, and no CRL or OCSP check of the chain.
-- Only the token endpoint reads a `DPoP` header for the combined mode.
+- Only the token endpoint and the PAR endpoint read a `DPoP` header for the combined mode.
 - The Client Attester's own metadata and `kid` with `jku` are not read.
 - A wallet has to be registered. komainu does not accept an unknown wallet, and a client ID metadata
   document is not fetched for the `client_id` of a wallet that the administrator registered.

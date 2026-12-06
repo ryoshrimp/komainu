@@ -467,6 +467,8 @@ lists the types in `authorization_details_types_supported`. See
 
 A client that sends a DPoP proof (RFC 9449) in the `DPoP` header of `POST /token` gets an access
 token bound to its key (`token_type` `DPoP`); without a proof it gets a Bearer token as before.
+A proof in the `DPoP` header of `POST /par` binds the authorization code to the key of the proof
+(as `dpop_jkt` does), and is checked by the same rules as at `/token`.
 `komainu client create` and `client update` have `--dpop-bound-access-tokens true` to make a
 client send one. The `[dpop]` section is optional:
 
@@ -479,7 +481,7 @@ nonce_lifetime_secs = 300     # 10 to 3600
 
 Make a `nonce_secret` with `komainu key generate-encryption-key` and prefer the environment
 variable `KOMAINU_DPOP__NONCE_SECRET` to the file. With a secret, the token endpoint answers a
-proof without a valid nonce with `use_dpop_nonce` and a `DPoP-Nonce` header. See
+proof without a valid nonce with `use_dpop_nonce` and a `DPoP-Nonce` header; `/par` does the same. See
 [docs/security/rfc9449.md](security/rfc9449.md).
 
 ## Wallet Attestation (optional)
@@ -493,7 +495,7 @@ signed, and a proof that it holds the key in the attestation
 [wallet_attestation]
 pop_iat_window_secs = 60         # how far a PoP's iat may be from now, 1 to 600
 max_attestation_age_secs = 0     # 0: only the attestation's exp limits it
-combined_mode = true             # also accept attest_jwt_client_auth_dpop (a DPoP proof at /token)
+combined_mode = true             # also accept attest_jwt_client_auth_dpop (a DPoP proof at /token and /par)
 advertise_pop_methods = false    # add client_attestation_pop_methods_supported to the metadata
 status_check = true              # false: an attestation with a status claim fails with 503
 status_max_cache_secs = 300      # 1 to 3600

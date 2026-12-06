@@ -1,6 +1,6 @@
 # PAR エンドポイントでの DPoP Proof（RFC 9449 §10.1） 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-06
 - 関連: [#178](https://github.com/ryoshrimp/komainu/issues/178)、[changes/rfc9126-par](../rfc9126-par/README.md)、[changes/rfc9449-dpop](../rfc9449-dpop/README.md)、[changes/wallet-attestation](../wallet-attestation/README.md)、[RFC 9449 §10.1](https://www.rfc-editor.org/rfc/rfc9449#section-10.1)、チェックリスト [RFC 9449](../../../security/rfc9449.md)・[RFC 9126](../../../security/rfc9126.md)・[Wallet Attestation](../../../security/wallet-attestation.md)
 
