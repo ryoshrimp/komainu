@@ -37,6 +37,7 @@ fn forty_four_cases_with_the_documented_names() {
             "client_access_token_format_roundtrip",
             "client_introspection_allowed_roundtrip",
             "client_introspection_signed_response_alg_roundtrip",
+            "client_introspection_encryption_roundtrip",
             "client_introspection_resources_roundtrip",
             "client_require_pushed_authorization_requests_roundtrip",
             "deferred_authorization_error_roundtrip",

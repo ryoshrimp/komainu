@@ -7,12 +7,13 @@ use clap::{Args, Subcommand};
 use komainu::application::{AdminService, ListPage, RegisterClient};
 use komainu::domain::{
     AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientName, ClientType,
-    ClientUpdate, GrantType, JwksDocument, JwksUri, Origin, RedirectUri, ResourceUri, ScopeSet,
-    SigningAlgorithm, TokenEndpointAuthMethod,
+    ClientUpdate, GrantType, JweSettings, JwksDocument, JwksUri, Origin, RedirectUri, ResourceUri,
+    ScopeSet, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 
 use super::admin_exit;
 use super::output::{self, OutputFormat};
+use super::resource_server::{Alg, Enc};
 use crate::Exit;
 use crate::wiring::background_context;
 
@@ -124,16 +125,23 @@ pub struct CreateArgs {
     /// Algorithm for signing JWT introspection responses (RFC 9701).
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "RS256")]
     introspection_signed_response_alg: String,
+    /// Encrypt JWT introspection responses with this JWE `alg` (RFC 9701 §5). Needs
+    /// --introspection-encrypted-response-enc and --jwks-file or --jwks-uri.
+    #[arg(long, value_enum, requires = "introspection_encrypted_response_enc")]
+    introspection_encrypted_response_alg: Option<Alg>,
+    /// The JWE `enc` for encrypted introspection responses.
+    #[arg(long, value_enum, requires = "introspection_encrypted_response_alg")]
+    introspection_encrypted_response_enc: Option<Enc>,
     /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`).
     #[arg(long, value_name = "true|false")]
     dpop_bound_access_tokens: Option<bool>,
     /// Require the client to push its authorization requests to /par (RFC 9126).
     #[arg(long)]
     require_pushed_authorization_requests: bool,
-    /// JWK Set file with the public keys (private_key_jwt).
+    /// JWK Set file with the public keys (private_key_jwt, or encrypted introspection responses).
     #[arg(long, value_name = "PATH", conflicts_with = "jwks_uri")]
     jwks_file: Option<PathBuf>,
-    /// URL of the client's JWK Set (private_key_jwt).
+    /// URL of the client's JWK Set (private_key_jwt, or encrypted introspection responses).
     #[arg(long, value_name = "URL")]
     jwks_uri: Option<String>,
     #[arg(long, value_enum, default_value = "text")]
@@ -219,15 +227,35 @@ pub struct UpdateArgs {
     /// Algorithm for signing JWT introspection responses (RFC 9701).
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
     introspection_signed_response_alg: Option<String>,
+    /// Encrypt JWT introspection responses with this JWE `alg` (RFC 9701 §5). Needs
+    /// --introspection-encrypted-response-enc and keys (--jwks-file, --jwks-uri or already set).
+    #[arg(
+        long,
+        value_enum,
+        requires = "introspection_encrypted_response_enc",
+        conflicts_with = "no_introspection_encryption"
+    )]
+    introspection_encrypted_response_alg: Option<Alg>,
+    /// The JWE `enc` for encrypted introspection responses.
+    #[arg(
+        long,
+        value_enum,
+        requires = "introspection_encrypted_response_alg",
+        conflicts_with = "no_introspection_encryption"
+    )]
+    introspection_encrypted_response_enc: Option<Enc>,
+    /// Stop encrypting introspection responses. A secret-authenticated client also loses its keys.
+    #[arg(long)]
+    no_introspection_encryption: bool,
     /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`).
     #[arg(long, value_name = "true|false")]
     dpop_bound_access_tokens: Option<bool>,
     #[arg(long, value_parser = AUTH_METHODS)]
     auth_method: Option<String>,
-    /// JWK Set file with the public keys (private_key_jwt).
+    /// JWK Set file with the public keys (private_key_jwt, or encrypted introspection responses).
     #[arg(long, value_name = "PATH", conflicts_with = "jwks_uri")]
     jwks_file: Option<PathBuf>,
-    /// URL of the client's JWK Set (private_key_jwt).
+    /// URL of the client's JWK Set (private_key_jwt, or encrypted introspection responses).
     #[arg(long, value_name = "URL")]
     jwks_uri: Option<String>,
     #[arg(long, value_enum, default_value = "text")]
@@ -251,6 +279,17 @@ fn client_keys(
         return Ok(Some(ClientKeys::JwksUri(uri)));
     }
     Ok(None)
+}
+
+/// The `alg` and `enc` of the two options (clap makes them come together).
+fn introspection_encryption(alg: Option<Alg>, enc: Option<Enc>) -> Option<JweSettings> {
+    match (alg, enc) {
+        (Some(alg), Some(enc)) => Some(JweSettings {
+            alg: alg.into(),
+            enc: enc.into(),
+        }),
+        _ => None,
+    }
 }
 
 fn parse<T: std::str::FromStr<Err = komainu::domain::DomainError>>(value: &str) -> Result<T, Exit> {
@@ -326,10 +365,14 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
             };
             let keys = client_keys(args.jwks_file.as_ref(), args.jwks_uri.as_ref())?;
             let private_key_jwt = auth_method == TokenEndpointAuthMethod::PrivateKeyJwt;
-            if private_key_jwt != keys.is_some() {
+            let introspection_encryption = introspection_encryption(
+                args.introspection_encrypted_response_alg,
+                args.introspection_encrypted_response_enc,
+            );
+            if (private_key_jwt || introspection_encryption.is_some()) != keys.is_some() {
                 return Err(Exit::new(
                     2,
-                    "exactly one of --jwks-file and --jwks-uri is required with, and only allowed with, --auth-method private_key_jwt",
+                    "exactly one of --jwks-file and --jwks-uri is required with, and only allowed with, --auth-method private_key_jwt or --introspection-encrypted-response-alg",
                 ));
             }
             let input = RegisterClient {
@@ -357,6 +400,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 introspection_signed_response_alg: parse::<SigningAlgorithm>(
                     &args.introspection_signed_response_alg,
                 )?,
+                introspection_encryption,
                 introspection_resources: resource_uris(&args.introspection_resources)?,
                 dpop_bound_access_tokens: args.dpop_bound_access_tokens.unwrap_or(false),
                 require_pushed_authorization_requests: args.require_pushed_authorization_requests,
@@ -459,6 +503,15 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     .as_deref()
                     .map(parse::<SigningAlgorithm>)
                     .transpose()?,
+                introspection_encryption: if args.no_introspection_encryption {
+                    Some(None)
+                } else {
+                    introspection_encryption(
+                        args.introspection_encrypted_response_alg,
+                        args.introspection_encrypted_response_enc,
+                    )
+                    .map(Some)
+                },
                 introspection_resources: if args.clear_introspection_resources {
                     Some(Vec::new())
                 } else if args.introspection_resources.is_empty() {

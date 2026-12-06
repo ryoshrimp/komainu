@@ -11,9 +11,9 @@ mod target;
 use komainu_domain::{
     AccessToken, AccessTokenFormat, AuthorizationDetail, AuthorizationDetails, Client, ClientId,
     ClientKeys, ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantOrigin,
-    GrantType, IssuerId, IssuerState, Jkt, OpaqueToken, Origin, RedeemCodeError, RedeemOutcome,
-    RedirectUri, RefreshToken, ResourceUri, RevocationReason, RotateRefreshTokenError, ScopeSet,
-    Secret, Subject, TokenEndpointAuthMethod, UserId,
+    GrantType, IssuerId, IssuerState, Jkt, JweSettings, OpaqueToken, Origin, RedeemCodeError,
+    RedeemOutcome, RedirectUri, RefreshToken, ResourceUri, RevocationReason,
+    RotateRefreshTokenError, ScopeSet, Secret, Subject, TokenEndpointAuthMethod, UserId,
 };
 use komainu_jose::dpop::{DpopValidation, normalize_htu, verify_proof};
 use komainu_jose::jwe::{self, EncryptOptions};
@@ -574,7 +574,52 @@ impl TokenService {
                     error => format!("introspection response signing failed: {error}"),
                 }))
             })?;
+        let jwt = match client.introspection_encryption() {
+            None => jwt,
+            Some(settings) => self
+                .encrypt_introspection(&client, settings, &jwt)
+                .await
+                .map_err(|reason| {
+                    tracing::error!(
+                        client_id = %client.id().as_inner(),
+                        %reason,
+                        "introspection response encryption failed"
+                    );
+                    IntrospectionError::Server(StoreError::Other(format!(
+                        "introspection response encryption failed: {reason}"
+                    )))
+                })?,
+        };
         Ok(SignedIntrospection { introspection, jwt })
+    }
+
+    /// Encrypts the signed introspection response `jwt` to the client's keys (RFC 9701 §5).
+    /// The error is the reason, for the log only (no audit event, README §4.3).
+    async fn encrypt_introspection(
+        &self,
+        client: &Client,
+        settings: JweSettings,
+        jwt: &str,
+    ) -> Result<String, String> {
+        let keys = client
+            .keys()
+            .ok_or_else(|| "the client has no keys".to_owned())?;
+        let key = self
+            .deps
+            .encryption_keys
+            .key_for(keys, settings.alg)
+            .await
+            .map_err(|e| e.to_string())?;
+        jwe::encrypt(
+            jwt.as_bytes(),
+            &key,
+            jose_enc(settings.enc),
+            &EncryptOptions {
+                typ: None,
+                cty: Some("JWT".to_owned()),
+            },
+        )
+        .map_err(|e| e.to_string())
     }
 
     /// The checks and the decision of `introspect`. Returns the authenticated caller and the

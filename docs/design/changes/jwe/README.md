@@ -210,7 +210,7 @@ sequenceDiagram
 | `0021_credential_key_request_encryption.sql` | T3 | `credential_signing_keys.usage` の `CHECK` に `'request-encryption'` を足し、`request-encryption` の行は証明書を持たない `CHECK` を足す |
 | `0022_resource_servers.sql` | T5 | `resource_servers` テーブルを作る |
 | `0023_access_token_jti.sql` | T6 | `access_tokens` に `jti text NULL`（1〜255 バイト）を足す。既存の行は NULL のまま |
-| `0024_client_introspection_encryption.sql` | T7 | `clients` に `introspection_encrypted_response_alg text NULL` と `introspection_encrypted_response_enc text NULL` を足し、両方 NULL か両方非 NULL の `CHECK` を付ける |
+| `0024_client_introspection_encryption.sql` | T7 | `clients` に `introspection_encrypted_response_alg text NULL` と `introspection_encrypted_response_enc text NULL` を足し、両方 NULL か両方非 NULL の `CHECK` を付ける。`clients_keys_check`（0004 / 0019）は secret 認証のクライアントの keys を禁じているので、暗号化を設定したクライアントだけ keys を持てるように作り直す |
 
 ## 5. コンポーネント詳細
 

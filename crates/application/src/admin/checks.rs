@@ -3,13 +3,14 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AuthorizationDetailType, ClientKeys, ClientType, GrantType, JwksDocument, ScopeSet,
-    TokenEndpointAuthMethod,
+    AuthorizationDetailType, ClientKeys, ClientType, GrantType, JweSettings, JwksDocument,
+    ScopeSet, TokenEndpointAuthMethod,
 };
 use komainu_jose::JwkSet;
 
 use super::AdminError;
 use crate::deps::Dependencies;
+use crate::encryption::select_key;
 
 /// The `unknown value` error of a name that is neither built in nor registered. `None` when
 /// the name is built in (the caller then has nothing to refuse).
@@ -86,16 +87,40 @@ pub(crate) fn check_authorization_details_types(
 }
 
 /// A `jwks` document must hold 1 to 10 usable public keys. `jwks_uri` is not fetched here.
-pub(crate) fn check_keys(deps: &Dependencies, keys: Option<&ClientKeys>) -> Result<(), AdminError> {
-    match keys {
-        Some(ClientKeys::Jwks(doc)) => check_jwks(doc)?,
-        // Without a fetcher such a client could never authenticate.
-        Some(ClientKeys::JwksUri(_)) if !deps.jwks.has_fetcher() => {
-            return Err(AdminError::InvalidJwks(
-                "jwks_uri needs a JWKS fetcher, and none is configured".to_owned(),
-            ));
+/// A `jwks_uri` needs a fetcher; without one the client could never use it.
+pub(crate) fn check_fetcher(
+    deps: &Dependencies,
+    keys: Option<&ClientKeys>,
+) -> Result<(), AdminError> {
+    if matches!(keys, Some(ClientKeys::JwksUri(_))) && !deps.jwks.has_fetcher() {
+        return Err(AdminError::InvalidJwks(
+            "jwks_uri needs a JWKS fetcher, and none is configured".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Checks the keys of a client. A `jwks` must hold usable signature keys when the client
+/// authenticates with them, and a key for the introspection encryption `alg` when it has one.
+pub(crate) fn check_keys(
+    deps: &Dependencies,
+    auth_method: &TokenEndpointAuthMethod,
+    keys: Option<&ClientKeys>,
+    introspection_encryption: Option<JweSettings>,
+) -> Result<(), AdminError> {
+    check_fetcher(deps, keys)?;
+    if let Some(ClientKeys::Jwks(doc)) = keys {
+        let signs = matches!(
+            auth_method,
+            TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
+        );
+        if signs || introspection_encryption.is_none() {
+            check_jwks(doc)?;
         }
-        _ => {}
+        if let Some(settings) = introspection_encryption {
+            select_key(doc.as_str(), settings.alg)
+                .map_err(|e| AdminError::InvalidJwks(e.to_string()))?;
+        }
     }
     Ok(())
 }

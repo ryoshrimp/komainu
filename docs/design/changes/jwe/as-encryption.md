@@ -398,6 +398,19 @@ ALTER TABLE clients
         CHECK (introspection_encrypted_response_enc IN ('A128GCM', 'A256GCM')),
     ADD CONSTRAINT clients_introspection_encryption_pair
         CHECK ((introspection_encrypted_response_alg IS NULL) = (introspection_encrypted_response_enc IS NULL));
+
+-- 0004 と 0019 の `clients_keys_check` は secret 認証のクライアントに keys を禁じているので、
+-- 暗号化を設定したクライアントだけ keys を持てるように作り直す（暗号化には keys が必須）。
+ALTER TABLE clients DROP CONSTRAINT clients_keys_check;
+ALTER TABLE clients ADD CONSTRAINT clients_keys_check CHECK (
+    NOT (jwks IS NOT NULL AND jwks_uri IS NOT NULL)
+    AND (auth_method <> 'private_key_jwt' OR jwks IS NOT NULL OR jwks_uri IS NOT NULL)
+    AND (auth_method NOT IN ('client_secret_basic', 'client_secret_post', 'none')
+         OR (jwks IS NULL AND jwks_uri IS NULL)
+         OR (auth_method <> 'none' AND introspection_encrypted_response_alg IS NOT NULL))
+    AND (introspection_encrypted_response_alg IS NULL
+         OR jwks IS NOT NULL OR jwks_uri IS NOT NULL)
+);
 ```
 
 ### 振る舞い

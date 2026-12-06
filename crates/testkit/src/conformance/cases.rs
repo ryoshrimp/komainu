@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 44] = [
+pub(super) static CASES: [StoreCase; 45] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -60,6 +60,7 @@ pub(super) static CASES: [StoreCase; 44] = [
     case!(client_access_token_format_roundtrip),
     case!(client_introspection_allowed_roundtrip),
     case!(client_introspection_signed_response_alg_roundtrip),
+    case!(client_introspection_encryption_roundtrip),
     case!(client_introspection_resources_roundtrip),
     case!(client_require_pushed_authorization_requests_roundtrip),
     case!(deferred_authorization_error_roundtrip),
@@ -1173,6 +1174,64 @@ async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> Cas
         uow.clients().find(&record.id).await?.map(|c| c.to_record()),
         Some(record),
         "clients().find after update of introspection_signed_response_alg"
+    );
+    Ok(())
+}
+
+async fn client_introspection_encryption_roundtrip(store: Store) -> CaseResult {
+    let mut record = client_record("c1");
+    record.keys = Some(ClientKeys::Jwks(jwks_document()));
+    record.introspection_encryption = Some(JweSettings {
+        alg: JweAlgorithm::EcdhEsA128Kw,
+        enc: JweEncryption::A256Gcm,
+    });
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert with introspection_encryption"
+    );
+    record.introspection_encryption = Some(JweSettings {
+        alg: JweAlgorithm::RsaOaep256,
+        enc: JweEncryption::A128Gcm,
+    });
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after changing introspection_encryption"
+    );
+    // `Some(None)` of `ClientUpdate`: the settings go away and the client reads back without them.
+    let mut client = uow
+        .clients()
+        .find(&record.id)
+        .await?
+        .ok_or_else(|| CaseFailure::new("the client is missing"))?;
+    client
+        .update(
+            ClientUpdate {
+                introspection_encryption: Some(None),
+                ..Default::default()
+            },
+            t(2),
+        )
+        .map_err(|e| CaseFailure::new(format!("Client::update failed: {e}")))?;
+    uow.clients().update(&client).await?;
+    record.introspection_encryption = None;
+    let read = uow.clients().find(&record.id).await?.map(|c| c.to_record());
+    ensure_eq!(
+        read.as_ref().map(|r| r.introspection_encryption),
+        Some(None),
+        "clients().find after removing introspection_encryption"
     );
     Ok(())
 }

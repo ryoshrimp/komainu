@@ -1343,6 +1343,7 @@ mod tests {
                 access_token_signing_alg: SigningAlgorithm::Rs256,
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
+                introspection_encryption: None,
                 introspection_resources: Vec::new(),
                 dpop_bound_access_tokens: false,
                 require_pushed_authorization_requests: false,

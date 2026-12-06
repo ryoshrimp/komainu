@@ -246,6 +246,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0024_access_token_jti.sql").into_sql_str(),
         false,
     );
+    let client_introspection_encryption = Migration::new(
+        25,
+        Cow::Borrowed("client_introspection_encryption"),
+        MigrationType::Simple,
+        include_str!("../migrations/0025_client_introspection_encryption.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -271,6 +278,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         credential_key_request_encryption,
         resource_servers,
         access_token_jti,
+        client_introspection_encryption,
     ])
     .run(pool)
     .await

@@ -101,6 +101,7 @@ fn insert_client(fx: &Fixture, id: &str, method: &str) {
             access_token_signing_alg: template.access_token_signing_alg,
             introspection_allowed: false,
             introspection_signed_response_alg: template.introspection_signed_response_alg,
+            introspection_encryption: template.introspection_encryption,
             introspection_resources: Vec::new(),
             dpop_bound_access_tokens: false,
             require_pushed_authorization_requests: false,

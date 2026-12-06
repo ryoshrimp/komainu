@@ -1507,3 +1507,56 @@ fn require_pushed_authorization_requests_is_a_boolean_and_always_returned() {
         assert_metadata_error(update(&service, &id, &token(&updated), replacement));
     }
 }
+
+#[test]
+fn encrypted_introspection_members_are_ignored() {
+    use komainu_application::{IntrospectionRequest, SigningConfig};
+    use komainu_domain::{ClientUpdate, SigningPolicy};
+    let signing =
+        SigningConfig::new(vec![SigningAlgorithm::Rs256], SigningPolicy::default()).unwrap();
+    let env = komainu_testkit::TestEnv::new(
+        config().with_registration(RegistrationPolicy::new(RegistrationMode::Open)),
+    )
+    .with_jwks_fetcher(std::sync::Arc::new(
+        komainu_testkit::StaticJwksFetcher::new(),
+    ))
+    .with_signing(signing);
+    let fx = Fixture::with_env(env);
+    block_on(fx.env.deps.signing_keys.clone().unwrap().rotate_due(&ctx())).unwrap();
+    let service = RegistrationService::new(fx.env.deps.clone());
+    let info = register(
+        &service,
+        json!({
+            "redirect_uris": [REDIRECT],
+            "introspection_encrypted_response_alg": "ECDH-ES",
+            "introspection_encrypted_response_enc": "A256GCM",
+        }),
+    )
+    .unwrap();
+    assert!(
+        !info
+            .body
+            .contains_key("introspection_encrypted_response_alg")
+    );
+    let id = ClientId::try_new(client_id(&info)).unwrap();
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(view.introspection_encryption, None);
+    // Allow introspection afterwards: the JWT response is a plain JWS.
+    let update = ClientUpdate {
+        introspection_allowed: Some(true),
+        introspection_resources: Some(vec![ResourceUri::try_new("https://api.example").unwrap()]),
+        ..ClientUpdate::default()
+    };
+    block_on(fx.admin.update_client(&ctx(), &id, update)).unwrap();
+    let auth = ClientAuthentication::Basic {
+        client_id: client_id(&info),
+        secret: Secret::new(string(&info, "client_secret")),
+    };
+    let request = IntrospectionRequest {
+        token: Some("a".repeat(43)),
+        token_type_hint: None,
+        ..Default::default()
+    };
+    let signed = block_on(fx.token.introspect_jwt(&ctx(), auth, request)).unwrap();
+    assert_eq!(signed.jwt.matches('.').count(), 2, "{}", signed.jwt);
+}

@@ -11,6 +11,16 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- Encrypted introspection responses (RFC 9701 §5): a client with `introspection_encryption` (a JWE
+  `alg` and `enc`, and `keys`) gets the JWT introspection response as a JWE (`cty` `JWT`) that
+  holds the signed `token-introspection+jwt`, encrypted to its keys. The CLI has
+  `client create` / `client update --introspection-encrypted-response-alg` and
+  `--introspection-encrypted-response-enc` (both or neither; `--jwks-file` / `--jwks-uri` can now
+  be used with them on a secret-authenticated client) and `client update
+  --no-introspection-encryption`. If the encryption fails the endpoint answers `server_error`.
+  The authorization server metadata has `introspection_encryption_alg_values_supported` and
+  `introspection_encryption_enc_values_supported`. Dynamic registration never sets it. The
+  PostgreSQL schema needs migration 0025.
 - Encrypted access tokens: when the client's JWT access token is for a resource server in the
   registry, the token is a JWE (`cty` `JWT`) that holds the signed JWT, encrypted to that resource
   server's key. A token for several resources is `invalid_target` (`a resource that requires
@@ -402,6 +412,15 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- Breaking (new members): `NewClient::introspection_encryption`, `ClientRecord::introspection_encryption`,
+  `ClientUpdate::introspection_encryption`, `RegisterClient::introspection_encryption` and
+  `ClientView::introspection_encryption`. Code that builds these with a struct literal no longer
+  compiles.
+- A client that authenticates with a secret can now have `keys` when it has
+  `introspection_encryption` (before, only `private_key_jwt` and extension methods could). The
+  migration `0025` rebuilds the `clients_keys_check` constraint for this. Removing the encryption
+  (`ClientUpdate::introspection_encryption: Some(None)`, `client update
+  --no-introspection-encryption`) also removes the keys of a secret-authenticated client.
 - Access token length: a token is now accepted up to 16384 bytes (`OpaqueToken`,
   `JwtVerifier` and `IntrospectionVerifier`, was 8192), and the server issues a token of up to
   15360 bytes at most (a longer one is `server_error`; with encryption, audit

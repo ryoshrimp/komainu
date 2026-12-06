@@ -1627,3 +1627,58 @@ async fn cli_resource_server_lifecycle_and_exit_codes() {
     assert_eq!(env.audit("resource_server.removed").await.0, 1);
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_introspection_encryption_is_created_shown_updated_and_misused() {
+    let env = env().await;
+    let dir = std::env::temp_dir().join(format!("komainu-cli-ienc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("rs.json");
+    std::fs::write(&file, JWKS).unwrap();
+    let path = file.to_str().unwrap();
+    let pair = [
+        "--introspection-encrypted-response-alg",
+        "ECDH-ES",
+        "--introspection-encrypted-response-enc",
+        "A256GCM",
+    ];
+    let create = |extra: &[&str]| env.run(&[create_args("read"), extra.to_vec()].concat());
+
+    let created = create(&[&pair[..], &["--jwks-file", path]].concat());
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    let out = common::stdout(&created);
+    let id = field(&out, "client_id").to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "introspection_encrypted_response_alg"),
+        "ECDH-ES"
+    );
+
+    // Only one of the pair, or no keys, or keys without encryption on a secret method.
+    let half = create(&[
+        "--introspection-encrypted-response-alg",
+        "ECDH-ES",
+        "--jwks-file",
+        path,
+    ]);
+    assert_eq!(half.status.code(), Some(2));
+    assert_eq!(create(&pair).status.code(), Some(2));
+    assert_eq!(create(&["--jwks-file", path]).status.code(), Some(2));
+
+    let off = env.run(&["client", "update", &id, "--no-introspection-encryption"]);
+    assert_eq!(off.status.code(), Some(0), "{off:?}");
+    let json = common::stdout(&env.run(&["client", "show", &id, "--output", "json"]));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(
+        json["introspection_encrypted_response_alg"].is_null(),
+        "{json}"
+    );
+    let both = env.run(
+        &[
+            &["client", "update", &id, "--no-introspection-encryption"][..],
+            &pair[..],
+        ]
+        .concat(),
+    );
+    assert_eq!(both.status.code(), Some(2));
+}

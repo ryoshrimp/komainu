@@ -565,6 +565,7 @@ fn introspector() -> RegisterClient {
         introspection_allowed: true,
         introspection_resources: uris(&[A]),
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_encryption: None,
         ..confidential(&ALL_GRANTS)
     }
 }
