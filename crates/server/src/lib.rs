@@ -4,6 +4,7 @@
 pub mod cleanup;
 pub mod cli;
 pub mod config;
+pub(crate) mod credential_data;
 pub mod ops;
 pub mod rotation;
 pub mod serve;
@@ -130,6 +131,12 @@ async fn execute(cli: Cli) -> Result<(), Exit> {
                 .expect("credential keys are enabled");
             cli::credential_key::run(service, command).await
         }
+        Command::CredentialData(command) => {
+            let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
+            let repository = credential_data::CredentialDataRepository::new(pool.clone());
+            let services = services_on(settings, pool, None)?;
+            cli::credential_data::run(services.komainu.admin(), &repository, command).await
+        }
     }
 }
 
@@ -138,6 +145,14 @@ async fn connect_services(
     credential_keys: Option<komainu::CredentialKeyConfig>,
 ) -> Result<wiring::Services, Exit> {
     let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
+    services_on(settings, pool, credential_keys)
+}
+
+fn services_on(
+    settings: Settings,
+    pool: sqlx::PgPool,
+    credential_keys: Option<komainu::CredentialKeyConfig>,
+) -> Result<wiring::Services, Exit> {
     wiring::services(
         PgUnitOfWorkFactory::new(pool),
         settings.application,

@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu credential-data` (`set`, `show`, `list`, `ready`, `delete`) manages the claims that Credentials
+  are issued with, kept per user and Credential configuration in the new `credential_data` table
+  (run `komainu migrate`). `set` reads a JSON object from standard input and rejects the claims the
+  issuer sets itself (`vct`, `iss`, `sub`, `cnf`, `status` and more) and unknown `$` keys.
 - `komainu-status-list` has a Status List checker for the verifying side: `StatusListChecker::check`
   fetches a Status List Token through a `StatusListFetcher`, verifies it against `TrustAnchors`,
   caches the list and returns the `Status` at a `StatusListRef` (`CheckError` says why not). It does
