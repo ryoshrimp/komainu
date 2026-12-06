@@ -620,6 +620,7 @@ mod software_statement {
             BTreeSet::from([common::register(
                 &fx,
                 RegisterClient {
+                    client_id: None,
                     authorization_details_types: Vec::new(),
                     redirect_uris: vec![],
                     ..confidential(&[GrantType::JwtBearer])

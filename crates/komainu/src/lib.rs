@@ -95,14 +95,15 @@ pub use komainu_vci as vci;
 pub use komainu_status_list as status_list;
 
 pub use komainu_application::{
-    ApplicationConfigError, ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest,
-    CreatedCredentialKey, CredentialKeyConfig, CredentialKeyError, CredentialKeyService,
-    CredentialKeySummary, CredentialNames, ExtensionClientAuth, ExtensionGrant,
-    ExtensionGrantRequest, GrantDecision, GrantRejection, IssuerStateRequest, KeySealer,
-    PreAuthorizationError, PreAuthorizationService, PreAuthorizedCodeIssued,
-    PreAuthorizedCodeRequest, PresentedClientCredentials, RevokeOutcome, RotationReport, SealError,
-    SigningConfig, SigningConfigError, SigningKeyError, SigningKeyService, SigningKeySummary,
-    TxCodeSpec,
+    ApplicationConfigError, AttestationChallengeConfig, ChallengeConfigError, ChallengeSecret,
+    ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest, CreatedCredentialKey,
+    CredentialKeyConfig, CredentialKeyError, CredentialKeyService, CredentialKeySummary,
+    CredentialNames, ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision,
+    GrantRejection, IssuerStateRequest, KeySealer, PreAuthorizationError, PreAuthorizationService,
+    PreAuthorizedCodeIssued, PreAuthorizedCodeRequest, PresentedClientCredentials, RevokeOutcome,
+    RotationReport, SealError, SigningConfig, SigningConfigError, SigningKeyError,
+    SigningKeyService, SigningKeySummary, StatusListFetchError, StatusListFetcher, TxCodeSpec,
+    WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
 };
 pub use komainu_domain::{
     CredentialKeyStatus, CredentialKeyUsage, ExtensionName, SigningAlgorithm, SigningPolicy,

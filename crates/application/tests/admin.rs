@@ -1127,3 +1127,28 @@ fn confidential_private_use_redirect_uri_keeps_its_error() {
         );
     }
 }
+
+#[test]
+fn register_client_takes_the_given_client_id() {
+    use komainu_domain::ClientId;
+    let fx = Fixture::new();
+    let id = ClientId::try_new("https://wallet.example/product".to_owned()).unwrap();
+    let mut input = confidential(&ALL_GRANTS);
+    input.client_id = Some(id.clone());
+    let registered = block_on(fx.admin.register_client(&ctx(), input)).unwrap();
+    assert_eq!(registered.client.id, id);
+    assert_eq!(
+        registered.client.origin,
+        komainu_domain::ClientOrigin::Admin
+    );
+    // The same client_id again is a conflict.
+    let mut again = confidential(&ALL_GRANTS);
+    again.client_id = Some(id);
+    assert!(matches!(
+        block_on(fx.admin.register_client(&ctx(), again)),
+        Err(AdminError::Conflict)
+    ));
+    // Without one, a new id is made.
+    let other = block_on(fx.admin.register_client(&ctx(), confidential(&ALL_GRANTS))).unwrap();
+    assert_ne!(other.client.id, registered.client.id);
+}

@@ -110,6 +110,7 @@ mod flow {
             .register_client(
                 &ctx(),
                 RegisterClient {
+                    client_id: None,
                     authorization_details_types: Vec::new(),
                     name: ClientName::try_new("Example App".to_owned()).unwrap(),
                     client_type: ClientType::Confidential,

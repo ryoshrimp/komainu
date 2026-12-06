@@ -17,11 +17,13 @@ use crate::Exit;
 use crate::wiring::background_context;
 
 const CLIENT_TYPES: [&str; 2] = ["confidential", "public"];
-const AUTH_METHODS: [&str; 4] = [
+const AUTH_METHODS: [&str; 6] = [
     "client_secret_basic",
     "client_secret_post",
     "private_key_jwt",
     "none",
+    "attest_jwt_client_auth",
+    "attest_jwt_client_auth_dpop",
 ];
 const ACCESS_TOKEN_FORMATS: [&str; 2] = ["opaque", "jwt"];
 const ACCESS_TOKEN_ALGS: [&str; 2] = ["RS256", "ES256"];
@@ -73,9 +75,14 @@ pub struct CreateArgs {
     name: String,
     #[arg(long = "type", value_parser = CLIENT_TYPES, default_value = "confidential")]
     client_type: String,
-    /// Default: client_secret_basic for confidential clients, none for public clients.
+    /// Default: client_secret_basic for confidential clients, none for public clients. The
+    /// attest_jwt_client_auth methods work only when `[wallet_attestation]` is set.
     #[arg(long, value_parser = AUTH_METHODS)]
     auth_method: Option<String>,
+    /// The client_id. Default: a new UUID. A wallet using attest_jwt_client_auth registers its
+    /// own identifier here, which may be a URL.
+    #[arg(long = "client-id")]
+    client_id: Option<String>,
     #[arg(long = "redirect-uri", value_name = "URI")]
     redirect_uris: Vec<String>,
     #[arg(long = "allowed-origin", value_name = "ORIGIN")]
@@ -304,9 +311,9 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
         ClientCommand::Create(args) => {
             let client_type: ClientType = parse(&args.client_type)?;
             let auth_method = match &args.auth_method {
-                Some(value) => {
-                    TokenEndpointAuthMethod::parse_builtin(value).map_err(Exit::usage)?
-                }
+                Some(value) => value
+                    .parse::<TokenEndpointAuthMethod>()
+                    .map_err(Exit::usage)?,
                 None => match client_type {
                     ClientType::Confidential => TokenEndpointAuthMethod::ClientSecretBasic,
                     ClientType::Public => TokenEndpointAuthMethod::None,
@@ -326,6 +333,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 ));
             }
             let input = RegisterClient {
+                client_id: args.client_id.as_deref().map(client_id).transpose()?,
                 name: ClientName::try_new(args.name).map_err(Exit::usage)?,
                 client_type,
                 auth_method,
@@ -406,7 +414,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 auth_method: args
                     .auth_method
                     .as_deref()
-                    .map(|v| TokenEndpointAuthMethod::parse_builtin(v).map_err(Exit::usage))
+                    .map(|v| v.parse::<TokenEndpointAuthMethod>().map_err(Exit::usage))
                     .transpose()?,
                 keys: client_keys(args.jwks_file.as_ref(), args.jwks_uri.as_ref())?,
                 allowed_origins: if args.clear_allowed_origins {

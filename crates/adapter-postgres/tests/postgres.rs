@@ -369,6 +369,7 @@ async fn tokens_are_stored_hashed_only() {
         .register_client(
             &ctx(),
             RegisterClient {
+                client_id: None,
                 authorization_details_types: Vec::new(),
                 name: ClientName::try_new("App".to_owned()).unwrap(),
                 client_type: ClientType::Confidential,

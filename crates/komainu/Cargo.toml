@@ -69,6 +69,10 @@ name = "pre_authorized_flow"
 required-features = ["http", "std", "vci"]
 
 [[test]]
+name = "wallet_attestation"
+required-features = ["http", "std", "test-util"]
+
+[[test]]
 name = "resource_server"
 required-features = ["http", "std"]
 

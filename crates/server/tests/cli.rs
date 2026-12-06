@@ -52,6 +52,7 @@ impl Env {
             settings.metadata_document_fetcher,
             settings.metadata,
             None,
+            None,
         )
         .unwrap()
     }
@@ -1407,4 +1408,83 @@ async fn cli_require_pushed_authorization_requests_is_created_updated_and_shown(
         "maybe",
     ]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+/// Adds `[wallet_attestation]` with one trusted client to the config of `env`.
+fn enable_wallet_attestation(env: &Env, client_id: &str) {
+    use komainu::jose::x509::test_util::{TestCa, TestCurve};
+    let dir = env.config.parent().unwrap();
+    let pem = dir.join("wallet-anchors.pem");
+    let ca = TestCa::iaca(TestCurve::P256, time::OffsetDateTime::now_utc());
+    std::fs::write(&pem, ca.certificate_pem()).unwrap();
+    let mut body = std::fs::read_to_string(&env.config).unwrap();
+    body.push_str(&format!(
+        "\n[clients]\nallow_public = true\n\n[wallet_attestation]\nstatus_check = false\n\n[wallet_attestation.clients]\n\"{client_id}\" = \"{}\"\n",
+        pem.display()
+    ));
+    std::fs::write(&env.config, body).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_client_create_registers_an_attestation_client_with_its_own_client_id() {
+    let env = env().await;
+    let url = "https://wallet.example/product";
+    let args = |extra: &[&'static str]| {
+        let mut args = vec![
+            "client",
+            "create",
+            "--name",
+            "wallet",
+            "--grant-type",
+            "client_credentials",
+            "--scope",
+            "read",
+            "--auth-method",
+            "attest_jwt_client_auth",
+            "--client-id",
+            url,
+        ];
+        args.extend_from_slice(extra);
+        args
+    };
+    // The method is not served until `[wallet_attestation]` is set.
+    assert_eq!(env.run(&args(&[])).status.code(), Some(2));
+    enable_wallet_attestation(&env, url);
+    let output = env.run(&args(&[]));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let out = common::stdout(&output);
+    assert_eq!(field(&out, "client_id"), url);
+    // The same client_id again.
+    assert_eq!(env.run(&args(&[])).status.code(), Some(4));
+    // A public client cannot use it.
+    let public = env.run(&[
+        "client",
+        "create",
+        "--name",
+        "wallet2",
+        "--type",
+        "public",
+        "--grant-type",
+        "authorization_code",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--scope",
+        "read",
+        "--auth-method",
+        "attest_jwt_client_auth",
+        "--client-id",
+        "https://wallet.example/other",
+    ]);
+    assert_eq!(public.status.code(), Some(2));
+    // The method can be changed to the combined one.
+    let update = env.run(&[
+        "client",
+        "update",
+        url,
+        "--auth-method",
+        "attest_jwt_client_auth_dpop",
+    ]);
+    assert_eq!(update.status.code(), Some(0), "{update:?}");
+    let shown = common::stdout(&env.run(&["client", "show", url]));
+    assert!(shown.contains("attest_jwt_client_auth_dpop"), "{shown}");
 }

@@ -1064,6 +1064,7 @@ mod jwt_bearer {
     /// A confidential client without redirect URIs (no authorization_code grant).
     fn bearer(grant_types: &[GrantType]) -> RegisterClient {
         RegisterClient {
+            client_id: None,
             authorization_details_types: Vec::new(),
             redirect_uris: vec![],
             ..confidential(grant_types)
@@ -1450,6 +1451,7 @@ mod jwt_bearer {
         let client_id: ClientId = block_on(fx.admin.register_client(
             &ctx(),
             RegisterClient {
+                client_id: None,
                 authorization_details_types: Vec::new(),
                 grant_types: grants(&[GrantType::JwtBearer]),
                 redirect_uris: vec![],

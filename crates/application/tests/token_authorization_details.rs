@@ -49,6 +49,7 @@ fn json_of(s: &str) -> Value {
 
 fn client_input(format: AccessTokenFormat) -> RegisterClient {
     RegisterClient {
+        client_id: None,
         authorization_details_types: Vec::new(),
         skip_consent: true,
         access_token_format: format,
@@ -406,6 +407,7 @@ fn jwt_bearer_accepts_elements() {
     let client = register(
         &fx,
         RegisterClient {
+            client_id: None,
             authorization_details_types: Vec::new(),
             redirect_uris: vec![],
             access_token_audiences: uris(&[A, B]),
@@ -558,6 +560,7 @@ use komainu_application::Clock;
 
 fn introspector() -> RegisterClient {
     RegisterClient {
+        client_id: None,
         authorization_details_types: Vec::new(),
         introspection_allowed: true,
         introspection_resources: uris(&[A]),

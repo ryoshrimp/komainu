@@ -52,6 +52,7 @@ pub(crate) async fn run_serve(
         rotation_interval,
         metadata_document_fetcher,
         metadata,
+        wallet_attestation,
         ..
     } = settings;
     let services = services(
@@ -62,6 +63,7 @@ pub(crate) async fn run_serve(
         metadata_document_fetcher,
         metadata,
         None,
+        wallet_attestation,
     )
     .map_err(Exit::runtime)?;
     let signing_keys = services.komainu.signing_keys().cloned();

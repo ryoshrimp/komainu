@@ -128,6 +128,7 @@ struct Env {
 
 fn client_input(format: AccessTokenFormat) -> RegisterClient {
     RegisterClient {
+        client_id: None,
         authorization_details_types: vec![
             AuthorizationDetailType::try_new("openid_credential").unwrap(),
         ],
