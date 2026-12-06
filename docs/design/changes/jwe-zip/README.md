@@ -1,6 +1,6 @@
 # Credential Request と Credential Response の JWE 圧縮（zip=DEF） 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-07
 - 関連: [#39](https://github.com/ryoshrimp/komainu/issues/39)（HAIP と適合テスト）、[changes/jwe](../jwe/README.md)（JWE 本体。`zip` は対象外としていた）、[changes/vci-conformance](../vci-conformance/README.md)、[適合テストの手順書](../../../conformance/oid4vci.md)、チェックリスト [OpenID4VCI](../../../security/oid4vci.md)
 - 参考: RFC 7516 §4.1.3・§5.1・§5.2（`zip`）、RFC 7518 §7.3（`DEF`）、RFC 1951（DEFLATE）、RFC 8725 §3.6（暗号化前の圧縮）、OpenID4VCI 1.0 §8.2・§10・§12.2.4
