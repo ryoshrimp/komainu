@@ -4,7 +4,9 @@ use std::task::{Context, Poll};
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{HeaderValue, Method, StatusCode, header};
+#[cfg(feature = "dpop")]
+use axum::http::HeaderValue;
+use axum::http::{Method, StatusCode, header};
 use axum::response::Response;
 use http_body_util::LengthLimitError;
 
