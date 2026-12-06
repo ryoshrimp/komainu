@@ -284,7 +284,8 @@ pub(crate) fn build(
         Arc::new(StoreCredentialSigner::sd_jwt_vc(credential_keys.clone())),
         data,
     )
-    .iat_leeway(settings.dpop_iat_leeway);
+    .iat_leeway(settings.dpop_iat_leeway)
+    .issuance_time(settings.issuance_time);
     if settings
         .configurations
         .iter()

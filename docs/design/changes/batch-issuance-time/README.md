@@ -1,6 +1,6 @@
 # バッチ発行した Credential の発行時刻 設計書
 
-- 状態: 草案
+- 状態: 実装済み
 - 最終更新: 2026-12-07
 - 関連: [#39](https://github.com/ryoshrimp/komainu/issues/39)、[changes/credential-endpoint](../credential-endpoint/README.md)、[changes/mdoc-mso](../mdoc-mso/README.md)、[changes/vci-conformance](../vci-conformance/README.md)、[OpenID4VCI 1.0 §15.4.1](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#section-15.4.1)、チェックリスト [OpenID4VCI](../../../security/oid4vci.md)・[ISO/IEC 18013-5](../../../security/iso18013-5.md)
 

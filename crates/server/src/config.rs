@@ -2121,8 +2121,38 @@ vct = "https://issuer.example/pid"
     }
 
     #[test]
+    fn credential_issuer_issuance_time() {
+        use komainu::vci::IssuanceTime;
+        use time::Duration;
+        let settings = |extra: &str| {
+            let text = SD_JWT_ISSUER.replace(
+                "[credential_issuer]\n",
+                &format!("[credential_issuer]\n{extra}\n"),
+            );
+            let config = issuer_config(&text).expect("valid");
+            credential_issuer_settings(&config)
+                .expect("ok")
+                .expect("some")
+                .issuance_time
+        };
+        assert_eq!(
+            settings(""),
+            IssuanceTime::Randomized {
+                window: Duration::seconds(86400)
+            }
+        );
+        assert_eq!(
+            settings("issuance_time = \"rounded\"\nissuance_time_secs = 3600"),
+            IssuanceTime::Rounded {
+                unit: Duration::hours(1)
+            }
+        );
+        assert_eq!(settings("issuance_time = \"exact\""), IssuanceTime::Exact);
+    }
+
+    #[test]
     fn credential_issuer_rejections() {
-        let cases: [(&str, &str); 27] = [
+        let cases: [(&str, &str); 32] = [
             ("[credential_issuer]\n", "at least one configuration"),
             (
                 "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nbatch_size = 1\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
@@ -2131,6 +2161,26 @@ vct = "https://issuer.example/pid"
             (
                 "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nbatch_size = 101\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
                 "batch_size",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nissuance_time = \"random\"\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "issuance_time must be",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nissuance_time = \"Exact\"\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "issuance_time must be",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nissuance_time_secs = 0\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "issuance_time_secs",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nissuance_time = \"exact\"\nissuance_time_secs = 0\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "issuance_time_secs",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nissuance_time_secs = 604801\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
+                "issuance_time_secs",
             ),
             (
                 "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nnonce_secret = \"AAAA\"\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",

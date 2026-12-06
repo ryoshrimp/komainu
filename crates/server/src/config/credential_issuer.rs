@@ -10,6 +10,7 @@ use komainu::jose::Kid;
 use komainu::jose::jwe::{ContentEncryptionAlgorithm, DecryptionKey, KeyManagementAlgorithm};
 use komainu::jose::x509::TrustAnchors;
 use komainu::status_list::{Bits, MAX_LEN};
+use komainu::vci::IssuanceTime;
 use serde::Deserialize;
 
 use super::{Config, ConfigError, invalid};
@@ -33,6 +34,10 @@ pub struct CredentialIssuerSection {
     pub offer_ttl_secs: u64,
     /// 0: no `batch_credential_issuance`. 2 to 100: the batch size.
     pub batch_size: u32,
+    /// `"randomized"`, `"rounded"` or `"exact"`: how the times of a Credential are moved back.
+    pub issuance_time: String,
+    /// 1 to 604800: the window of `"randomized"` or the unit of `"rounded"`.
+    pub issuance_time_secs: u64,
     pub deferred: bool,
     pub notification: bool,
     /// PEM file with the trust anchors of Key Attestations. Empty: not accepted.
@@ -57,6 +62,8 @@ impl Default for CredentialIssuerSection {
             issuer_state_ttl_secs: 86400,
             offer_ttl_secs: 600,
             batch_size: 0,
+            issuance_time: "randomized".to_owned(),
+            issuance_time_secs: 86400,
             deferred: false,
             notification: false,
             key_attestation_trust_anchors: String::new(),
@@ -171,6 +178,7 @@ pub struct CredentialIssuerSettings {
     pub issuer_state_ttl: Duration,
     pub offer_ttl: Duration,
     pub batch_size: Option<u32>,
+    pub issuance_time: IssuanceTime,
     pub deferred: bool,
     pub notification: bool,
     pub key_attestation_trust: Option<TrustAnchors>,
@@ -306,6 +314,23 @@ pub fn credential_issuer_settings(
             ));
         }
     };
+    let issuance_secs = range("issuance_time_secs", section.issuance_time_secs, 1, 604_800)?;
+    let issuance_secs = time::Duration::try_from(issuance_secs)
+        .map_err(|e| invalid(format!("credential_issuer.issuance_time_secs: {e}")))?;
+    let issuance_time = match section.issuance_time.as_str() {
+        "randomized" => IssuanceTime::Randomized {
+            window: issuance_secs,
+        },
+        "rounded" => IssuanceTime::Rounded {
+            unit: issuance_secs,
+        },
+        "exact" => IssuanceTime::Exact,
+        _ => {
+            return Err(invalid(
+                "credential_issuer.issuance_time must be \"randomized\", \"rounded\" or \"exact\"",
+            ));
+        }
+    };
     let key_attestation_trust = match non_empty(&section.key_attestation_trust_anchors) {
         None => None,
         Some(path) => {
@@ -405,6 +430,7 @@ pub fn credential_issuer_settings(
         issuer_state_ttl,
         offer_ttl,
         batch_size,
+        issuance_time,
         deferred: section.deferred,
         notification: section.notification,
         key_attestation_trust,
