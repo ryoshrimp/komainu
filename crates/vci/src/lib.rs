@@ -17,7 +17,10 @@ mod offer;
 mod proof;
 
 pub use claims::{ClaimDescription, ClaimPathElement};
-pub use configuration::{CredentialConfiguration, CredentialSigningAlg};
+pub use configuration::{
+    CredentialConfiguration, CredentialSigningAlg, KeyAttestationRequirement,
+    KeyAttestationsRequired,
+};
 #[cfg(feature = "postgres")]
 #[cfg_attr(docsrs, doc(cfg(feature = "postgres")))]
 pub use credential::PostgresIssuanceStore;

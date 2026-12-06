@@ -79,6 +79,14 @@ pub enum ConfigurationError {
     /// A proof signing algorithm is listed twice.
     #[error("proof signing algorithm is listed twice")]
     DuplicateProofSigningAlgorithm,
+    /// `key_attestations` was set without `key_binding`.
+    #[error("key attestations need key binding")]
+    KeyAttestationWithoutKeyBinding,
+    /// A `key_storage` or `user_authentication` list is empty, or has an empty, control-character or duplicate value.
+    #[error(
+        "key attestation requirement values must be non-empty, unique and have no control characters"
+    )]
+    InvalidKeyAttestationRequirement,
     /// A claim path is empty, or for `mso_mdoc` does not start with a namespace and a name.
     #[error("claim path is empty, or does not start with two names for mso_mdoc")]
     InvalidClaimPath,
