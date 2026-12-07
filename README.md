@@ -161,7 +161,7 @@ Grants and endpoints:
 - An assertion is accepted once (`jti` replay protection), may be valid for at most 300 seconds
   (60 seconds of clock skew is tolerated), and must name the issuer URL or the token endpoint
   as `aud`. This limit is about the assertion only; access token lifetimes follow `[oauth]`
-- Refresh token rotation. Reusing a rotated refresh token revokes the whole token series
+- Refresh token rotation for public clients without a sender-constrained token (FAPI 2.0: sender-constrained tokens are not rotated). Reusing a rotated refresh token revokes the whole token series
 - Optional maximum lifetime of refresh tokens, counted from the creation of the grant
   (`[oauth] refresh_token_max_lifetime_secs`, no limit by default), as
   [RFC 10017](https://www.rfc-editor.org/rfc/rfc10017) §6.3.2.3 asks for browser-based apps

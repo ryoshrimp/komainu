@@ -65,7 +65,7 @@ export const en = {
     secureSub: 'The safe choice is the one already made for you.',
     features: [
       { title: 'PKCE for every client', text: 'RFC 7636, with the S256 method only. There is no switch to turn it off.' },
-      { title: 'Refresh token rotation', text: 'Reuse a rotated token, and the whole token family is revoked. The same goes for a reused authorization code.' },
+      { title: 'Refresh token rotation', text: 'Sender-constrained tokens are not rotated, as FAPI 2.0 requires; public clients\' tokens without a binding are. Reuse a rotated token, and the whole token family is revoked. The same goes for a reused authorization code.' },
       { title: 'Opaque or JWT access tokens', text: 'Chosen per client. JWTs follow RFC 9068; introspection (RFC 7662) answers in JSON or as a signed JWT (RFC 9701).' },
       { title: 'Clients without shared secrets', text: 'private_key_jwt and the JWT bearer grant (RFC 7523), with RS256 and ES256, verified against a JWK Set or a jwks_uri.' },
       { title: 'Native and browser-based apps', text: 'Loopback redirects on any port (RFC 8252). CORS per client and a maximum refresh token lifetime (RFC 10017).' },

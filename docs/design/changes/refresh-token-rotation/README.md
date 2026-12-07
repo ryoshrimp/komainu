@@ -1,6 +1,6 @@
 # 送信者制約のあるリフレッシュトークンをローテーションしない 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-07
 - 関連: [#200](https://github.com/ryoshrimp/komainu/issues/200)、[#39](https://github.com/ryoshrimp/komainu/issues/39)（HAIP 1.0 準拠表）、[#143](https://github.com/ryoshrimp/komainu/issues/143)（クライアントの種類ごとのリフレッシュトークンの方針）、[#199](https://github.com/ryoshrimp/komainu/pull/199)、[core §4.7](../../core/README.md#47-クライアントクレデンシャルとリフレッシュトークン)、[適合テストの記録](../../../conformance/oid4vci.md)、チェックリスト [RFC 9700](../../../security/rfc9700.md)
 

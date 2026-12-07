@@ -93,8 +93,7 @@ Set `OFFER_BY_REFERENCE=1` to hand over `credential_offer_uri` offers.
 plan, `all` by default) and every Monday at 03:00 UTC (all four plans). Each plan runs as its own job
 (`fail-fast: false`). It is not a required check. The results are uploaded as one artifact per plan.
 A job fails only for results that `expected-skips.json` and `expected-failures.json` do not list.
-Until #197 is settled (and the refresh token module below is reviewed), the modules listed under
-Known failures keep the jobs red.
+Until #197 is settled, the modules listed under Known failures keep the jobs red.
 
 ## Known failures
 
@@ -114,11 +113,12 @@ Limits of the scripted browser (5 modules, tracked in
   `fapi2-security-profile-final-par-attempt-to-use-expired-request_uri`,
   `fapi2-security-profile-final-par-attempt-to-use-request_uri-for-different-client`.
 
-Likely komainu behavior to review (no issue yet):
+Refresh token rotation (fixed in [#200](https://github.com/ryoshrimp/komainu/issues/200), not re-run yet):
 
 - `fapi2-security-profile-final-refresh-token`: the module refreshes once, then waits 30 seconds and
   sends the refresh token it used first ("Refresh Token Request With Previous Token", FAPI 2.0
   Security Profile 5.3.2.1-9) and expects a success. komainu rotates the token on every use and
   answers `invalid_grant` for a rotated token (it also revokes the grant, see
   [rfc9700.md](../security/rfc9700.md)). The failing conditions are `CheckTokenEndpointHttpStatus200`
-  and `CheckIfTokenEndpointResponseError`.
+  and `CheckIfTokenEndpointResponseError`. Sender-constrained refresh tokens are no longer rotated,
+  so the module should take its "Refresh token not rotated" path.
