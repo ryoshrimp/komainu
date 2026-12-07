@@ -10,7 +10,10 @@
 #     KOMAINU_BIN      komainu binary (default: target/release/komainu, built when missing)
 #     RUNTIME_IMAGE    image that runs the binary (default ubuntu:24.04; its glibc must match the build host)
 #     OFFER_BY_REFERENCE=1  issuer_initiated plans: hand over credential_offer_uri offers
-#     EXPECTED_FAILURES=FILE  run-test-plan.py --expected-failures-file
+#     EXPECTED_FAILURES=FILE  run-test-plan.py --expected-failures-file (default: conformance/vci/expected-failures.json;
+#                             set to an empty string to pass none)
+#     EXPECTED_SKIPS=FILE     run-test-plan.py --expected-skips-file (default: conformance/vci/expected-skips.json;
+#                             set to an empty string to pass none)
 # Exit status: 0 no module failed, 1 run-test-plan.py reported failures, 2 the environment failed
 # (any step before or around the plans: images, PKI, komainu preparation, rendering).
 set -Eeuo pipefail
@@ -135,6 +138,7 @@ printf 'alice-password\n' | kcli user create alice
 for n in 1 2; do
   kcli client create --name "conformance client $n" --type confidential --auth-method attest_jwt_client_auth \
     --client-id "komainu-conformance-$n" \
+    --grant-type authorization_code --grant-type refresh_token \
     --redirect-uri "https://localhost.emobix.co.uk:8443/test/a/komainu-vci-sdjwt/callback" \
     --redirect-uri "https://localhost.emobix.co.uk:8443/test/a/komainu-vci-mdoc/callback" \
     --redirect-uri "https://localhost.emobix.co.uk:8443/test/a/komainu-vci-sdjwt/callback?dummy1=lorem&dummy2=ipsum" \
@@ -202,17 +206,23 @@ run_plan() { # plan
     OFFER_PID=$!
   fi
   echo "== $plan"
-  local extra=()
-  if [ -n "${EXPECTED_FAILURES:-}" ]; then
-    cp "$EXPECTED_FAILURES" "$WORK/plans/expected-failures.json"
+  local extra=() ef="${EXPECTED_FAILURES-$HERE/expected-failures.json}" es="${EXPECTED_SKIPS-$HERE/expected-skips.json}"
+  if [ -n "$ef" ]; then
+    cp "$ef" "$WORK/plans/expected-failures.json"
     extra+=(--expected-failures-file /plans/expected-failures.json)
   fi
+  if [ -n "$es" ]; then
+    cp "$es" "$WORK/plans/expected-skips.json"
+    extra+=(--expected-skips-file /plans/expected-skips.json)
+  fi
+  printf 'expected failures: %s\nexpected skips: %s\n' "${ef:-none}" "${es:-none}" | tee "$WORK/results/$tag.log"
   if runner python3 run-test-plan.py --no-parallel --verbose --export-dir "/results/$tag" ${extra[@]+"${extra[@]}"} \
-       "oid4vci-1_0-issuer-haip-test-plan$variants" "/plans/$tag.json" 2>&1 | tee "$WORK/results/$tag.log"; then :; else failed=1; fi
+       "oid4vci-1_0-issuer-haip-test-plan$variants" "/plans/$tag.json" 2>&1 | tee -a "$WORK/results/$tag.log"; then :; else failed=1; fi
   stop_offers
   OFFER_PID=
 }
 
+stage=plans
 for plan in "${PLANS[@]}"; do
   run_plan "$plan"
 done
