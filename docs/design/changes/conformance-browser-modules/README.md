@@ -1,6 +1,6 @@
 # 適合テストのブラウザ操作で通らない 5 モジュールの扱い 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-07
 - 関連: [#197](https://github.com/ryoshrimp/komainu/issues/197)、[#202](https://github.com/ryoshrimp/komainu/issues/202)、トラッキング [#39](https://github.com/ryoshrimp/komainu/issues/39)・[#35](https://github.com/ryoshrimp/komainu/issues/35)、[changes/conformance-vci-test-setup](../conformance-vci-test-setup/README.md)、[docs/conformance/oid4vci.md](../../../conformance/oid4vci.md)、FAPI 2.0 Security Profile（Final）5.3.2.2 Note 3、OpenID Foundation の認定の手順（<https://openid.net/certification/connect_op_testing/>、<https://openid.net/certification/certification-fapi_op_testing/>）
 

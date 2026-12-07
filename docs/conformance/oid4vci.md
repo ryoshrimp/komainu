@@ -52,6 +52,18 @@ SD-JWT VC signer, status list signer) two days back. komainu moves the issuance 
 back by up to 24 hours at random but never before the `notBefore` of the signing certificate, so a
 certificate made at the start of the run would squeeze that window to a few minutes or less.
 
+The test clients show the consent screen (`run.sh` does not pass `--skip-consent`). komainu
+remembers a consent per user and client, so the consent screen for alice appears only the first time
+alice requests, for a client, a scope not yet consented to. The database is kept between the plans of
+one `run.sh all`, so the screen appears only in the first plan of each format. `run.sh` also creates the user
+`bob`, who denies consent in `fapi2-security-profile-final-user-rejects-authentication`. The
+`override` in `conformance/vci/plans/haip.json` replaces the scripted browser per module: it denies
+consent with `bob`, it captures komainu's `request_uri` error page in the modules that expect one,
+and in `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`
+it only opens the login page on the first visit without signing in.
+A module that captured an error page ends with `REVIEW`, which `run-test-plan.py` does not count as
+unexpected.
+
 Results are in `conformance/vci/.work/results/`: `<plan>.log` (the summary list), the
 exported logs of each module, and `compose.log` (komainu, suite and proxy logs). Use `--keep` to
 leave the containers running and `conformance/vci/run.sh --down` to remove them.
@@ -86,6 +98,26 @@ Set `OFFER_BY_REFERENCE=1` to hand over `credential_offer_uri` offers.
 5. For issuer-initiated plans, make an offer with `komainu credential-offer create` when the module
    waits and open it at the module's `credential_offer` URL.
 6. The public suite calls your server from `35.196.44.185`; allow it.
+7. Register the clients so that it shows the consent screen (no `--skip-consent`) and prepare a user
+   who has not consented to any client yet. Some modules need manual steps in the public suite,
+   because its scripted browser is not used there:
+   - `fapi2-security-profile-final-user-rejects-authentication`: clear komainu's cookies (this ends
+     the login session), sign in as that user and deny consent for both clients. For the second
+     client, only the consent screen appears, not the login page.
+   - `fapi2-security-profile-final-par-attempt-reuse-request_uri` (second visit),
+     `fapi2-security-profile-final-par-attempt-to-use-expired-request_uri` and
+     `fapi2-security-profile-final-par-attempt-to-use-request_uri-for-different-client`: komainu
+     shows an error page; upload its screenshot from the log screen.
+   - `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`:
+     clear komainu's cookies first. On the first visit only open the login page and do not sign in;
+     sign in on the second visit. Until [#202](https://github.com/ryoshrimp/komainu/issues/202) is
+     fixed, the second visit shows the error page; upload its screenshot (the suite asks for it: "The
+     login page should be shown, if not upload a screenshot of the error page."). Until then this
+     module does not pass in the public suite either, so it cannot meet the certification condition
+     below.
+8. Certification requires that no module ends with result `FAILED` or status `INTERRUPTED` (PASSED,
+   REVIEW, WARNING and SKIPPED are accepted). The `REVIEW` of a local run is a page that the script
+   captured; for certification, upload the real screens in the public suite.
 
 ## CI
 
@@ -93,32 +125,55 @@ Set `OFFER_BY_REFERENCE=1` to hand over `credential_offer_uri` offers.
 plan, `all` by default) and every Monday at 03:00 UTC (all four plans). Each plan runs as its own job
 (`fail-fast: false`). It is not a required check. The results are uploaded as one artifact per plan.
 A job fails only for results that `expected-skips.json` and `expected-failures.json` do not list.
-Until #197 is settled, the modules listed under Known failures keep the jobs red.
+`fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`
+fails until [#202](https://github.com/ryoshrimp/komainu/issues/202) is fixed, so every job is red.
 
 ## Known failures
 
-Local run against suite `release-v5.3.5` on 2026-12-07 (UTC), all four plans. Every plan has 63
-modules: 56 passed, 1 skipped as expected (`oid4vci-1_0-issuer-metadata-test-signed`, because komainu
-serves unsigned issuer metadata: `signed_metadata` is optional and not implemented), 6 failed. The
-failures are the same in all four plans. Module names are written in full.
+Suite `release-v5.3.5`, all four plans, 63 modules each.
 
-Limits of the scripted browser (5 modules, tracked in
-[#197](https://github.com/ryoshrimp/komainu/issues/197)):
+Before the scripted browser was changed (CI run
+[47740920605](https://github.com/ryoshrimp/komainu/actions/runs/47740920605), `develop` at `2d183a4`,
+2026-12-07 UTC): 57 passed (including `fapi2-security-profile-final-refresh-token`, which confirms the
+fix of [#200](https://github.com/ryoshrimp/komainu/issues/200)), 1 skipped as expected
+(`oid4vci-1_0-issuer-metadata-test-signed`, because komainu serves unsigned issuer metadata:
+`signed_metadata` is optional and not implemented), 5 failed in all four plans:
 
-- `fapi2-security-profile-final-user-rejects-authentication` needs a user who denies consent (the
-  module also warns: `CheckForUnexpectedParametersInErrorResponseFromAuthorizationEndpoint`).
-- Four modules need login only on the second visit, or error pages that never reach the callback:
-  `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`,
+- `fapi2-security-profile-final-user-rejects-authentication`: the script could not deny consent, so a
+  code came back (`EnsureErrorFromAuthorizationEndpointResponse` and
+  `ExpectAccessDeniedErrorFromAuthorizationEndpointDueToUserRejectingRequest` failed,
+  `CheckForUnexpectedParametersInErrorResponseFromAuthorizationEndpoint` warned, for two clients).
+- `fapi2-security-profile-final-par-attempt-reuse-request_uri`,
+  `fapi2-security-profile-final-par-attempt-to-use-expired-request_uri` and
+  `fapi2-security-profile-final-par-attempt-to-use-request_uri-for-different-client`: komainu's error
+  page never reaches the callback, so the module timed out in `Verify Complete` (`INTERRUPTED`).
+- `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`: the
+  script signed in on the first visit ("The user was authenticated on the initial visit", `INTERRUPTED`).
+
+After the change (local run of `conformance/vci/run.sh all` on 2026-12-07 UTC, this branch, exit
+status 1):
+
+| Plan | PASSED | REVIEW | SKIPPED | FAILED |
+|---|---|---|---|---|
+| `haip-sdjwt-wallet` | 58 | 3 | 1 | 1 |
+| `haip-sdjwt-issuer` | 58 | 3 | 1 | 1 |
+| `haip-mdoc-wallet` | 58 | 3 | 1 | 1 |
+| `haip-mdoc-issuer` | 58 | 3 | 1 | 1 |
+
+- `fapi2-security-profile-final-user-rejects-authentication` passes (`bob` denies consent for both
+  clients).
+- `REVIEW` (the script captured komainu's `request_uri` error page):
   `fapi2-security-profile-final-par-attempt-reuse-request_uri`,
   `fapi2-security-profile-final-par-attempt-to-use-expired-request_uri`,
   `fapi2-security-profile-final-par-attempt-to-use-request_uri-for-different-client`.
-
-Refresh token rotation (fixed in [#200](https://github.com/ryoshrimp/komainu/issues/200), not re-run yet):
-
-- `fapi2-security-profile-final-refresh-token`: the module refreshes once, then waits 30 seconds and
-  sends the refresh token it used first ("Refresh Token Request With Previous Token", FAPI 2.0
-  Security Profile 5.3.2.1-9) and expects a success. komainu rotates the token on every use and
-  answers `invalid_grant` for a rotated token (it also revokes the grant, see
-  [rfc9700.md](../security/rfc9700.md)). The failing conditions are `CheckTokenEndpointHttpStatus200`
-  and `CheckIfTokenEndpointResponseError`. Sender-constrained refresh tokens are no longer rotated,
-  so the module should take its "Refresh token not rotated" path.
+- `SKIPPED` as expected: `oid4vci-1_0-issuer-metadata-test-signed`.
+- `FAILED` (status `INTERRUPTED`):
+  `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`.
+  The module opens the authorization URL again after the first visit and expects it to work, but
+  komainu consumes the `request_uri` when `/authorize` loads, so the second visit shows the error
+  page and the script's `Allow` task finds no approve button. FAPI 2.0 Security Profile 5.3.2.2
+  Note 3 recommends that an authorization server that enforces one-time use of `request_uri` values
+  does so at the point of authorization, not when the authorization page loads; komainu deviates,
+  tracked in
+  [#202](https://github.com/ryoshrimp/komainu/issues/202). It is not in `expected-failures.json` on
+  purpose, so it stays visible.
