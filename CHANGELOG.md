@@ -11,6 +11,12 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- HAIP 1.0 (issuer side): a checklist of the HAIP 1.0 requirements that concern a Credential Issuer
+  and its authorization server, with the status of each row. Signed Credential Issuer Metadata is a
+  gap (#203); the FAPI 2.0 Security Profile provisions and the one-scope-per-Credential-Type rule are
+  partially met: the rest of FAPI 2.0 (#40) and refusing the same `scope` on two Credential
+  Configurations (#204) are not done yet. The checklist is
+  [docs/security/haip.md](docs/security/haip.md).
 - `komainu-vci`: `RequestEncryption::zip_values` and `ResponseEncryption::zip_values`, the
   `zip_values_supported` member of `credential_request_encryption` and
   `credential_response_encryption`, `zip` in the `credential_response_encryption` of a request

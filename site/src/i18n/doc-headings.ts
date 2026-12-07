@@ -29,6 +29,11 @@ const ja: Record<string, string> = {
   'Known limits': '既知の制限',
   Limits: '制限',
 
+  // docs/security/haip.md
+  'Pinned drafts': '固定された draft の版',
+  'Combined Issuance': 'Combined Issuance',
+  'FAPI 2.0': 'FAPI 2.0',
+
   // docs/security/mcp-authorization.md
   'Authorization server': '認可サーバー',
   'Resource server': 'リソースサーバー',
