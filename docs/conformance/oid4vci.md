@@ -78,7 +78,8 @@ Likely komainu behavior to review:
 - `oid4vci-1_0-issuer-batch-issuance`: the credentials of a batch share an identical, precise `iat`,
   so the suite's time-claim linkability check fails.
 - `fapi2-security-profile-final-ensure-pkce-code-verifier-required`: the token endpoint returns
-  `invalid_request` where the suite expects `invalid_grant`.
+  `invalid_request` where the suite expects `invalid_grant`. Fixed since this run: komainu now returns
+  `invalid_grant` (not re-run yet).
 
 Limits of the scripted browser (not expected to pass unattended):
 
