@@ -24,7 +24,7 @@ wallet's report. The Credential Offer (types, URIs, a store and an endpoint for
   [Deferred Credential and Notification Endpoint design](../design/changes/deferred-credential-notification/README.md),
   [mdoc MSO and issuer certificate design](../design/changes/mdoc-mso/README.md),
   [Key Attestation design](../design/changes/key-attestation/README.md).
-- See also: the [RFC 9728 checklist](rfc9728.md), the [RFC 8414 checklist](rfc8414.md) and the [ISO/IEC 18013-5 checklist](iso18013-5.md).
+- See also: the [RFC 9728 checklist](rfc9728.md), the [RFC 8414 checklist](rfc8414.md), the [ISO/IEC 18013-5 checklist](iso18013-5.md) and the [HAIP 1.0 checklist](haip.md).
 
 `Status` is one of:
 
