@@ -311,13 +311,12 @@ fn refresh_narrows_without_changing_the_grant() {
     assert_eq!(grant_details(&fx), json_of(DETAILS));
 
     // Narrowing did not shrink the grant: the next refresh without the parameter gets all.
-    let rt = narrowed.refresh_token.unwrap().expose().to_string();
+    assert!(narrowed.refresh_token.is_none());
     let full = exchange(&fx, client.basic(), refresh_request(&rt, None)).unwrap();
     assert_eq!(full.authorization_details.to_json(), json_of(DETAILS));
     assert_eq!(grant_details(&fx), json_of(DETAILS));
 
     // Beyond the grant.
-    let rt = full.refresh_token.unwrap().expose().to_string();
     let r = exchange(
         &fx,
         client.basic(),

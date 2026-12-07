@@ -528,12 +528,29 @@ fn a_refresh_token_is_refreshed_only_with_the_instance_key_it_is_bound_to() {
             .count(),
         2
     );
-    // The token survives the refusals and the rotated one keeps the binding.
-    let second = exchange(&fx, present(&id, "key-a"), refresh_request(&refresh, None)).unwrap();
-    let next = second.refresh_token.unwrap().expose().to_owned();
-    let err = exchange(&fx, present(&id, "key-b"), refresh_request(&next, None)).unwrap_err();
+    // The token survives the refusals and keeps the binding.
+    let err = exchange(&fx, present(&id, "key-b"), refresh_request(&refresh, None)).unwrap_err();
     assert!(matches!(err, TokenError::InvalidGrant));
-    exchange(&fx, present(&id, "key-a"), refresh_request(&next, None)).unwrap();
+    exchange(&fx, present(&id, "key-a"), refresh_request(&refresh, None)).unwrap();
+}
+
+#[test]
+fn extension_client_without_an_instance_key_is_not_rotated() {
+    let (fx, _) = fixture();
+    let id = register_as(
+        &fx,
+        METHOD,
+        &[GrantType::AuthorizationCode, GrantType::RefreshToken],
+    );
+    create_user(&fx, "alice");
+    let client = komainu_domain::ClientId::try_new(id.clone()).unwrap();
+    let code = obtain_code(&fx, &client, "alice", &[("scope", "read")]);
+    let first = exchange(&fx, present(&id, "ok"), code_request(&code)).unwrap();
+    let refresh = first.refresh_token.unwrap().expose().to_owned();
+    for _ in 0..2 {
+        let res = exchange(&fx, present(&id, "ok"), refresh_request(&refresh, None)).unwrap();
+        assert!(res.refresh_token.is_none());
+    }
 }
 
 #[test]

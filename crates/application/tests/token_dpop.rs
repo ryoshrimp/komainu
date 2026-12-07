@@ -280,7 +280,65 @@ fn a_public_clients_refresh_token_is_bound_to_the_proof_key() {
     )
     .unwrap();
     assert_eq!(second.token_type, "DPoP");
-    assert!(second.refresh_token.is_some());
+    // The token is sender-constrained, so it is not rotated and can be used again (F-2).
+    assert!(second.refresh_token.is_none());
+    let third = exchange(
+        &fx,
+        auth(),
+        with_dpop(
+            refresh_request(refresh.expose(), None),
+            key.proof("d", now(&fx), None),
+        ),
+    )
+    .unwrap();
+    assert!(third.refresh_token.is_none());
+}
+
+#[test]
+fn an_unbound_public_token_is_rotated_into_one_bound_to_the_proof_key() {
+    let (fx, id, code) = public_flow();
+    let auth = || komainu_application::ClientAuthentication::PublicId {
+        client_id: id.clone(),
+    };
+    let first = exchange(&fx, auth(), code_request(&code)).unwrap();
+    let r1 = first.refresh_token.unwrap();
+    let key = DpopKey::new();
+    let second = exchange(
+        &fx,
+        auth(),
+        with_dpop(
+            refresh_request(r1.expose(), None),
+            key.proof("a", now(&fx), None),
+        ),
+    )
+    .unwrap();
+    // F-10: the unbound token is rotated, and the new one is bound to the key.
+    let r2 = second.refresh_token.unwrap();
+    // R2 is bound to the key: without a proof it is refused, and it is not consumed.
+    assert!(matches!(
+        exchange(&fx, auth(), refresh_request(r2.expose(), None)),
+        Err(TokenError::InvalidGrant)
+    ));
+    let third = exchange(
+        &fx,
+        auth(),
+        with_dpop(
+            refresh_request(r2.expose(), None),
+            key.proof("b", now(&fx), None),
+        ),
+    )
+    .unwrap();
+    assert!(third.refresh_token.is_none());
+    let again = exchange(
+        &fx,
+        auth(),
+        with_dpop(
+            refresh_request(r2.expose(), None),
+            key.proof("c", now(&fx), None),
+        ),
+    )
+    .unwrap();
+    assert!(again.refresh_token.is_none());
 }
 
 #[test]
@@ -311,16 +369,17 @@ fn a_confidential_clients_refresh_token_is_not_bound() {
     .unwrap();
     assert_eq!(first.token_type, "DPoP");
     let refresh = first.refresh_token.unwrap();
-    // Without a proof: a Bearer token, and the new refresh token is still unbound.
+    // Without a proof: a Bearer token. The refresh token is not rotated and stays unbound.
     let second = exchange(&fx, client.basic(), refresh_request(refresh.expose(), None)).unwrap();
     assert_eq!(second.token_type, "Bearer");
+    assert!(second.refresh_token.is_none());
     // With another key.
     let other = DpopKey::new();
     let third = exchange(
         &fx,
         client.basic(),
         with_dpop(
-            refresh_request(second.refresh_token.unwrap().expose(), None),
+            refresh_request(refresh.expose(), None),
             other.proof("b", now(&fx), None),
         ),
     )

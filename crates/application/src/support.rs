@@ -428,7 +428,7 @@ pub(crate) fn consent_events(
         .collect()
 }
 
-/// Only `ReplayDetected` is audited; `Issued` and `Rotated` are folded into `token.issued`.
+/// Only `ReplayDetected` is audited; `Issued`, `Rotated` and `Used` are folded into `token.issued`.
 pub(crate) fn refresh_events(
     deps: &Dependencies,
     ctx: &RequestContext,
@@ -453,7 +453,9 @@ pub(crate) fn refresh_events(
                 .client(&client_id)
                 .detail("grant_id", grant_id.as_inner().to_string()),
             ),
-            RefreshTokenEvent::Issued { .. } | RefreshTokenEvent::Rotated { .. } => None,
+            RefreshTokenEvent::Issued { .. }
+            | RefreshTokenEvent::Rotated { .. }
+            | RefreshTokenEvent::Used { .. } => None,
         })
         .collect()
 }
