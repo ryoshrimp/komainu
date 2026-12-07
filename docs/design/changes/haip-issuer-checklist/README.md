@@ -1,6 +1,6 @@
 # HAIP 1.0 発行側の準拠表 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-07
 - 関連: [#39](https://github.com/ryoshrimp/komainu/issues/39)（Wallet / Key Attestation と HAIP 1.0 の発行側）、[#38](https://github.com/ryoshrimp/komainu/issues/38)（mdoc の発行と Combined Issuance）、[HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html)、[チェックリストの書き方](../../../security/README.md)、[Wallet Attestation のチェックリスト](../../../security/wallet-attestation.md)、[OpenID4VCI のチェックリスト](../../../security/oid4vci.md)、[適合テストの記録](../../../conformance/oid4vci.md)
 
