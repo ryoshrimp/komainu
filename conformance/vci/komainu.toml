@@ -90,6 +90,39 @@ mandatory = true
 
 [[credential_issuer.configurations.claims]]
 path = ["org.iso.18013.5.1", "birth_date"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["org.iso.18013.5.1", "issue_date"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["org.iso.18013.5.1", "expiry_date"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["org.iso.18013.5.1", "issuing_country"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["org.iso.18013.5.1", "issuing_authority"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["org.iso.18013.5.1", "document_number"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["org.iso.18013.5.1", "portrait"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["org.iso.18013.5.1", "driving_privileges"]
+mandatory = true
+
+[[credential_issuer.configurations.claims]]
+path = ["org.iso.18013.5.1", "un_distinguishing_sign"]
+mandatory = true
 
 [dpop]
 
