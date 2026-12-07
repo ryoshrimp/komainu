@@ -357,7 +357,7 @@ PKCE はすべてのクライアントで必須で、必須を外す設定はな
 
 | 条件 | 結果 | コード |
 |---|---|---|
-| `code_verifier` がない | `400 invalid_request` | 未使用のまま |
+| `code_verifier` がない | `400 invalid_grant` | 未使用のまま |
 | 43〜128 文字の `[A-Za-z0-9-._~]` でない | `invalid_grant` | 未使用のまま |
 | `base64url(sha256(code_verifier))` が保存した challenge と一致しない | `invalid_grant` | 状態を変えない |
 
@@ -524,10 +524,10 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 
 ### `code_verifier` の欠落と形式の誤りを、コードを探す前に弾く
 
-- 決めたこと: `code_verifier` がない、または形式が正しくないときは、認可コードを探す前に拒否する。コードの状態は変えない。
-- 理由: 再利用の検知は Grant を失効させる。コードを盗んだだけで `code_verifier` を知らない者が、コードの再送で正規の Grant を失効させられるようでは、PKCE が防ぎたい攻撃者に DoS の手段を与える。形式の正しい検証子を持つ要求だけを再利用の検知に進ませる。
+- 決めたこと: `code_verifier` がない、または形式が正しくないときは、認可コードを探す前に拒否する。どちらも `invalid_grant` を返し、コードの状態は変えない。
+- 理由: 再利用の検知は Grant を失効させる。コードを盗んだだけで `code_verifier` を知らない者が、コードの再送で正規の Grant を失効させられるようでは、PKCE が防ぎたい攻撃者に DoS の手段を与える。形式の正しい検証子を持つ要求だけを再利用の検知に進ませる。欠落も `invalid_grant` にするのは、PKCE の失敗（欠落、形式の誤り、不一致）のエラーをそろえるためと、FAPI 2.0 の適合テスト `fapi2-security-profile-final-ensure-pkce-code-verifier-required` が `invalid_grant` を期待するため（RFC 6749 §5.2 は `invalid_request` だが、RFC 7636 §4.6 の検証の失敗とみなす）。
 - 却下した案: コードの検索を先にして、再利用の検知を最初に行う。
-- 出どころ: PR #21
+- 出どころ: PR #21。欠落時のエラーを `invalid_grant` にしたのは #39
 
 ### challenge を持たない認可リクエストと認可コードを持たない
 

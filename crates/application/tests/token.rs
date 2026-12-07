@@ -79,13 +79,13 @@ fn assert_no_verifier_in_audit(fx: &Fixture) {
 }
 
 #[test]
-fn missing_code_verifier_is_invalid_request_and_keeps_the_code() {
+fn missing_code_verifier_is_invalid_grant_and_keeps_the_code() {
     let (fx, client, code) = setup();
     let mut req = code_request(&code);
     req.code_verifier = None;
     assert!(matches!(
         exchange(&fx, client.basic(), req),
-        Err(TokenError::InvalidRequest)
+        Err(TokenError::InvalidGrant)
     ));
     assert!(exchange(&fx, client.basic(), code_request(&code)).is_ok());
     assert_no_verifier_in_audit(&fx);
@@ -171,7 +171,7 @@ fn replay_without_a_valid_code_verifier_does_not_revoke() {
     missing.code_verifier = None;
     assert!(matches!(
         exchange(&fx, client.basic(), missing),
-        Err(TokenError::InvalidRequest)
+        Err(TokenError::InvalidGrant)
     ));
     let mut malformed = code_request(&code);
     malformed.code_verifier = Some("short".to_owned());
@@ -236,6 +236,13 @@ fn code_errors_are_invalid_grant_or_invalid_request() {
     no_code.code = None;
     assert!(matches!(
         exchange(&fx, client.basic(), no_code),
+        Err(TokenError::InvalidRequest)
+    ));
+    let mut no_code_or_verifier = code_request(&code);
+    no_code_or_verifier.code = None;
+    no_code_or_verifier.code_verifier = None;
+    assert!(matches!(
+        exchange(&fx, client.basic(), no_code_or_verifier),
         Err(TokenError::InvalidRequest)
     ));
     let mut unknown = code_request(&code);
