@@ -7,7 +7,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use komainu::domain::Secret;
 use komainu::jose::Kid;
-use komainu::jose::jwe::{ContentEncryptionAlgorithm, DecryptionKey, KeyManagementAlgorithm};
+use komainu::jose::jwe::{
+    CompressionAlgorithm, ContentEncryptionAlgorithm, DecryptionKey, KeyManagementAlgorithm,
+};
 use komainu::jose::x509::TrustAnchors;
 use komainu::status_list::{Bits, MAX_LEN};
 use komainu::vci::IssuanceTime;
@@ -122,6 +124,10 @@ pub struct EncryptionSection {
     pub keys: String,
     #[serde(default)]
     pub enc_values: Vec<String>,
+    /// `["DEF"]`: accept compressed requests (request encryption) or compress the response when
+    /// the Wallet asks (response encryption). Empty: no `zip`.
+    #[serde(default)]
+    pub zip_values: Vec<String>,
     #[serde(default)]
     pub required: bool,
 }
@@ -193,11 +199,13 @@ pub struct CredentialIssuerSettings {
 pub struct RequestEncryptionSettings {
     pub keys: Vec<DecryptionKey>,
     pub enc_values: Vec<ContentEncryptionAlgorithm>,
+    pub zip_values: Vec<CompressionAlgorithm>,
     pub required: bool,
 }
 
 pub struct ResponseEncryptionSettings {
     pub enc_values: Vec<ContentEncryptionAlgorithm>,
+    pub zip_values: Vec<CompressionAlgorithm>,
     pub required: bool,
 }
 
@@ -358,6 +366,7 @@ pub fn credential_issuer_settings(
         Some(encryption) => Some(RequestEncryptionSettings {
             keys: decryption_keys(&encryption.keys)?,
             enc_values: enc_values("request_encryption", &encryption.enc_values)?,
+            zip_values: zip_values("request_encryption", &encryption.zip_values)?,
             required: encryption.required,
         }),
     };
@@ -371,6 +380,7 @@ pub fn credential_issuer_settings(
             }
             Some(ResponseEncryptionSettings {
                 enc_values: enc_values("response_encryption", &encryption.enc_values)?,
+                zip_values: zip_values("response_encryption", &encryption.zip_values)?,
                 required: encryption.required,
             })
         }
@@ -609,6 +619,19 @@ fn enc_values(
         .collect()
 }
 
+fn zip_values(section: &str, values: &[String]) -> Result<Vec<CompressionAlgorithm>, ConfigError> {
+    values
+        .iter()
+        .map(|value| {
+            value.parse().map_err(|_| {
+                invalid(format!(
+                    "credential_issuer.{section}.zip_values: unknown value: {value}"
+                ))
+            })
+        })
+        .collect()
+}
+
 /// P-256 PKCS#8 header up to the 32-byte private scalar (no public key, no parameters).
 const P256_PKCS8_PREFIX: [u8; 35] = [
     0x30, 0x41, 0x02, 0x01, 0x00, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
@@ -703,6 +726,26 @@ mod tests {
         decryption_keys(&keys_file(name, jwk))
             .expect_err("rejected")
             .to_string()
+    }
+
+    #[test]
+    fn zip_values_read_def_only() {
+        assert!(zip_values("request_encryption", &[]).unwrap().is_empty());
+        assert_eq!(
+            zip_values("request_encryption", &["DEF".to_owned()]).unwrap(),
+            [CompressionAlgorithm::Deflate]
+        );
+        for bad in ["def", "GZ"] {
+            let message = zip_values("request_encryption", &[bad.to_owned()])
+                .expect_err("rejected")
+                .to_string();
+            assert!(
+                message.contains(&format!(
+                    "credential_issuer.request_encryption.zip_values: unknown value: {bad}"
+                )),
+                "{message}"
+            );
+        }
     }
 
     #[test]

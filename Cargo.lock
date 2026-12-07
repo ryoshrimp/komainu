@@ -2301,6 +2301,7 @@ dependencies = [
  "base64 0.23.1",
  "ddd-toolkit",
  "jsonwebtoken",
+ "miniz_oxide",
  "p256",
  "p384",
  "p521",

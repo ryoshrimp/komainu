@@ -1,4 +1,5 @@
-//! JWE algorithms: the key management `alg` and the content encryption `enc`.
+//! JWE algorithms: the key management `alg`, the content encryption `enc` and the compression
+//! `zip`.
 
 use core::fmt;
 use core::str::FromStr;
@@ -103,6 +104,39 @@ impl FromStr for ContentEncryptionAlgorithm {
     }
 }
 
+/// A supported JWE compression algorithm (the `zip` header, RFC 7516 §4.1.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CompressionAlgorithm {
+    /// `DEF`: raw DEFLATE (RFC 1951), RFC 7518 §7.3.
+    Deflate,
+}
+
+impl CompressionAlgorithm {
+    /// Every supported algorithm.
+    pub const ALL: [Self; 1] = [Self::Deflate];
+
+    /// The JOSE name, `"DEF"`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Deflate => "DEF",
+        }
+    }
+}
+
+impl FromStr for CompressionAlgorithm {
+    type Err = JoseError;
+
+    /// Parses a JOSE name. The match is case-sensitive; every other value is
+    /// [`JoseError::UnsupportedAlgorithm`].
+    fn from_str(s: &str) -> Result<Self, JoseError> {
+        Self::ALL
+            .into_iter()
+            .find(|zip| zip.as_str() == s)
+            .ok_or(JoseError::UnsupportedAlgorithm)
+    }
+}
+
 macro_rules! string_traits {
     ($($ty:ty),*) => {$(
         impl fmt::Display for $ty {
@@ -126,7 +160,11 @@ macro_rules! string_traits {
     )*};
 }
 
-string_traits!(KeyManagementAlgorithm, ContentEncryptionAlgorithm);
+string_traits!(
+    KeyManagementAlgorithm,
+    ContentEncryptionAlgorithm,
+    CompressionAlgorithm
+);
 
 #[cfg(test)]
 mod tests {
@@ -169,5 +207,18 @@ mod tests {
             );
         }
         assert!(serde_json::from_str::<KeyManagementAlgorithm>("\"none\"").is_err());
+        for s in ["def", "GZ", "ZIP", ""] {
+            assert_eq!(
+                s.parse::<CompressionAlgorithm>(),
+                Err(JoseError::UnsupportedAlgorithm)
+            );
+        }
+        let zip = CompressionAlgorithm::Deflate;
+        assert_eq!(zip.to_string(), "DEF");
+        assert_eq!(serde_json::to_string(&zip).unwrap(), "\"DEF\"");
+        assert_eq!(
+            serde_json::from_str::<CompressionAlgorithm>("\"DEF\"").unwrap(),
+            zip
+        );
     }
 }

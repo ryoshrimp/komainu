@@ -203,3 +203,17 @@ fn access_token_audiences_violations_exit_2() {
         assert!(stderr.contains(message), "{stderr}");
     }
 }
+
+#[test]
+fn config_unknown_response_encryption_zip_value_exits_2() {
+    let body = format!(
+        "{BASE}\n[signing]\nencryption_key = \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"\n[credential_issuer]\n[credential_issuer.response_encryption]\nzip_values = [\"def\"]\n[[credential_issuer.configurations]]\nid = \"pid\"\nformat = \"dc+sd-jwt\"\nvct = \"v\"\n"
+    );
+    let path = write("zip", &body);
+    let (code, stderr) = exit_code(&path);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("credential_issuer.response_encryption.zip_values: unknown value: def"),
+        "{stderr}"
+    );
+}

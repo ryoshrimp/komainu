@@ -579,6 +579,7 @@ fn encrypt(plain: &str, key: &EncryptionKey, cty: Option<&str>) -> String {
         &EncryptOptions {
             typ: None,
             cty: cty.map(str::to_owned),
+            zip: None,
         },
     )
     .unwrap()

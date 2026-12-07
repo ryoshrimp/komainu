@@ -7,8 +7,8 @@ use aes_gcm::{Aes128Gcm, Nonce};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use komainu_jose::jwe::{
-    self, ContentEncryptionAlgorithm as Enc, DecryptionKey, EncryptOptions, EncryptionKey,
-    EncryptionKeySet, KeyManagementAlgorithm as Alg, MAX_JWE_LEN,
+    self, CompressionAlgorithm, ContentEncryptionAlgorithm as Enc, DecryptionKey, EncryptOptions,
+    EncryptionKey, EncryptionKeySet, KeyManagementAlgorithm as Alg, MAX_JWE_LEN,
 };
 use komainu_jose::{JoseError, Kid, RsaKeySize, SigningKey};
 use serde_json::{Value, json};
@@ -39,6 +39,7 @@ fn options() -> EncryptOptions {
     EncryptOptions {
         typ: Some("example+jwt".to_owned()),
         cty: Some("JWT".to_owned()),
+        zip: None,
     }
 }
 
@@ -201,23 +202,159 @@ fn a_wrong_key_fails() {
 }
 
 #[test]
-fn zip_and_crit_are_rejected() {
+fn crit_is_rejected_and_zip_is_read_by_peek_header() {
     let key = key_for(Alg::EcdhEs);
     let compact = seal(&key, Enc::A128Gcm);
-    let zip = edit_header(&compact, |h| {
-        h.insert("zip".to_owned(), json!("DEF"));
-    });
+    assert_eq!(jwe::peek_header(&compact).unwrap().zip, None);
     let crit = edit_header(&compact, |h| {
         h.insert("crit".to_owned(), json!(["exp"]));
     });
-    for (jwe_text, name) in [(zip, "zip"), (crit, "crit")] {
-        let expected = JoseError::UnsupportedHeader(name);
-        assert_eq!(jwe::peek_header(&jwe_text).unwrap_err(), expected);
+    let expected = JoseError::UnsupportedHeader("crit");
+    assert_eq!(jwe::peek_header(&crit).unwrap_err(), expected);
+    assert_eq!(jwe::decrypt(&crit, &key, &Enc::ALL).unwrap_err(), expected);
+
+    let zip = edit_header(&compact, |h| {
+        h.insert("zip".to_owned(), json!("DEF"));
+    });
+    assert_eq!(
+        jwe::peek_header(&zip).unwrap().zip,
+        Some(CompressionAlgorithm::Deflate)
+    );
+    for value in [json!("GZ"), json!("def"), json!(1)] {
+        let bad = edit_header(&compact, |h| {
+            h.insert("zip".to_owned(), value.clone());
+        });
         assert_eq!(
-            jwe::decrypt(&jwe_text, &key, &Enc::ALL).unwrap_err(),
-            expected
+            jwe::peek_header(&bad).unwrap_err(),
+            JoseError::UnsupportedHeader("zip"),
+            "{value}"
         );
     }
+}
+
+const ZIP: [CompressionAlgorithm; 1] = [CompressionAlgorithm::Deflate];
+
+fn zip_options() -> EncryptOptions {
+    EncryptOptions {
+        zip: Some(CompressionAlgorithm::Deflate),
+        ..EncryptOptions::default()
+    }
+}
+
+fn zip_seal(key: &DecryptionKey, enc: Enc, plaintext: &[u8]) -> String {
+    jwe::encrypt(plaintext, &key.encryption_key(), enc, &zip_options()).unwrap()
+}
+
+fn header_of(jwe: &str) -> Value {
+    serde_json::from_slice(&B64.decode(jwe.split('.').next().unwrap()).unwrap()).unwrap()
+}
+
+#[test]
+fn zip_round_trip_for_every_alg_and_enc() {
+    let options_for = |enc: &'static [Enc]| jwe::DecryptOptions::new(enc).allowed_zip(&ZIP);
+    for alg in Alg::ALL {
+        for enc in Enc::ALL {
+            let key = key_for(alg);
+            for plaintext in [&b"the plaintext"[..], b""] {
+                let compact = zip_seal(&key, enc, plaintext);
+                assert_eq!(header_of(&compact)["zip"], "DEF");
+                let decrypted =
+                    jwe::decrypt_with_options(&compact, &key, &options_for(&Enc::ALL)).unwrap();
+                assert_eq!(&**decrypted.plaintext, plaintext, "{alg} {enc}");
+                assert_eq!(decrypted.header.zip, Some(CompressionAlgorithm::Deflate));
+            }
+        }
+    }
+    let key = key_for(Alg::EcdhEs);
+    let plaintext = vec![b'a'; 10240];
+    let compact = zip_seal(&key, Enc::A128Gcm, &plaintext);
+    let ciphertext = B64.decode(compact.split('.').nth(3).unwrap()).unwrap();
+    assert!(ciphertext.len() < 10240);
+}
+
+#[test]
+fn zip_is_refused_unless_allowed() {
+    let key = key_for(Alg::EcdhEs).with_kid(kid("k1"));
+    let compact = zip_seal(&key, Enc::A128Gcm, b"the plaintext");
+    let expected = JoseError::UnsupportedHeader("zip");
+    assert_eq!(
+        jwe::decrypt(&compact, &key, &Enc::ALL).unwrap_err(),
+        expected
+    );
+    let other = key_for(Alg::EcdhEs);
+    let keys = [other, key.clone()];
+    assert_eq!(
+        jwe::decrypt_with_any(&compact, &keys, &Enc::ALL).unwrap_err(),
+        expected
+    );
+    let options = jwe::DecryptOptions::new(&Enc::ALL);
+    assert_eq!(
+        jwe::decrypt_with_options(&compact, &key, &options).unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        jwe::decrypt_with_any_options(&compact, &keys, &options).unwrap_err(),
+        expected
+    );
+    let allowed = options.allowed_zip(&ZIP);
+    assert!(jwe::decrypt_with_any_options(&compact, &keys, &allowed).is_ok());
+}
+
+#[test]
+fn max_plaintext_len_limits_the_plaintext() {
+    let key = key_for(Alg::EcdhEs);
+    let too_large = JoseError::Malformed("plaintext too large");
+    for zip in [false, true] {
+        let seal_len = |len: usize| {
+            let plaintext = vec![b'x'; len];
+            if zip {
+                zip_seal(&key, Enc::A128Gcm, &plaintext)
+            } else {
+                jwe::encrypt(
+                    &plaintext,
+                    &key.encryption_key(),
+                    Enc::A128Gcm,
+                    &EncryptOptions::default(),
+                )
+                .unwrap()
+            }
+        };
+        let options = jwe::DecryptOptions::new(&Enc::ALL)
+            .allowed_zip(&ZIP)
+            .max_plaintext_len(100);
+        let ok = jwe::decrypt_with_options(&seal_len(100), &key, &options).unwrap();
+        assert_eq!(ok.plaintext.len(), 100);
+        assert_eq!(
+            jwe::decrypt_with_options(&seal_len(101), &key, &options).unwrap_err(),
+            too_large,
+            "zip={zip}"
+        );
+    }
+
+    let bomb = zip_seal(&key, Enc::A128Gcm, &vec![0u8; 2 * 1024 * 1024]);
+    assert!(bomb.len() < 64 * 1024);
+    let options = jwe::DecryptOptions::new(&Enc::ALL)
+        .allowed_zip(&ZIP)
+        .max_plaintext_len(65536);
+    assert_eq!(
+        jwe::decrypt_with_options(&bomb, &key, &options).unwrap_err(),
+        too_large
+    );
+
+    let default = jwe::DecryptOptions::new(&Enc::ALL).allowed_zip(&ZIP);
+    let at_limit = zip_seal(&key, Enc::A128Gcm, &vec![b'y'; MAX_JWE_LEN]);
+    assert_eq!(
+        jwe::decrypt_with_options(&at_limit, &key, &default)
+            .unwrap()
+            .plaintext
+            .len(),
+        MAX_JWE_LEN
+    );
+    let over = zip_seal(&key, Enc::A128Gcm, &vec![b'y'; MAX_JWE_LEN + 1]);
+    assert_eq!(
+        jwe::decrypt_with_options(&over, &key, &default).unwrap_err(),
+        too_large
+    );
 }
 
 #[test]

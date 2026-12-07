@@ -85,9 +85,11 @@ Likely komainu behavior to review:
 
 - `oid4vci-1_0-issuer-happy-flow` (encrypted variant): the suite adds `zip=DEF` to
   `credential_response_encryption` and komainu answers `invalid_encryption_parameters` with
-  status 400.
+  status 400. Fixed since this run: komainu now accepts `zip=DEF` when `zip_values` allows it, and
+  `conformance/vci/komainu.toml` allows it (not re-run yet).
 - `fapi2-security-profile-final-ensure-pkce-code-verifier-required`: the token endpoint returns
-  `invalid_request` where the suite expects `invalid_grant`.
+  `invalid_request` where the suite expects `invalid_grant`. Fixed since this run: komainu now returns
+  `invalid_grant` (not re-run yet).
 
 Test environment limit:
 

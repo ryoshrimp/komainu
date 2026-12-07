@@ -1118,6 +1118,96 @@ async fn encrypted_request_and_response_work_end_to_end() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn zip_values_make_the_server_accept_and_send_compressed_jwes() {
+    use e2e::*;
+    use komainu_jose::jwe::{self, CompressionAlgorithm, DecryptOptions, EncryptOptions};
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("komainu-zip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (server_key, file) = request_key_file(&dir.join("komainu.toml"));
+    let issuer = Issuer::start(&Options {
+        issuer: format!(
+            "[credential_issuer.request_encryption]\nkeys = \"{file}\"\nzip_values = [\"DEF\"]\n[credential_issuer.response_encryption]\nzip_values = [\"DEF\"]\n"
+        ),
+        configurations: SD_JWT_CONFIGURATION.to_owned(),
+        ..Options::default()
+    })
+    .await;
+    issuer.set_data("pid", &Issuer::sd_jwt_claims(), false);
+    let (token, key, _) = issuer.token(None).await;
+    let holder = komainu_jose::SigningKey::generate_es256().unwrap();
+    let wallet = jwe::DecryptionKey::generate_p256(jwe::KeyManagementAlgorithm::EcdhEs)
+        .unwrap()
+        .with_kid(komainu_jose::Kid::try_new("wallet-1".to_owned()).unwrap());
+
+    let metadata: serde_json::Value = serde_json::from_str(
+        &issuer
+            .http
+            .get(format!(
+                "{}/.well-known/openid-credential-issuer",
+                issuer.base
+            ))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        metadata["credential_request_encryption"]["zip_values_supported"],
+        json!(["DEF"])
+    );
+    assert_eq!(
+        metadata["credential_response_encryption"]["zip_values_supported"],
+        json!(["DEF"])
+    );
+
+    // A compressed request that asks for a compressed response.
+    let proof = issuer.proof(&holder, None).await;
+    let body = json!({
+        "credential_configuration_id": "pid", "proofs": { "jwt": [proof] },
+        "credential_response_encryption": {
+            "jwk": wallet.public_jwk(), "enc": "A256GCM", "zip": "DEF",
+        },
+    });
+    let compressed = jwe::encrypt(
+        body.to_string().as_bytes(),
+        &server_key.encryption_key(),
+        jwe::ContentEncryptionAlgorithm::A256Gcm,
+        &EncryptOptions {
+            zip: Some(CompressionAlgorithm::Deflate),
+            ..EncryptOptions::default()
+        },
+    )
+    .unwrap()
+    .into_bytes();
+    let r = issuer
+        .post("/credential", &token, &key, "application/jwt", compressed)
+        .await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "application/jwt");
+    let text = r.text().await.unwrap();
+    assert_eq!(
+        jwe::peek_header(&text).unwrap().zip,
+        Some(CompressionAlgorithm::Deflate)
+    );
+    let allowed = [CompressionAlgorithm::Deflate];
+    let opened = jwe::decrypt_with_options(
+        &text,
+        &wallet,
+        &DecryptOptions::new(&jwe::ContentEncryptionAlgorithm::ALL).allowed_zip(&allowed),
+    )
+    .unwrap();
+    let opened: serde_json::Value = serde_json::from_slice(&opened.plaintext).unwrap();
+    assert!(
+        opened["credentials"][0]["credential"].as_str().is_some(),
+        "{opened}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_required_key_attestation_is_enforced() {
     use e2e::*;
     use serde_json::json;

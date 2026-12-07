@@ -627,6 +627,7 @@ impl TokenService {
             &EncryptOptions {
                 typ: None,
                 cty: Some("JWT".to_owned()),
+                zip: None,
             },
         )
         .map_err(|e| e.to_string())
@@ -1168,7 +1169,7 @@ impl TokenService {
         let raw_verifier = request
             .code_verifier
             .as_deref()
-            .ok_or(TokenError::InvalidRequest)?;
+            .ok_or(TokenError::InvalidGrant)?;
         let code_token = parse_token(raw).ok_or(TokenError::InvalidGrant)?;
         let code_verifier = CodeVerifier::try_new(Secret::new(raw_verifier.to_owned()))
             .map_err(|_| TokenError::InvalidGrant)?;
@@ -2020,6 +2021,7 @@ impl TokenService {
                     &EncryptOptions {
                         typ: None,
                         cty: Some("JWT".to_owned()),
+                        zip: None,
                     },
                 )
                 .map_err(|e| refuse("encryption_failed", &e))?;

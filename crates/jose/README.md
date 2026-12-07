@@ -20,8 +20,8 @@ Cryptography is done by RustCrypto (`rsa`, `p256`, `sha2`, `aes-gcm`); the only 
   periods or trust anchors). A token with `x5c` is larger, so raise `max_token_len` (default
   8192 bytes) when verifying one
 - JWE Compact Serialization: encrypt and decrypt with `ECDH-ES`, `ECDH-ES+A128KW`,
-  `ECDH-ES+A256KW` (P-256) or `RSA-OAEP-256`, and `A128GCM` or `A256GCM`. `zip` and `crit` are
-  rejected
+  `ECDH-ES+A256KW` (P-256) or `RSA-OAEP-256`, and `A128GCM` or `A256GCM`. `zip=DEF` can be
+  written, and is read only when `DecryptOptions::allowed_zip` allows it; `crit` is rejected
 - JWT: encode and decode with `iss`, `aud` and `exp` required, `nbf` and `iat` checked when
   present, optional `typ` requirement. The current time is passed in by the caller
 
