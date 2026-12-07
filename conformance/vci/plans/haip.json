@@ -36,7 +36,7 @@
         },
         {
           "task": "Allow",
-          "match": "https://komainu.test/consent*",
+          "match": "https://komainu.test/authorize*",
           "optional": true,
           "commands": [
             ["click", "css", "button[value=approve]"]
@@ -58,5 +58,166 @@
   },
   "options": {
     "browsercontrol_css_enable": false
+  },
+  "override": {
+    "fapi2-security-profile-final-user-rejects-authentication": {
+      "browser": [
+        {
+          "match": "https://komainu.test/authorize*",
+          "tasks": [
+            {
+              "task": "Sign in as the user who denies",
+              "match": "https://komainu.test/login*",
+              "optional": true,
+              "commands": [
+                ["text", "name", "username", "bob"],
+                ["text", "name", "password", "bob-password"],
+                ["click", "css", "button[type=submit]"]
+              ]
+            },
+            {
+              "task": "Deny",
+              "match": "https://komainu.test/authorize*",
+              "commands": [
+                ["click", "css", "button[value=deny]"]
+              ]
+            },
+            {
+              "task": "Verify Complete",
+              "match": "https://*/test/a/@alias@/callback*",
+              "commands": [
+                ["wait", "id", "submission_complete", 10]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "fapi2-security-profile-final-par-attempt-reuse-request_uri": {
+      "browser": [
+        {
+          "match": "https://komainu.test/authorize*",
+          "match-limit": 1,
+          "tasks": [
+            {
+              "task": "Sign in",
+              "match": "https://komainu.test/login*",
+              "optional": true,
+              "commands": [
+                ["text", "name", "username", "alice"],
+                ["text", "name", "password", "alice-password"],
+                ["click", "css", "button[type=submit]"]
+              ]
+            },
+            {
+              "task": "Allow",
+              "match": "https://komainu.test/authorize*",
+              "optional": true,
+              "commands": [
+                ["click", "css", "button[value=approve]"]
+              ]
+            },
+            {
+              "task": "Verify Complete",
+              "match": "https://*/test/a/@alias@/callback*",
+              "commands": [
+                ["wait", "id", "submission_complete", 10]
+              ]
+            }
+          ]
+        },
+        {
+          "match": "https://komainu.test/authorize*",
+          "tasks": [
+            {
+              "task": "Capture the request_uri error page",
+              "match": "https://komainu.test/authorize*",
+              "commands": [
+                ["wait", "xpath", "//main", 10, "request_uri is invalid", "update-image-placeholder"]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "fapi2-security-profile-final-par-attempt-to-use-expired-request_uri": {
+      "browser": [
+        {
+          "match": "https://komainu.test/authorize*",
+          "tasks": [
+            {
+              "task": "Capture the request_uri error page",
+              "match": "https://komainu.test/authorize*",
+              "commands": [
+                ["wait", "xpath", "//main", 10, "request_uri is invalid", "update-image-placeholder"]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "fapi2-security-profile-final-par-attempt-to-use-request_uri-for-different-client": {
+      "browser": [
+        {
+          "match": "https://komainu.test/authorize*",
+          "tasks": [
+            {
+              "task": "Capture the request_uri error page",
+              "match": "https://komainu.test/authorize*",
+              "commands": [
+                ["wait", "xpath", "//main", 10, "request_uri is invalid", "update-image-placeholder"]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds": {
+      "browser": [
+        {
+          "match": "https://komainu.test/authorize*",
+          "match-limit": 1,
+          "tasks": [
+            {
+              "task": "Show the login page without signing in",
+              "match": "https://komainu.test/login*",
+              "commands": [
+                ["wait", "name", "username", 10]
+              ]
+            }
+          ]
+        },
+        {
+          "match": "https://komainu.test/authorize*",
+          "tasks": [
+            {
+              "task": "Sign in",
+              "match": "https://komainu.test/login*",
+              "optional": true,
+              "commands": [
+                ["text", "name", "username", "alice"],
+                ["text", "name", "password", "alice-password"],
+                ["click", "css", "button[type=submit]"]
+              ]
+            },
+            {
+              "task": "Allow",
+              "match": "https://komainu.test/authorize*",
+              "optional": true,
+              "commands": [
+                ["click", "css", "button[value=approve]"]
+              ]
+            },
+            {
+              "task": "Verify Complete",
+              "match": "https://*/test/a/@alias@/callback*",
+              "commands": [
+                ["wait", "id", "submission_complete", 10]
+              ]
+            }
+          ]
+        }
+      ]
+    }
   }
 }
