@@ -288,18 +288,22 @@ for a library setup.
 A Wallet can send the Credential Request as a JWE and ask for the Credential Response as a JWE
 ([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §8.2,
 §10). This is for a program that embeds `komainu-vci` or the `komainu` facade with the feature
-`vci`; the server has no VCI configuration of its own. komainu supports:
+`vci`, or for `komainu serve` with `[credential_issuer.request_encryption]` and
+`[credential_issuer.response_encryption]` (including `zip_values`; see
+[config/komainu.example.toml](../config/komainu.example.toml)). In the server, `keys` is a JWK Set
+file (see that file); the steps below are for a library setup. komainu supports:
 
 | Part | Values |
 |---|---|
 | Key of the issuer (`request-encryption`) | P-256, `alg` `ECDH-ES`, `use` `enc` |
 | Response `alg` (the Wallet's key) | `ECDH-ES`, `ECDH-ES+A128KW`, `ECDH-ES+A256KW` (P-256) and `RSA-OAEP-256` |
 | `enc` | `A128GCM` and `A256GCM` |
+| `zip` | `DEF`, only when `zip_values` is set (`RequestEncryption::zip_values`, `ResponseEncryption::zip_values`, or `zip_values` in the server's two sections). Off by default, because compressing before encrypting can leak plaintext (RFC 8725 §3.6) |
 
-Not supported: `A128CBC-HS256` and the other CBC-HMAC `enc` values, `zip` and `crit` (a JWE that
-has either is refused), JWE JSON Serialization, other curves (P-384, P-521, X25519), `RSA1_5`,
-`RSA-OAEP` (SHA-1), `dir`, `A*GCMKW` and `PBES2`. The Notification Endpoint is not encrypted (the
-specification does not ask for it). Error responses stay plaintext JSON.
+Not supported: `A128CBC-HS256` and the other CBC-HMAC `enc` values, `crit` (a JWE that has it is
+refused), `zip` values other than `DEF`, JWE JSON Serialization, other curves (P-384, P-521,
+X25519), `RSA1_5`, `RSA-OAEP` (SHA-1), `dir`, `A*GCMKW` and `PBES2`. The Notification Endpoint is
+not encrypted (the specification does not ask for it). Error responses stay plaintext JSON.
 
 1. Make the issuer's decryption key. It is sealed like the other issuer keys, so
    `signing.encryption_key` must be set (see [Issuer keys](#issuer-keys-for-mdoc-and-sd-jwt-vc-optional)).

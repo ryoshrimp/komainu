@@ -43,10 +43,12 @@ validity_secs = 86400
 [credential_issuer.request_encryption]
 keys = "/pki/issuer/request-encryption.jwks"
 enc_values = ["A128GCM", "A256GCM"]
+zip_values = ["DEF"]
 required = false
 
 [credential_issuer.response_encryption]
 enc_values = ["A128GCM", "A256GCM"]
+zip_values = ["DEF"]
 required = false
 
 [[credential_issuer.configurations]]

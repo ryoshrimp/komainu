@@ -1,7 +1,7 @@
 //! Parsing of the Credential Request (OID4VCI 1.0 section 8.2).
 
 use axum::http::{HeaderMap, header};
-use komainu_jose::jwe::{ContentEncryptionAlgorithm, EncryptionKey};
+use komainu_jose::jwe::{CompressionAlgorithm, ContentEncryptionAlgorithm, EncryptionKey};
 use serde_json::{Map, Value};
 
 use super::notification::NotificationEvent;
@@ -34,6 +34,8 @@ pub(crate) struct ResponseEncryptionParams {
     /// `EncryptionKey::from_jwk(jwk, None)`.
     pub(crate) key: EncryptionKey,
     pub(crate) enc: ContentEncryptionAlgorithm,
+    /// The `zip` the Wallet asked for.
+    pub(crate) zip: Option<CompressionAlgorithm>,
 }
 
 /// The members of a Deferred Credential Request.
@@ -66,7 +68,8 @@ pub(crate) fn is_jwt(headers: &HeaderMap) -> bool {
 }
 
 /// The `credential_response_encryption` member: an object with a `jwk` object, a string `enc`
-/// the library knows and a usable key, and no `zip`. Other members are ignored.
+/// the library knows and a usable key, and an optional string `zip` the library knows. Other
+/// members are ignored.
 fn response_encryption(
     members: &mut Map<String, Value>,
 ) -> Result<Option<ResponseEncryptionParams>, ErrorCode> {
@@ -77,9 +80,6 @@ fn response_encryption(
     let Value::Object(object) = value else {
         return Err(INVALID);
     };
-    if object.contains_key("zip") {
-        return Err(INVALID);
-    }
     let (Some(jwk @ Value::Object(_)), Some(Value::String(enc))) =
         (object.get("jwk"), object.get("enc"))
     else {
@@ -87,7 +87,12 @@ fn response_encryption(
     };
     let enc = enc.parse().map_err(|_| INVALID)?;
     let key = EncryptionKey::from_jwk(&jwk.to_string(), None).map_err(|_| INVALID)?;
-    Ok(Some(ResponseEncryptionParams { key, enc }))
+    let zip = match object.get("zip") {
+        None => None,
+        Some(Value::String(zip)) => Some(zip.parse().map_err(|_| INVALID)?),
+        Some(_) => return Err(INVALID),
+    };
+    Ok(Some(ResponseEncryptionParams { key, enc, zip }))
 }
 
 /// Steps 3 to 5 of the processing order: a JSON object, the shape of the response encryption,

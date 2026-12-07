@@ -77,8 +77,6 @@ Likely komainu behavior to review:
 
 - `oid4vci-1_0-issuer-batch-issuance`: the credentials of a batch share an identical, precise `iat`,
   so the suite's time-claim linkability check fails.
-- `oid4vci-1_0-issuer-happy-flow` (encrypted variant): the suite adds `zip=DEF` to
-  `credential_response_encryption` and komainu answers `invalid_encryption_parameters`.
 - `fapi2-security-profile-final-ensure-pkce-code-verifier-required`: the token endpoint returns
   `invalid_request` where the suite expects `invalid_grant`. Fixed since this run: komainu now returns
   `invalid_grant` (not re-run yet).

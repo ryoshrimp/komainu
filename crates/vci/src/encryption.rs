@@ -3,7 +3,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-use komainu_jose::jwe::{ContentEncryptionAlgorithm, DecryptionKey, KeyManagementAlgorithm};
+use komainu_jose::jwe::{
+    CompressionAlgorithm, ContentEncryptionAlgorithm, DecryptionKey, KeyManagementAlgorithm,
+};
 use serde::Serialize;
 use serde::Serializer;
 use serde::ser::SerializeMap;
@@ -66,6 +68,7 @@ impl PartialEq for RequestEncryption {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.keys, &other.keys)
             && self.enc_values == other.enc_values
+            && self.zip_values == other.zip_values
             && self.required == other.required
     }
 }
@@ -74,11 +77,16 @@ impl Serialize for RequestEncryption {
     /// Without `jwks`: the keys are read asynchronously, by
     /// [`CredentialIssuerMetadata::document`](crate::CredentialIssuerMetadata::document).
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut map = s.serialize_map(Some(2 + usize::from(self.jwks.is_some())))?;
+        let mut map = s.serialize_map(Some(
+            2 + usize::from(self.jwks.is_some()) + usize::from(!self.zip_values.is_empty()),
+        ))?;
         if let Some(keys) = &self.jwks {
             map.serialize_entry("jwks", &serde_json::json!({ "keys": keys }))?;
         }
         map.serialize_entry("enc_values_supported", &self.enc_values)?;
+        if !self.zip_values.is_empty() {
+            map.serialize_entry("zip_values_supported", &self.zip_values)?;
+        }
         map.serialize_entry("encryption_required", &self.required)?;
         map.end()
     }
@@ -86,9 +94,12 @@ impl Serialize for RequestEncryption {
 
 impl Serialize for ResponseEncryption {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut map = s.serialize_map(Some(3))?;
+        let mut map = s.serialize_map(Some(3 + usize::from(!self.zip_values.is_empty())))?;
         map.serialize_entry("alg_values_supported", &self.alg_values)?;
         map.serialize_entry("enc_values_supported", &self.enc_values)?;
+        if !self.zip_values.is_empty() {
+            map.serialize_entry("zip_values_supported", &self.zip_values)?;
+        }
         map.serialize_entry("encryption_required", &self.required)?;
         map.end()
     }
@@ -104,6 +115,7 @@ const DEFAULT_ENC: [ContentEncryptionAlgorithm; 2] = ContentEncryptionAlgorithm:
 pub struct RequestEncryption {
     pub(crate) keys: Arc<dyn DecryptionKeySource>,
     pub(crate) enc_values: Vec<ContentEncryptionAlgorithm>,
+    pub(crate) zip_values: Vec<CompressionAlgorithm>,
     pub(crate) required: bool,
     /// The public JWKs, only in the copy of the metadata that is served.
     pub(crate) jwks: Option<Vec<serde_json::Value>>,
@@ -114,6 +126,7 @@ impl fmt::Debug for RequestEncryption {
         f.debug_struct("RequestEncryption")
             .field("keys", &format_args!("<DecryptionKeySource>"))
             .field("enc_values", &self.enc_values)
+            .field("zip_values", &self.zip_values)
             .field("required", &self.required)
             .finish()
     }
@@ -125,6 +138,7 @@ impl RequestEncryption {
         Self {
             keys,
             enc_values: DEFAULT_ENC.to_vec(),
+            zip_values: Vec::new(),
             required: false,
             jwks: None,
         }
@@ -137,6 +151,13 @@ impl RequestEncryption {
         values: impl IntoIterator<Item = ContentEncryptionAlgorithm>,
     ) -> Self {
         self.enc_values = values.into_iter().collect();
+        self
+    }
+
+    /// The `zip` values a Credential Request may be compressed with (`zip_values_supported`).
+    /// Empty, the default, refuses compressed requests.
+    pub fn zip_values(mut self, values: impl IntoIterator<Item = CompressionAlgorithm>) -> Self {
+        self.zip_values = values.into_iter().collect();
         self
     }
 
@@ -156,6 +177,7 @@ impl RequestEncryption {
 pub struct ResponseEncryption {
     pub(crate) alg_values: Vec<KeyManagementAlgorithm>,
     pub(crate) enc_values: Vec<ContentEncryptionAlgorithm>,
+    pub(crate) zip_values: Vec<CompressionAlgorithm>,
     pub(crate) required: bool,
 }
 
@@ -165,6 +187,7 @@ impl ResponseEncryption {
         Self {
             alg_values: KeyManagementAlgorithm::ALL.to_vec(),
             enc_values: DEFAULT_ENC.to_vec(),
+            zip_values: Vec::new(),
             required: false,
         }
     }
@@ -183,6 +206,14 @@ impl ResponseEncryption {
         values: impl IntoIterator<Item = ContentEncryptionAlgorithm>,
     ) -> Self {
         self.enc_values = values.into_iter().collect();
+        self
+    }
+
+    /// The `zip` values a Wallet may ask the Credential Response to be compressed with
+    /// (`zip_values_supported`). Empty, the default, refuses `zip` in
+    /// `credential_response_encryption`.
+    pub fn zip_values(mut self, values: impl IntoIterator<Item = CompressionAlgorithm>) -> Self {
+        self.zip_values = values.into_iter().collect();
         self
     }
 
@@ -219,6 +250,9 @@ pub(crate) fn response_encryption(
     if !request_was_encrypted
         || !settings.alg_values.contains(&params.key.algorithm())
         || !settings.enc_values.contains(&params.enc)
+        || params
+            .zip
+            .is_some_and(|z| !settings.zip_values.contains(&z))
     {
         return Err(INVALID);
     }

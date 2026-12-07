@@ -11,6 +11,14 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu-vci`: `RequestEncryption::zip_values` and `ResponseEncryption::zip_values`, the
+  `zip_values_supported` member of `credential_request_encryption` and
+  `credential_response_encryption`, `zip` in the `credential_response_encryption` of a request
+  (the Credential Response is compressed with `zip=DEF`), and Credential Requests whose JWE has
+  `zip=DEF`, on the Credential and Deferred Credential Endpoints. Both are off by default.
+- `komainu-server`: `zip_values` (`["DEF"]`) in `[credential_issuer.request_encryption]` and
+  `[credential_issuer.response_encryption]`, to accept Credential Requests compressed with
+  `zip=DEF` and to compress the Credential Response when the Wallet asks. Empty by default.
 - `komainu-vci`: `IssuanceTime` (`Exact`, `Randomized`, `Rounded`) and
   `CredentialEndpointBuilder::issuance_time`, `CredentialEndpointError::InvalidIssuanceTime`, and
   `CredentialSigner::not_before` (with an implementation for `KeySigner` and
@@ -136,10 +144,14 @@ a breaking change bumps the minor version.
   `attach_certificate` with `CertificateNotUsed`. The migration `0022` allows the usage in
   `credential_signing_keys` and keeps a certificate off its rows.
 - `komainu-jose` has the module `jwe`: JWE Compact Serialization (RFC 7516) with `encrypt`,
-  `decrypt`, `decrypt_with_any` and `peek_header`. The key management algorithms are `ECDH-ES`,
-  `ECDH-ES+A128KW` and `ECDH-ES+A256KW` on P-256 and `RSA-OAEP-256`; the content encryption
-  algorithms are `A128GCM` and `A256GCM`. `EncryptionKey`, `EncryptionKeySet` (which selects the
-  key to encrypt to) and `DecryptionKey` hold the keys. `zip` and `crit` are rejected.
+  `decrypt`, `decrypt_with_any`, `decrypt_with_options`, `decrypt_with_any_options` and
+  `peek_header`. The key management algorithms are `ECDH-ES`, `ECDH-ES+A128KW` and
+  `ECDH-ES+A256KW` on P-256 and `RSA-OAEP-256`; the content encryption algorithms are `A128GCM`
+  and `A256GCM`. `EncryptionKey`, `EncryptionKeySet` (which selects the key to encrypt to) and
+  `DecryptionKey` hold the keys. `EncryptOptions::zip` compresses the plaintext with
+  `CompressionAlgorithm::Deflate` (`zip=DEF`) and `JweHeader::zip` reports it. `crit` is
+  rejected; `zip` (`DEF`) is read only when `DecryptOptions::allowed_zip` allows it, and
+  `DecryptOptions::max_plaintext_len` limits the plaintext after decompression.
 - The `komainu-status-list` crate: Token Status List
   ([draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21))
   for the Status Issuer and the Status Provider. `StatusList` packs 1, 2, 4 or 8 bits per status

@@ -91,9 +91,11 @@ require_state = false
 # [credential_issuer.request_encryption]    # Credential Request encryption (JWE)
 # keys = "/etc/komainu/credential-request-keys.jwks"   # JWK Set with P-256 private keys, alg ECDH-ES, unique kid
 # enc_values = ["A128GCM", "A256GCM"]
+# zip_values = []                    # ["DEF"]: accept requests compressed with DEF (compression before encryption can leak plaintext, RFC 8725 section 3.6)
 # required = false
 # [credential_issuer.response_encryption]   # Credential Response encryption (the keys are the wallet's)
 # enc_values = ["A128GCM", "A256GCM"]
+# zip_values = []                    # ["DEF"]: compress the response when the wallet asks (see the RFC 8725 note above)
 # required = false
 # [[credential_issuer.configurations]]
 # id = "pid"                         # credential_configuration_id

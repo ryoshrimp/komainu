@@ -11,7 +11,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use komainu_jose::VerifyingKey;
-use komainu_jose::jwe::{self, EncryptOptions};
+use komainu_jose::jwe::{self, DecryptOptions, EncryptOptions};
 use komainu_jose::x509::TrustAnchors;
 use komainu_resource_server::{
     Authenticated, BearerLayer, BearerRejection, Clock, SystemClock, VerifiedToken,
@@ -633,12 +633,20 @@ impl Inner {
         };
         let jwe = std::str::from_utf8(&bytes).map_err(|_| error(INVALID))?;
         let header = jwe::peek_header(jwe).map_err(|_| error(INVALID))?;
-        if header.kid.is_none() || !settings.enc_values.contains(&header.enc) {
+        if header.kid.is_none()
+            || !settings.enc_values.contains(&header.enc)
+            || header
+                .zip
+                .is_some_and(|z| !settings.zip_values.contains(&z))
+        {
             return Err(error(INVALID));
         }
         let keys = settings.keys.keys().await.map_err(|e| internal(&e))?;
+        let options = DecryptOptions::new(&settings.enc_values)
+            .allowed_zip(&settings.zip_values)
+            .max_plaintext_len(MAX_BODY_BYTES);
         let decrypted =
-            jwe::decrypt_with_any(jwe, &keys, &settings.enc_values).map_err(|_| error(INVALID))?;
+            jwe::decrypt_with_any_options(jwe, &keys, &options).map_err(|_| error(INVALID))?;
         Ok((decrypted.plaintext.to_vec(), true))
     }
 
@@ -1213,7 +1221,10 @@ pub(super) fn answer(
         body.as_bytes(),
         &params.key,
         params.enc,
-        &EncryptOptions::default(),
+        &EncryptOptions {
+            zip: params.zip,
+            ..EncryptOptions::default()
+        },
     )
     .map_err(|e| internal(&e))?;
     let mut response = Response::new(Body::from(jwe));

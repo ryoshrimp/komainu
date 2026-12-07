@@ -203,6 +203,7 @@ pub(crate) fn build_metadata(
         metadata = metadata.credential_request_encryption(
             RequestEncryption::new(Arc::new(StaticDecryptionKeys::new(encryption.keys.clone())))
                 .enc_values(encryption.enc_values.clone())
+                .zip_values(encryption.zip_values.clone())
                 .required(encryption.required),
         );
     }
@@ -210,6 +211,7 @@ pub(crate) fn build_metadata(
         metadata = metadata.credential_response_encryption(
             ResponseEncryption::new()
                 .enc_values(encryption.enc_values.clone())
+                .zip_values(encryption.zip_values.clone())
                 .required(encryption.required),
         );
     }
