@@ -20,6 +20,27 @@ fn setup() -> (Fixture, Registered, String) {
     (fx, client, code)
 }
 
+/// Like [`setup`] with a public client (authentication method `none`), whose refresh tokens
+/// have no sender constraint and are rotated.
+fn public_setup(cfg: komainu_application::ApplicationConfig) -> (Fixture, String, String) {
+    let mut cfg = cfg;
+    cfg.allow_public_clients = true;
+    let fx = Fixture::with_config(cfg);
+    let id = register_public(
+        &fx,
+        public(&[GrantType::AuthorizationCode, GrantType::RefreshToken]),
+    );
+    create_user(&fx, "alice");
+    let code = obtain_code(&fx, &id, "alice", &[("scope", "read write")]);
+    (fx, id.as_inner().to_string(), code)
+}
+
+fn public_auth(id: &str) -> komainu_application::ClientAuthentication {
+    komainu_application::ClientAuthentication::PublicId {
+        client_id: id.to_owned(),
+    }
+}
+
 fn audit_kinds(fx: &Fixture) -> Vec<AuditKind> {
     fx.env.store.audit_events().iter().map(|e| e.kind).collect()
 }
@@ -417,17 +438,25 @@ fn client_credentials_has_no_refresh_token() {
 
 #[test]
 fn refresh_rotation_and_replay_detection() {
-    let (fx, client, code) = setup();
-    let first = exchange(&fx, client.basic(), code_request(&code)).unwrap();
+    let (fx, id, code) = public_setup(config());
+    let first = exchange(&fx, public_auth(&id), code_request(&code)).unwrap();
     let old = first.refresh_token.unwrap();
-    let second = exchange(&fx, client.basic(), refresh_request(old.expose(), None)).unwrap();
+    let second = exchange(&fx, public_auth(&id), refresh_request(old.expose(), None)).unwrap();
     assert!(second.refresh_token.is_some());
+    assert!(
+        fx.env
+            .store
+            .state()
+            .refresh_tokens
+            .values()
+            .any(|t| matches!(t.status, RefreshTokenStatus::Rotated { .. }))
+    );
     assert!(
         block_on(fx.token.verify_access_token(second.access_token.expose()))
             .unwrap()
             .is_some()
     );
-    let err = exchange(&fx, client.basic(), refresh_request(old.expose(), None)).unwrap_err();
+    let err = exchange(&fx, public_auth(&id), refresh_request(old.expose(), None)).unwrap_err();
     assert!(matches!(err, TokenError::InvalidGrant));
     assert!(
         block_on(fx.token.verify_access_token(second.access_token.expose()))
@@ -440,9 +469,64 @@ fn refresh_rotation_and_replay_detection() {
     // The new refresh token no longer works either.
     let new = second.refresh_token.unwrap();
     assert!(matches!(
-        exchange(&fx, client.basic(), refresh_request(new.expose(), None)),
+        exchange(&fx, public_auth(&id), refresh_request(new.expose(), None)),
         Err(TokenError::InvalidGrant)
     ));
+}
+
+#[test]
+fn confidential_refresh_is_not_rotated() {
+    let (fx, client, code) = setup();
+    let first = exchange(&fx, client.basic(), code_request(&code)).unwrap();
+    let rt = first.refresh_token.unwrap();
+    for _ in 0..2 {
+        let res = exchange(&fx, client.basic(), refresh_request(rt.expose(), None)).unwrap();
+        assert!(res.refresh_token.is_none());
+    }
+    let state = fx.env.store.state();
+    assert_eq!(state.refresh_tokens.len(), 1);
+    assert!(
+        state
+            .refresh_tokens
+            .values()
+            .all(|t| t.status == RefreshTokenStatus::Active)
+    );
+    assert!(
+        state
+            .grants
+            .values()
+            .all(|g| g.status == GrantStatus::Active)
+    );
+    // A token that an older version rotated is still a replay (F-7).
+    fx.env.store.modify_state(|s| {
+        for t in s.refresh_tokens.values_mut() {
+            t.status = RefreshTokenStatus::Rotated {
+                rotated_at: t.issued_at,
+            };
+        }
+    });
+    assert!(matches!(
+        exchange(&fx, client.basic(), refresh_request(rt.expose(), None)),
+        Err(TokenError::InvalidGrant)
+    ));
+    assert!(audit_kinds(&fx).contains(&AuditKind::RefreshTokenReplayDetected));
+    assert!(
+        fx.env
+            .store
+            .state()
+            .grants
+            .values()
+            .all(|g| g.status != GrantStatus::Active)
+    );
+    let revoked: Vec<_> = fx
+        .env
+        .store
+        .audit_events()
+        .into_iter()
+        .filter(|e| e.kind == AuditKind::GrantRevoked)
+        .collect();
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(revoked[0].details["reason"], "refresh_token_replay");
 }
 
 fn max_lifetime_setup(max: Option<Duration>) -> (Fixture, Registered, String) {
@@ -464,14 +548,22 @@ fn refresh_expiries(fx: &Fixture) -> Vec<time::OffsetDateTime> {
     tokens.iter().map(|t| t.expires_at).collect()
 }
 
+fn public_max_lifetime_setup(max: Option<Duration>) -> (Fixture, String, String) {
+    let mut cfg = config().with_refresh_token_ttl(Duration::days(30));
+    if let Some(max) = max {
+        cfg = cfg.with_refresh_token_max_lifetime(max);
+    }
+    public_setup(cfg)
+}
+
 #[test]
 fn refresh_max_lifetime_caps_the_rotated_token_and_stops_refreshing() {
-    let (fx, client, code) = max_lifetime_setup(Some(Duration::days(45)));
+    let (fx, id, code) = public_max_lifetime_setup(Some(Duration::days(45)));
     let start = fx.env.clock.now();
-    let first = exchange(&fx, client.basic(), code_request(&code)).unwrap();
+    let first = exchange(&fx, public_auth(&id), code_request(&code)).unwrap();
     let rt = first.refresh_token.unwrap();
     fx.env.clock.advance(Duration::days(20));
-    let second = exchange(&fx, client.basic(), refresh_request(rt.expose(), None)).unwrap();
+    let second = exchange(&fx, public_auth(&id), refresh_request(rt.expose(), None)).unwrap();
     let rt2 = second.refresh_token.unwrap();
     let expiries = refresh_expiries(&fx);
     assert_eq!(expiries[0], start + Duration::days(30));
@@ -480,7 +572,7 @@ fn refresh_max_lifetime_caps_the_rotated_token_and_stops_refreshing() {
     fx.env.clock.advance(Duration::days(26));
     for _ in 0..2 {
         assert!(matches!(
-            exchange(&fx, client.basic(), refresh_request(rt2.expose(), None)),
+            exchange(&fx, public_auth(&id), refresh_request(rt2.expose(), None)),
             Err(TokenError::InvalidGrant)
         ));
     }
@@ -496,13 +588,60 @@ fn refresh_max_lifetime_caps_the_rotated_token_and_stops_refreshing() {
 
 #[test]
 fn refresh_without_max_lifetime_is_not_capped() {
-    let (fx, client, code) = max_lifetime_setup(None);
+    let (fx, id, code) = public_max_lifetime_setup(None);
     let start = fx.env.clock.now();
-    let first = exchange(&fx, client.basic(), code_request(&code)).unwrap();
+    let first = exchange(&fx, public_auth(&id), code_request(&code)).unwrap();
     fx.env.clock.advance(Duration::days(20));
     let rt = first.refresh_token.unwrap();
-    exchange(&fx, client.basic(), refresh_request(rt.expose(), None)).unwrap();
+    exchange(&fx, public_auth(&id), refresh_request(rt.expose(), None)).unwrap();
     assert_eq!(refresh_expiries(&fx)[1], start + Duration::days(50));
+}
+
+#[test]
+fn unrotated_refresh_token_keeps_its_expiry() {
+    let (fx, client, code) = max_lifetime_setup(Some(Duration::days(45)));
+    let start = fx.env.clock.now();
+    let first = exchange(&fx, client.basic(), code_request(&code)).unwrap();
+    let rt = first.refresh_token.unwrap();
+    fx.env.clock.advance(Duration::days(20));
+    let res = exchange(&fx, client.basic(), refresh_request(rt.expose(), None)).unwrap();
+    assert!(res.refresh_token.is_none());
+    assert_eq!(refresh_expiries(&fx), vec![start + Duration::days(30)]);
+    // Past the expiry the token is refused, and nothing changes (F-5).
+    fx.env.clock.advance(Duration::days(10));
+    let before = fx.env.store.state().refresh_tokens.clone();
+    assert!(matches!(
+        exchange(&fx, client.basic(), refresh_request(rt.expose(), None)),
+        Err(TokenError::InvalidGrant)
+    ));
+    assert_eq!(fx.env.store.state().refresh_tokens, before);
+    assert!(
+        fx.env
+            .store
+            .state()
+            .grants
+            .values()
+            .all(|g| g.status == GrantStatus::Active)
+    );
+}
+
+#[test]
+fn unrotated_refresh_token_stops_at_the_max_lifetime() {
+    // The maximum lifetime caps the expiry at issuance, so the token ends with it (F-6).
+    let (fx, client, code) = max_lifetime_setup(Some(Duration::days(10)));
+    let start = fx.env.clock.now();
+    let first = exchange(&fx, client.basic(), code_request(&code)).unwrap();
+    let rt = first.refresh_token.unwrap();
+    assert_eq!(refresh_expiries(&fx), vec![start + Duration::days(10)]);
+    fx.env.clock.advance(Duration::days(9));
+    exchange(&fx, client.basic(), refresh_request(rt.expose(), None)).unwrap();
+    fx.env.clock.advance(Duration::days(1));
+    let before = fx.env.store.state().refresh_tokens.clone();
+    assert!(matches!(
+        exchange(&fx, client.basic(), refresh_request(rt.expose(), None)),
+        Err(TokenError::InvalidGrant)
+    ));
+    assert_eq!(fx.env.store.state().refresh_tokens, before);
 }
 
 #[test]
@@ -543,20 +682,19 @@ fn refresh_scope_can_only_narrow_the_grant_scope() {
         refresh_request(rt.expose(), Some("read")),
     )
     .unwrap();
+    assert!(narrowed.refresh_token.is_none());
     assert_eq!(narrowed.scope.to_string(), "read");
-    let rt2 = narrowed.refresh_token.unwrap();
     let widened = exchange(
         &fx,
         client.basic(),
-        refresh_request(rt2.expose(), Some("write")),
+        refresh_request(rt.expose(), Some("write")),
     )
     .unwrap();
     assert_eq!(widened.scope.to_string(), "write");
-    let rt3 = widened.refresh_token.unwrap();
     let err = exchange(
         &fx,
         client.basic(),
-        refresh_request(rt3.expose(), Some("admin")),
+        refresh_request(rt.expose(), Some("admin")),
     )
     .unwrap_err();
     assert!(matches!(err, TokenError::InvalidScope));
@@ -729,7 +867,7 @@ fn token_issued_audit_for_refresh_and_client_credentials() {
         &second,
         "refresh_token",
         "read write",
-        true,
+        false,
         &[refresh.as_str(), client.secret.expose()],
     );
     let third = exchange(

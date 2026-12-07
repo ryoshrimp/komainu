@@ -178,6 +178,10 @@ async fn corrupted_enum_value_is_other() {
 }
 
 fn service(db: &TestDb) -> komainu_application::TokenService {
+    service_with(db, ApplicationConfig::new("https://as.example.com"))
+}
+
+fn service_with(db: &TestDb, config: ApplicationConfig) -> komainu_application::TokenService {
     use std::sync::Arc;
     let hasher = Arc::new(komainu_testkit::PlainPasswordHasher);
     let clock: Arc<dyn komainu_application::Clock> = Arc::new(komainu_adapter_std::SystemClock);
@@ -203,7 +207,7 @@ fn service(db: &TestDb) -> komainu_application::TokenService {
         random: Arc::new(komainu_adapter_std::OsSecureRandom),
         password_hasher: hasher.clone(),
         authenticator: Arc::new(BuiltinAuthenticator::new(hasher)),
-        config: Arc::new(ApplicationConfig::new("https://as.example.com")),
+        config: Arc::new(config),
     };
     TokenService::new(deps)
 }
@@ -222,6 +226,19 @@ fn opaque(s: &str) -> OpaqueToken {
 async fn seed_code_and_client(db: &TestDb) {
     let mut client = client_record("c1");
     client.secret_hash = Some(opaque("client-secret").hash());
+    seed_code_and(db, client).await;
+}
+
+/// A public client with the authentication method `none` and no secret.
+async fn seed_public_code_and_client(db: &TestDb) {
+    let mut client = client_record("c1");
+    client.client_type = ClientType::Public;
+    client.auth_method = TokenEndpointAuthMethod::None;
+    client.secret_hash = None;
+    seed_code_and(db, client).await;
+}
+
+async fn seed_code_and(db: &TestDb, client: ClientRecord) {
     let now = time::OffsetDateTime::now_utc();
     let code = AuthorizationCodeRecord {
         dpop_jkt: None,
@@ -550,17 +567,26 @@ async fn tokens_are_stored_hashed_only() {
     assert!(phc.starts_with("$argon2id$"));
 }
 
-/// Ten concurrent refreshes with one refresh token: exactly one rotation succeeds, the rest get
-/// `invalid_grant` and the replay revokes the grant.
+fn public_auth() -> ClientAuthentication {
+    ClientAuthentication::PublicId {
+        client_id: "c1".to_owned(),
+    }
+}
+
+/// Ten concurrent refreshes with one refresh token of a public client without a binding: exactly
+/// one rotation succeeds, the rest get `invalid_grant` and the replay revokes the grant.
 #[tokio::test]
 async fn concurrent_refresh_rotates_once() {
     let db = start().await;
-    seed_code_and_client(&db).await;
-    let svc = service(&db);
+    seed_public_code_and_client(&db).await;
+    let svc = service_with(
+        &db,
+        ApplicationConfig::new("https://as.example.com").with_allow_public_clients(true),
+    );
     let first = svc
         .exchange(
             &ctx(),
-            basic(),
+            public_auth(),
             TokenRequest {
                 grant_type: Some("authorization_code".to_owned()),
                 code: Some("the-code".to_owned()),
@@ -578,7 +604,7 @@ async fn concurrent_refresh_rotates_once() {
         tasks.push(tokio::spawn(async move {
             svc.exchange(
                 &ctx(),
-                basic(),
+                public_auth(),
                 TokenRequest {
                     grant_type: Some("refresh_token".to_owned()),
                     refresh_token: Some(refresh),
@@ -613,6 +639,60 @@ async fn concurrent_refresh_rotates_once() {
         .unwrap();
     let statuses: Vec<String> = rows.iter().map(|r| r.get("status")).collect();
     assert_eq!(statuses, ["active", "rotated"]);
+}
+
+/// Ten concurrent refreshes with one refresh token of a confidential client: the token is not
+/// rotated, so all of them succeed and the grant stays active.
+#[tokio::test]
+async fn concurrent_refresh_without_rotation_all_succeed() {
+    let db = start().await;
+    seed_code_and_client(&db).await;
+    let svc = service(&db);
+    let first = svc
+        .exchange(
+            &ctx(),
+            basic(),
+            TokenRequest {
+                grant_type: Some("authorization_code".to_owned()),
+                code: Some("the-code".to_owned()),
+                redirect_uri: Some("https://a.example/cb".to_owned()),
+                code_verifier: Some("a".repeat(43)),
+                ..TokenRequest::default()
+            },
+        )
+        .await
+        .unwrap();
+    let refresh = first.refresh_token.unwrap().expose().to_owned();
+    let mut tasks = Vec::new();
+    for _ in 0..10 {
+        let (svc, refresh) = (svc.clone(), refresh.clone());
+        tasks.push(tokio::spawn(async move {
+            svc.exchange(
+                &ctx(),
+                basic(),
+                TokenRequest {
+                    grant_type: Some("refresh_token".to_owned()),
+                    refresh_token: Some(refresh),
+                    ..TokenRequest::default()
+                },
+            )
+            .await
+        }));
+    }
+    for task in tasks {
+        assert!(task.await.unwrap().unwrap().refresh_token.is_none());
+    }
+    let row = sqlx::query("SELECT status FROM grants")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String, _>("status"), "active");
+    let rows = sqlx::query("SELECT status FROM refresh_tokens")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    let statuses: Vec<String> = rows.iter().map(|r| r.get("status")).collect();
+    assert_eq!(statuses, ["active"]);
 }
 
 #[tokio::test]

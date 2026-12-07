@@ -205,7 +205,6 @@ fn refresh_can_pick_another_subset_each_time() {
     assert_eq!(second.audiences, uris(&[B]));
     assert_eq!(stored_audiences(&fx, &second), uris(&[B]));
     // The grant keeps both, so both are still reachable.
-    let refresh = second.refresh_token.as_ref().unwrap().expose().to_owned();
     let third = exchange(
         &fx,
         client.basic(),

@@ -1696,7 +1696,13 @@ impl TokenService {
                 audit: Box::new(audit),
             });
         }
-        match old.rotate(client.id(), now) {
+        let rotate = !is_sender_constrained(&old, client);
+        let used = if rotate {
+            old.rotate(client.id(), now)
+        } else {
+            old.use_in_place(client.id(), now)
+        };
+        match used {
             Ok(()) => {}
             Err(RotateRefreshTokenError::Replayed { grant_id }) => {
                 return Ok(Step::Replay {
@@ -1763,7 +1769,7 @@ impl TokenService {
                 client,
                 &grant,
                 (scope, audiences, issued_details),
-                true,
+                rotate,
                 IssueAt {
                     grant_type: &GrantType::RefreshToken,
                     now,
@@ -1780,7 +1786,9 @@ impl TokenService {
             Ok(response) => response,
             Err(error) => return error.into_step(),
         };
-        uow.refresh_tokens().update(&old).await?;
+        if rotate {
+            uow.refresh_tokens().update(&old).await?;
+        }
         Ok(self.issued(ctx, client, &grant, response))
     }
 
@@ -2152,6 +2160,12 @@ async fn find_access_token(
 /// Whether the key a token is bound to (if any) is the one that signed the proof.
 fn dpop_matches(bound: Option<&Jkt>, presented: Option<&Jkt>) -> bool {
     bound.is_none_or(|bound| presented == Some(bound))
+}
+
+/// A refresh token is sender-constrained when it is bound to a key or its client authenticates;
+/// such a token is used in place, not rotated (FAPI 2.0 Security Profile 5.3.2.1).
+fn is_sender_constrained(token: &RefreshToken, client: &Client) -> bool {
+    token.dpop_jkt().is_some() || token.instance_jkt().is_some() || !is_public(client)
 }
 
 /// A public client has no secret to protect its refresh token, so the token is bound to the key.

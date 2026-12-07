@@ -706,6 +706,15 @@ a breaking change bumps the minor version.
   `invalid_grant` instead of `invalid_request`, like a malformed or mismatched verifier. The code
   stays unused. The request is counted under `result="invalid_grant"` in
   `komainu_token_requests_total`.
+- The token endpoint no longer rotates sender-constrained refresh tokens (those of a client that
+  authenticates, or bound to a DPoP key or a client instance key), as FAPI 2.0 Security Profile
+  §5.3.2.1 requires. The response to a refresh has no `refresh_token`, and the same token can be
+  used again until it expires. Using it does not extend its lifetime: such a token now expires
+  `refresh_token_ttl` (default 30 days) after its issuance, so a client that refreshes regularly has
+  to be authorized again after that time. A public client's refresh token without a binding is
+  still rotated, and reuse of a rotated token still revokes the grant.
+- Breaking (new value; `RefreshTokenEvent` is exhaustive): `komainu_domain::RefreshTokenEvent::Used`.
+  New method `RefreshToken::use_in_place`.
 
 ## [0.1.0-alpha.4] - 2026-12-01
 

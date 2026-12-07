@@ -682,15 +682,17 @@ fn the_instance_key_binds_the_refresh_token_in_normal_mode() {
     )
     .unwrap_err();
     assert!(matches!(err, TokenError::InvalidGrant));
-    let pop = s.pop(|c| c["jti"] = json!("p3"));
-    assert!(
-        exchange(
+    // The token is sender-constrained: it is not rotated and the same key can use it again (F-3).
+    for jti in ["p3", "p4"] {
+        let pop = s.pop(|c| c["jti"] = json!(jti));
+        let response = exchange(
             &s.fx,
             present(&s.attestation(), Some(&pop)),
-            refresh_request(&refresh, None)
+            refresh_request(&refresh, None),
         )
-        .is_ok()
-    );
+        .unwrap();
+        assert!(response.refresh_token.is_none());
+    }
 }
 
 #[test]

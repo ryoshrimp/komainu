@@ -117,7 +117,9 @@ impl RefreshToken {
         self.instance_jkt.as_ref()
     }
 
-    pub fn rotate(
+    /// Fails with `Replayed` (and records `ReplayDetected`) for a token that was already rotated,
+    /// then `ClientMismatch`, then `Expired`.
+    fn check_usable(
         &mut self,
         client_id: &ClientId,
         now: OffsetDateTime,
@@ -138,8 +140,36 @@ impl RefreshToken {
         if now >= self.expires_at {
             return Err(RotateRefreshTokenError::Expired);
         }
+        Ok(())
+    }
+
+    pub fn rotate(
+        &mut self,
+        client_id: &ClientId,
+        now: OffsetDateTime,
+    ) -> Result<(), RotateRefreshTokenError> {
+        self.check_usable(client_id, now)?;
         self.status = RefreshTokenStatus::Rotated { rotated_at: now };
         self.record_event(RefreshTokenEvent::Rotated {
+            grant_id: self.grant_id,
+            client_id: self.client_id.clone(),
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// Uses the token without rotating it: it stays active and keeps its expiry.
+    ///
+    /// Fails like [`RefreshToken::rotate`]: `Replayed` for a token that was already rotated
+    /// (and records `ReplayDetected`), `ClientMismatch`, then `Expired`.
+    /// On success it records [`RefreshTokenEvent::Used`] and changes nothing else.
+    pub fn use_in_place(
+        &mut self,
+        client_id: &ClientId,
+        now: OffsetDateTime,
+    ) -> Result<(), RotateRefreshTokenError> {
+        self.check_usable(client_id, now)?;
+        self.record_event(RefreshTokenEvent::Used {
             grant_id: self.grant_id,
             client_id: self.client_id.clone(),
             occurred_at: now,
@@ -314,6 +344,62 @@ mod tests {
             RefreshToken::from_record(token.to_record()).to_record(),
             token.to_record()
         );
+    }
+
+    #[test]
+    fn use_in_place_keeps_the_token_active_and_reusable() {
+        let mut token = issued();
+        token.pull_events();
+        let before = token.to_record();
+        assert_eq!(token.use_in_place(&cid(), t0()), Ok(()));
+        assert_eq!(
+            token.use_in_place(&cid(), t0() + Duration::seconds(50)),
+            Ok(())
+        );
+        assert_eq!(token.to_record(), before);
+        assert_eq!(token.to_record().status, RefreshTokenStatus::Active);
+        assert_eq!(token.to_record().expires_at, t0() + Duration::seconds(100));
+        assert!(matches!(
+            token.pull_events().as_slice(),
+            [
+                RefreshTokenEvent::Used { .. },
+                RefreshTokenEvent::Used { .. }
+            ]
+        ));
+    }
+
+    #[test]
+    fn use_in_place_checks_client_then_expiry() {
+        let other = ClientId::try_new("c2".to_owned()).unwrap();
+        let mut token = issued();
+        assert_eq!(
+            token.use_in_place(&other, t0()),
+            Err(RotateRefreshTokenError::ClientMismatch)
+        );
+        assert_eq!(
+            token.use_in_place(&cid(), t0() + Duration::seconds(100)),
+            Err(RotateRefreshTokenError::Expired)
+        );
+        assert_eq!(
+            token.use_in_place(&other, t0() + Duration::seconds(100)),
+            Err(RotateRefreshTokenError::ClientMismatch)
+        );
+    }
+
+    #[test]
+    fn use_in_place_on_a_rotated_token_is_a_replay() {
+        let mut token = issued();
+        token.pull_events();
+        token.rotate(&cid(), t0()).unwrap();
+        token.pull_events();
+        assert_eq!(
+            token.use_in_place(&cid(), t0()),
+            Err(RotateRefreshTokenError::Replayed { grant_id: gid(1) })
+        );
+        assert!(matches!(
+            token.pull_events().as_slice(),
+            [RefreshTokenEvent::ReplayDetected { .. }]
+        ));
     }
 
     #[test]
