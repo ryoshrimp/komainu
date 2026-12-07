@@ -135,6 +135,7 @@ compose up -d --wait mongodb server suite-nginx postgres > "$WORK/results/compos
 stage="prepare komainu"
 kcli migrate
 printf 'alice-password\n' | kcli user create alice
+printf 'bob-password\n' | kcli user create bob
 for n in 1 2; do
   kcli client create --name "conformance client $n" --type confidential --auth-method attest_jwt_client_auth \
     --client-id "komainu-conformance-$n" \
@@ -144,7 +145,7 @@ for n in 1 2; do
     --redirect-uri "https://localhost.emobix.co.uk:8443/test/a/komainu-vci-sdjwt/callback?dummy1=lorem&dummy2=ipsum" \
     --redirect-uri "https://localhost.emobix.co.uk:8443/test/a/komainu-vci-mdoc/callback?dummy1=lorem&dummy2=ipsum" \
     --access-token-audience https://komainu.test/credential \
-    --scope "eu.europa.ec.eudi.pid.1 org.iso.18013.5.1.mDL" --skip-consent --dpop-bound-access-tokens true \
+    --scope "eu.europa.ec.eudi.pid.1 org.iso.18013.5.1.mDL" --dpop-bound-access-tokens true \
     --require-pushed-authorization-requests >/dev/null
 done
 make_key() { # usage subject
