@@ -14,7 +14,7 @@
 #                             set to an empty string to pass none)
 #     EXPECTED_SKIPS=FILE     run-test-plan.py --expected-skips-file (default: conformance/vci/expected-skips.json;
 #                             set to an empty string to pass none)
-# Exit status: 0 no module failed, 1 run-test-plan.py reported failures, 2 the environment failed
+# Exit status: 0 no unexpected failure, warning or skip, 1 run-test-plan.py reported failures, 2 the environment failed
 # (any step before or around the plans: images, PKI, komainu preparation, rendering).
 set -Eeuo pipefail
 

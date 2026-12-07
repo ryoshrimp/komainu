@@ -1,6 +1,6 @@
 # 適合テストの mDL の要素・テスト用 PKI の notBefore・想定する警告とスキップ 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-07
 - 関連: [#195](https://github.com/ryoshrimp/komainu/issues/195)、[#196](https://github.com/ryoshrimp/komainu/issues/196)、[#198](https://github.com/ryoshrimp/komainu/issues/198)、[#197](https://github.com/ryoshrimp/komainu/issues/197)、トラッキング [#39](https://github.com/ryoshrimp/komainu/issues/39)・[#35](https://github.com/ryoshrimp/komainu/issues/35)、[changes/vci-conformance](../vci-conformance/README.md)、[changes/batch-issuance-time](../batch-issuance-time/README.md)、[changes/mdoc-revocation-conformance](../mdoc-revocation-conformance/README.md)、[docs/conformance/oid4vci.md](../../../conformance/oid4vci.md)、ISO/IEC 18013-5 13.4.2 Table 20・Annex B
 
