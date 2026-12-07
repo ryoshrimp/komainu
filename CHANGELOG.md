@@ -36,7 +36,11 @@ a breaking change bumps the minor version.
   The issued mDL has all mandatory data elements of ISO/IEC 18013-5 Table 20, the test PKI's
   issuing CA and leaf certificates start two days back (so that the randomized issuance time is not
   cut short), `expected-skips.json` and `expected-failures.json` are passed by default (change them
-  with `EXPECTED_SKIPS` and `EXPECTED_FAILURES`), and the test clients receive refresh tokens.
+  with `EXPECTED_SKIPS` and `EXPECTED_FAILURES`), and the test clients receive refresh tokens. They also show the consent screen, a user `bob`
+  exists to deny consent, and `plans/haip.json` overrides the scripted browser per module: it denies
+  consent, captures the `request_uri` error page, and, in
+  `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`,
+  only opens the login page on the first visit.
 - Token Status List in `komainu-server`. With `[credential_issuer.status_list]` (`bits`,
   `list_size`, `ttl_secs`, `validity_secs`), every issued SD-JWT VC carries `status.status_list`
   (`idx`, `uri`) and the server serves the lists at `/status-lists/{id}` as `statuslist+jwt`. The
