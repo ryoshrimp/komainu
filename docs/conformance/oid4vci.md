@@ -40,6 +40,11 @@ Results are in `conformance/vci/.work/results/`: `<plan>.log` (the summary list)
 exported logs of each module, and `compose.log` (komainu, suite and proxy logs). Use `--keep` to
 leave the containers running and `conformance/vci/run.sh --down` to remove them.
 
+`run.sh` also builds the CRL of the test PKI's issuing CA on every run, and Caddy serves it at
+`http://komainu.test/crl/iaca.crl` (the CRL distribution point of the document signer and other
+certificates). To count the results, run `python3 -I conformance/vci/lib/conditions.py <zip>...` on
+the exported log zips; it prints the number of FAILURE and WARNING conditions per `(result, src)`.
+
 For the issuer-initiated plans, `lib/deliver_offers.py` waits for a test module to ask for a
 Credential Offer, runs `komainu credential-offer create` and sends the offer to the module.
 Set `OFFER_BY_REFERENCE=1` to hand over `credential_offer_uri` offers.
@@ -56,9 +61,12 @@ Set `OFFER_BY_REFERENCE=1` to hand over `credential_offer_uri` offers.
    `--access-token-audience <public_base_url>/credential`.
 3. Write the suite configuration like `conformance/vci/plans/haip.json` (the `@name@` marks are
    filled by `lib/render.py`), with your client IDs and keys.
-4. For issuer-initiated plans, make an offer with `komainu credential-offer create` when the module
+4. If you issue mdoc, serve the issuing CA's CRL at the CRL distribution point of the document
+   signer certificate: a DER CRL (`application/pkix-crl`, ISO/IEC 18013-5 Table B.10) whose
+   `nextUpdate` is at most 90 days ahead.
+5. For issuer-initiated plans, make an offer with `komainu credential-offer create` when the module
    waits and open it at the module's `credential_offer` URL.
-5. The public suite calls your server from `35.196.44.185`; allow it.
+6. The public suite calls your server from `35.196.44.185`; allow it.
 
 ## CI
 
@@ -68,43 +76,57 @@ plan, `all` by default) and every Monday at 03:00 UTC (all four plans). Each pla
 
 ## Known failures
 
-First local runs against suite `release-v5.3.5`. None of these are filed as issues yet; they are
-listed here until they are.
+Local runs against suite `release-v5.3.5` on 2026-12-06 (UTC). None of these are filed as issues
+yet; they are listed here until they are. Module names are written in full.
 
 ### `haip-sdjwt-wallet` (63 modules: 53 passed, 2 skipped, 8 failed)
 
 Likely komainu behavior to review:
 
-- `oid4vci-1_0-issuer-batch-issuance`: the credentials of a batch share an identical, precise `iat`,
-  so the suite's time-claim linkability check fails.
+- `oid4vci-1_0-issuer-happy-flow` (encrypted variant): the suite adds `zip=DEF` to
+  `credential_response_encryption` and komainu answers `invalid_encryption_parameters` with
+  status 400. Fixed since this run: komainu now accepts `zip=DEF` when `zip_values` allows it, and
+  `conformance/vci/komainu.toml` allows it (not re-run yet).
 - `fapi2-security-profile-final-ensure-pkce-code-verifier-required`: the token endpoint returns
   `invalid_request` where the suite expects `invalid_grant`. Fixed since this run: komainu now returns
   `invalid_grant` (not re-run yet).
 
+Test environment limit:
+
+- `oid4vci-1_0-issuer-batch-issuance`: `VCIEnsureBatchTimeClaimsNotLinkable` fails because the `iat`
+  values of a batch form a narrow cluster of unrounded times. The test PKI issues fresh leaf
+  certificates on every run, and komainu caps the randomization at "now minus the `notBefore` of the
+  signing certificate" (see the batch-issuance-time design), so the 24-hour window shrinks to a few
+  tens of seconds (the observed `iat` equals the `notBefore` of the SD-JWT VC certificate). The result
+  depends on the time of the run; `haip-sdjwt-issuer` passed it.
+
 Limits of the scripted browser (not expected to pass unattended):
 
 - `fapi2-security-profile-final-user-rejects-authentication` needs a user who denies consent.
-- The four `fapi2-security-profile-final-par-*request_uri*` modules need login only on the second
-  visit, or error pages that never reach the callback.
+- Four modules need login only on the second visit, or error pages that never reach the callback:
+  `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`,
+  `fapi2-security-profile-final-par-attempt-reuse-request_uri`,
+  `fapi2-security-profile-final-par-attempt-to-use-expired-request_uri`,
+  `fapi2-security-profile-final-par-attempt-to-use-request_uri-for-different-client`.
 
-Skipped or warning, harmless:
+Skipped, harmless:
 
 - `oid4vci-1_0-issuer-metadata-test-signed` is skipped because komainu serves unsigned issuer
   metadata.
-- `fapi2-security-profile-final-refresh-token` warns that no refresh token was issued.
+- `fapi2-security-profile-final-refresh-token` is skipped, with a warning that no refresh token was
+  issued.
 
-### `haip-sdjwt-issuer`
+### `haip-sdjwt-issuer` (63 modules: 54 passed, 2 skipped, 7 failed)
 
-The plan runs to the end with every offer delivered. It shows the same batch-issuance failure and
-linkability warning.
+The same as above, except that `oid4vci-1_0-issuer-batch-issuance` passes.
 
-### `haip-mdoc-wallet` and `haip-mdoc-issuer`
+### `haip-mdoc-wallet` and `haip-mdoc-issuer` (63 modules each: 48 passed, 2 skipped, 13 failed)
 
-The plans run to the end, but nearly every credential-issuing module fails at
-`FetchMdocDsCertificateCrl` and `ValidateMdocRevocationListCwtFormat`. This comes from the test
-environment, not from komainu: the document signer certificate that `lib/pki.sh` issues names
-`http://example.com/komainu-conformance.crl` as its CRL distribution point, which nothing serves, so
-the suite cannot fetch a revocation list. The suite wants a CWT identifier list there (ISO/IEC 18013-5
-12.3.6.4) signed by the issuing CA. Serving one from the test PKI is not done yet. Whether komainu
-should publish such a list itself is a separate question. The other failures are the same as for
-SD-JWT VC.
+The failures above apply. In `oid4vci-1_0-issuer-batch-issuance` the time claims (`signed`,
+`validFrom`, `validUntil`) only warn, for the same reason as the `iat` above. In addition,
+`EnsureMdocMdlMandatoryDataElementsPresent` fails in six modules (`oid4vci-1_0-issuer-happy-flow`,
+`oid4vci-1_0-issuer-happy-flow-additional-requests`, `oid4vci-1_0-issuer-happy-flow-multiple-clients`,
+`oid4vci-1_0-issuer-happy-flow-skip-notification`, `oid4vci-1_0-issuer-batch-issuance`,
+`oid4vci-1_0-issuer-fail-on-access-token-in-query`): the issued mDL lacks the mandatory data elements of the `org.iso.18013.5.1` namespace.
+`conformance/vci/claims/mdoc.json` and `komainu.toml` configure only `family_name`, `given_name` and
+`birth_date`.

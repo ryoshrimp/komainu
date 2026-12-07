@@ -6,7 +6,7 @@ use crate::algorithm::Algorithm;
 use crate::cbor::Value;
 use crate::error::CoseError;
 
-/// Header labels defined by RFC 9052 §3.1 and RFC 9360 that this crate reads.
+/// Header labels defined by RFC 9052 §3.1, RFC 9360 and RFC 9596 that this crate uses.
 pub mod label {
     /// `alg`
     pub const ALG: i64 = 1;
@@ -16,6 +16,8 @@ pub mod label {
     pub const CONTENT_TYPE: i64 = 3;
     /// `kid`
     pub const KID: i64 = 4;
+    /// `type` (RFC 9596)
+    pub const TYP: i64 = 16;
     /// `x5chain` (RFC 9360)
     pub const X5CHAIN: i64 = 33;
 }

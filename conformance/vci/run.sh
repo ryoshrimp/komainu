@@ -102,6 +102,7 @@ fi
 
 stage=pki
 pki_init
+pki_crl
 if [ ! -f "$PKI/tls/truststore.jks" ]; then
   # The suite image's default trust store plus the test CA (the suite's browser must trust https://komainu.test).
   docker run --rm --user "$(id -u):$(id -g)" -v "$PKI/tls:/out" --entrypoint sh \
@@ -146,7 +147,9 @@ make_key() { # usage subject
   local csr="$WORK/key.csr" chain="$WORK/key.chain"
   kcli credential-key create --usage "$1" --subject "$2" --format json > "$WORK/key.json"
   python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["csr"] if "csr" in d else d["certificate_signing_request"])' "$WORK/key.json" > "$csr"
-  pki_sign_csr "$csr" "$chain"
+  pki_sign_csr "$csr" "$chain" "$1"
+  mkdir -p "$PKI/issued"
+  cp "$chain" "$PKI/issued/$1.pem"
   local kid
   kid="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["kid"])' "$WORK/key.json")"
   kcli credential-key attach-cert "$kid" --chain - < "$chain" >/dev/null

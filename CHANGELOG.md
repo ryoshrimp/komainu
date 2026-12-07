@@ -30,7 +30,9 @@ a breaking change bumps the minor version.
 - `conformance/vci/`: a script that runs the OpenID Foundation `oid4vci-1_0-issuer-haip-test-plan`
   (SD-JWT VC and mdoc, wallet-initiated and issuer-initiated) against `komainu-server` in Docker,
   the manual and weekly workflow `conformance-vci.yml`, and the guide
-  [docs/conformance/oid4vci.md](docs/conformance/oid4vci.md).
+  [docs/conformance/oid4vci.md](docs/conformance/oid4vci.md). The test PKI makes a CRL of the
+  issuer CA on every run, Caddy serves it at `http://komainu.test/crl/iaca.crl`, and
+  `lib/conditions.py` counts the failures and warnings per condition in the exported logs.
 - Token Status List in `komainu-server`. With `[credential_issuer.status_list]` (`bits`,
   `list_size`, `ttl_secs`, `validity_secs`), every issued SD-JWT VC carries `status.status_list`
   (`idx`, `uri`) and the server serves the lists at `/status-lists/{id}` as `statuslist+jwt`. The
@@ -155,8 +157,9 @@ a breaking change bumps the minor version.
 - The `komainu-status-list` crate: Token Status List
   ([draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21))
   for the Status Issuer and the Status Provider. `StatusList` packs 1, 2, 4 or 8 bits per status
-  and encodes it (ZLIB, base64url); `build_jwt` and `build_cwt` make the Status List Token (JWT and
-  CWT, signed with a `StatusListSigner` such as `KeySigner`); `StatusListManager` allocates random
+  and encodes it (ZLIB, base64url); `build_jwt` and `build_cwt` make the Status List Token (JWT with
+  `typ` `statuslist+jwt`, and CWT with `type` (label 16) `application/statuslist+cwt`, signed with
+  a `StatusListSigner` such as `KeySigner`); `StatusListManager` allocates random
   indexes without reuse, opens and closes lists, changes statuses (`set_status`), finds entries by
   their context and caches the tokens until `ttl`. Storage is `MemoryStore` or, with the feature
   `postgres`, `PostgresStore` (its own migration history table). With the feature `axum`,
@@ -254,7 +257,8 @@ a breaking change bumps the minor version.
   ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052),
   [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)). It is a library only: the authorization
   server does not use it yet. It is a building block for mdoc
-  ([#38](https://github.com/ryoshrimp/komainu/issues/38)).
+  ([#38](https://github.com/ryoshrimp/komainu/issues/38)). `label::TYP` (16,
+  [RFC 9596](https://www.rfc-editor.org/rfc/rfc9596)) is the header label `type`.
 - `komainu-jose` has new functions for COSE: `SigningKey::sign_message` and
   `VerifyingKey::verify_message` sign and verify raw bytes, and `VerifyingKey::p256_coordinates`,
   `VerifyingKey::from_p256_coordinates` and `VerifyingKey::from_p256_sec1` convert a P-256 key

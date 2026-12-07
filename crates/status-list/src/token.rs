@@ -131,7 +131,7 @@ pub async fn build_jwt(
     ))
 }
 
-/// Makes a CWT Status List Token: a tagged COSE_Sign1 with content type
+/// Makes a CWT Status List Token: a tagged COSE_Sign1 with type (label 16)
 /// `application/statuslist+cwt`, and the signer's `kid` and `x5chain`.
 ///
 /// # Errors
@@ -177,7 +177,7 @@ pub async fn build_cwt(
 
     let mut protected = HeaderMap::new();
     protected.insert(
-        komainu_cose::label::CONTENT_TYPE,
+        komainu_cose::label::TYP,
         text(TokenFormat::Cwt.media_type()),
     );
     if let Some(kid) = signer.kid() {
