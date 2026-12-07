@@ -32,9 +32,25 @@ proxy for `https://komainu.test` in Docker, creates a test PKI under `conformanc
 (keys never leave this ignored directory), prepares komainu with its own CLI (user, clients, issuer
 keys, claims) and runs the plan with the suite's `run-test-plan.py`. The komainu binary comes from
 `KOMAINU_BIN` (default `target/release/komainu`) and runs in `RUNTIME_IMAGE` (default
-`ubuntu:24.04`; its glibc must be as new as the build host's). Exit status: `0` no module failed,
-`1` `run-test-plan.py` reported failures (unexpected failures, warnings or skips), `2` the
-environment failed.
+`ubuntu:24.04`; its glibc must be as new as the build host's). Exit status: `0` no unexpected failure, warning or skip,
+`1` `run-test-plan.py` reported a failure, warning or skip that the expected files do not list (or
+an expected entry that did not happen), `2` the environment failed.
+
+`run.sh` passes two expected files to `run-test-plan.py`: `conformance/vci/expected-skips.json`
+(`--expected-skips-file`) and `conformance/vci/expected-failures.json` (`--expected-failures-file`,
+for failures and warnings). Both are JSON arrays; each entry selects a module with `test-name`,
+`variant` and `configuration-filename` and carries a `comment` that says why the result is expected.
+An entry for a failure or warning also has `current-block`, `condition` (the condition's class name)
+and `expected-result` (`failure` or `warning`).
+Set `EXPECTED_FAILURES` or `EXPECTED_SKIPS` to another file to use it, or to an empty string to pass
+none. The first two lines of `<plan>.log` show what was passed. Add an entry only for a result that
+is komainu's intended behavior and happens in all four plans; leave real failures out so that they
+stay visible.
+
+The test PKI sets the `notBefore` of the issuing CA and of the leaf certificates (document signer,
+SD-JWT VC signer, status list signer) two days back. komainu moves the issuance time of a Credential
+back by up to 24 hours at random but never before the `notBefore` of the signing certificate, so a
+certificate made at the start of the run would squeeze that window to a few minutes or less.
 
 Results are in `conformance/vci/.work/results/`: `<plan>.log` (the summary list), the
 exported logs of each module, and `compose.log` (komainu, suite and proxy logs). Use `--keep` to
@@ -57,13 +73,16 @@ Set `OFFER_BY_REFERENCE=1` to hand over `credential_offer_uri` offers.
    `https://www.certification.openid.net/test/a/<alias>/callback` and also with
    `https://www.certification.openid.net/test/a/<alias>/callback?dummy1=lorem&dummy2=ipsum` (the
    suite adds a query to the redirect URI it sends in the pushed authorization request),
-   `attest_jwt_client_auth`, `--dpop-bound-access-tokens true` and
-   `--access-token-audience <public_base_url>/credential`.
+   `attest_jwt_client_auth`, `--dpop-bound-access-tokens true`, the grants
+   `--grant-type authorization_code --grant-type refresh_token` (the suite's refresh token module
+   needs a refresh token) and `--access-token-audience <public_base_url>/credential`.
 3. Write the suite configuration like `conformance/vci/plans/haip.json` (the `@name@` marks are
    filled by `lib/render.py`), with your client IDs and keys.
 4. If you issue mdoc, serve the issuing CA's CRL at the CRL distribution point of the document
    signer certificate: a DER CRL (`application/pkix-crl`, ISO/IEC 18013-5 Table B.10) whose
-   `nextUpdate` is at most 90 days ahead.
+   `nextUpdate` is at most 90 days ahead. Give the signing certificates a `notBefore` at least the
+   randomization window of the issuance time (24 hours by default) before the issuance, and give the mDL all mandatory
+   data elements of ISO/IEC 18013-5 Table 20 (`conformance/vci/claims/mdoc.json`).
 5. For issuer-initiated plans, make an offer with `komainu credential-offer create` when the module
    waits and open it at the module's `credential_offer` URL.
 6. The public suite calls your server from `35.196.44.185`; allow it.
@@ -73,60 +92,33 @@ Set `OFFER_BY_REFERENCE=1` to hand over `credential_offer_uri` offers.
 `.github/workflows/conformance-vci.yml` runs `run.sh` from the Actions tab ("Run workflow", pick a
 plan, `all` by default) and every Monday at 03:00 UTC (all four plans). Each plan runs as its own job
 (`fail-fast: false`). It is not a required check. The results are uploaded as one artifact per plan.
+A job fails only for results that `expected-skips.json` and `expected-failures.json` do not list.
+Until #197 is settled (and the refresh token module below is reviewed), the modules listed under
+Known failures keep the jobs red.
 
 ## Known failures
 
-Local runs against suite `release-v5.3.5` on 2026-12-06 (UTC). None of these are filed as issues
-yet; they are listed here until they are. Module names are written in full.
+Local run against suite `release-v5.3.5` on 2026-12-07 (UTC), all four plans. Every plan has 63
+modules: 56 passed, 1 skipped as expected (`oid4vci-1_0-issuer-metadata-test-signed`, because komainu
+serves unsigned issuer metadata: `signed_metadata` is optional and not implemented), 6 failed. The
+failures are the same in all four plans. Module names are written in full.
 
-### `haip-sdjwt-wallet` (63 modules: 53 passed, 2 skipped, 8 failed)
+Limits of the scripted browser (5 modules, tracked in
+[#197](https://github.com/ryoshrimp/komainu/issues/197)):
 
-Likely komainu behavior to review:
-
-- `oid4vci-1_0-issuer-happy-flow` (encrypted variant): the suite adds `zip=DEF` to
-  `credential_response_encryption` and komainu answers `invalid_encryption_parameters` with
-  status 400. Fixed since this run: komainu now accepts `zip=DEF` when `zip_values` allows it, and
-  `conformance/vci/komainu.toml` allows it (not re-run yet).
-- `fapi2-security-profile-final-ensure-pkce-code-verifier-required`: the token endpoint returns
-  `invalid_request` where the suite expects `invalid_grant`. Fixed since this run: komainu now returns
-  `invalid_grant` (not re-run yet).
-
-Test environment limit:
-
-- `oid4vci-1_0-issuer-batch-issuance`: `VCIEnsureBatchTimeClaimsNotLinkable` fails because the `iat`
-  values of a batch form a narrow cluster of unrounded times. The test PKI issues fresh leaf
-  certificates on every run, and komainu caps the randomization at "now minus the `notBefore` of the
-  signing certificate" (see the batch-issuance-time design), so the 24-hour window shrinks to a few
-  tens of seconds (the observed `iat` equals the `notBefore` of the SD-JWT VC certificate). The result
-  depends on the time of the run; `haip-sdjwt-issuer` passed it.
-
-Limits of the scripted browser (not expected to pass unattended):
-
-- `fapi2-security-profile-final-user-rejects-authentication` needs a user who denies consent.
+- `fapi2-security-profile-final-user-rejects-authentication` needs a user who denies consent (the
+  module also warns: `CheckForUnexpectedParametersInErrorResponseFromAuthorizationEndpoint`).
 - Four modules need login only on the second visit, or error pages that never reach the callback:
   `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`,
   `fapi2-security-profile-final-par-attempt-reuse-request_uri`,
   `fapi2-security-profile-final-par-attempt-to-use-expired-request_uri`,
   `fapi2-security-profile-final-par-attempt-to-use-request_uri-for-different-client`.
 
-Skipped, harmless:
+Likely komainu behavior to review (no issue yet):
 
-- `oid4vci-1_0-issuer-metadata-test-signed` is skipped because komainu serves unsigned issuer
-  metadata.
-- `fapi2-security-profile-final-refresh-token` is skipped, with a warning that no refresh token was
-  issued.
-
-### `haip-sdjwt-issuer` (63 modules: 54 passed, 2 skipped, 7 failed)
-
-The same as above, except that `oid4vci-1_0-issuer-batch-issuance` passes.
-
-### `haip-mdoc-wallet` and `haip-mdoc-issuer` (63 modules each: 48 passed, 2 skipped, 13 failed)
-
-The failures above apply. In `oid4vci-1_0-issuer-batch-issuance` the time claims (`signed`,
-`validFrom`, `validUntil`) only warn, for the same reason as the `iat` above. In addition,
-`EnsureMdocMdlMandatoryDataElementsPresent` fails in six modules (`oid4vci-1_0-issuer-happy-flow`,
-`oid4vci-1_0-issuer-happy-flow-additional-requests`, `oid4vci-1_0-issuer-happy-flow-multiple-clients`,
-`oid4vci-1_0-issuer-happy-flow-skip-notification`, `oid4vci-1_0-issuer-batch-issuance`,
-`oid4vci-1_0-issuer-fail-on-access-token-in-query`): the issued mDL lacks the mandatory data elements of the `org.iso.18013.5.1` namespace.
-`conformance/vci/claims/mdoc.json` and `komainu.toml` configure only `family_name`, `given_name` and
-`birth_date`.
+- `fapi2-security-profile-final-refresh-token`: the module refreshes once, then waits 30 seconds and
+  sends the refresh token it used first ("Refresh Token Request With Previous Token", FAPI 2.0
+  Security Profile 5.3.2.1-9) and expects a success. komainu rotates the token on every use and
+  answers `invalid_grant` for a rotated token (it also revokes the grant, see
+  [rfc9700.md](../security/rfc9700.md)). The failing conditions are `CheckTokenEndpointHttpStatus200`
+  and `CheckIfTokenEndpointResponseError`.

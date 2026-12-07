@@ -33,6 +33,10 @@ a breaking change bumps the minor version.
   [docs/conformance/oid4vci.md](docs/conformance/oid4vci.md). The test PKI makes a CRL of the
   issuer CA on every run, Caddy serves it at `http://komainu.test/crl/iaca.crl`, and
   `lib/conditions.py` counts the failures and warnings per condition in the exported logs.
+  The issued mDL has all mandatory data elements of ISO/IEC 18013-5 Table 20, the test PKI's
+  issuing CA and leaf certificates start two days back (so that the randomized issuance time is not
+  cut short), `expected-skips.json` and `expected-failures.json` are passed by default (change them
+  with `EXPECTED_SKIPS` and `EXPECTED_FAILURES`), and the test clients receive refresh tokens.
 - Token Status List in `komainu-server`. With `[credential_issuer.status_list]` (`bits`,
   `list_size`, `ttl_secs`, `validity_secs`), every issued SD-JWT VC carries `status.status_list`
   (`idx`, `uri`) and the server serves the lists at `/status-lists/{id}` as `statuslist+jwt`. The
