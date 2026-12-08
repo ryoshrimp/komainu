@@ -1,11 +1,11 @@
 # Pushed Authorization Requests（RFC 9126）
 
 - 最終更新: 2026-12-08
-- 関連仕様: [RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) 5.3.2.2 Note 3（`request_uri` の一回限りの強制）
+- 関連仕様: [RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) 5.3.2.2 Note 3（`request_uri` の一回限りの強制）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §10.1（PAR での DPoP の Proof）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-postgres`、`komainu-testkit`、`komainu-server`
-- 関連する設計書: [core](README.md)（認可リクエストの検証は [§4.2](README.md#42-認可リクエストの検証)）、[clients §4.11 JWT アサーション](../clients/README.md#411-jwt-アサーション)（`private_key_jwt` の `aud`）、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)
+- 関連する設計書: [core](README.md)（認可リクエストの検証は [§4.2](README.md#42-認可リクエストの検証)）、[clients §4.11 JWT アサーション](../clients/README.md#411-jwt-アサーション)（`private_key_jwt` の `aud`）、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)、[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)（DPoP）
 
-クライアントが認可要求のパラメータを先に `POST /par` へ送り（クライアント認証つき）、返された `request_uri` だけを付けて `/authorize` にブラウザを送る。`/par` は `/authorize` と同じ検証をして、通ったパラメータをそのまま保存する。`/authorize` は `request_uri` から保存したパラメータを読み、同じ検証をもう一度通してから、今までどおりの流れ（ログイン、同意、認可コード）に乗せる。DPoP の Proof を `/par` で受ける扱いは tokens の DPoP の節が書く（→ `tokens/` の DPoP）。
+クライアントが認可要求のパラメータを先に `POST /par` へ送り（クライアント認証つき）、返された `request_uri` だけを付けて `/authorize` にブラウザを送る。`/par` は `/authorize` と同じ検証をして、通ったパラメータをそのまま保存する。`/authorize` は `request_uri` から保存したパラメータを読み、同じ検証をもう一度通してから、今までどおりの流れ（ログイン、同意、認可コード）に乗せる。DPoP の Proof は `/par` でも受け、`/token` と同じ規則で検証する（[PAR の DPoP Proof](#par-の-dpop-proof)。`/token` の側は [tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。
 
 ## 振る舞いの決定
 
@@ -20,7 +20,7 @@
 - **`request_uri`** は `urn:ietf:params:oauth:request_uri:` に、32 バイトの乱数の base64url（43 文字）を続けた値である。DB にはその SHA-256 だけを保存し、ログと監査には出さない。保存したパラメータには `authorization_details` や `state` が入るので、`Debug` は値を出さず名前だけを出す。
 - **成功**は `201`、本文 `{"request_uri":"urn:ietf:params:oauth:request_uri:…","expires_in":60}`、`Cache-Control: no-store`、`Pragma: no-cache` である。失敗の本文とヘッダーは `/token` と同じ形で、`400`（検証）、`401`（クライアント認証）、`503`、`500` を返す。
 - 本文の大きさの上限（既定 16 KiB、超えると `413`）と CORS（公開クライアントの `allowed_origins`、`OPTIONS` の preflight）は `/token` と同じである。
-- 成功は監査 `authorization_request.pushed`（主体はクライアント）に残す。失敗は、クライアント認証の失敗と PKCE の challenge の再利用を除いて監査に残さない（起票予定: C-core-1）。メトリクスは `komainu_pushed_authorization_requests_total{result}` で、`success` かエラーコードを数える。
+- 成功は監査 `authorization_request.pushed`（主体はクライアント）に残す（`dpop_jkt` の扱いは [PAR の DPoP Proof](#par-の-dpop-proof)）。失敗は、クライアント認証の失敗と PKCE の challenge の再利用を除いて監査に残さない（起票予定: C-core-1）。メトリクスは `komainu_pushed_authorization_requests_total{result}` で、`success` かエラーコードを数える。
 - AS メタデータには `pushed_authorization_request_endpoint` と `require_pushed_authorization_requests` を常に出す（[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)）。
 
 ### `/authorize` の `request_uri`
@@ -47,6 +47,18 @@
 - クライアントごとの値は、管理 CLI（`client create --require-pushed-authorization-requests`、`client update --require-pushed-authorization-requests true|false`）、DCR のメタデータ、CIMD の文書で設定する。省略は偽である。真偽値でない値は、DCR では `invalid_client_metadata`、CIMD では文書の拒否になる。`client show` と DCR の応答に出る。
 - 管理者が CLI で DCR・CIMD のクライアントの値を真にしても、クライアント自身の RFC 7592 の更新（省略すると偽）や CIMD の文書の再取得で書き戻される。強制するならサーバー全体の設定を使う（起票予定: C-core-2）。
 
+### PAR の DPoP Proof
+
+RFC 9449 §10.1 は、PAR を持つ AS に、PAR エンドポイントで `DPoP` ヘッダーの Proof と `dpop_jkt` の両方を受け付けることを求める。
+
+- Proof は `/token` と同じ規則と設定（`[dpop]`）で、同じ関数で検証する。`htm` は `POST`、`htu` は `{issuer}/par` である。`/par` 向けの Proof は `htu` が違うので `/token` では使えず、`/token` 向けも `/par` では使えない。
+- 検証と `jti` の記録は、クライアント認証の前に独自の作業単位で確定する。クライアント認証が失敗しても、その Proof は再利用できない。失敗は 400 `invalid_dpop_proof`、nonce が要るのに足りなければ 400 `use_dpop_nonce` である。`DPoP` ヘッダーが 2 個以上か、ASCII でない値のときは、`jti` を記録せずに `invalid_dpop_proof` にする（HTTP 層で判定する）。
+- Proof の鍵のサムプリントを、押し込む要求の `dpop_jkt` にする。本文に `dpop_jkt` がなければ Proof の値を入れ、あって Proof の鍵と食い違えば 400 `invalid_dpop_proof` にする。この照合は `/authorize` と同じ検証（`redirect_uri`、scope、PKCE など）より前に行うので、ほかの誤りと重なれば `invalid_dpop_proof` が返る。食い違ったときは PAR の行も監査も残さず、記録済みの `jti` だけが残る。本文の `dpop_jkt` の形が不正なら、Proof の有無にかかわらず `invalid_request`（`dpop_jkt is malformed`）である。
+- 保存した `dpop_jkt` が認可コードに入り、`/token` で同じ鍵の Proof と照合される（[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。
+- `/par` のすべての応答に、nonce の設定があれば `DPoP-Nonce` を付け、常に `Access-Control-Expose-Headers: DPoP-Nonce` を付ける。`OPTIONS /par` のプリフライトは `/token`・`/revoke` と共用で、`DPoP` ヘッダーを許可する。
+- Proof の鍵はクライアント認証にも渡る。Wallet Attestation の結合モード（`attest_jwt_client_auth_dpop`）のクライアントは、PoP JWT の代わりに Proof で `/par` でも認証できる（→ `clients/` の Wallet Attestation）。
+- 監査 `authorization_request.pushed` の detail に、押し込んだ要求の `dpop_jkt`（本文か Proof のどちらの由来でも）を入れる。押し込んだパラメータは監査に残さない方針の例外である。`dpop_jkt` は公開鍵のサムプリントで秘密ではなく、`token.issued` も同じ値を残している。
+
 ### RFC 9126 より厳しくしている点
 
 - `request_uri` は完了で使い切る（RFC は一回限りを推奨するだけで、時点は決めていない）。
@@ -61,6 +73,8 @@
 
 - JAR（RFC 9101）の `request`。`/par` では拒否し、`/authorize` では無視する（#41）。
 - PAR を無効にする設定。`/par` は常に提供する。
+- `dpop_bound_access_tokens` のクライアントに、`/par` で Proof や `dpop_jkt` を求めること。DPoP の強制は `/token` で行う。
+- `/par` 専用の DPoP の設定。nonce と `iat` の許容幅は `[dpop]` をそのまま使う。
 - 同じ `request_uri` から作ったほかの保留中の認可要求を、完了のときに無効にすること。完了時の使用済みの印が失敗することで防ぐ（無効にすると、同時の完了が互いの行ロックを待ってデッドロックしうる）。
 - 完了時に PAR の期限を見ること。
 - 読み込み時に使い切る形へ戻す設定。切り替えは設けない。
@@ -87,3 +101,10 @@
 - 理由: FAPI 2.0 Security Profile 5.3.2.2 Note 3 が、一回限りの強制を認可ページの読み込み時ではなく認可の時点で行うよう勧める。適合テスト `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds` もこれを確かめる。行ロックで同時の完了を直列化でき、テーブルが増えない。PAR の期限（既定 60 秒）より派生した認可要求の寿命（既定 600 秒）が長いので、`retain_until` で定期削除を遅らせる。後続の完了の失敗は、読み込み時の使用済みと同じ既存のエラー画面で足り、画面を増やさない。
 - 却下した案: 読み込み時に `DELETE ... RETURNING` で消す（最初の実装。読み込み直しや先読みでエラーになり、読み込み後の CIMD の文書の取得失敗でも `request_uri` が戻らなかった）。使用済みのハッシュを別のテーブルに持つ（テーブルが増える）。完了時に同じ PAR 由来のほかの保留中の要求を無効にする（デッドロックの恐れ）。完了の失敗をクライアントへ `error` でリダイレクトする（読み込み時の扱いと揃わない）。
 - 出どころ: #202、#197、PR #212
+
+### `/par` の Proof を `/token` と同じ規則で検証し、鍵を要求の `dpop_jkt` にする
+
+- 決めたこと: `/par` で `DPoP` ヘッダーを読み、`/token` と同じ関数・同じ設定で検証する。Proof の鍵のサムプリントを押し込んだ要求の `dpop_jkt` にし、本文の `dpop_jkt` と食い違えば `invalid_dpop_proof` にする。
+- 理由: RFC 9449 §10.1 が、PAR で `DPoP` ヘッダーと `dpop_jkt` の両方を受け付けることを求める（MUST）。クライアントは `dpop_jkt` を自分で計算しなくてよい。検証を共通にするので、`/token` の振る舞い（エラーコード、ヘッダー、記録の順序）は変わらない。
+- 却下した案: `/par` 専用の設定を足す（`[dpop]` で足りる）。
+- 出どころ: #178、PR #188

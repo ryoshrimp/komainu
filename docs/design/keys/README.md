@@ -1,9 +1,9 @@
 # 署名鍵と JOSE の設計
 
-- 最終更新: 2026-12-02
-- 関連仕様: [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)（JWS）、[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517)（JWK）、[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518)（JWA）、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)（JWT）、[RFC 7520](https://www.rfc-editor.org/rfc/rfc7520)（JOSE の例）、[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)（JWK Thumbprint）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9278](https://www.rfc-editor.org/rfc/rfc9278)（JWK Thumbprint URI）、[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725)（JWT BCP）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（`jwks_uri`）
+- 最終更新: 2026-12-08
+- 関連仕様: [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)（JWS）、[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517)（JWK）、[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518)（JWA）、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)（JWT）、[RFC 7520](https://www.rfc-editor.org/rfc/rfc7520)（JOSE の例）、[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)（JWK Thumbprint）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP の Proof）、[RFC 9278](https://www.rfc-editor.org/rfc/rfc9278)（JWK Thumbprint URI）、[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725)（JWT BCP）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（`jwks_uri`）
 - 関連 crate: `komainu-jose`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-postgres`、`komainu-http`、`komainu-server`、`komainu`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[resource-server](../resource-server/README.md)
 
 ## 1. 概要
 
@@ -23,14 +23,14 @@
 - `GET /jwks` とメタデータの `jwks_uri`
 - application 内の署名 API（`sign_jws`、`sign_jwt`）
 - グラント種別とクライアント認証方式の内部レジストリと、supported 一覧の自動生成、設定による個別の無効化
-- `komainu-jose`: 鍵の生成（ES256、RSA 2048 / 3072 / 4096）、PKCS#8（PEM / DER）の秘密鍵、SPKI と公開 JWK の読み書き、JWK Set、RFC 7638 のサムプリント、JWS Compact の署名と検証、JWT の符号化と復号
+- `komainu-jose`: 鍵の生成（ES256、RSA 2048 / 3072 / 4096）、PKCS#8（PEM / DER）の秘密鍵、SPKI と公開 JWK の読み書き、JWK Set、RFC 7638 のサムプリントと JWK Thumbprint URI（RFC 9278）、`cnf` クレーム（RFC 7800）、DPoP の Proof の検証（RFC 9449。§4.19）、JWS Compact の署名と検証、JWT の符号化と復号
 
 ### やらないこと
 
 - 鍵暗号化鍵の交換（既存の暗号文の再暗号化）。交換したいときは鍵をすべて失効させて作り直す（§4.9、§6 の #91）
 - 外部の KMS / HSM の実装（`KeySealer` port を差し替えれば対応できる形にはしてある）（#150）
 - EdDSA / RS384 / RS512 / PS* / ES384 / ES512 / HS*、`alg: none`、JWS JSON Serialization、RFC 7797、ネストした JWT
-- 秘密鍵の JWK の読み書き、`jku` / `x5u` / `jwk` / `x5c` ヘッダーの信頼（無視する）
+- 秘密鍵の JWK の読み書き、`jku` / `x5u` / `x5c` ヘッダーの信頼（無視する）。`jwk` ヘッダーは DPoP の Proof の鍵としてだけ読む（§4.19）
 - 外部の JWT と JWKS を受け入れるときの `komainu-jose` の扱いの見直し（#98）
 - クライアントの公開鍵の登録と assertion の検証は [clients](../clients/README.md)、JWT アクセストークンと Introspection 応答への署名の使い方は [tokens](../tokens/README.md)、`signed_metadata` は [metadata](../metadata/README.md) が扱う
 
@@ -229,7 +229,7 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 
 - `Confirmation`（RFC 7800）は `#[non_exhaustive]` の enum で、`Jwk(VerifyingKey)`、`Jkt(JwkThumbprint)`（RFC 9449 §6.1）、`X5tS256(CertificateThumbprint)`（RFC 8705 §3.1）を持つ。`from_json` か serde で読み書きする。
 - 鍵メンバー（`jwk`、`jkt`、`x5t#S256`、`jwe`、`jku`）はちょうど 1 つでなければならない。0 個や 2 個以上、`jwe` と `jku`（読めない）、値の形の誤り（秘密鍵を含む `jwk` を含む）は誤りである。`from_json` は `InvalidClaim("cnf")`、serde で直接読むと serde のエラー、`jwt::decode` のカスタムクレームの中では `InvalidClaim("custom claims")` になる。鍵メンバーの横の `kid` など未知のメンバーは無視する。
-- `jwk_thumbprint` は `Jwk` と `Jkt` で値を返し、`matches_key` はその値が鍵のサムプリントと等しいかを返す（`X5tS256` は常に false）。署名の検証と proof の確認は行わない（DPoP は #32、mTLS は #40）。
+- `jwk_thumbprint` は `Jwk` と `Jkt` で値を返し、`matches_key` はその値が鍵のサムプリントと等しいかを返す（`X5tS256` は常に false）。署名の検証と Proof の確認は行わない（Proof は §4.19、mTLS は #40）。
 
 ### 4.17 エラー
 
@@ -256,6 +256,15 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 
 - RFC のテストベクター、`jsonwebtoken` との相互運用、プロパティテストと fuzz で確かめる。CI は `cargo-deny` で勧告を確かめる。
 - RSA 4096 の鍵生成は数秒かかりうる。起動時とローテーションのときだけ行う。
+
+### 4.19 DPoP の Proof の検証
+
+`komainu-jose::dpop` が、`DPoP` ヘッダーの Proof（RFC 9449 §4.3）の構文、署名、クレームを検証する。AS のトークンエンドポイントと `/par`（→ [tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）、RS の `BearerLayer`（→ [resource-server §4.12](../resource-server/README.md#412-dpop)）が共用する。`jti` の再送防止と nonce は呼び出し側が行う。
+
+- 対応する `alg` は ES256 と RS256 だけで、AS メタデータの `dpop_signing_alg_values_supported` にこの順で出す。`none` と HMAC は `UnsupportedAlgorithm` である。
+- 次の順に確かめ、最初の失敗を返す。(1) 8192 バイトまでの JWS Compact で、ヘッダーが JSON で、`crit` がない。違えば `Malformed`。(2) `typ` が `dpop+jwt`（大文字小文字を区別しない。`application/` の接頭辞は認めない）。違えば `InvalidType`。(3) `alg` が上の 2 つ。(4) `jwk` ヘッダーが公開鍵として読め（秘密のパラメーター、JWK の `use` が `sig` 以外、`alg` と合わない鍵は §4.16 と同じ規則で拒む）、鍵の種類が `alg` と合う。違えば `InvalidKey`。(5) その鍵で署名が通る。(6) `jti`（空でない文字列）、`htm`、`htu`、`iat` がある。なければ `MissingClaim`、型が違えば `Malformed`。(7) `htm` がメソッドと一致する（大文字小文字を区別する）。(8) `htu` を正規化した値が期待する URI と一致する。(9) `iat` が許容幅の内である。(10) アクセストークンを渡したときだけ、`ath` が SHA-256 の base64url と一致する（定数時間）。
+- `htu` の正規化は、scheme と host を小文字にし、既定のポートとクエリ、フラグメントを除く。URL として読めなければ一致しない。
+- `nonce` は取り出すだけで、検証は呼び出し側が行う。
 
 ## 5. 設計判断の記録
 
@@ -326,6 +335,13 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 - 決めたこと: JWK と JWK Set は `from_jwk` と `from_json` で文字列から読み、`serde_json::Value` を受ける API を持たない。呼び出し側は `JwkSet::from_json` で読む。
 - 理由: 重複キーを厳密に検査するため、値になる前の文字列から読む必要がある。
 - 出どころ: PR #16
+
+### `cnf` は鍵メンバーをちょうど 1 つだけ受け、読めない `cnf` を誤りにする
+
+- 決めたこと: `Confirmation` は、鍵メンバー（`jwk`、`jkt`、`x5t#S256`、`jwe`、`jku`）がちょうど 1 つの `cnf` だけを読む。`jkt` と `x5t#S256` の併用も誤りにし、`jwe` と `jku` は読まずに誤りにする。読めない `cnf` を持つトークンも受け取りたい利用者は、`cnf` を `serde_json::Value` で受ける。JWK Thumbprint URI は URI を文字列として厳密に比べる（大文字小文字を区別する）。
+- 理由: RFC 7800 §3.1 は `cnf` が 1 つの鍵だけを表すことを求める。`jkt` と `x5t#S256` の併用は RFC が禁じていないが、komainu は 1 つのトークンに 1 つの確認方法だけを扱う。RFC 9278 は比較の規則を定めておらず、例も小文字だけである。
+- 却下した案: `jkt` と `x5t#S256` の併用（DPoP と mTLS の二重の拘束）を許す。
+- 出どころ: #32、PR #169
 
 ### JWT の `exp`・`nbf`・`iat` は整数に限る
 

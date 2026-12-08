@@ -1,7 +1,7 @@
 # コアの設計
 
 - 最終更新: 2026-12-08
-- 関連仕様: [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)（認可コード §4.1、クライアントクレデンシャル §4.4、リフレッシュトークン §6）、[RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（RAR）
+- 関連仕様: [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)（認可コード §4.1、クライアントクレデンシャル §4.4、リフレッシュトークン §6）、[RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（RAR）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §10.1（PAR での DPoP の Proof）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-postgres`、`komainu-adapter-std`、`komainu-testkit`、`komainu-server`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[PAR（`par.md`）](par.md)、[RAR（`rar.md`）](rar.md)
 
@@ -157,7 +157,7 @@ flowchart TD
 - 発行するアクセストークンのスコープは、コードに紐づくスコープである。引換え時の `scope` は無視する。
 - リフレッシュトークンは、クライアントが `refresh_token` グラントを許されているときだけ発行する。
 
-トークンレスポンスは `200` で、`access_token`、`token_type`（`Bearer`）、`expires_in`（既定 3600）、`scope`（要求と同じでも常に付ける）、`refresh_token`（発行したときだけ）を返す。`Cache-Control: no-store` と `Pragma: no-cache` を成功にもエラーにも付ける。エラーは RFC 6749 §5.2 の JSON（`error`、`error_description`は固定の英文）である。
+トークンレスポンスは `200` で、`access_token`、`token_type`（`Bearer`。DPoP の Proof があれば `DPoP`。[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）、`expires_in`（既定 3600）、`scope`（要求と同じでも常に付ける）、`refresh_token`（発行したときだけ）を返す。`Cache-Control: no-store` と `Pragma: no-cache` を成功にもエラーにも付ける。エラーは RFC 6749 §5.2 の JSON（`error`、`error_description`は固定の英文）である。
 
 ```http
 HTTP/1.1 200 OK
@@ -186,7 +186,7 @@ Pragma: no-cache
 
 - 送信者制約のあるリフレッシュトークン（認証方式が `none` でないクライアントのもの、`dpop_jkt` か `instance_jkt` のあるもの）はローテーションしない。応答に `refresh_token` を含めず、トークンは発行時の期限（発行時刻 + `oauth.refresh_token_ttl_secs`、既定 30 日。最大寿命があればその早いほう）まで何度でも使える。使っても期限は延びない。それ以外（DPoP なしの公開クライアント）は使うたびに新しいトークンを発行し、古いものを使用済みにする。新しいトークンも発行から `refresh_token_ttl_secs` 生きる。
 - 送信者制約があるかどうかは、クライアントの認証方式（要求の時点のクライアントで見る）と、トークンの記録の鍵の紐付け（`dpop_jkt`、`instance_jkt`）で決める。認証方式が `none` でないものには、`client_secret_*`、`private_key_jwt`、Wallet Attestation、第三者の `ExtensionClientAuth`（インスタンス鍵を返さないものも）が入る。クライアント認証そのものがトークンを結び付けるとみなす。紐付けのない公開クライアントのトークンを DPoP の Proof つきで送ると、そのときはローテーションし、新しいトークンは Proof の鍵に結び付く。次からはローテーションしない。
-- ローテーションしないときに `refresh_token` を応答に含めないのは、DB にはハッシュだけを持ち、同じ値を返せないためである。RFC 6749 §6 は新しいリフレッシュトークンの発行を任意としており、クライアントは手元のトークンを使い続ける。ローテーションしない使用は、ローテーションと同じく監査に残さない（`token.issued` は残り、detail `refresh_token_issued` は `"false"` になる）。使用済み（ローテーション済み）のトークンは、送信者制約つきでも再利用とみなす。ローテーションしない使用の検査の順序はローテーションと同じで、ローテーション済み、クライアント、期限の順である。機密クライアントのリフレッシュトークンは DPoP の鍵に結び付けない（→ `tokens/` の DPoP）。
+- ローテーションしないときに `refresh_token` を応答に含めないのは、DB にはハッシュだけを持ち、同じ値を返せないためである。RFC 6749 §6 は新しいリフレッシュトークンの発行を任意としており、クライアントは手元のトークンを使い続ける。ローテーションしない使用は、ローテーションと同じく監査に残さない（`token.issued` は残り、detail `refresh_token_issued` は `"false"` になる）。使用済み（ローテーション済み）のトークンは、送信者制約つきでも再利用とみなす。ローテーションしない使用の検査の順序はローテーションと同じで、ローテーション済み、クライアント、期限の順である。機密クライアントのリフレッシュトークンは DPoP の鍵に結び付けない（→ [tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。
 - 使用済みのリフレッシュトークンをもう一度使うと、送信者制約の有無によらず、同じ Grant の全トークンを失効し（理由 `refresh_token_replay`）、`invalid_grant` を返す。盗まれた系列が使われた時点で、正規の持ち主の系列ごと止める。
 - `oauth.refresh_token_max_lifetime_secs` を設定すると、Grant の作成時からの絶対的な上限になる。リフレッシュトークンの期限は「発行時刻 + ttl」と「Grant の作成 + 上限」の早いほうである。上限を過ぎた Grant からは、リフレッシュトークンを新しく発行せず `invalid_grant` にする。既定は上限なしである（→ [§4.21](#リフレッシュトークンの最大寿命)）。
 - `scope` を省くと Grant のスコープになり、指定するときは Grant のスコープの部分集合でなければならない（RFC 6749 §6）。広げようとすると `invalid_scope` である。新しいリフレッシュトークンのスコープは常に Grant のスコープである。
@@ -452,7 +452,7 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 
 ### 4.22 Pushed Authorization Requests（RFC 9126）
 
-クライアントが認可要求を `POST /par` へ先に送り、返された `request_uri` で `/authorize` を呼ぶ。`/par` と `/authorize` は同じ検証を通り、`request_uri` は認可の完了（認可コードの発行か拒否）で使い切る。クライアントごと、またはサーバー全体で PAR を必須にできる。クライアント認証、保存、一回限りの強制、必須化、RFC より厳しくしている点は [par.md](par.md#振る舞いの決定) にある。
+クライアントが認可要求を `POST /par` へ先に送り、返された `request_uri` で `/authorize` を呼ぶ。`/par` と `/authorize` は同じ検証を通り、`request_uri` は認可の完了（認可コードの発行か拒否）で使い切る。クライアントごと、またはサーバー全体で PAR を必須にできる。クライアント認証、保存、一回限りの強制、必須化、RFC より厳しくしている点は [par.md](par.md#振る舞いの決定) にある。`DPoP` ヘッダーの Proof（RFC 9449 §10.1）の検証は [par.md](par.md#par-の-dpop-proof) にある。
 
 ### 4.23 Rich Authorization Requests（RFC 9396）
 

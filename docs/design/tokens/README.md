@@ -1,9 +1,9 @@
 # トークンの設計
 
 - 最終更新: 2026-12-08
-- 関連仕様: [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)（Resource Indicators）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Token Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)（Token Revocation）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（セキュリティ BCP）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（Rich Authorization Requests）
+- 関連仕様: [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)（Resource Indicators）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Token Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)（Token Revocation）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（セキュリティ BCP）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（Rich Authorization Requests）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-jose`、`komainu-adapter-postgres`、`komainu-server`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[keys](../keys/README.md)、[resource-server](../resource-server/README.md)
 
 ## 1. 概要
 
@@ -13,6 +13,7 @@
 - 対象の絞り込み。`resource` パラメータ（RFC 8707）で、トークンの `aud` を、クライアントが許されたリソースサーバーに絞る。`aud` は不透明トークンにも保存する。
 - Introspection（`POST /introspect`）。リソースサーバーがトークンの有効性と内容を問い合わせる。応答は JSON か、署名した JWT（RFC 9701）である。
 - 失効（`POST /revoke`）。クライアントが自分のトークンを取り消す。
+- 送信者制約（DPoP、RFC 9449）。`POST /token` の Proof を検証し、その公開鍵に結び付けたアクセストークンとリフレッシュトークンを発行する（§4.11）。
 
 クライアントの登録内容の検証と管理 CLI は [core](../core/README.md)、DCR と CIMD で作るクライアントは [clients](../clients/README.md) が扱う。署名鍵の管理と `/jwks`、メタデータの公開内容、リソースサーバー側の検証ライブラリは、それぞれ別の領域の文書（[`keys/`](../keys/README.md)、[`metadata/`](../metadata/README.md)、[`resource-server/`](../resource-server/README.md)）が扱う。
 
@@ -26,6 +27,7 @@
 - `POST /introspect`（RFC 7662）と、呼び出し元の権限 `introspection_allowed`、呼び出し元の resource の一覧 `introspection_resources`
 - `Accept: application/token-introspection+jwt` による JWT 形式の応答（RFC 9701）と、クライアントごとの署名アルゴリズム `introspection_signed_response_alg`
 - `authorization_details`（RFC 9396）の JWT アクセストークンと Introspection への反映、`locations` の audience への反映（§4.10）
+- DPoP（RFC 9449）。`POST /token` の Proof の検証と `jti` の再送防止、DPoP トークンの発行（`token_type: DPoP`、`cnf.jkt`）、公開クライアントのリフレッシュトークンの結び付け、任意の `DPoP-Nonce`、認可要求の `dpop_jkt`、Introspection の `token_type: DPoP` と `cnf.jkt`（§4.11）
 - `POST /revoke`（RFC 7009）
 - DCR と CIMD のクライアントのアクセストークンの形式と署名アルゴリズムを、サーバー設定で選ぶこと
 - 管理 CLI の項目（`--access-token-format` など）と、起動時の警告
@@ -42,13 +44,18 @@
 - `resource` の正規化をしない。入力のまま保存し、バイト単位で完全一致を見る
 - 許可する resource を決めるサーバー全体の登録簿を持たない。許可する resource はクライアントごとの一覧である。RS の登録簿（`resource_servers`）はアクセストークンの暗号化の鍵を引くためだけにあり、許可の判定には使わない（[changes/jwe](../changes/jwe/README.md)）
 - クライアントによる形式の選択（登録メタデータで選ぶこと）を認めない。リソースサーバーが検証できる形式は運用者が知っている
+- 認可エンドポイントと `/revoke`・`/introspect` で `DPoP` ヘッダーを読まない。RFC 9449 は認可要求に Proof を求めず（`dpop_jkt` で鍵を渡す）、`/revoke` と `/introspect` は Proof で認証しない。`POST /par` は読む（[core の PAR](../core/par.md#par-の-dpop-proof)）
+- DPoP の Proof の署名アルゴリズムは ES256 と RS256 だけである。`komainu-jose` がほかを扱わない
+- `dpop_bound_access_tokens` のクライアントの Proof を `/par` で必須にしない。強制は `/token` で行う
+- 相互 TLS による結び付け（RFC 8705、`cnf.x5t#S256`）。#40
+- DPoP の Proof の失敗を監査に残さない。メトリクスのエラーコード別の数だけで数える（起票予定: C-tokens-1）
 
 ## 3. 構成
 
 - `komainu-domain`: `Client` の不変条件、`ResourceUri`（Resource URI の検証）、`OpaqueToken`（1〜16384 バイト）、`AccessToken`（audience を持つ）、`Grant`（対象 resource を持つ）。
 - `komainu-application`: `TokenService`（`token/` にトークン発行、`introspect`、`introspect_jwt`、`revoke`、`verify_access_token`）。JWT の組み立ては `token/access_jwt.rs`、audience の決定は `token/target.rs`。`admin`（クライアントの登録・更新と、起動時の検査用の問い合わせ）、`config`（DCR と CIMD のポリシーの検査）。
 - `komainu-http`: `POST /introspect`、`POST /revoke`、エラー応答の組み立て（`oauth_error.rs`）、メトリクス。`/revoke` は CORS に対応する（→ [core §4.21](../core/README.md#ブラウザベースのアプリcors)）。
-- `komainu-jose`: JWT の署名と、提示された JWT のペイロードの署名なしの読み取り（`jwt::peek_unverified`）。
+- `komainu-jose`: JWT の署名と、提示された JWT のペイロードの署名なしの読み取り（`jwt::peek_unverified`）、DPoP の Proof の検証（`dpop`。AS と RS が共用する。→ [keys §4.19](../keys/README.md#419-dpop-の-proof-の検証)）。
 - `komainu-adapter-postgres`: `clients`・`access_tokens`・`grants`・`consents`・認可要求・認可コードの列。
 - `komainu-server`: 管理 CLI の `client create` / `client update`、`komainu serve` の起動時の警告、設定の `[registration]`・`[client_metadata_document]`。
 
@@ -82,7 +89,7 @@ flowchart LR
 - `access_token_audiences` は、`opaque` では 0〜10 件、`jwt` では 1〜10 件である。11 件以上と重複は許さない。
 - `access_token_signing_alg` は `opaque` でも保持し、使わない。ドメインの `SigningAlgorithm` に既定値はなく、呼び出し側が `RS256` を明示する。
 
-全グラント（`authorization_code`、`refresh_token`、`client_credentials`、`jwt-bearer`）が、この形式でアクセストークンを発行する。`token_type` は `Bearer` である。
+全グラント（`authorization_code`、`refresh_token`、`client_credentials`、`jwt-bearer`）が、この形式でアクセストークンを発行する。`token_type` は `Bearer` である（DPoP の Proof があれば `DPoP`。§4.11）。
 
 #### JWT の中身
 
@@ -98,6 +105,7 @@ flowchart LR
 | `client_id` | 発行先のクライアント |
 | `scope` | 空白区切り。空なら省く |
 | `authorization_details` | 発行した要素（RFC 9396）の配列。なければ省く（§4.10） |
+| `cnf` | DPoP トークンのときだけ `{"jkt": <Proof の鍵のサムプリント>}`（RFC 9449 §6.1。§4.11） |
 
 `client_credentials` の `sub` は `client_id` そのままである。リソースサーバーは `sub == client_id` のとき、利用者のトークンではないと見分けられる。
 
@@ -372,6 +380,42 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
   `resource` を指定したとき、発行する要素の `locations` が audience に含まれなくても発行する。`locations` は要素の中身として運ぶ。`client_credentials` と `jwt-bearer` の候補は今までどおりクライアントの許可リストで、`locations` を渡すだけである。
 - 監査 `token.issued` の detail には、要素の `type` を重複なく並べた `authorization_details_types` が入る。要素の中身は残さない。
 
+### 4.11 DPoP（RFC 9449）
+
+`POST /token` の `DPoP` ヘッダーの Proof を検証し、その公開鍵に結び付けた（sender-constrained）トークンを発行する。盗まれたアクセストークンやリフレッシュトークンを、鍵を持たない者が使えないようにするためである。Proof の構文と署名の検証は `komainu-jose` が持ち（[keys §4.19](../keys/README.md#419-dpop-の-proof-の検証)）、リソースサーバーが DPoP トークンを受け付ける側は [resource-server §4.12](../resource-server/README.md#412-dpop) が書く。`POST /par` での Proof は [core の PAR](../core/par.md#par-の-dpop-proof) が書く。
+
+#### Proof の受け付け
+
+- `DPoP` ヘッダーが 0 個なら Proof なしで、Bearer を発行する。2 個以上、または ASCII でない値は、アプリケーションを呼ばずに 400 `invalid_dpop_proof` にする。
+- Proof は `htm` が `POST`、`htu` が issuer から作ったトークンエンドポイントの URL（クエリとフラグメントは比べない）、`iat` が `dpop.iat_leeway_secs`（既定 60 秒、1〜600）の内であることを確かめる。`ath` は求めない。検証の失敗、`jti` が 255 バイトを超える、再送は、どれも 400 `invalid_dpop_proof` である。
+- 順序は、重複パラメータ、グラント種別、Proof の検証、nonce、`jti` の記録、クライアント認証、グラントへの対応、`dpop_bound_access_tokens`、グラントの処理である。
+- `jti` は `used_assertions` に種別 `dpop_proof`、発行者を鍵のサムプリント、期限を `iat` に許容幅を足した時刻として記録する。独自の作業単位で記録して確定し、閉じてからクライアント認証の作業単位を開く（1 つの要求が接続を同時に 2 本持たないため）。記録の後に失敗した要求（クライアント認証、グラントの処理）の Proof は、再利用できない。
+- 認証の前に記録するので、認証していない者も、自分の鍵の正しい Proof を作れば行を 1 つ書き込める。これは許す。公開クライアントはそもそも認証がなく、認証の後に回しても防げない。行は期限で切れて、定期削除が消す。要求数の制限は前段（リバースプロキシなど）で行う。
+- nonce は `dpop.nonce_secret` を設定したときだけ使う（既定は空で無効）。値は、発行時刻（Unix 秒、8 バイト）と、その時刻と文脈の文字列に対する HMAC-SHA256 の先頭 16 バイトをつなげた base64url で、状態を持たない。タグは定数時間で比べ、時刻は `dpop.nonce_lifetime_secs`（既定 300 秒、10〜3600）前から 5 秒先までを有効とする。秘密値を変えると発行済みの nonce は無効になり、クライアントは `use_dpop_nonce` を受けて再送する。秘密値は 32 バイト以上で、`signing.encryption_key` と同じ形式（標準の base64）なので `komainu key generate-encryption-key` の出力を使える。
+- nonce が有効なとき、Proof に nonce がないか無効なら 400 `use_dpop_nonce` と新しい `DPoP-Nonce` を返す。`jti` を記録する前に確かめるので、nonce を取りに来るだけの最初の要求は `jti` を使わない。Proof のない要求には nonce を求めない（Proof が要るかどうかは `dpop_bound_access_tokens` で決まる）。成功と失敗のどちらの応答にも新しい `DPoP-Nonce` を付ける。
+- ブラウザから使えるように、CORS のプリフライトは `Access-Control-Allow-Headers` に `DPoP` を含め、`/token` の応答は `Access-Control-Expose-Headers: DPoP-Nonce` を付ける。プリフライトは `/token` と `/revoke` で共用なので `/revoke` にも `DPoP` の許可が付くが、害はない。
+- Proof の失敗はメトリクスのエラーコード（`invalid_dpop_proof`、`use_dpop_nonce`）で数え、監査には残さない（起票予定: C-tokens-1）。
+
+#### 発行と結び付け
+
+- Proof があれば、アクセストークンをその鍵に結び付けて `token_type: DPoP` で返す。サムプリントは各トークンの行に保存する（`NULL` は Bearer）。JWT には `cnf: {"jkt": …}` も入れる。`dpop_bound_access_tokens` が真のクライアントは Proof を必須にし、ないと 400 `invalid_dpop_proof` である。
+- 認可コードとリフレッシュトークンは、結び付け先の鍵の Proof がないと使えない。
+
+  | グラント | 条件 | 結果 |
+  |---|---|---|
+  | `authorization_code` | コードに `dpop_jkt` があり、Proof がないか鍵が違う | `invalid_grant`。コードを使い切らず、再送の検知（グラントの失効）も起こさない |
+  | `refresh_token` | トークンに結び付けがあり、Proof がないか鍵が違う | `invalid_grant`。トークンを使い切らず、再送の検知も起こさない |
+  | `authorization_code`、`pre-authorized_code`、`refresh_token` | Proof あり、クライアントの認証方式が `none` | 新しいリフレッシュトークンを Proof の鍵に結び付ける（RFC 9449 §5）。以前の結び付けは引き継ぐ。以前は結び付けがなくても、Proof 付きで来た公開クライアントのものは結び付ける |
+  | `refresh_token` | 機密クライアント | 新しいリフレッシュトークンは結び付けない（クライアント認証がその役を果たす） |
+  | `client_credentials`、`jwt-bearer`、拡張グラント | Proof あり | アクセストークンだけを結び付ける |
+  | すべて | Proof なし | Bearer |
+
+  鍵が違う要求でコードやトークンを使い切ったりグラントを失効させたりしないよう、照合は使い切る前に行う。結び付いたリフレッシュトークンをローテーションしない扱いは [core §4.7](../core/README.md#47-クライアントクレデンシャルとリフレッシュトークン) が書く。
+- 認可要求の `dpop_jkt`（RFC 9449 §10）で、Proof を示す前に認可コードを鍵に結び付けられる。値は RFC 7638 のサムプリントで、43 文字の base64url（最後の文字の余りのビットは 0）だけを受け付け、形が違えば `invalid_request`（`dpop_jkt is malformed`）でリダイレクトする。重複は拒否する。認可コードに引き継ぎ、同意画面には出さない。認可エンドポイントは `DPoP` ヘッダーを読まない。
+- クライアントが DPoP を必須にする `dpop_bound_access_tokens`（RFC 9449 §5.2）は DCR、CIMD、管理 CLI で設定する（[clients §4.3](../clients/README.md#43-クライアントメタデータの検証)）。AS メタデータは `dpop_signing_alg_values_supported` を常に出す（[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)）。
+- 監査 `token.issued` の detail に、DPoP のときだけ `dpop_jkt` を入れる。
+- Introspection は DPoP トークンに `token_type: DPoP` と `cnf: {"jkt": …}` を足す（JSON と署名付き応答のどちらも。JWT のトークンも DB の値を使う）。Bearer の応答は変えない。同居する RS 向けの `TokenServiceVerifier` も、サムプリントを `cnf.jkt` として `VerifiedToken` に載せる。
+
 ## 5. 設計判断の記録
 
 ### アクセストークンの形式をクライアントごとに選ぶ
@@ -570,6 +614,40 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 - 却下した案: クライアントが登録メタデータで選ぶ。
 - 出どころ: #101、PR #110
 
+### Proof の検証を `komainu-jose` に置き、AS と RS で共用する
+
+- 決めたこと: Proof の構文、署名、`htm`、`htu`、`iat`、`ath` の検証を `komainu-jose` の `dpop` に置く。`jti` の再送防止と nonce は、AS と RS がそれぞれ持つ。
+- 理由: 同じ検証を両側で使え、JWS の分割と署名の検証を内部で再利用できる。再送防止の置き場所は AS（DB）と RS（メモリ）で違う。
+- 却下した案: application と resource-server に別々に書く（重複する）。
+- 出どころ: #32、PR #177
+
+### nonce を HMAC で署名した時刻にする
+
+- 決めたこと: nonce を、時刻に HMAC-SHA256 で署名した値にして、状態を持たない。
+- 理由: 複数のインスタンスで共有でき、書き込みが増えない。`hmac` は既存の `sha2` と同じ RustCrypto である。
+- 却下した案: DB に nonce を保存する（書き込みが増える）。AES-GCM で暗号化する（秘匿は要らない）。
+- 出どころ: #32、PR #177
+
+### `jti` を `used_assertions` に記録し、認証より前に確定する
+
+- 決めたこと: Proof の `jti` を既存の `used_assertions` に種別 `dpop_proof` で記録し、クライアント認証の前に独自の作業単位で確定する。nonce の検証はその前に行う。
+- 理由: 既存の期限切れの削除と原子的な記録をそのまま使える。認証の前に確定するので、後で失敗した要求の Proof も再利用できない。nonce を先に確かめると、nonce を取りに来るだけの要求で `jti` を使わずに済む。認証していない者が行を書ける点は、公開クライアントに認証がなく、後に回しても防げないため許す。
+- 却下した案: 専用のテーブル（ほぼ同じ形の重複）。
+- 出どころ: #32、PR #177
+
+### 結び付けをトークンごとの行に持つ
+
+- 決めたこと: サムプリントを、認可要求、認可コード、アクセストークン、リフレッシュトークンの行に持ち、`NULL` を Bearer とする。
+- 理由: 結び付けはトークンごとに決まる。リフレッシュトークンのローテーションで引き継ぐかどうかも、トークンの行で決められる。
+- 却下した案: グラントに保存する（リフレッシュで鍵を変えられず、機密クライアントの扱いと合わない）。
+- 出どころ: #32、PR #177
+
+### 公開クライアントのリフレッシュトークンだけを鍵に結び付ける
+
+- 決めたこと: 認証方式が `none` のクライアントのリフレッシュトークンだけを、Proof の鍵に結び付ける。機密クライアントは結び付けない。
+- 理由: RFC 9449 §5 が、公開クライアントのリフレッシュトークンを結び付けることを求める。機密クライアントはクライアント認証で守られる。
+- 出どころ: #32、PR #177
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
@@ -583,3 +661,5 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 | アクセストークンの有効期間をクライアントごとに持たせるかを決める | #144 |
 | ~~JWT アクセストークンと JWT 形式の Introspection 応答の暗号化に対応するかを決める~~ 解決: 対応した（[changes/jwe](../changes/jwe/README.md)） | #145 |
 | JWT アクセストークンの `authorization_details` を、トークンの audience に関係する要素だけに絞る（RFC 9396 §9.1 の RECOMMENDED）。`locations` のない要素の扱いも決める | #171 |
+| DPoP の Proof の失敗（`invalid_dpop_proof`、`use_dpop_nonce`）を監査に残すかを決める。今はメトリクスのエラーコード別の数だけを残す。PKCE の失敗（#97）、`/par` の失敗（C-core-1）と合わせて考える（起票予定: C-tokens-1） | C-tokens-1 |
+| 相互 TLS による結び付け（RFC 8705）。`cnf.x5t#S256` は値として読むだけで、証明書との照合はしない | #40 |
