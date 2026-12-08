@@ -4,6 +4,9 @@
 
 mod claims;
 mod configuration;
+#[cfg(feature = "test-util")]
+#[cfg_attr(docsrs, doc(cfg(feature = "test-util")))]
+pub mod conformance;
 #[cfg(feature = "credential-endpoint")]
 mod credential;
 mod display;
@@ -13,8 +16,6 @@ mod future;
 mod jwt_vc_issuer;
 mod key_attestation;
 mod metadata;
-#[cfg(feature = "postgres")]
-mod migrations;
 mod nonce;
 mod offer;
 mod proof;
@@ -24,9 +25,6 @@ pub use configuration::{
     CredentialConfiguration, CredentialSigningAlg, KeyAttestationRequirement,
     KeyAttestationsRequired,
 };
-#[cfg(feature = "postgres")]
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres")))]
-pub use credential::PostgresIssuanceStore;
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub use credential::{
@@ -68,12 +66,6 @@ pub use komainu_resource_server::{BearerLayer, Clock, SystemClock, VerifiedToken
 pub use komainu_status_list as status_list;
 pub use metadata::{CredentialIssuerMetadata, CredentialIssuerMetadataBuilder};
 pub use nonce::{NonceIssuer, NonceKey};
-#[cfg(all(feature = "postgres", feature = "credential-offer"))]
-#[cfg_attr(
-    docsrs,
-    doc(cfg(all(feature = "postgres", feature = "credential-offer")))
-)]
-pub use offer::PostgresCredentialOfferStore;
 pub use offer::{
     AuthorizationCodeGrant, CredentialOffer, CredentialOfferBuilder, CredentialOfferError,
     OfferUri, PreAuthorizedCodeGrant, TxCode, TxCodeInputMode,

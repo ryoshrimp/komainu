@@ -9,11 +9,11 @@
 //! | Feature | Enables |
 //! |---|---|
 //! | `std` (default) | [`adapter_std`]: system clock, OS randomness, Argon2id hasher; builder defaults |
-//! | `postgres` (default) | [`adapter_postgres`]: the PostgreSQL store |
+//! | `postgres` (default) | [`adapter_postgres`]: the PostgreSQL store; with `vci` or `status-list`, the PostgreSQL stores of `komainu-vc-postgres` (not re-exported) |
 //! | `http` (default) | [`http`]: the axum router and the screens; [`Komainu::router`]; [`resource_server`]: Bearer token helpers and protected resource metadata (without the `jwt` and `introspection` verifiers) |
 //! | `reqwest` (default) | [`adapter_reqwest`]: SSRF-safe fetchers of `jwks_uri`, client ID metadata documents and Status List Tokens; the builder's default fetchers |
-//! | `vci` | `vci`: `komainu-vci` (Credential Issuer metadata, Nonce Endpoint, Credential Endpoint for SD-JWT VC, the Deferred Credential and Notification Endpoints, and the Credential Offer with its QR code), with its features `credential-endpoint`, `credential-offer` and `qr`; with `postgres`, its `PostgresIssuanceStore` |
-//! | `status-list` | `status_list`: `komainu-status-list` (Token Status List, draft-ietf-oauth-status-list-21), and `CredentialEndpointBuilder::status_list` of `vci`; with `postgres`, its `PostgresStore` |
+//! | `vci` | `vci`: `komainu-vci` (Credential Issuer metadata, Nonce Endpoint, Credential Endpoint for SD-JWT VC, the Deferred Credential and Notification Endpoints, and the Credential Offer with its QR code), with its features `credential-endpoint`, `credential-offer` and `qr` |
+//! | `status-list` | `status_list`: `komainu-status-list` (Token Status List, draft-ietf-oauth-status-list-21), and `CredentialEndpointBuilder::status_list` of `vci` |
 //! | `mso-mdoc` | `mso_mdoc` Credentials (ISO/IEC 18013-5 mdoc): `komainu-vci/mso-mdoc`, with `vci`; `StoreCredentialSigner::mdoc` |
 //! | `test-util` | [`jose`]`::x509::test_util`: a throwaway CA for tests and examples |
 //!
@@ -80,6 +80,10 @@ pub use komainu_adapter_std as adapter_std;
 
 #[cfg(feature = "postgres")]
 pub use komainu_adapter_postgres as adapter_postgres;
+
+// Enabled for the features `vci` and `status-list`; the stores are used from `komainu-vc-postgres`.
+#[cfg(feature = "postgres")]
+use komainu_vc_postgres as _;
 
 #[cfg(feature = "reqwest")]
 pub use komainu_adapter_reqwest as adapter_reqwest;

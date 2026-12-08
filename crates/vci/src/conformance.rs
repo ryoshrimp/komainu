@@ -1,20 +1,22 @@
-//! Checks every `IssuanceStore` must pass (design issuance-store.md section 5).
+//! Checks every [`IssuanceStore`] must pass, for store implementations.
+//!
+//! Run [`run_issuance_store_conformance`] against your store in a test. Not for production use.
 
 use std::sync::Arc;
 
-use komainu_vci::{IdHash, IssuanceStore, IssuedCredentials, PendingIssuance};
+use crate::{IdHash, IssuanceStore, IssuedCredentials, PendingIssuance};
 use serde_json::{Map, Value, json};
 use time::{Duration, OffsetDateTime};
 
-pub fn now() -> OffsetDateTime {
+fn now() -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()
 }
 
-pub fn id(n: u8) -> IdHash {
+fn id(n: u8) -> IdHash {
     IdHash::from_bytes([n; 32])
 }
 
-pub fn pending(expires_at: OffsetDateTime) -> PendingIssuance {
+fn pending(expires_at: OffsetDateTime) -> PendingIssuance {
     PendingIssuance::new(
         "identity".to_owned(),
         Some("id-1".to_owned()),
@@ -29,7 +31,7 @@ pub fn pending(expires_at: OffsetDateTime) -> PendingIssuance {
     )
 }
 
-pub fn bare_pending(expires_at: OffsetDateTime) -> PendingIssuance {
+fn bare_pending(expires_at: OffsetDateTime) -> PendingIssuance {
     PendingIssuance::new(
         "identity".to_owned(),
         None,
@@ -48,7 +50,7 @@ fn status() -> Map<String, Value> {
         .clone()
 }
 
-pub fn issued(expires_at: OffsetDateTime) -> IssuedCredentials {
+fn issued(expires_at: OffsetDateTime) -> IssuedCredentials {
     IssuedCredentials::new(
         "identity".to_owned(),
         Some("id-1".to_owned()),
@@ -60,7 +62,7 @@ pub fn issued(expires_at: OffsetDateTime) -> IssuedCredentials {
     )
 }
 
-pub fn bare_issued(expires_at: OffsetDateTime) -> IssuedCredentials {
+fn bare_issued(expires_at: OffsetDateTime) -> IssuedCredentials {
     IssuedCredentials::new(
         "identity".to_owned(),
         None,
@@ -72,8 +74,15 @@ pub fn bare_issued(expires_at: OffsetDateTime) -> IssuedCredentials {
     )
 }
 
-/// Runs every check on `store`, which must be empty and not shared.
-pub async fn store_conformance(store: Arc<dyn IssuanceStore>) {
+/// Runs the cases in order against `store` and panics at the first one that fails.
+///
+/// Give a fresh, empty store that is not shared. Must run inside a Tokio runtime (cases spawn
+/// tasks).
+///
+/// # Panics
+///
+/// When a case fails.
+pub async fn run_issuance_store_conformance(store: Arc<dyn IssuanceStore>) {
     records_read_back_as_put(&*store).await;
     expired_records_are_absent(&*store).await;
     take_removes(&*store).await;

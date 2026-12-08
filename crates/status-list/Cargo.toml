@@ -17,10 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 # The HTTP router (`StatusListManager::router`).
 axum = ["dep:axum", "dep:tracing"]
-# `PostgresStore`.
-postgres = ["dep:sqlx"]
-# Tests against a Postgres in Docker. Also enables `postgres` and `axum`.
-pg-tests = ["postgres", "axum"]
+# `conformance`: the store conformance tests, for store implementations. Not for production use.
+test-util = ["dep:tokio"]
 
 [dependencies]
 base64.workspace = true
@@ -31,7 +29,7 @@ komainu-jose.workspace = true
 miniz_oxide.workspace = true
 rand.workspace = true
 serde_json.workspace = true
-sqlx = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt"], optional = true }
 thiserror.workspace = true
 time.workspace = true
 tracing = { workspace = true, optional = true }
@@ -42,15 +40,14 @@ komainu-jose = { workspace = true, features = ["test-util"] }
 http-body-util.workspace = true
 tower = { workspace = true, features = ["util"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-testcontainers-modules.workspace = true
 
 [[test]]
 name = "router"
 required-features = ["axum"]
 
 [[test]]
-name = "postgres"
-required-features = ["pg-tests"]
+name = "memory"
+required-features = ["test-util"]
 
 [lints]
 workspace = true

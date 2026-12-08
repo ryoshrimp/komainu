@@ -17,13 +17,15 @@ use komainu::vci::{
     BoxFuture, ClaimDescription, ClaimDisplay, ClaimPathElement, CredentialConfiguration,
     CredentialDisplay, CredentialEndpoint, CredentialIssuerMetadata, CredentialOfferEndpoint,
     CredentialSigningAlg, IssuerDisplay, KeyAttestationRequirement, KeyAttestationsRequired,
-    NonceIssuer, NonceKey, Notification, NotificationError, NotificationHandler,
-    PostgresCredentialOfferStore, PostgresIssuanceStore, RequestEncryption, ResponseEncryption,
-    StaticDecryptionKeys,
+    NonceIssuer, NonceKey, Notification, NotificationError, NotificationHandler, RequestEncryption,
+    ResponseEncryption, StaticDecryptionKeys,
 };
 use komainu::{Komainu, StoreCredentialSigner, StoreStatusListSigner};
 use komainu_resource_server::{
     BearerConfig, BearerLayer, DpopConfig, DpopMode, InMemoryDpopReplayCache,
+};
+use komainu_vc_postgres::{
+    PostgresCredentialOfferStore, PostgresIssuanceStore, PostgresStatusListStore,
 };
 use sqlx::PgPool;
 
@@ -234,7 +236,7 @@ pub(crate) fn status_list_manager(
         .validity(status.validity);
     Ok(komainu_status_list::StatusListManager::builder(
         config,
-        Arc::new(komainu_status_list::PostgresStore::new(pool.clone())),
+        Arc::new(PostgresStatusListStore::new(pool.clone())),
         Arc::new(StoreStatusListSigner::new(credential_keys.clone())),
     )
     .build()?)

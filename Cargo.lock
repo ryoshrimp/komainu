@@ -2174,6 +2174,7 @@ dependencies = [
  "komainu-resource-server",
  "komainu-status-list",
  "komainu-testkit",
+ "komainu-vc-postgres",
  "komainu-vci",
  "serde_json",
  "thiserror",
@@ -2399,6 +2400,7 @@ dependencies = [
  "komainu-resource-server",
  "komainu-status-list",
  "komainu-testkit",
+ "komainu-vc-postgres",
  "komainu-vci",
  "listenfd",
  "metrics",
@@ -2432,8 +2434,6 @@ dependencies = [
  "miniz_oxide",
  "rand 0.10.4",
  "serde_json",
- "sqlx",
- "testcontainers-modules",
  "thiserror",
  "time",
  "tokio",
@@ -2456,6 +2456,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "komainu-vc-postgres"
+version = "0.1.0-alpha.4"
+dependencies = [
+ "komainu-status-list",
+ "komainu-vci",
+ "serde_json",
+ "sqlx",
+ "testcontainers-modules",
+ "time",
+ "tokio",
+]
+
+[[package]]
 name = "komainu-vci"
 version = "0.1.0-alpha.4"
 dependencies = [
@@ -2474,8 +2487,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "sqlx",
- "testcontainers-modules",
  "thiserror",
  "time",
  "tokio",

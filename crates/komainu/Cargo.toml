@@ -12,7 +12,7 @@ categories = ["authentication", "web-programming::http-server"]
 [features]
 default = ["http", "postgres", "std", "reqwest"]
 http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server", "komainu-resource-server/dpop"]
-postgres = ["dep:komainu-adapter-postgres", "komainu-status-list?/postgres", "komainu-vci?/postgres"]
+postgres = ["dep:komainu-adapter-postgres", "dep:komainu-vc-postgres"]
 std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]
 vci = [
@@ -20,11 +20,12 @@ vci = [
     "komainu-vci/credential-endpoint",
     "komainu-vci/credential-offer",
     "komainu-vci/qr",
+    "komainu-vc-postgres?/vci",
 ]
 mso-mdoc = ["vci", "komainu-vci/mso-mdoc"]
 # `komainu::jose::x509::test_util` (a throwaway CA) for tests and examples.
 test-util = ["komainu-jose/test-util"]
-status-list = ["vci", "komainu-vci/status-list", "dep:komainu-status-list", "komainu-status-list/axum"]
+status-list = ["vci", "komainu-vci/status-list", "dep:komainu-status-list", "komainu-status-list/axum", "komainu-vc-postgres?/status-list"]
 
 [dependencies]
 komainu-domain.workspace = true
@@ -38,6 +39,7 @@ komainu-adapter-postgres = { workspace = true, optional = true }
 komainu-adapter-std = { workspace = true, optional = true }
 komainu-adapter-reqwest = { workspace = true, optional = true }
 komainu-vci = { workspace = true, optional = true }
+komainu-vc-postgres = { workspace = true, optional = true }
 komainu-status-list = { workspace = true, optional = true }
 thiserror.workspace = true
 

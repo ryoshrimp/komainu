@@ -1,8 +1,10 @@
-//! Behavior every `StatusListStore` must have.
+//! Behavior every [`StatusListStore`] must have, for store implementations.
+//!
+//! Run [`run_store_conformance`] against your store in a test. Not for production use.
 
 use std::sync::Arc;
 
-use komainu_status_list::{
+use crate::{
     Allocation, Bits, EntryContext, EntryQuery, ListId, NewList, SetOutcome, Status,
     StatusListStore,
 };
@@ -32,7 +34,14 @@ fn new_list(size: u32, secs: i64) -> NewList {
     }
 }
 
-pub async fn store_conformance(store: Arc<dyn StatusListStore>) {
+/// Runs the cases in order against `store` and panics at the first one that fails.
+///
+/// Give a fresh, empty store. Must run inside a Tokio runtime (cases spawn tasks).
+///
+/// # Panics
+///
+/// When a case fails.
+pub async fn run_store_conformance(store: Arc<dyn StatusListStore>) {
     // create_list and lists
     let a = new_list(100, 0);
     let b = new_list(100, 1);
@@ -164,7 +173,7 @@ pub async fn store_conformance(store: Arc<dyn StatusListStore>) {
         .try_allocate(&e_list.id, 0, &with_id(10, "cfg2", "id-2"))
         .await
         .unwrap();
-    let subjects = |v: &[komainu_status_list::Entry]| -> Vec<(Option<String>, i64)> {
+    let subjects = |v: &[crate::Entry]| -> Vec<(Option<String>, i64)> {
         v.iter()
             .map(|e| {
                 (
