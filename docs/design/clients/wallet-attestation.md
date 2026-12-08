@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-08
 - 関連仕様: [draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/draft-ietf-oauth-attestation-based-client-auth/12/)、[OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html) §4.4.1、[OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) 付録 E、[draft-ietf-oauth-status-list](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list/)、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）
 - 関連 crate: `komainu-application`、`komainu-http`、`komainu-jose`、`komainu-adapter-reqwest`、`komainu-status-list`、`komainu-adapter-postgres`、`komainu-server`、`komainu`
-- 関連する設計書: [clients](README.md)、[keys §4.20 クライアント認証の拡張の口](../keys/README.md#420-クライアント認証の拡張の口)、[metadata §4.6 拡張が足すメンバー](../metadata/README.md#46-拡張が足すメンバー)、[tokens §4.11 DPoP](../tokens/README.md#411-dpoprfc-9449)、[core PAR](../core/par.md)、Token Status List の形式（→ `credential-formats/` の Token Status List）
+- 関連する設計書: [clients](README.md)、[keys §4.20 クライアント認証の拡張の口](../keys/README.md#420-クライアント認証の拡張の口)、[metadata §4.6 拡張が足すメンバー](../metadata/README.md#46-拡張が足すメンバー)、[tokens §4.11 DPoP](../tokens/README.md#411-dpoprfc-9449)、[core PAR](../core/par.md)、[credential-formats Token Status List](../credential-formats/status-list.md)
 
 ウォレット（OpenID4VCI の Wallet）が、Wallet Provider の署名した Client Attestation と、その鍵による PoP でクライアント認証する。公開拡張点 `ExtensionClientAuth` に載る公開型 `WalletAttestationAuth` が実装し、トークン・PAR・失効・Introspection の 4 つのエンドポイントで使える。HAIP 準拠のウォレットが PAR とトークンエンドポイントで認証できる発行側であることが目的である。Key Attestation（OpenID4VCI 付録 D）は別の機能である（→ `credential-issuer/` の Key Attestation）。
 
@@ -47,7 +47,7 @@
 ### Status List の確認
 
 - attestation に `status` があれば、`status.status_list` の `idx` と `uri`（`https://` の URL）が指す Status List Token（JWT）を取得して、その状態を確かめる（OpenID4VCI 付録 E）。`status` があるのに形が不正なら `invalid_client`（reason `attestation_status`）である。`status` がない attestation は確認しない。
-- Token の検証は、attestation と同じクライアントのトラストアンカーを使う（`x5c` のチェーン、署名、`typ` が `statuslist+jwt`、`sub` が取得した URI と一致、`iat`、`exp`、`ttl`）。キャッシュはトラストアンカーを含めたキー（`client_id` と URI）で持ち、別のクライアントのアンカーで検証したリストを使い回さない。Token の形式と検証の詳細は別の文書にある（→ `credential-formats/` の Token Status List）。取得するのは JWT 形式の Status List Token だけである（起票予定: C-clients-1）。
+- Token の検証は、attestation と同じクライアントのトラストアンカーを使う（`x5c` のチェーン、署名、`typ` が `statuslist+jwt`、`sub` が取得した URI と一致、`iat`、`exp`、`ttl`）。キャッシュはトラストアンカーを含めたキー（`client_id` と URI）で持ち、別のクライアントのアンカーで検証したリストを使い回さない。Token の形式と検証の詳細は別の文書にある（→ [credential-formats Token Status List の確認器](../credential-formats/status-list.md#確認器verifier-側)）。取得するのは JWT 形式の Status List Token だけである（起票予定: C-clients-1）。
 - 証明書チェーンの失効（CRL、OCSP）は確かめない。チェーンはトラストアンカーに対する検証だけである（起票予定: C-clients-2）。
 - 結果の写し方は次のとおり。状態が VALID なら通り、VALID 以外は `invalid_client`（`attestation_revoked`）、`idx` が範囲外なら `invalid_client`（`attestation_status`）である。取得の失敗と Token の検証の失敗は、区別せず 503 `temporarily_unavailable`（`status_list_unavailable`）にする（fail closed）。
 - `status` があるのに確認が無効、または確認の実装がないときも 503（`status_unchecked`）にする。失効の確認をしないまま通さない。

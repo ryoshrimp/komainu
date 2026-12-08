@@ -185,6 +185,7 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 - 署名の対象は RS256 と ES256 である（JWE は §4.21）。`Algorithm` は `#[non_exhaustive]`。`alg` は鍵に結びつく（RSA は RS256、P-256 は ES256）。
 - 主な依存は RustCrypto（`rsa`、`p256`、`aes`、`aes-gcm`、`sha2`、`base64`、`pkcs8`、`zeroize`、`rand` など）、`serde`、`serde_json`、`ddd-toolkit` の secret と derive、DEFLATE の `miniz_oxide`、X.509 の `x509-cert` である。dev では `jsonwebtoken` と `proptest` を使う。
 - I/O を持たず、時計も読まない（`now` は復号の引数）。他の komainu の crate に依存しない。
+- X.509 の証明書チェーン（`CertificateChain`、JWS の `x5c`）、CSR の作成、信頼アンカーまでのチェーンの検証（`x509`）の設計は [credential-formats の SD-JWT VC](../credential-formats/sd-jwt-vc.md#x5c-と証明書チェーン) と [発行者の鍵と証明書](../credential-formats/issuer-keys.md)にある。
 
 ### 4.13 識別子と型
 
