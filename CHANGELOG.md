@@ -441,8 +441,8 @@ a breaking change bumps the minor version.
   validates the request like `/authorize`, stores it, and answers `201` with
   `{"request_uri": "urn:ietf:params:oauth:request_uri:...", "expires_in": ...}`. `/authorize`
   accepts `request_uri` (with `client_id`) and takes the stored parameters. A `request_uri` works
-  once, only for the client that pushed it, and is not restored when the request fails after it was
-  taken: the client pushes again. An unknown, expired, used or foreign `request_uri` is the error
+  only for the client that pushed it and is used up when the authorization completes (see
+  `### Changed`). An unknown, expired, used or foreign `request_uri` is the error
   screen `400`, never a redirect (`ErrorKind::InvalidRequestUri`). A `request` or `request_uri`
   given twice is refused at `/authorize` too. A new client ID metadata document client has its
   document fetched by its first `POST /par`. `dpop_jkt` can be pushed like the other parameters;
@@ -466,8 +466,7 @@ a breaking change bumps the minor version.
   `with_require_pushed_authorization_requests`). A value out of range stops the start.
 - The metric `komainu_pushed_authorization_requests_total{result}` (`success` or the error code)
   and the audit event `authorization_request.pushed`. The migration
-  `0018_pushed_authorization_requests` adds the table of pushed requests (deleted when used and
-  by `purge_expired`, counted in `PurgeCounts::pushed_authorization_requests`) and the client
+  `0018_pushed_authorization_requests` adds the table of pushed requests (deleted by `purge_expired`, counted in `PurgeCounts::pushed_authorization_requests`) and the client
   column `require_pushed_authorization_requests`.
 - `komainu-vci` encrypts the Credential Request and the Credential Response (OID4VCI 1.0
   sections 8.2 and 8.3). `RequestEncryption` (with `DecryptionKeySource` and
@@ -529,6 +528,25 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- A `request_uri` from `/par` is now used up when the authorization completes (a code is issued, or
+  the user denies), not when `/authorize` loads it (FAPI 2.0 Security Profile 5.3.2.2 Note 3).
+  Reloading the authorization page, or a browser prefetch, no longer ends in the error screen: the
+  user can still sign in and consent. After the completion, `/authorize` with the same `request_uri`,
+  and the completion of another authorization request made from it, give the "invalid request_uri"
+  error screen. A failure that is not a completion (a validation error, a disabled client, a
+  `client_id` of another client) no longer uses up the `request_uri`. The PAR row stays until
+  `retain_until` (`expires_at` plus `oauth.authorization_request_ttl_secs`), and the cleanup job deletes it then.
+- Breaking (trait method): `PushedAuthorizationRequestRepository::take` is replaced by `find` (reads
+  the row without a lock) and `mark_used` (sets `used_at` once). Implementations outside komainu
+  need both.
+- Breaking (arguments): `PushedAuthorizationRequest::create` takes `retention: Duration`, the time
+  the row is kept after `expires_at`.
+- Breaking (new members): `NewAuthorizationRequest::request_uri_hash`,
+  `AuthorizationRequest::request_uri_hash` (a getter) and `AuthorizationRequestRecord::request_uri_hash`,
+  `PushedAuthorizationRequestRecord::used_at` and `retain_until`, and the getters
+  `PushedAuthorizationRequest::used_at`, `retain_until` and `is_used`. Code that builds the records
+  or `NewAuthorizationRequest` with a struct literal no longer compiles. The migration `0028` adds `pushed_authorization_requests.used_at` and `retain_until` and
+  `authorization_requests.request_uri_hash`.
 - `komainu-vci`: `CredentialIssuerMetadataBuilder::build` refuses two configurations with the same
   `scope` and different Credential Types (format and `vct` or `doctype`) with the new
   `MetadataError::ScopeForSeveralCredentialTypes` (HAIP 1.0 section 4.3). `komainu-server` refuses

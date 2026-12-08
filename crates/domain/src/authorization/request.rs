@@ -62,6 +62,9 @@ pub struct NewAuthorizationRequest {
     pub dpop_jkt: Option<Jkt>,
     /// OID4VCI `issuer_state`, already accepted by the application.
     pub issuer_state: Option<IssuerState>,
+    /// SHA-256 of the random part of the `request_uri` this request was made from (RFC 9126).
+    /// `None` for a request given in the query.
+    pub request_uri_hash: Option<TokenHash>,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -86,6 +89,7 @@ pub struct AuthorizationRequest {
     authorization_details: AuthorizationDetails,
     dpop_jkt: Option<Jkt>,
     issuer_state: Option<IssuerState>,
+    request_uri_hash: Option<TokenHash>,
     state: Option<State>,
     csrf_token_hash: TokenHash,
     pkce: PkceChallenge,
@@ -110,6 +114,9 @@ pub struct AuthorizationRequestRecord {
     pub authorization_details: AuthorizationDetails,
     pub dpop_jkt: Option<Jkt>,
     pub issuer_state: Option<IssuerState>,
+    /// SHA-256 of the random part of the `request_uri` this request was made from (RFC 9126).
+    /// `None` for a request given in the query.
+    pub request_uri_hash: Option<TokenHash>,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -136,6 +143,7 @@ impl AuthorizationRequest {
             authorization_details: new.authorization_details,
             dpop_jkt: new.dpop_jkt,
             issuer_state: new.issuer_state,
+            request_uri_hash: new.request_uri_hash,
             state: new.state,
             csrf_token_hash: new.csrf_token_hash,
             pkce: new.pkce,
@@ -186,6 +194,10 @@ impl AuthorizationRequest {
 
     pub fn issuer_state(&self) -> Option<&IssuerState> {
         self.issuer_state.as_ref()
+    }
+
+    pub fn request_uri_hash(&self) -> Option<&TokenHash> {
+        self.request_uri_hash.as_ref()
     }
 
     pub fn state(&self) -> Option<&State> {
@@ -283,6 +295,7 @@ impl AuthorizationRequest {
             authorization_details: self.authorization_details.clone(),
             dpop_jkt: self.dpop_jkt.clone(),
             issuer_state: self.issuer_state.clone(),
+            request_uri_hash: self.request_uri_hash,
             state: self.state.clone(),
             csrf_token_hash: self.csrf_token_hash,
             pkce: self.pkce.clone(),
@@ -306,6 +319,7 @@ impl AuthorizationRequest {
             authorization_details: record.authorization_details,
             dpop_jkt: record.dpop_jkt,
             issuer_state: record.issuer_state,
+            request_uri_hash: record.request_uri_hash,
             state: record.state,
             csrf_token_hash: record.csrf_token_hash,
             pkce: record.pkce,
@@ -352,6 +366,7 @@ pub(super) mod tests {
                 authorization_details: AuthorizationDetails::none(),
                 dpop_jkt: None,
                 issuer_state: None,
+                request_uri_hash: None,
                 state: Some(State::try_new("xyz".to_owned()).unwrap()),
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),
@@ -471,6 +486,7 @@ pub(super) mod tests {
                 authorization_details: AuthorizationDetails::none(),
                 dpop_jkt: None,
                 issuer_state: None,
+                request_uri_hash: None,
                 state: None,
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),

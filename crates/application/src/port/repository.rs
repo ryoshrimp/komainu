@@ -135,12 +135,19 @@ pub trait PushedAuthorizationRequestRepository: Send {
         &mut self,
         request: &PushedAuthorizationRequest,
     ) -> BoxFuture<'_, Result<(), StoreError>>;
-    /// Deletes the row and returns it, expired or not. `None` when there is no row.
-    /// Of two concurrent calls for the same hash, at most one gets `Some`.
-    fn take(
+    /// Reads the row, expired or used or not, without a lock. `None` when there is no row.
+    fn find(
         &mut self,
         request_uri_hash: &TokenHash,
     ) -> BoxFuture<'_, Result<Option<PushedAuthorizationRequest>, StoreError>>;
+    /// Sets `used_at` to `now` when the row exists and `used_at` is not set, and returns whether
+    /// it did. Does not look at `expires_at`. Of two concurrent calls for the same hash, at most
+    /// one returns `true`; the other waits until the unit of work of the first ends.
+    fn mark_used(
+        &mut self,
+        request_uri_hash: &TokenHash,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
 }
 
 pub trait AuthorizationCodeRepository: Send {

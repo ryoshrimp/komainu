@@ -644,16 +644,36 @@ impl PushedAuthorizationRequestRepository for InMemoryUnitOfWork {
         ))
     }
 
-    fn take(
+    fn find(
         &mut self,
         request_uri_hash: &TokenHash,
     ) -> BoxFuture<'_, Result<Option<PushedAuthorizationRequest>, StoreError>> {
-        let taken = self
+        let found = self
             .working
             .pushed_authorization_requests
-            .remove(request_uri_hash)
+            .get(request_uri_hash)
+            .cloned()
             .map(PushedAuthorizationRequest::from_record);
-        ready(Ok(taken))
+        ready(Ok(found))
+    }
+
+    fn mark_used(
+        &mut self,
+        request_uri_hash: &TokenHash,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let marked = match self
+            .working
+            .pushed_authorization_requests
+            .get_mut(request_uri_hash)
+        {
+            Some(record) if record.used_at.is_none() => {
+                record.used_at = Some(now);
+                true
+            }
+            _ => false,
+        };
+        ready(Ok(marked))
     }
 }
 
@@ -1206,7 +1226,7 @@ impl PurgeRepository for InMemoryUnitOfWork {
             });
         let pushed_authorization_requests =
             delete_where(&mut s.pushed_authorization_requests, |r| {
-                r.expires_at <= cutoff
+                r.retain_until <= cutoff
             });
         let login_sessions = delete_where(&mut s.login_sessions, |r| r.expires_at <= cutoff);
 

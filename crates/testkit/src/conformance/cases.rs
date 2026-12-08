@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 45] = [
+pub(super) static CASES: [StoreCase; 46] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -75,6 +75,7 @@ pub(super) static CASES: [StoreCase; 45] = [
     case!(purge_expired_deletes_deleted_clients_with_related_rows),
     case!(purge_audit_events_deletes_old_events),
     case!(concurrent_code_redemption_has_one_winner),
+    case!(concurrent_mark_used_has_one_winner),
     case!(private_key_jwt_client_and_jwt_bearer_grant_roundtrip),
     case!(trusted_issuer_roundtrip),
     case!(subject_mapping_roundtrip),
@@ -233,12 +234,18 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         state: Some(State::try_new("xyz".to_owned()).unwrap()),
         csrf_token_hash: hash(2),
         issuer_state: Some(IssuerState::new("issuer-state-1").unwrap()),
+        request_uri_hash: Some(hash(9)),
         pkce: pkce(),
         status: AuthorizationRequestStatus::Approved,
         subject: Some(subject("alice")),
         created_at: t(0),
         updated_at: t(1),
         expires_at: t(600),
+    };
+    let query_request = AuthorizationRequestRecord {
+        id: AuthorizationRequestId::new(uuid::Uuid::from_u128(8)),
+        request_uri_hash: None,
+        ..request.clone()
     };
     let mut grant = grant_record(1, "c1");
     grant.issuer_state = Some(IssuerState::new("issuer-state-1").unwrap());
@@ -321,6 +328,9 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         uow.authorization_requests()
             .insert(&AuthorizationRequest::from_record(request.clone()))
             .await?;
+        uow.authorization_requests()
+            .insert(&AuthorizationRequest::from_record(query_request.clone()))
+            .await?;
         uow.grants()
             .insert(&Grant::from_record(grant.clone()))
             .await?;
@@ -352,6 +362,14 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
             .map(|r| r.to_record()),
         Some(request.clone()),
         "authorization_requests().find_for_update"
+    );
+    ensure_eq!(
+        uow.authorization_requests()
+            .find_for_update(query_request.id)
+            .await?
+            .map(|r| r.to_record()),
+        Some(query_request.clone()),
+        "authorization_requests().find_for_update without request_uri_hash"
     );
     ensure_eq!(
         uow.authorization_codes()
@@ -435,7 +453,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
     Ok(())
 }
 
-fn pushed(n: u8, client: &str, expires: i64) -> PushedAuthorizationRequest {
+fn pushed(n: u8, client: &str, expires: i64, retain: i64) -> PushedAuthorizationRequest {
     PushedAuthorizationRequest::from_record(PushedAuthorizationRequestRecord {
         request_uri_hash: hash(n),
         client_id: cid(client),
@@ -447,19 +465,21 @@ fn pushed(n: u8, client: &str, expires: i64) -> PushedAuthorizationRequest {
         issuer_state: Some(IssuerState::new("issuer-state-1").unwrap()),
         created_at: t(0),
         expires_at: t(expires),
+        used_at: None,
+        retain_until: t(retain),
     })
 }
 
 async fn pushed_authorization_request_roundtrip(store: Store) -> CaseResult {
     seed_client(&store, "c1").await?;
-    let request = pushed(41, "c1", 600);
+    let request = pushed(41, "c1", 600, 1200);
     let mut uow = store.begin().await?;
     ensure!(
         uow.pushed_authorization_requests()
-            .take(&hash(41))
+            .find(&hash(41))
             .await?
             .is_none(),
-        "take returned a row before insert"
+        "find returned a row before insert"
     );
     uow.pushed_authorization_requests().insert(&request).await?;
     uow.commit().await?;
@@ -475,32 +495,79 @@ async fn pushed_authorization_request_roundtrip(store: Store) -> CaseResult {
     let mut uow = store.begin().await?;
     ensure_eq!(
         uow.pushed_authorization_requests()
-            .take(&hash(41))
+            .find(&hash(41))
             .await?
             .map(|r| r.to_record()),
         Some(request.to_record()),
-        "take after roundtrip"
+        "find after roundtrip"
+    );
+    ensure!(
+        !uow.pushed_authorization_requests()
+            .mark_used(&hash(99), t(5))
+            .await?,
+        "mark_used of a missing row returned true"
     );
     ensure!(
         uow.pushed_authorization_requests()
-            .take(&hash(41))
+            .mark_used(&hash(41), t(5))
+            .await?,
+        "first mark_used returned false"
+    );
+    ensure!(
+        !uow.pushed_authorization_requests()
+            .mark_used(&hash(41), t(6))
+            .await?,
+        "second mark_used returned true"
+    );
+    ensure_eq!(
+        uow.pushed_authorization_requests()
+            .find(&hash(41))
             .await?
-            .is_none(),
-        "second take returned a row"
+            .and_then(|r| r.used_at()),
+        Some(t(5)),
+        "used_at after mark_used"
+    );
+    // Dropped without commit: the mark is rolled back.
+    drop(uow);
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.pushed_authorization_requests()
+            .find(&hash(41))
+            .await?
+            .map(|r| r.to_record()),
+        Some(request.to_record()),
+        "find after an uncommitted mark_used"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .mark_used(&hash(41), t(5))
+            .await?,
+        "mark_used after the rollback returned false"
     );
     uow.commit().await?;
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.pushed_authorization_requests()
+            .find(&hash(41))
+            .await?
+            .and_then(|r| r.used_at()),
+        Some(t(5)),
+        "used_at after a committed mark_used"
+    );
+    drop(uow);
 
     // An expired row is returned too; the caller decides.
-    let expired = pushed(42, "c1", 10);
+    let expired = pushed(42, "c1", 10, 10);
     let mut uow = store.begin().await?;
     uow.pushed_authorization_requests().insert(&expired).await?;
     uow.commit().await?;
     let mut uow = store.begin().await?;
-    let taken = uow.pushed_authorization_requests().take(&hash(42)).await?;
+    let found = uow.pushed_authorization_requests().find(&hash(42)).await?;
     ensure!(
-        taken.is_some_and(|r| r.is_expired(t(10))),
-        "take of an expired row did not return it"
+        found.is_some_and(|r| r.is_expired(t(10))),
+        "find of an expired row did not return it"
     );
+    drop(uow);
     Ok(())
 }
 
@@ -598,6 +665,7 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
         state: None,
         csrf_token_hash: hash(2),
         issuer_state: None,
+        request_uri_hash: None,
         pkce: pkce(),
         status: AuthorizationRequestStatus::Pending,
         subject: None,
@@ -752,6 +820,7 @@ async fn authorization_details_roundtrip(store: Store) -> CaseResult {
         state: None,
         csrf_token_hash: hash(2),
         issuer_state: None,
+        request_uri_hash: None,
         pkce: pkce(),
         status: AuthorizationRequestStatus::Pending,
         subject: None,
@@ -1351,6 +1420,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             state: None,
             csrf_token_hash: hash(9),
             issuer_state: None,
+            request_uri_hash: None,
             pkce: pkce(),
             status: AuthorizationRequestStatus::Pending,
             subject: None,
@@ -1400,10 +1470,14 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
         .insert(&deferred(12, 1001))
         .await?;
     uow.pushed_authorization_requests()
-        .insert(&pushed(21, "c1", 1000))
+        .insert(&pushed(21, "c1", 1000, 1000))
         .await?;
     uow.pushed_authorization_requests()
-        .insert(&pushed(22, "c1", 1001))
+        .insert(&pushed(22, "c1", 1001, 1001))
+        .await?;
+    // Expired at the cutoff, but kept until `retain_until`.
+    uow.pushed_authorization_requests()
+        .insert(&pushed(23, "c1", 1000, 1001))
         .await?;
     // Used assertions are purged only when strictly older than the cutoff.
     for (jti, expires) in [("old", 999), ("edge", 1000), ("new", 1001)] {
@@ -1512,17 +1586,24 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     );
     ensure!(
         uow.pushed_authorization_requests()
-            .take(&hash(21))
+            .find(&hash(21))
             .await?
             .is_none(),
         "pushed authorization request expiring at the cutoff was kept"
     );
     ensure!(
         uow.pushed_authorization_requests()
-            .take(&hash(22))
+            .find(&hash(22))
             .await?
             .is_some(),
         "pushed authorization request expiring after the cutoff was purged"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .find(&hash(23))
+            .await?
+            .is_some(),
+        "pushed authorization request expired but retained after the cutoff was purged"
     );
     for (jti, kept) in [("old", false), ("edge", true), ("new", true)] {
         let outcome = uow
@@ -1643,6 +1724,33 @@ async fn concurrent_code_redemption_has_one_winner(store: Store) -> CaseResult {
     Ok(())
 }
 
+/// Two transactions race to mark one pushed request used: exactly one gets `true` and the
+/// other gets `false`. In Postgres the row lock serialises them (the second waits for the
+/// first to end); the in-memory store runs them one after the other.
+async fn concurrent_mark_used_has_one_winner(store: Store) -> CaseResult {
+    async fn attempt(store: &Store, n: i64) -> Result<bool, StoreError> {
+        let mut uow = store.begin().await?;
+        let won = uow
+            .pushed_authorization_requests()
+            .mark_used(&hash(1), t(n))
+            .await?;
+        uow.commit().await?;
+        Ok(won)
+    }
+    seed_client(&store, "c1").await?;
+    {
+        let mut uow = store.begin().await?;
+        uow.pushed_authorization_requests()
+            .insert(&pushed(1, "c1", 600, 1200))
+            .await?;
+        uow.commit().await?;
+    }
+    let (first, second) = tokio::join!(attempt(&store, 1), attempt(&store, 2));
+    let wins = u32::from(first?) + u32::from(second?);
+    ensure_eq!(wins, 1, "number of transactions that marked the row used");
+    Ok(())
+}
+
 /// `exists_with_challenge` matches on client and challenge, in any status, until the code is
 /// purged.
 async fn authorization_code_exists_with_challenge(store: Store) -> CaseResult {
@@ -1755,6 +1863,7 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
         state: None,
         csrf_token_hash: hash(2),
         issuer_state: None,
+        request_uri_hash: None,
         pkce: pkce(),
         status: AuthorizationRequestStatus::Pending,
         subject: None,
@@ -2747,6 +2856,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
                 state: None,
                 csrf_token_hash: hash(9),
                 issuer_state: None,
+                request_uri_hash: None,
                 pkce: pkce(),
                 status: AuthorizationRequestStatus::Pending,
                 subject: None,
@@ -2802,7 +2912,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
         ))
         .await?;
     uow.pushed_authorization_requests()
-        .insert(&pushed(84, old, 5000))
+        .insert(&pushed(84, old, 5000, 5000))
         .await?;
     uow.consents()
         .upsert(&Consent::from_record(ConsentRecord {
@@ -2876,7 +2986,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
     );
     ensure!(
         uow.pushed_authorization_requests()
-            .take(&hash(84))
+            .find(&hash(84))
             .await?
             .is_none(),
         "a pushed authorization request of a deleted metadata document client remains"
@@ -3125,6 +3235,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 state: None,
                 csrf_token_hash: hash(9),
                 issuer_state: None,
+                request_uri_hash: None,
                 pkce: pkce(),
                 status: AuthorizationRequestStatus::Pending,
                 subject: None,
@@ -3150,7 +3261,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         ))
         .await?;
     uow.pushed_authorization_requests()
-        .insert(&pushed(31, "gone", 5000))
+        .insert(&pushed(31, "gone", 5000, 5000))
         .await?;
     uow.consents()
         .upsert(&Consent::from_record(ConsentRecord {
@@ -3199,6 +3310,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 state: None,
                 csrf_token_hash: hash(9),
                 issuer_state: None,
+                request_uri_hash: None,
                 pkce: pkce(),
                 status: AuthorizationRequestStatus::Pending,
                 subject: None,
@@ -3224,7 +3336,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         ))
         .await?;
     uow.pushed_authorization_requests()
-        .insert(&pushed(32, "recent", 5000))
+        .insert(&pushed(32, "recent", 5000, 5000))
         .await?;
     uow.consents()
         .upsert(&Consent::from_record(ConsentRecord {
@@ -3288,7 +3400,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
     );
     ensure!(
         uow.pushed_authorization_requests()
-            .take(&hash(31))
+            .find(&hash(31))
             .await?
             .is_none(),
         "the pushed authorization request of the purged client remains"
@@ -3314,7 +3426,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 .is_some()
             && uow
                 .pushed_authorization_requests()
-                .take(&hash(32))
+                .find(&hash(32))
                 .await?
                 .is_some()
             && uow

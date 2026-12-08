@@ -58,7 +58,8 @@ pub enum NonRedirectableError {
     #[error("login required")]
     LoginRequired,
     /// `request_uri` is malformed, unknown, expired, already used, or was pushed by another
-    /// client (RFC 9126 §4).
+    /// client (RFC 9126 §4). Also returned when an authorization request made from the same
+    /// `request_uri` was completed first.
     #[error("request_uri is invalid")]
     InvalidRequestUri,
 }

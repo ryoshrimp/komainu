@@ -267,6 +267,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0027_credential_key_status_list.sql").into_sql_str(),
         false,
     );
+    let pushed_request_completion = Migration::new(
+        28,
+        Cow::Borrowed("pushed_request_completion"),
+        MigrationType::Simple,
+        include_str!("../migrations/0028_pushed_request_completion.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -295,6 +302,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         client_introspection_encryption,
         credential_data,
         credential_key_status_list,
+        pushed_request_completion,
     ])
     .run(pool)
     .await
