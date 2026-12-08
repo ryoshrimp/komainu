@@ -80,6 +80,7 @@
 | `introspection_endpoint_auth_methods_supported` | 失効エンドポイントの方式から `none` を除く | 常にある |
 | `introspection_endpoint_auth_signing_alg_values_supported` | 失効エンドポイントと同じ | 空なら省く |
 | `introspection_signing_alg_values_supported` | `[signing].algorithms` の順（RFC 9701 §7） | 署名が無効なら省く |
+| `introspection_encryption_alg_values_supported`、`introspection_encryption_enc_values_supported` | 対応する JWE の `alg`（`ECDH-ES`、`ECDH-ES+A128KW`、`ECDH-ES+A256KW`、`RSA-OAEP-256`）と `enc`（`A128GCM`、`A256GCM`）（RFC 9701 §7。[tokens の暗号化](../tokens/encryption.md#introspection-応答の暗号化)） | 署名が無効なら省く |
 | `code_challenge_methods_supported` | `["S256"]` | 常にある |
 | `authorization_response_iss_parameter_supported` | `true`（RFC 9207） | 常にある |
 | `dpop_signing_alg_values_supported` | `["ES256", "RS256"]`（RFC 9449 §5.1。[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)） | 常にある |

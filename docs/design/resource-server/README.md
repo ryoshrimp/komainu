@@ -1,9 +1,9 @@
 # リソースサーバーの設計
 
 - 最終更新: 2026-12-08
-- 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
+- 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
 - 関連 crate: `komainu-resource-server`、`komainu-http`、`komainu-jose`、`komainu`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)（Proof の検証と `cnf` の値型）
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)（Proof の検証と `cnf` の値型、JWE の復号）
 
 ## 1. 概要
 
@@ -26,6 +26,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - 401 の `WWW-Authenticate` に載せる既定の scope と `resource_metadata`（RFC 9728 §5.1）
 - Protected Resource Metadata の組み立てと配信（path insertion の well-known パス）
 - JWT アクセストークン（RFC 9068 §4）の手元検証と、AS の公開鍵の取得・キャッシュ
+- 暗号化した JWT アクセストークン（RFC 9068 §6）の復号（§4.13）
 - Introspection（RFC 7662）による検証と、AS メタデータからのエンドポイント発見
 - DPoP（RFC 9449）の検証。`Authorization: DPoP` と Proof、トークンの `cnf.jkt` との照合、`jti` の再送防止、任意の `DPoP-Nonce`、`WWW-Authenticate: DPoP`、PRM の DPoP のメンバー（§4.12）
 - MCP サーバーの example、結合確認（`scripts/mcp-e2e`）、CI のジョブ、手引き `docs/mcp.md`
@@ -36,7 +37,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - Introspection 応答のキャッシュ。キャッシュすると失効の反映が遅れる。
 - JWT 検証での失効の検知。手元の検証では分からない。寿命を短くするか Introspection を使う。
 - JWT 検証での、期限切れ鍵の使い続け、`Cache-Control` の解釈、背景での鍵の取得。期限切れの鍵は取得に失敗しても使わない。取得は検証の要求で遅延して行う。
-- `IntrospectionVerifier` が暗号化した Introspection 応答を求めること。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（[changes/jwe](../changes/jwe/README.md)）。
+- `IntrospectionVerifier` が暗号化した Introspection 応答を求めること。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（§4.13）。
 - 取得先アドレスの制限（SSRF 対策）。URL は RS の運用者が設定する値で、プライベートアドレスの AS も使えるようにする。
 - ファサード crate `komainu` からの JWT・Introspection の検証器の再エクスポート。別プロセスの RS が AS 一式に依存しなくて済むようにする。
 - 認証が任意の（匿名を許す）エンドポイント。
@@ -66,7 +67,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 | resource-server（feature `introspection`） | `introspection::IntrospectionVerifier` とそのビルダー、`IntrospectionEndpoint`、`ClientCredentials`、`ClientAuthMethod` | Introspection での検証 |
 | resource-server（feature `dpop`） | `DpopMode`、`DpopConfig`、`DpopReplayCache`、`InMemoryDpopReplayCache`、`DpopNonces`、`BearerConfig::with_dpop`、`AuthScheme` | DPoP モードの設定、再送防止、nonce |
 | http | `TokenServiceVerifier` | 同一プロセスの AS に対する検証器 |
-| jose | `komainu-jose` | JWT 検証でヘッダーを読む `jws::peek_header` と署名の検証、DPoP の Proof の検証（`dpop`） |
+| jose | `komainu-jose` | JWT 検証でヘッダーを読む `jws::peek_header` と署名の検証、暗号化したトークンの復号（`jwe`）、DPoP の Proof の検証（`dpop`） |
 | komainu | `komainu::resource_server`、`Komainu::protected_resource_metadata`、`Komainu::dpop_nonces` | `http` feature で再エクスポートされる部品（検証器は含まない）、PRM の既定値つきの入口、AS の nonce を RS で使うための `DpopNonces` |
 
 `remote`（AS メタデータの発見のキャッシュと HTTP クライアント）、スコープ文字列の解析、サーバー URL の検証は private なモジュールで、公開しない。この非公開は compile_fail の doctest で確かめる。`jwt` と `introspection` は feature で切り、既定では無効である。ファサードは 2 つとも有効にしない。
@@ -282,6 +283,17 @@ feature `dpop`（`komainu-jose` に依存する）を有効にし、`BearerConfi
 - PRM は、DPoP が有効なとき `dpop_signing_alg_values_supported`（`["ES256","RS256"]`）を出し、`Required` なら `dpop_bound_access_tokens_required: true` も出す。
 - `IntrospectionVerifier` は `token_type` が `DPoP` の応答を受け付け、`cnf.jkt` を読む。JWT の検証器は `cnf.jkt` か、`cnf.jwk` のサムプリントを使う（§4.5）。
 
+### 4.13 暗号化したアクセストークンの復号
+
+AS は、リソースサーバー（RS）の登録簿に載せた RS 向けの JWT アクセストークンを JWE で暗号化して発行できる（[tokens の暗号化](../tokens/encryption.md)。JWE の形は [keys §4.21](../keys/README.md#421-jwe-の暗号化と復号)）。`jwt` feature の `JwtVerifier` が復号する。
+
+- ビルダーの `decryption_keys` に復号鍵（`DecryptionKey`）の一覧を渡すと、JWE を受け付ける。渡さなければ、JWE（`.` が 4 つのトークン）は無効なトークンとして拒否する。受け付ける `enc` は `decryption_enc` で決め、既定は `A128GCM` と `A256GCM` である。
+- 復号は、ヘッダーに `kid` があればその `kid` の鍵だけ、なければ `alg` が合う鍵を順に試す。中身は `cty` が `JWT`（大文字小文字を区別しない）の署名した JWT でなければならず、復号した JWT を §4.5 の検証にかける。トークンの長さの上限（既定 `DEFAULT_MAX_ACCESS_TOKEN_LEN`、16384 バイト）は JWE の文字列に、解析の前にかける。
+- 別の鍵で暗号化したもの、`cty` がないもの、改ざんしたもの、`zip` を持つものは、無効なトークンである（層の応答は 401 `invalid_token`）。
+- `decryption_keys` を設定していても、暗号化していない JWS も受け付ける。
+- `DecryptionKey`、`KeyManagementAlgorithm`、`ContentEncryptionAlgorithm` は `jwt` feature のときだけ再公開する。`introspection` だけのビルドは `komainu-jose` に依存しない。`dpop` だけのビルドは `komainu-jose` に依存するが、JWE の復号は行わない（行うのは `jwt` feature の `JwtVerifier` だけ）。
+- `IntrospectionVerifier` は、暗号化した Introspection 応答を求めない（§2）。
+
 ## 5. 設計判断の記録
 
 ### RS の部品は AS から独立した 1 つの crate にする
@@ -378,6 +390,12 @@ feature `dpop`（`komainu-jose` に依存する）を有効にし、`BearerConfi
 - 決めたこと: RS の `Confirmation`（`Jkt`、`X5tS256`、`Unsupported`）は文字列だけを持つ独自の型にする。`cnf` の読み取りは共通の部品で行い、`jwk` のサムプリントを計算するのは feature `jwt`（`komainu-jose` を使う）だけにする。`jwk` が壊れた鍵と、正しいが未対応の鍵（Ed25519 など）は分けず、どちらもトークンを無効にする。
 - 理由: feature `introspection` だけのビルドで、`komainu-jose` に依存させないためである。どちらの失敗も層の応答は同じ 401 なので、分ける利点がない。`jwe`、`jku`、鍵メンバーがない `cnf` は、読めないことを表す `Unsupported` にして、Bearer として拒む。
 - 出どころ: #32、PR #169
+
+### JwtVerifier は復号鍵を設定したときだけ JWE を受け、JWS も受け続ける
+
+- 決めたこと: `decryption_keys` を設定したときだけ JWE を復号する。設定していなければ JWE を拒否する。設定していても、暗号化していない JWS は受け付ける。
+- 理由: RS の移行期間のため。
+- 出どころ: #145、PR #186
 
 ## 6. 未対応と今後
 

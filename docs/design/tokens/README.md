@@ -1,9 +1,9 @@
 # トークンの設計
 
 - 最終更新: 2026-12-08
-- 関連仕様: [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)（Resource Indicators）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Token Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)（Token Revocation）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（セキュリティ BCP）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（Rich Authorization Requests）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）
+- 関連仕様: [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)（Resource Indicators）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Token Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)（Token Revocation）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（セキュリティ BCP）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（Rich Authorization Requests）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-jose`、`komainu-adapter-postgres`、`komainu-server`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[keys](../keys/README.md)、[resource-server](../resource-server/README.md)
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[keys](../keys/README.md)、[resource-server](../resource-server/README.md)、[JWE による暗号化](encryption.md)
 
 ## 1. 概要
 
@@ -14,6 +14,7 @@
 - Introspection（`POST /introspect`）。リソースサーバーがトークンの有効性と内容を問い合わせる。応答は JSON か、署名した JWT（RFC 9701）である。
 - 失効（`POST /revoke`）。クライアントが自分のトークンを取り消す。
 - 送信者制約（DPoP、RFC 9449）。`POST /token` の Proof を検証し、その公開鍵に結び付けたアクセストークンとリフレッシュトークンを発行する（§4.11）。
+- 暗号化（JWE）。JWT アクセストークンを、登録したリソースサーバーの鍵で暗号化して発行できる。JWT 形式の Introspection 応答は、クライアントの鍵で暗号化できる（§4.12）。
 
 クライアントの登録内容の検証と管理 CLI は [core](../core/README.md)、DCR と CIMD で作るクライアントは [clients](../clients/README.md) が扱う。署名鍵の管理と `/jwks`、メタデータの公開内容、リソースサーバー側の検証ライブラリは、それぞれ別の領域の文書（[`keys/`](../keys/README.md)、[`metadata/`](../metadata/README.md)、[`resource-server/`](../resource-server/README.md)）が扱う。
 
@@ -29,20 +30,21 @@
 - `authorization_details`（RFC 9396）の JWT アクセストークンと Introspection への反映、`locations` の audience への反映（§4.10）
 - DPoP（RFC 9449）。`POST /token` の Proof の検証と `jti` の再送防止、DPoP トークンの発行（`token_type: DPoP`、`cnf.jkt`）、公開クライアントのリフレッシュトークンの結び付け、任意の `DPoP-Nonce`、認可要求の `dpop_jkt`、Introspection の `token_type: DPoP` と `cnf.jkt`（§4.11）
 - `POST /revoke`（RFC 7009）
+- リソースサーバーの登録簿（暗号化の鍵）、JWT アクセストークンの暗号化（RFC 9068 §6）、JWT 形式の Introspection 応答の暗号化（RFC 9701 §5）、トークンの長さの上限、Introspection の `jti`（[encryption.md](encryption.md)）
 - DCR と CIMD のクライアントのアクセストークンの形式と署名アルゴリズムを、サーバー設定で選ぶこと
 - 管理 CLI の項目（`--access-token-format` など）と、起動時の警告
 
 ### やらないこと
 
 - JWT に `auth_time`・`acr`・`amr`・`groups`・`roles`・`entitlements` などの任意クレームを入れない。認証コンテキストは #34 が扱う
-- JWE の暗号化は、リソースサーバー（RS）の登録簿に載せた RS 向けの JWT アクセストークンと、`introspection_encrypted_response_alg` / `enc` を設定したクライアント向けの JWT 形式の Introspection 応答だけである。設計と契約は [changes/jwe](../changes/jwe/README.md)（#145）。それ以外のトークンは署名だけで、暗号化しない。DCR と CIMD で Introspection の暗号化を登録することはできない
+- JWE の暗号化は、リソースサーバー（RS）の登録簿に載せた RS 向けの JWT アクセストークンと、`introspection_encrypted_response_alg` / `enc` を設定したクライアント向けの JWT 形式の Introspection 応答だけである。設計と契約は [encryption.md](encryption.md)（#145）。それ以外のトークンは署名だけで、暗号化しない。DCR と CIMD で Introspection の暗号化を登録することはできない
 - resource に応じて scope を縮小（downscoping）しない。トークンの `scope` は認可した値のままである（#146）
 - アクセストークンの有効期間をクライアントごとに持たない。全クライアントで `access_token_ttl` を共通に使う（#144）
 - リフレッシュトークンを Introspection の対象にしない。リソースサーバーはリフレッシュトークンを持たず、他人のリフレッシュトークンの状態を見せないためである
 - Bearer トークンによる Introspection 呼び出し元の認証、public client による呼び出しを許さない
 - `/introspect` に CORS、レート制限、応答のキャッシュを付けない。成功した Introspection は監査に残さない。リソースサーバーが要求ごとに呼ぶので、監査の表が膨らむためである。メトリクスで数える
 - `resource` の正規化をしない。入力のまま保存し、バイト単位で完全一致を見る
-- 許可する resource を決めるサーバー全体の登録簿を持たない。許可する resource はクライアントごとの一覧である。RS の登録簿（`resource_servers`）はアクセストークンの暗号化の鍵を引くためだけにあり、許可の判定には使わない（[changes/jwe](../changes/jwe/README.md)）
+- 許可する resource を決めるサーバー全体の登録簿を持たない。許可する resource はクライアントごとの一覧である。RS の登録簿（`resource_servers`）はアクセストークンの暗号化の鍵を引くためだけにあり、許可の判定には使わない（[encryption.md](encryption.md#rs-の登録簿)）
 - クライアントによる形式の選択（登録メタデータで選ぶこと）を認めない。リソースサーバーが検証できる形式は運用者が知っている
 - 認可エンドポイントと `/revoke`・`/introspect` で `DPoP` ヘッダーを読まない。RFC 9449 は認可要求に Proof を求めず（`dpop_jkt` で鍵を渡す）、`/revoke` と `/introspect` は Proof で認証しない。`POST /par` は読む（[core の PAR](../core/par.md#par-の-dpop-proof)）
 - DPoP の Proof の署名アルゴリズムは ES256 と RS256 だけである。`komainu-jose` がほかを扱わない
@@ -55,7 +57,7 @@
 - `komainu-domain`: `Client` の不変条件、`ResourceUri`（Resource URI の検証）、`OpaqueToken`（1〜16384 バイト）、`AccessToken`（audience を持つ）、`Grant`（対象 resource を持つ）。
 - `komainu-application`: `TokenService`（`token/` にトークン発行、`introspect`、`introspect_jwt`、`revoke`、`verify_access_token`）。JWT の組み立ては `token/access_jwt.rs`、audience の決定は `token/target.rs`。`admin`（クライアントの登録・更新と、起動時の検査用の問い合わせ）、`config`（DCR と CIMD のポリシーの検査）。
 - `komainu-http`: `POST /introspect`、`POST /revoke`、エラー応答の組み立て（`oauth_error.rs`）、メトリクス。`/revoke` は CORS に対応する（→ [core §4.21](../core/README.md#ブラウザベースのアプリcors)）。
-- `komainu-jose`: JWT の署名と、提示された JWT のペイロードの署名なしの読み取り（`jwt::peek_unverified`）、DPoP の Proof の検証（`dpop`。AS と RS が共用する。→ [keys §4.19](../keys/README.md#419-dpop-の-proof-の検証)）。
+- `komainu-jose`: JWE の暗号化（`jwe`。→ [keys §4.21](../keys/README.md#421-jwe-の暗号化と復号)）、JWT の署名と、提示された JWT のペイロードの署名なしの読み取り（`jwt::peek_unverified`）、DPoP の Proof の検証（`dpop`。AS と RS が共用する。→ [keys §4.19](../keys/README.md#419-dpop-の-proof-の検証)）。
 - `komainu-adapter-postgres`: `clients`・`access_tokens`・`grants`・`consents`・認可要求・認可コードの列。
 - `komainu-server`: 管理 CLI の `client create` / `client update`、`komainu serve` の起動時の警告、設定の `[registration]`・`[client_metadata_document]`。
 
@@ -111,7 +113,7 @@ flowchart LR
 
 #### 発行できないとき
 
-署名サービスがない、アルゴリズムが有効でない、有効な鍵がない、署名に失敗した、トークンが 15360 バイト（受け取り側の上限 16384 から 1024 を引いた値）を超える、暗号化する RS の鍵を得られない・暗号化に失敗した、のどれでも `server_error`（500）になる。作業単位を commit しないので、グラントもトークンも残らず、認可コードは未使用のままである。目安として、audience 10 件（各 255 バイト）、RS256、短いスコープは 8192 バイトに収まる。暗号化したトークン（JWE）は鍵の包み方と enc で長さが変わるが、同じ 15360 バイトを超えたら発行しない（[changes/jwe](../changes/jwe/README.md)）。
+署名サービスがない、アルゴリズムが有効でない、有効な鍵がない、署名に失敗した、トークンが 15360 バイト（受け取り側の上限 16384 から 1024 を引いた値）を超える、暗号化する RS の鍵を得られない・暗号化に失敗した、のどれでも `server_error`（500）になる。作業単位を commit しないので、グラントもトークンも残らず、認可コードは未使用のままである。目安として、audience 10 件（各 255 バイト）、RS256、短いスコープは 8192 バイトに収まる。暗号化したトークン（JWE）は鍵の包み方と enc で長さが変わるが、同じ 15360 バイトを超えたら発行しない（[encryption.md](encryption.md#長さの上限)）。
 
 署名鍵の取り出し（`AccessTokenSigners::prepare`）は、作業単位を開く前に行う。鍵のキャッシュ（60 秒）が切れると接続をもう 1 本使うため、作業単位の中で呼ぶと、同時要求で接続プールが詰まる。代わりに、`[signing]` が有効なら opaque の要求にもキャッシュの確認がかかる（60 秒に 1 回、DB を読む）。
 
@@ -416,6 +418,10 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 - 監査 `token.issued` の detail に、DPoP のときだけ `dpop_jkt` を入れる。
 - Introspection は DPoP トークンに `token_type: DPoP` と `cnf: {"jkt": …}` を足す（JSON と署名付き応答のどちらも。JWT のトークンも DB の値を使う）。Bearer の応答は変えない。同居する RS 向けの `TokenServiceVerifier` も、サムプリントを `cnf.jkt` として `VerifiedToken` に載せる。
 
+### 4.12 JWE による暗号化
+
+リソースサーバー（RS）の登録簿に載せた RS 向けの JWT アクセストークンと、`introspection_encrypted_response_alg` / `enc` を設定したクライアント向けの JWT 形式の Introspection 応答を、JWE で暗号化できる。登録簿、鍵の解決、audience の規則、失敗の扱い、トークンの長さの上限（受け取り側 16384、発行側 15360）、Introspection の `jti` は [encryption.md](encryption.md) が扱う。JWE の形とアルゴリズムは [keys §4.21](../keys/README.md#421-jwe-の暗号化と復号)、RS 側の復号は [resource-server §4.13](../resource-server/README.md#413-暗号化したアクセストークンの復号) にある。
+
 ## 5. 設計判断の記録
 
 ### アクセストークンの形式をクライアントごとに選ぶ
@@ -455,7 +461,7 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 
 ### 長いトークンを `OpaqueToken` の上限の拡張で受ける
 
-- 決めたこと: `OpaqueToken` の上限を 512 から 8192 バイトにする（のちに JWE のアクセストークンのために 16384 バイトに上げた。[changes/jwe](../changes/jwe/README.md)）。
+- 決めたこと: `OpaqueToken` の上限を 512 から 8192 バイトにする（のちに JWE のアクセストークンのために 16384 バイトに上げた。[encryption.md](encryption.md#長さの上限)）。
 - 理由: 提示されたトークンを解析する入口が 1 つなので、最小の変更で済む。
 - 却下した案: JWT 用の別の型を作る（`/revoke` で形式の判別が要る）。
 - 出どころ: #29
@@ -588,7 +594,7 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 
 ### JWT 応答を暗号化しない
 
-- 決めたこと: 当初は暗号化（JWE）をしなかった。のちに、Introspection 応答はクライアントの `introspection_encrypted_response_alg` / `enc` で暗号化できるようにした（[changes/jwe](../changes/jwe/README.md)）。
+- 決めたこと: 当初は暗号化（JWE）をしなかった。のちに、Introspection 応答はクライアントの `introspection_encrypted_response_alg` / `enc` で暗号化できるようにした（[encryption.md](encryption.md#introspection-応答の暗号化)）。
 - 当初の理由: `komainu-jose` に JWE がなく、新しい依存を足さない方針だった。
 - 当初却下した案: JWE を自作する。のちに `komainu-jose::jwe` として RustCrypto の部品で自作した（新しい crate は足していない）。
 - 出どころ: #29（PR #65）
@@ -648,6 +654,10 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 - 理由: RFC 9449 §5 が、公開クライアントのリフレッシュトークンを結び付けることを求める。機密クライアントはクライアント認証で守られる。
 - 出どころ: #32、PR #177
 
+### アクセストークンと Introspection 応答の暗号化の判断
+
+RS の鍵を DB の登録簿に持つこと、暗号化する RS を含む audience を 1 件に限ること、暗号化の失敗でトークンを発行しないこと、暗号化の鍵のキャッシュを署名の検証用と分けること、トークンの長さの上限、`jti` の保存、Introspection 応答の暗号化の設定を管理者だけにすること、その失敗を監査に残さないことは、[encryption.md の設計判断の記録](encryption.md#設計判断の記録)にある。出どころ: #145、PR #186
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
@@ -659,7 +669,7 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 | `AuditKind` と `RevocationReason` を `#[non_exhaustive]` にするかを、0.1.0 の前に決める | #92 |
 | resource に応じて scope を縮小するかを決める | #146 |
 | アクセストークンの有効期間をクライアントごとに持たせるかを決める | #144 |
-| ~~JWT アクセストークンと JWT 形式の Introspection 応答の暗号化に対応するかを決める~~ 解決: 対応した（[changes/jwe](../changes/jwe/README.md)） | #145 |
+| ~~JWT アクセストークンと JWT 形式の Introspection 応答の暗号化に対応するかを決める~~ 解決: 対応した（[encryption.md](encryption.md)） | #145 |
 | JWT アクセストークンの `authorization_details` を、トークンの audience に関係する要素だけに絞る（RFC 9396 §9.1 の RECOMMENDED）。`locations` のない要素の扱いも決める | #171 |
 | DPoP の Proof の失敗（`invalid_dpop_proof`、`use_dpop_nonce`）を監査に残すかを決める。今はメトリクスのエラーコード別の数だけを残す。PKCE の失敗（#97）、`/par` の失敗（C-core-1）と合わせて考える（起票予定: C-tokens-1） | C-tokens-1 |
 | 相互 TLS による結び付け（RFC 8705）。`cnf.x5t#S256` は値として読むだけで、証明書との照合はしない | #40 |

@@ -1,7 +1,7 @@
 # 署名鍵と JOSE の設計
 
 - 最終更新: 2026-12-08
-- 関連仕様: [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)（JWS）、[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517)（JWK）、[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518)（JWA）、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)（JWT）、[RFC 7520](https://www.rfc-editor.org/rfc/rfc7520)（JOSE の例）、[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)（JWK Thumbprint）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP の Proof）、[RFC 9278](https://www.rfc-editor.org/rfc/rfc9278)（JWK Thumbprint URI）、[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725)（JWT BCP）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（`jwks_uri`）
+- 関連仕様: [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)（JWS）、[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517)（JWK）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518)（JWA）、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)（JWT）、[RFC 7520](https://www.rfc-editor.org/rfc/rfc7520)（JOSE の例）、[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)（JWK Thumbprint）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP の Proof）、[RFC 9278](https://www.rfc-editor.org/rfc/rfc9278)（JWK Thumbprint URI）、[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725)（JWT BCP）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（`jwks_uri`）
 - 関連 crate: `komainu-jose`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-postgres`、`komainu-http`、`komainu-server`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[resource-server](../resource-server/README.md)
 
@@ -11,7 +11,7 @@
 
 - 署名鍵。生成、暗号化しての保存、自動ローテーション、手動操作（CLI）、`GET /jwks` での公開を行う。application に「現役鍵で JWS / JWT に署名する口」があり、JWT アクセストークン、JWT 形式の Introspection 応答、`signed_metadata` が同じ口を使う。
 - 拡張ポイント。トークンエンドポイントのグラント種別とクライアント認証方式は、クレート内部の登録式の仕組み（trait とレジストリ）に載る。ライブラリ利用者は、狭い公開 trait（`ExtensionGrant`、`ExtensionClientAuth`）で足せる（#151）。メタデータの `grant_types_supported` などの一覧はレジストリから自動で組み立て、設定で無効にした方式は一覧からもエンドポイントからも消える。
-- JOSE。`komainu-jose` は RS256 と ES256 だけの小さな JOSE の実装で、JWS Compact、公開鍵の JWK、JWT の主張を扱う。RustCrypto を土台にし、I/O と時計の読み取りを持たず、他の komainu の crate に依存しない。
+- JOSE。`komainu-jose` は小さな JOSE の実装で、署名は RS256 と ES256 だけである。JWS Compact、公開鍵の JWK、JWT の主張に加えて、JWE Compact の暗号化と復号（§4.21）を扱う。RustCrypto を土台にし、I/O と時計の読み取りを持たず、他の komainu の crate に依存しない。
 
 ## 2. 責務と範囲
 
@@ -25,11 +25,13 @@
 - グラント種別とクライアント認証方式の内部レジストリと、supported 一覧の自動生成、設定による個別の無効化
 - 公開拡張点 `ExtensionClientAuth` の口（追加の方式名、メタデータへの寄与、再送防止の記録、インスタンス鍵、検証済み DPoP の鍵、challenge 系の拒否。§4.20）
 - `komainu-jose`: 鍵の生成（ES256、RSA 2048 / 3072 / 4096）、PKCS#8（PEM / DER）の秘密鍵、SPKI と公開 JWK の読み書き、JWK Set、RFC 7638 のサムプリントと JWK Thumbprint URI（RFC 9278）、`cnf` クレーム（RFC 7800）、DPoP の Proof の検証（RFC 9449。§4.19）、JWS Compact の署名と検証、JWT の符号化と復号
+- `komainu-jose::jwe`: JWE Compact の暗号化と復号（`ECDH-ES`、`ECDH-ES+A128KW`、`ECDH-ES+A256KW`、`RSA-OAEP-256` と `A128GCM`、`A256GCM`）、受信者の公開鍵と自分の復号鍵の型、`zip=DEF` の圧縮と上限つきの伸長（§4.21）
 
 ### やらないこと
 
 - 鍵暗号化鍵の交換（既存の暗号文の再暗号化）。交換したいときは鍵をすべて失効させて作り直す（§4.9、§6 の #91）
 - 外部の KMS / HSM の実装（`KeySealer` port を差し替えれば対応できる形にはしてある）（#150）
+- JWE の `A128CBC-HS256` などの CBC-HMAC 系の `enc`、`zip` の `DEF` 以外、JWE JSON Serialization と複数の受信者、`ECDH-ES` の P-256 以外の曲線、`RSA1_5`・`RSA-OAEP`・`dir`・`A*GCMKW`・`PBES2`。JWE の鍵の保管、取得、キャッシュ（利用箇所が持つ）（§4.21、§5、#145）
 - EdDSA / RS384 / RS512 / PS* / ES384 / ES512 / HS*、`alg: none`、JWS JSON Serialization、RFC 7797、ネストした JWT
 - 秘密鍵の JWK の読み書き、`jku` / `x5u` / `x5c` ヘッダーの信頼（無視する）。`jwk` ヘッダーは DPoP の Proof の鍵としてだけ読む（§4.19）
 - 外部の JWT と JWKS を受け入れるときの `komainu-jose` の扱いの見直し（#98）
@@ -50,7 +52,7 @@
 | komainu | `KomainuBuilder::key_sealer`、`Komainu::signing_keys()` | ライブラリ利用者向けの口 |
 | jose | `komainu-jose` | JWS、JWK、JWT |
 
-JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`JoseError`、`JwkSet`、`RsaKeySize`、`SigningKey`、`VerifyingKey`、`Kid`、`Secret` である。
+JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュールと、クレート直下の `Algorithm`、`Confirmation`、`JoseError`、`JwkSet`、`RsaKeySize`、`SigningKey`、`VerifyingKey`、`Kid`、`Secret`、サムプリントの型、`CertificateChain` である。JWE の型（`KeyManagementAlgorithm`、`ContentEncryptionAlgorithm`、`CompressionAlgorithm`、`EncryptionKey`、`EncryptionKeySet`、`DecryptionKey`）もクレート直下から再公開する。
 
 ## 4. 振る舞いの決定
 
@@ -180,8 +182,8 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 
 ### 4.12 komainu-jose の対象
 
-- 対象は RS256 と ES256 である。`Algorithm` は `#[non_exhaustive]`。`alg` は鍵に結びつく（RSA は RS256、P-256 は ES256）。
-- 依存は RustCrypto（`rsa`、`p256`、`sha2`、`base64`、`pkcs8`、`zeroize`、`rand`、`serde`、`serde_json`、`ddd-toolkit` の secret と derive）に限る。dev では `jsonwebtoken` と `proptest` を使う。
+- 署名の対象は RS256 と ES256 である（JWE は §4.21）。`Algorithm` は `#[non_exhaustive]`。`alg` は鍵に結びつく（RSA は RS256、P-256 は ES256）。
+- 主な依存は RustCrypto（`rsa`、`p256`、`aes`、`aes-gcm`、`sha2`、`base64`、`pkcs8`、`zeroize`、`rand` など）、`serde`、`serde_json`、`ddd-toolkit` の secret と derive、DEFLATE の `miniz_oxide`、X.509 の `x509-cert` である。dev では `jsonwebtoken` と `proptest` を使う。
 - I/O を持たず、時計も読まない（`now` は復号の引数）。他の komainu の crate に依存しない。
 
 ### 4.13 識別子と型
@@ -245,6 +247,7 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 | `KeyNotFound` | `no matching key` |
 | `AlgorithmMismatch` | `algorithm does not match the key` |
 | `InvalidSignature` | `invalid signature` |
+| `DecryptionFailed` | `decryption failed` |
 | `InvalidTyp` | `invalid typ` |
 | `InvalidKey` | `invalid key: {0}` |
 | `KeyGeneration` | `key generation failed` |
@@ -279,6 +282,63 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 - **トランザクション**: `verify` は HTTP の取得を含みうるので、DB のトランザクションを握ったまま待たない。クライアントを短いトランザクションで読んで閉じ、`verify` を待ち、`jti` を別のトランザクションで記録して確定してから、要求のトランザクションを開いてクライアントを読み直す。読み直しで消えた、無効、方式が違うなら拒否する。
 - **監査の `method`**: クライアントが登録した方式名（`method()` ではなく、追加の方式名のこともある）を使う。クライアントが分からない段階の失敗だけ `method()` を使う。
 - 公開の列挙型 `TokenError`、`AssertionKind` と、PAR・失効・Introspection の拒否の列挙型は `#[non_exhaustive]` である。拒否の種類や記録の種別が増える口なので、変種の追加で利用者のコードを壊さないためである。
+
+### 4.21 JWE の暗号化と復号
+
+`komainu-jose::jwe` は JWE の Compact Serialization（RFC 7516）の暗号化と復号、暗号化鍵（公開）と復号鍵（秘密）の型を持つ。鍵の保管、取得、キャッシュはしない。使う箇所は、JWT アクセストークンと JWT 形式の Introspection 応答の暗号化（[tokens](../tokens/encryption.md)）、リソースサーバーの `JwtVerifier` の復号（[resource-server §4.13](../resource-server/README.md#413-暗号化したアクセストークンの復号)）、OpenID4VCI の Credential Request と Credential Response の暗号化である（→ `credential-issuer/` の暗号化）。
+
+#### アルゴリズムと形
+
+- 鍵の管理は `ECDH-ES`、`ECDH-ES+A128KW`、`ECDH-ES+A256KW`（どれも P-256 だけ）、`RSA-OAEP-256`（2048 ビット以上）である。内容の暗号化は `A128GCM` と `A256GCM` である。`zip` は `DEF` だけである。`KeyManagementAlgorithm`、`ContentEncryptionAlgorithm`、`CompressionAlgorithm` は `#[non_exhaustive]` で、文字列は RFC の綴りである。
+- 保護ヘッダーには `alg` と `enc` を必ず入れる。`kid` は受信者の JWK に `kid` があればその値を入れる。`ECDH-ES` 系は `epk`（`kty`、`crv`、`x`、`y` だけ）を入れる。`apu` と `apv` は入れず、受け取ったものは KDF に使う。AAD は保護ヘッダーの base64url の文字列で、IV は 96 ビットの乱数である。
+- 入れ子の JWT（アクセストークン、Introspection 応答）は `cty: "JWT"` を入れ、平文は署名した JWT のバイト列である。VCI の要求と応答は `cty` を入れず、平文は JSON のバイト列である。
+- ECDH-ES は RFC 7518 §4.6 に従う。Concat KDF は SHA-256 で 1 回の繰り返しである。`ECDH-ES` は導いた鍵をそのまま CEK にし、`+A*KW` は乱数の CEK を導いた鍵で AES Key Wrap（RFC 3394）する。受け取った `epk` は P-256 の曲線上の点であることを確かめ、そうでなければ `InvalidKey("epk")` にする（invalid curve 攻撃への備え）。
+- `RSA-OAEP-256` は OAEP の SHA-256 と MGF1 の SHA-256 を使う。
+- CEK、共有秘密、導いた鍵、秘密鍵は使い終えたら `zeroize` で消す。タグの不一致、鍵の展開の失敗、RSA の復号の失敗は区別せず、`DecryptionFailed` の 1 種類にする。
+
+#### 鍵と選び方
+
+- 暗号化鍵（`EncryptionKey`）は公開 JWK から作り、`alg` を 1 つに決めて持つ。`alg` は JWK の `alg`、なければ引数の値である。どちらもなければ `InvalidKey("alg")`、両方あって違えば `AlgorithmMismatch` である。`use` が `enc` 以外、秘密鍵のパラメーター、`kty` と `alg` の不一致、P-256 以外の曲線、2048 ビット未満の RSA は `InvalidKey` である。
+- 受信者の JWK Set（`EncryptionKeySet`）は、使えない JWK を読み飛ばす。全体が JSON でない、`keys` が配列でないときだけ `Malformed` である。鍵は次の順で 1 本選ぶ。(1) `use` が `enc` か、`use` がない。`key_ops` があれば `encrypt`、`wrapKey`、`deriveKey` のどれかを含む。(2) `alg` があれば求める `alg` と一致する。なければ `kty` が合う（`ECDH-ES` 系は `EC` と P-256、`RSA-OAEP-256` は `RSA`）。(3) 複数あれば JWK Set で最初のもの。
+- 復号鍵（`DecryptionKey`）は P-256 の鍵の生成（`ECDH-ES` 系のみ）と、PKCS#8（PEM と DER。P-256 か 2048 ビット以上の RSA）からの読み込みができる。`kid` は任意で、与えるか、公開鍵の JWK Thumbprint（RFC 7638）にできる。公開鍵の JWK（`use: enc`、`alg`、あれば `kid`）を出せる。`Debug` は秘密を出さない。
+- 複数の復号鍵から復号するときは、ヘッダーに `kid` があればその `kid` の鍵だけ、なければ `alg` が合う鍵を順に試す。候補がなければ `KeyNotFound` である。次の鍵を試すのは `DecryptionFailed` と `AlgorithmMismatch` のときだけで、ほかの誤りはすぐ返す。
+
+#### 復号の検査
+
+次の順に検査し、どれかが失敗すれば止まる。復号に使う鍵の処理は、`zip` の検査より後である。
+
+1. 入力が `MAX_JWE_LEN`（1 MiB）以下で、`.` で 5 つに分かれ、各部分がパディングなしの base64url である。ヘッダーは JSON のオブジェクトで、重複したメンバーを拒む（`Malformed`）。
+2. `crit` があれば `UnsupportedHeader("crit")`。`zip` が文字列の `"DEF"` でなければ `UnsupportedHeader("zip")`。
+3. `alg` と `enc` が文字列で、未対応なら `UnsupportedAlgorithm`。暗号化した CEK は `ECDH-ES` では空、ほかでは空でない。IV は 12 バイト、タグは 16 バイトである（`Malformed`）。
+4. ヘッダーの `alg` が鍵の `alg` と違えば `AlgorithmMismatch`。`enc` が許す値になければ `UnsupportedAlgorithm`。`zip` が許す値になければ `UnsupportedHeader("zip")`。
+5. 鍵の処理。`epk` が不正なら `InvalidKey`、鍵の種類が `alg` と合わなければ `AlgorithmMismatch`、鍵の展開（RSA の復号を含む）の失敗とタグの検証の失敗は `DecryptionFailed` である。
+6. `zip` があれば伸長する（下の「圧縮」）。
+
+`peek_header` は 1〜3 を行い、鍵を選ぶために検証前のヘッダーを返す。
+
+#### 圧縮（`zip=DEF`）
+
+- 暗号化の `EncryptOptions::zip` を設定すると、平文を生の DEFLATE（RFC 1951。zlib や gzip のヘッダーなし）で圧縮してから暗号化し、ヘッダーに `"zip":"DEF"` を入れる。圧縮のレベルは 6 である。
+- `decrypt` と `decrypt_with_any` は `zip` を持つ JWE を `UnsupportedHeader("zip")` で拒否する。`DecryptOptions::allowed_zip` で許した値だけを、`decrypt_with_options` と `decrypt_with_any_options` で読める。
+- 伸長は、タグの検証が通った後にだけ行う。伸長後の平文の上限は `DecryptOptions::max_plaintext_len`（既定は `MAX_JWE_LEN`）で、`zip` がない JWE の復号後の平文にも同じ上限をかける。超えると `Malformed("plaintext too large")` で、伸長は上限を超えた時点で止める。DEFLATE として読めなければ `Malformed("zip")` である。DEFLATE のストリームの終わりより後ろのバイトは、捨てる（後ろのバイトも AES-GCM で認証されている）。
+- 圧縮の前後と伸長の前後の平文は `Zeroizing` に入れ、伸長に失敗したときの途中までの出力も消す。伸長器が内部で伸ばすバッファに残る複製は消せないので、rustdoc に書いてある。
+- 圧縮は暗号化の前に行うので、攻撃者が平文の一部を操れると、圧縮後の長さから中身が漏れうる（RFC 8725 §3.6）。`zip` を使うかどうかは、利用箇所が設定で決める。VCI では `zip_values` を設定したときだけ使う（→ `credential-issuer/` の暗号化）。アクセストークンと Introspection 応答は圧縮せず、`JwtVerifier` は圧縮した JWE を拒否する。
+
+#### エラー
+
+`JoseError` の `DecryptionFailed`（`decryption failed`）は、復号の失敗を表す。ほかは既存の種類（§4.17）を使う。
+
+| 状況 | 返すもの |
+|---|---|
+| 形式の不備、大きすぎる、伸長できない、伸長後が上限を超える | `Malformed` |
+| `crit`、`zip` が `DEF` でない、`zip` を許していない | `UnsupportedHeader` |
+| 未対応の `alg` と `enc`、許さない `enc` | `UnsupportedAlgorithm` |
+| 鍵の `alg` とヘッダーの `alg` が違う | `AlgorithmMismatch` |
+| 候補の鍵がない | `KeyNotFound` |
+| `epk` や JWK が不正 | `InvalidKey` |
+| タグの不一致、鍵の展開の失敗、RSA の失敗 | `DecryptionFailed` |
+
+呼び出し側がこれをどの応答や結果にするかは、利用箇所の文書に書く。
 
 ## 5. 設計判断の記録
 
@@ -376,6 +436,34 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 - 理由: 拡張の検証が HTTP の取得（最大 5 秒）を含みうる（Wallet Attestation の Status List の取得など）。待つ間コネクションを握ると、プールを使い切る。読み直せば、検証の間に管理者がクライアントを変えても、前提が崩れた認証を通さない。
 - 出どころ: #39、PR #185
 
+### JWE を komainu-jose に RustCrypto の部品で自作する
+
+- 決めたこと: JWE の暗号化と復号を `komainu-jose` に書く。ECDH は `p256` の `ecdh`、AES Key Wrap は `aes` の `Aes128`・`Aes256` で RFC 3394 を実装し、RSA-OAEP は `rsa` と `sha2` を使う。追加の crate に依存しない。
+- 理由: 鍵の型を `SigningKey` と同じ設計にそろえられ、依存が増えない。`rsa` 0.10 は定数時間の `crypto-bigint` を使う。
+- 却下した案: `josekit`（OpenSSL に依存する）、`jose-jwe`（成熟していない）、ECDH に `ring` を使う、AES Key Wrap に `aes-kw` を使う（追加の依存になる）、`RSA1_5`（Bleichenbacher 攻撃）
+- 出どころ: #145、#36、PR #186
+
+### JWE の対応を ECDH-ES・RSA-OAEP-256 と AES-GCM に絞る
+
+- 決めたこと: `alg` は `ECDH-ES`、`ECDH-ES+A128KW`、`ECDH-ES+A256KW`（P-256 だけ）、`RSA-OAEP-256`、`enc` は `A128GCM`、`A256GCM` だけを受け付ける。`A128CBC-HS256` などの CBC-HMAC 系の `enc` は実装しない（RFC 7518 では実装必須だが、見送った）。そのため、RFC 9701 で `enc` を省いた登録（既定値が `A128CBC-HS256`）は拒否する。`crit` は拒否する。JWE JSON Serialization と複数の受信者、P-384・P-521・X25519 の ECDH、`RSA1_5`、`RSA-OAEP`（SHA-1）、`dir`、`A*GCMKW`、`PBES2` は扱わない。
+- 対応するかは、決めていない（起票予定: C-keys-1）。
+- 理由が記録されている却下した案は、`RSA1_5`（Bleichenbacher 攻撃）。ほかは [JWE を komainu-jose に RustCrypto の部品で自作する](#jwe-を-komainu-jose-に-rustcrypto-の部品で自作する)の却下した案にある。
+- 出どころ: #145、PR #186
+
+### JWE の復号の失敗を 1 種類のエラーにする
+
+- 決めたこと: タグの不一致、鍵の展開の失敗、RSA の復号の失敗を区別せず、`DecryptionFailed` にする。
+- 理由: 失敗の理由を外から区別できないようにするため。
+- 出どころ: #145、PR #186
+
+### zip=DEF は許した値だけを読み、認証の後に上限つきで伸長する
+
+- 決めたこと: 圧縮は `DEF` だけで、既定の復号は `zip` を拒否する。読むのは `DecryptOptions::allowed_zip` で許したときだけである。伸長は AES-GCM のタグの検証が通った後にだけ行い、`max_plaintext_len` を超えた時点で止める。`zip` を許すかどうかの検査は鍵の処理より前に行う。圧縮の実装は、ワークスペースにある `miniz_oxide`（`komainu-status-list` も使う）の上限つきの伸長を使う。
+- 理由: 暗号化の前に圧縮すると、攻撃者が平文の一部を操れるとき圧縮後の長さから中身が漏れうる（RFC 8725 §3.6）。そのため既定では受け付けない。
+- 却下した案: `flate2`（追加の依存になる）、既定で `zip` を受け付ける。
+- 対応しないもの: `DEF` 以外の圧縮（RFC 7518 で登録されているのは `DEF` だけ）。VCI 以外の JWE（アクセストークン、Introspection 応答、`JwtVerifier` の復号）の `zip`。
+- 出どころ: #39、PR #193
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
@@ -385,4 +473,5 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 | 外部の KMS / HSM の `KeySealer` を用意するかを決める | #150 |
 | ~~`GrantHandler` と `ClientAuthMethod` をライブラリ利用者へ公開するかを決める~~ 解決: 狭い公開 trait で開いた（§4.11、§5） | #151 |
 | JAR / JARM などの署名の利用 | #41 |
-| ~~JWE（暗号化）への対応~~ 解決: `komainu-jose::jwe` で対応した（[changes/jwe](../changes/jwe/README.md)） | #145 |
+| ~~JWE（暗号化）への対応~~ 解決: `komainu-jose::jwe` で対応した（[§4.21](#421-jwe-の暗号化と復号)） | #145 |
+| JWE の `A128CBC-HS256` などの CBC-HMAC 系の `enc` に対応するかを決める。RFC 7518 では実装必須だが実装しておらず、RFC 9701 で `enc` を省いた Introspection 応答の暗号化の登録は拒否している（§5）（起票予定: C-keys-1） | C-keys-1 |
