@@ -71,6 +71,9 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | 保留 | SAML 2.0 アサーション（RFC 7522） | 保留。XML 署名の検証が要るため。需要が出たら RFC 7521 の共通部分に足す |
 
 ## 旧文書との対応
+
+### M1
+
 旧文書はタグ `design-docs-m1` で開ける（`git show design-docs-m1:docs/design/<旧パス>`、または GitHub でタグを選ぶ）。
 | 旧文書 | 出どころ | 新しい節 | 参照している開いた Issue |
 |---|---|---|---|
@@ -129,3 +132,10 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | `token-revocation/` | PR #13 | [tokens §4.6 失効](tokens/README.md#46-失効)、[tokens §5 設計判断の記録](tokens/README.md#5-設計判断の記録) | |
 | `token-revocation/README.md` U-1 | #92 | [tokens §6 未対応と今後](tokens/README.md#6-未対応と今後) | #92 |
 | `changes/consolidate-design-docs/` | #111 | [運用](README.md#運用) | |
+
+### M2
+
+旧文書はタグ `design-docs-m2` で開ける（`git show design-docs-m2:docs/design/changes/<旧パス>`、または GitHub でタグを選ぶ）。
+| 旧文書 | 出どころ | 新しい節 | 参照している開いた Issue |
+|---|---|---|---|
+（T2〜T12 で行を足す）
