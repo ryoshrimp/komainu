@@ -5,7 +5,7 @@
 SD-JWT VC and mdoc, to the features that scenarios with a high level of security need. This page lists
 the requirements that concern a **Credential Issuer** and its **authorization server** and says
 whether komainu meets them. The requirements of OpenID4VP, of a Wallet or a Verifier, and the whole of
-FAPI 2.0 are out of it. Issue #39 tracks HAIP.
+FAPI 2.0 are out of it.
 
 - Checked on: 2026-12-07, against the code at the commit that adds this file.
 - Keep it current: a pull request that adds or changes a security feature updates the matching

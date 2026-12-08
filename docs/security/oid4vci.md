@@ -34,10 +34,6 @@ wallet's report. The Credential Offer (types, URIs, a store and an endpoint for
 - `Not applicable`: the requirement is for a client, a resource server or an operator, or for a
   feature komainu does not have.
 
-Issue #36 tracks OpenID4VCI as a whole, so a feature that komainu does not have yet is not `Not
-applicable` here. Each such feature has one row with `Gap (#36)`, and the rows share the issue.
-When the Todo of #36 is split into one issue for each feature, the rows are renumbered.
-
 | Section | Requirement | Status | Notes |
 |---|---|---|---|
 | §12.2.1 | The Credential Issuer Identifier is a case sensitive `https` URL with scheme, host, optional port and optional path, and no query or fragment | Met | `CredentialIssuerMetadata::builder(credential_issuer)` and `build()` ([metadata.rs](../../crates/vci/src/metadata.rs)) accept only a canonical URL: the string must equal what the URL parser writes (a lone `/` path may be left off), with no query, fragment or userinfo, and no path segment that starts with `:` or `*` (axum would panic on it). Anything else is `MetadataError::InvalidCredentialIssuer`. Stricter than the specification on those points; looser in that `http` is accepted for `localhost`, `127.0.0.1` and `[::1]`, for development |

@@ -27,7 +27,7 @@ the checklist is for draft-12 only.
   change (`Notes` says which).
 - `Not applicable`: the requirement is for a client, a Client Attester or an ecosystem.
 
-Out of this checklist: the CWT form of a Status List Token and the checks of a resource server. The other items of HAIP are in the [HAIP 1.0 checklist](haip.md), and the tracking issue is #39.
+Out of this checklist: the CWT form of a Status List Token and the checks of a resource server. The other items of HAIP are in the [HAIP 1.0 checklist](haip.md).
 
 Wallet Attestation is off until `[wallet_attestation].clients` (or `KomainuBuilder::wallet_attestation`)
 names at least one wallet and its trust anchors. A wallet is registered by the administrator with its
