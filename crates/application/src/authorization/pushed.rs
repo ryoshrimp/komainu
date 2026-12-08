@@ -225,6 +225,7 @@ impl PushedAuthorizationService {
             },
             deps.clock.now(),
             ttl,
+            deps.config.authorization_request_ttl,
         );
         uow.pushed_authorization_requests()
             .insert(&pushed)

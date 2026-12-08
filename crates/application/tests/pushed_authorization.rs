@@ -42,6 +42,7 @@ fn push_with(
         },
         fx.env.clock.now(),
         ttl,
+        Duration::seconds(600),
     );
     block_on(async {
         let mut uow = fx.env.store.begin().await.unwrap();

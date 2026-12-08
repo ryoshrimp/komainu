@@ -18,7 +18,7 @@ async fn in_memory_store_passes() {
 }
 
 #[test]
-fn forty_four_cases_with_the_documented_names() {
+fn forty_six_cases_with_the_documented_names() {
     let names: Vec<_> = store_cases().iter().map(|case| case.name).collect();
     assert_eq!(
         names,
@@ -52,6 +52,7 @@ fn forty_four_cases_with_the_documented_names() {
             "purge_expired_deletes_deleted_clients_with_related_rows",
             "purge_audit_events_deletes_old_events",
             "concurrent_code_redemption_has_one_winner",
+            "concurrent_mark_used_has_one_winner",
             "private_key_jwt_client_and_jwt_bearer_grant_roundtrip",
             "trusted_issuer_roundtrip",
             "subject_mapping_roundtrip",

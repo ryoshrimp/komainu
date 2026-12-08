@@ -61,7 +61,7 @@ impl PurgeRepository for PgUnitOfWork {
                 .await?;
             let pushed_authorization_requests = self
                 .delete_before(
-                    "DELETE FROM pushed_authorization_requests WHERE expires_at <= $1",
+                    "DELETE FROM pushed_authorization_requests WHERE retain_until <= $1",
                     cutoff,
                 )
                 .await?;

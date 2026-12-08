@@ -49,6 +49,7 @@ mod test_support {
                 scope: scopes("read write"),
                 dpop_jkt: None,
                 issuer_state: None,
+                request_uri_hash: None,
                 resources: vec![res("https://a.example"), res("https://b.example")],
                 authorization_details: AuthorizationDetails::none(),
                 state: None,
