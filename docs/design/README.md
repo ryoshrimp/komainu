@@ -3,10 +3,10 @@
 ## 領域
 | 領域 | 内容 |
 |---|---|
-| [core/](core/README.md) 認可サーバーのコア | ドメインモデル、port と adapter、認可コード・クライアントクレデンシャル・リフレッシュトークン、ログイン・同意・セッション、監査、サーバーと管理 CLI |
+| [core/](core/README.md) 認可サーバーのコア | ドメインモデル、port と adapter、認可コード・クライアントクレデンシャル・リフレッシュトークン、ログイン・同意・セッション、監査、サーバーと管理 CLI、PAR（RFC 9126）、RAR（RFC 9396）、ソケットの引き継ぎ |
 | [clients/](clients/README.md) クライアント登録と認証 | 動的クライアント登録（RFC 7591 / 7592）、Client ID Metadata Document、登録ポリシーの検査、自己申告のクライアントの画面の警告と認可エラーの保留、JWT アサーション（`private_key_jwt`、`jwt-bearer` グラント、信頼する発行者） |
-| [tokens/](tokens/README.md) トークン | アクセストークンの形式（opaque と JWT）、audience と Resource Indicators（RFC 8707）、Introspection（RFC 7662）と JWT 形式の応答（RFC 9701）、失効（RFC 7009） |
-| [metadata/](metadata/README.md) 認可サーバーメタデータ | `GET /.well-known/oauth-authorization-server`（RFC 8414）のメンバーと出どころ、運用者が書くメンバー、`signed_metadata`、パスを持つ issuer |
+| [tokens/](tokens/README.md) トークン | アクセストークンの形式（opaque と JWT）、audience と Resource Indicators（RFC 8707）、Introspection（RFC 7662）と JWT 形式の応答（RFC 9701）、失効（RFC 7009）、`authorization_details`（RFC 9396）の JWT と Introspection への反映 |
+| [metadata/](metadata/README.md) 認可サーバーメタデータ | `GET /.well-known/oauth-authorization-server`（RFC 8414）のメンバーと出どころ、運用者が書くメンバー、`signed_metadata`、パスを持つ issuer（PAR・RAR のメンバーを含む） |
 | [keys/](keys/README.md) 署名鍵と JOSE | AS の署名鍵の生成・暗号化保存・ローテーション・`GET /jwks`、グラント種別と認証方式の内部レジストリ、`komainu-jose`（JWS・JWK・JWT） |
 | [resource-server/](resource-server/README.md) リソースサーバー | `komainu-resource-server`（`BearerLayer`、JWT と Introspection の検証器）、RFC 9728 のメタデータ、MCP サーバーの example・結合確認・手引き |
 | [library/](library/README.md) ライブラリ facade | facade crate `komainu` と `KomainuBuilder`、feature と crate の構成、`ScreenRenderer` による画面の差し替え、`komainu-testkit`、公開順の検証 |
@@ -138,4 +138,12 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 旧文書はタグ `design-docs-m2` で開ける（`git show design-docs-m2:docs/design/changes/<旧パス>`、または GitHub でタグを選ぶ）。
 | 旧文書 | 出どころ | 新しい節 | 参照している開いた Issue |
 |---|---|---|---|
-（T2〜T12 で行を足す）
+| `crate-boundaries/` | #213, #214, PR #215, PR #216, PR #217, PR #218 | [core §4.24 ソケットの引き継ぎ](core/README.md#424-ソケットの引き継ぎ)、[core §5 ソケットの引き継ぎに `listenfd` を使い、テストは親が bind したソケットを渡す](core/README.md#ソケットの引き継ぎに-listenfd-を使いテストは親が-bind-したソケットを渡す)、[core §5 server の設定を節ごとのファイルに分ける](core/README.md#server-の設定を節ごとのファイルに分ける) | |
+| `par-request-uri-one-time-at-completion/` | #202, #197, PR #212 | [core PAR 一回限りを認可の完了時に強制する](core/par.md#一回限りを認可の完了時に強制する)、[core PAR 設計判断の記録](core/par.md#一回限りの強制を認可の完了時に行う) | |
+| `pkce-missing-verifier-error/` | #39, PR #192 | [core §4.20 PKCE](core/README.md#420-pkce)、[core §5 `code_verifier` の欠落と形式の誤りを、コードを探す前に弾く](core/README.md#code_verifier-の欠落と形式の誤りをコードを探す前に弾く) | |
+| `refresh-token-rotation/` | #200, #39, #143, PR #201 | [core §4.7 クライアントクレデンシャルとリフレッシュトークン](core/README.md#47-クライアントクレデンシャルとリフレッシュトークン)、[core §5 リフレッシュトークンは、送信者制約がなければローテーションし、最大寿命を足す](core/README.md#リフレッシュトークンは送信者制約がなければローテーションし最大寿命を足す)、[core §6 未対応と今後](core/README.md#6-未対応と今後) | |
+| `rfc9126-par/` | #31, #41, PR #176 | [core §4.22 PAR](core/README.md#422-pushed-authorization-requestsrfc-9126)、[core PAR 振る舞いの決定](core/par.md#振る舞いの決定)、[core PAR 設計判断の記録](core/par.md#設計判断の記録)、[metadata §4.2 メンバーと出どころ](metadata/README.md#42-メンバーと出どころ) | |
+| `rfc9396-rar/` | #31, #36, PR #173 | [core §4.23 RAR](core/README.md#423-rich-authorization-requestsrfc-9396)、[core RAR 振る舞いの決定](core/rar.md#振る舞いの決定)、[core RAR 設計判断の記録](core/rar.md#設計判断の記録)、[tokens §4.10 authorization_details](tokens/README.md#410-authorization_detailsrfc-9396)、[clients §4.3 クライアントメタデータの検証](clients/README.md#43-クライアントメタデータの検証)、[metadata §4.2 メンバーと出どころ](metadata/README.md#42-メンバーと出どころ) | |
+| `rfc9396-rar/README.md` §2.2 | #172 | [core RAR やらないこと](core/rar.md#やらないこと)、[core §6 未対応と今後](core/README.md#6-未対応と今後) | #172 |
+| `rfc9396-rar/README.md` §4.3 | #172 | [core RAR port と設定](core/rar.md#port-と設定)、[core §6 未対応と今後](core/README.md#6-未対応と今後) | #172 |
+| `rfc9396-rar/README.md` §4.6 | #171 | [tokens §4.10 authorization_details](tokens/README.md#410-authorization_detailsrfc-9396)、[tokens §6 未対応と今後](tokens/README.md#6-未対応と今後) | #171 |

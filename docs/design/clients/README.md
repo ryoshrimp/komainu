@@ -1,6 +1,6 @@
 # クライアント登録と認証の設計
 
-- 最終更新: 2026-12-01
+- 最終更新: 2026-12-08
 - 関連仕様: [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)（動的クライアント登録）、[RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)（登録の管理）、[draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/03/)、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.11.2、[RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)・[RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)（JWT アサーション）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-reqwest`、`komainu-adapter-postgres`、`komainu-server`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)
@@ -120,8 +120,9 @@ flowchart LR
 - `contacts`: 0〜10 件で、各 1〜320 文字。`software_id`、`software_version`: 1〜255 文字。
 - 言語タグ付きのメンバー（`client_name#ja` など）: `client_name`、`client_uri`、`logo_uri`、`tos_uri`、`policy_uri` で受け、タグは BCP 47 として小文字にそろえる。大文字小文字だけが違う重複は不正。
 - サーバーが決めるメンバー（`client_id`、`client_secret`、`registration_access_token`、`registration_client_uri`、`client_id_issued_at`、`client_secret_expires_at`）は登録時に無視する。`skip_consent`、`introspection_allowed`、`allowed_origins` のような komainu 独自の項目も無視し、偽・空に固定する。
+- `require_pushed_authorization_requests`: 真偽値で、省略時は偽。ほかの型は `invalid_client_metadata`、CIMD では文書を拒否する。詳細は [core の PAR](../core/par.md#par-の必須化)。
 - アクセストークンの形式、audience、署名アルゴリズム: `[registration]` の `access_token_format`、`access_token_audiences`、`access_token_signing_alg` を全クライアントに適用する。クライアントは選べない。
-- `authorization_details_types`（RFC 9396）: 文字列の配列で、各値は `AuthorizationDetailType` として正しく、20 件以下。サーバーが対応していない値と、`[registration]` の `allowed_authorization_details_types`（省略時は対応するすべて）にない値は `invalid_client_metadata`。応答には常に含め、省略時は `[]`。CIMD では同じメンバーを、対応していて許可された値に絞り（先頭 20 件で打ち切り）、文書は拒否しない。管理 CLI は `client create` / `client update` の `--authorization-details-types "a b"`（update で `""` なら空にし、省略すれば現状維持）。設計は [changes/rfc9396-rar](../changes/rfc9396-rar/README.md)。
+- `authorization_details_types`（RFC 9396）: 文字列の配列で、各値は `AuthorizationDetailType` として正しく、20 件以下。サーバーが対応していない値と、`[registration]` の `allowed_authorization_details_types`（省略時は対応するすべて）にない値は `invalid_client_metadata`。応答には常に含め、省略時は `[]`。CIMD では同じメンバーを、対応していて許可された値に絞り（先頭 20 件で打ち切り）、文書は拒否しない。管理 CLI は `client create` / `client update` の `--authorization-details-types "a b"`（update で `""` なら空にし、省略すれば現状維持）。管理 API で対応していない値を渡すと `AdminError::UnsupportedAuthorizationDetailsType` で、CLI は使い方の誤り（終了コード 2）として報告する。`authorization_details` の検査と使われ方は [core の RAR](../core/rar.md#振る舞いの決定) が書く。
 
 ### 4.4 更新と削除
 

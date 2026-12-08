@@ -1,7 +1,7 @@
 # 認可サーバーメタデータの設計
 
-- 最終更新: 2026-12-01
-- 関連仕様: [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（認可サーバーメタデータ）、[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)（認可応答の `iss`）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 5646](https://www.rfc-editor.org/rfc/rfc5646)（言語タグ）
+- 最終更新: 2026-12-08
+- 関連仕様: [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（認可サーバーメタデータ）、[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)（認可応答の `iss`）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 5646](https://www.rfc-editor.org/rfc/rfc5646)（言語タグ）、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（RAR）
 - 関連 crate: `komainu-application`、`komainu-http`、`komainu-server`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[keys](../keys/README.md)
 
@@ -83,6 +83,7 @@
 | `authorization_response_iss_parameter_supported` | `true`（RFC 9207） | 常にある |
 | `dpop_signing_alg_values_supported` | `["ES256", "RS256"]`（RFC 9449 §5.1） | 常にある |
 | `scopes_supported` | `[[scopes]]` の順 | スコープがない、または `publish_scopes = false` なら省く |
+| `authorization_details_types_supported` | 対応する `type`（`AuthorizationDetailsPolicy::supported_types()`、RFC 9396 §10） | 1 つ以上あるときだけ（[core の RAR](../core/rar.md#port-と設定)） |
 | `client_id_metadata_document_supported` | `true` | CIMD が有効なときだけ |
 | `service_documentation`、`ui_locales_supported`、`op_policy_uri`、`op_tos_uri` | 運用者の設定 | 設定したものだけ |
 | `signed_metadata` | 署名した JWT | 有効で署名できたときだけ。最後に置く |

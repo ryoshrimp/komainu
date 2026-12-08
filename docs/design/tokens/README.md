@@ -1,7 +1,7 @@
 # トークンの設計
 
-- 最終更新: 2026-12-01
-- 関連仕様: [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)（Resource Indicators）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Token Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)（Token Revocation）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（セキュリティ BCP）
+- 最終更新: 2026-12-08
+- 関連仕様: [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)（Resource Indicators）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Token Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)（Token Revocation）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（セキュリティ BCP）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（Rich Authorization Requests）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-jose`、`komainu-adapter-postgres`、`komainu-server`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)
 
@@ -25,6 +25,7 @@
 - `resource`（RFC 8707）の受け付け、対象 resource の認可要求・同意・認可コード・グラントへの記録、トークンごとの audience の決定と保存
 - `POST /introspect`（RFC 7662）と、呼び出し元の権限 `introspection_allowed`、呼び出し元の resource の一覧 `introspection_resources`
 - `Accept: application/token-introspection+jwt` による JWT 形式の応答（RFC 9701）と、クライアントごとの署名アルゴリズム `introspection_signed_response_alg`
+- `authorization_details`（RFC 9396）の JWT アクセストークンと Introspection への反映、`locations` の audience への反映（§4.10）
 - `POST /revoke`（RFC 7009）
 - DCR と CIMD のクライアントのアクセストークンの形式と署名アルゴリズムを、サーバー設定で選ぶこと
 - 管理 CLI の項目（`--access-token-format` など）と、起動時の警告
@@ -96,6 +97,7 @@ flowchart LR
 | `jti` | 乱数 16 バイトの UUID v4 |
 | `client_id` | 発行先のクライアント |
 | `scope` | 空白区切り。空なら省く |
+| `authorization_details` | 発行した要素（RFC 9396）の配列。なければ省く（§4.10） |
 
 `client_credentials` の `sub` は `client_id` そのままである。リソースサーバーは `sub == client_id` のとき、利用者のトークンではないと見分けられる。
 
@@ -214,6 +216,7 @@ JWT のハッシュも `access_tokens` に保存するので、`/revoke`、認�
 | `iss` | issuer |
 | `aud` | 保存した audience 全件。1 件は文字列、2 件以上は配列 |
 | `jti` | JWT のときだけ。ペイロードを署名なしで読む（`jwt::peek_unverified`。ハッシュの一致で発行元が保証される） |
+| `authorization_details` | 発行した要素の配列。なければ省く（§4.10） |
 
 `username` と `nbf` は返さない。応答に秘密（トークン、ハッシュ、client secret）を含めない。`aud` を JWT から読まず保存した値から返すので、不透明トークンも同じ形で答えられる。
 
@@ -350,6 +353,24 @@ DCR（RFC 7591）と CIMD のクライアントは、既定では常に opaque �
 `section` は `"registration"` か `"client_metadata_document"` である。`ApplicationConfigError` は `#[non_exhaustive]` でなく、変種の追加は破壊的な変更である。`komainu-server` は `Settings::from_config` 経由で終了コード 2 にする。`access_token_audiences` の件数の上限（10）と重複の検査も、起動時に行う（→ [clients §4.9](../clients/README.md#49-ポリシーの設定と検査)）。
 
 MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e2e/run.sh` は、この形式の組み合わせの動作を確かめる（→ [resource-server §4.10](../resource-server/README.md#410-結合確認)）。
+
+### 4.10 authorization_details（RFC 9396）
+
+認可要求とトークン要求で受け付けた `authorization_details` の検査、同意、絞り込みは [core の RAR](../core/rar.md#振る舞いの決定) が書く。ここでは、発行したトークンへの反映と、audience との関係を書く。
+
+- **JWT アクセストークン**: 発行した要素（なければ省く）を、トップレベルのクレーム `authorization_details` に JSON の配列として入れる（RFC 9396 §9.1）。クレームに入れる要素は、要素の `locations` が `aud` に含まれるかを見ずに、発行した全要素である。`komainu-resource-server` の検証結果（`VerifiedToken`）は、JWT のクレームと Introspection の応答から `authorization_details` を読んで持つが、リソースサーバーが自分で `locations` と `aud` を照らし合わせる（audience に関係する要素だけに絞る RECOMMENDED は #171）。
+- **Introspection**: 有効な応答（JSON と JWT 形式の `token_introspection`）に、空でなければ `authorization_details` を入れる。audience による絞り込み（§4.4）は変えない。
+- **目安の大きさ**: audience 10 件（各 255 バイト）と 2048 バイトの `authorization_details` を持つ RS256 の JWT が 8192 バイトに収まる。超えたら §4.1 のとおり `server_error` である。
+- **`locations` と audience**: 認可要求の `locations` は `resource` と同じ許可リストで検査し、対象 resource に足す（同意画面と認可コードの対象 resource に反映する。同意の記憶には入れない）。トークン要求の audience は次のとおりになる。
+
+  | トークン要求の `resource` | 発行する要素の `locations` | audience |
+  |---|---|---|
+  | あり | あり・なし | `resource` の値（§4.2 の規則）。`locations` は足さない |
+  | なし | あり | `locations` の和集合。認可要求で `resource` に指定しただけの値は入らない（欲しければ `resource` を指定する） |
+  | なし | なし | §4.2 の規則（候補が 1 件ならそれ、2 件以上は `invalid_target`、JWT で空なら `invalid_target`） |
+
+  `resource` を指定したとき、発行する要素の `locations` が audience に含まれなくても発行する。`locations` は要素の中身として運ぶ。`client_credentials` と `jwt-bearer` の候補は今までどおりクライアントの許可リストで、`locations` を渡すだけである。
+- 監査 `token.issued` の detail には、要素の `type` を重複なく並べた `authorization_details_types` が入る。要素の中身は残さない。
 
 ## 5. 設計判断の記録
 
@@ -561,3 +582,4 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 | resource に応じて scope を縮小するかを決める | #146 |
 | アクセストークンの有効期間をクライアントごとに持たせるかを決める | #144 |
 | ~~JWT アクセストークンと JWT 形式の Introspection 応答の暗号化に対応するかを決める~~ 解決: 対応した（[changes/jwe](../changes/jwe/README.md)） | #145 |
+| JWT アクセストークンの `authorization_details` を、トークンの audience に関係する要素だけに絞る（RFC 9396 §9.1 の RECOMMENDED）。`locations` のない要素の扱いも決める | #171 |
