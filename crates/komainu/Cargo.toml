@@ -17,14 +17,22 @@ std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]
 vci = [
     "dep:komainu-vci",
-    "dep:komainu-vc-http",
     "komainu-vci/qr",
+    "dep:komainu-vc-http",
+    "dep:komainu-sd-jwt",
+    "dep:komainu-resource-server",
     "komainu-vc-postgres?/vci",
 ]
-mdoc = ["vci", "komainu-vci/mdoc"]
+mdoc = ["vci", "komainu-vci/mdoc", "dep:komainu-mdoc", "dep:komainu-cose"]
+status-list = [
+    "vci",
+    "komainu-vci/status-list",
+    "komainu-vc-http/status-list",
+    "dep:komainu-status-list",
+    "komainu-vc-postgres?/status-list",
+]
 # `komainu::jose::x509::test_util` (a throwaway CA) for tests and examples.
 test-util = ["komainu-jose/test-util"]
-status-list = ["vci", "komainu-vci/status-list", "dep:komainu-status-list", "komainu-vc-http/status-list", "komainu-vc-postgres?/status-list"]
 
 [dependencies]
 komainu-domain.workspace = true
@@ -41,7 +49,14 @@ komainu-vci = { workspace = true, optional = true }
 komainu-vc-postgres = { workspace = true, optional = true }
 komainu-vc-http = { workspace = true, optional = true }
 komainu-status-list = { workspace = true, optional = true }
+komainu-sd-jwt = { workspace = true, optional = true }
+komainu-mdoc = { workspace = true, optional = true }
+komainu-cose = { workspace = true, optional = true }
 thiserror.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [[example]]
 name = "minimal"
@@ -62,6 +77,14 @@ required-features = ["http", "std", "vci"]
 [[example]]
 name = "mdoc_issuance"
 required-features = ["http", "std", "mdoc", "test-util"]
+
+[[test]]
+name = "facade_paths"
+required-features = ["http", "postgres", "std", "reqwest", "vci", "mdoc", "status-list"]
+
+[[test]]
+name = "vci_minimal"
+required-features = ["vci"]
 
 [[test]]
 name = "credential_keys"

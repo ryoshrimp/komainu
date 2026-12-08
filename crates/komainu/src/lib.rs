@@ -9,12 +9,12 @@
 //! | Feature | Enables |
 //! |---|---|
 //! | `std` (default) | [`adapter_std`]: system clock, OS randomness, Argon2id hasher; builder defaults |
-//! | `postgres` (default) | [`adapter_postgres`]: the PostgreSQL store; with `vci` or `status-list`, the PostgreSQL stores of `komainu-vc-postgres` (not re-exported) |
+//! | `postgres` (default) | [`adapter_postgres`]: the PostgreSQL store; with `vci`, also `vc_postgres` (`komainu-vc-postgres`: the PostgreSQL stores of the Credential Issuer, and with `status-list` the Status List store) |
 //! | `http` (default) | [`http`]: the axum router and the screens; [`Komainu::router`]; [`resource_server`]: Bearer token helpers and protected resource metadata (without the `jwt` and `introspection` verifiers) |
 //! | `reqwest` (default) | [`adapter_reqwest`]: SSRF-safe fetchers of `jwks_uri`, client ID metadata documents and Status List Tokens; the builder's default fetchers |
-//! | `vci` | `vci`: `komainu-vci` (Credential Issuer metadata, Nonce Endpoint, Credential Endpoint for SD-JWT VC, the Deferred Credential and Notification Endpoints, and the Credential Offer with its QR code), with its feature `qr` |
+//! | `vci` | `vci` (`komainu-vci`: Credential Issuer metadata, Nonce Endpoint, Credential Endpoint for SD-JWT VC, the Deferred Credential and Notification Endpoints, and the Credential Offer with its QR code), `vc_http` (`komainu-vc-http`: their axum routers), `sd_jwt` (`komainu-sd-jwt`) and [`resource_server`] |
 //! | `status-list` | `status_list`: `komainu-status-list` (Token Status List, draft-ietf-oauth-status-list-21), and `CredentialEndpointBuilder::status_list` of `vci` |
-//! | `mdoc` | `mso_mdoc` Credentials (ISO/IEC 18013-5 mdoc): `komainu-vci/mdoc`, with `vci`; `StoreCredentialSigner::mdoc` |
+//! | `mdoc` | `mso_mdoc` Credentials (ISO/IEC 18013-5 mdoc): `mdoc` (`komainu-mdoc`) and `cose` (`komainu-cose`), with `vci`; `StoreCredentialSigner::mdoc` |
 //! | `test-util` | [`jose`]`::x509::test_util`: a throwaway CA for tests and examples |
 //!
 //! The router is built for axum 0.8; add `axum = "0.8"` to your own dependencies to merge or
@@ -65,6 +65,8 @@
 //! # }
 //! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 mod builder;
 #[cfg(feature = "vci")]
 mod credential_signer;
@@ -76,32 +78,56 @@ pub use komainu_domain as domain;
 pub use komainu_jose as jose;
 
 #[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub use komainu_adapter_std as adapter_std;
 
 #[cfg(feature = "postgres")]
+#[cfg_attr(docsrs, doc(cfg(feature = "postgres")))]
 pub use komainu_adapter_postgres as adapter_postgres;
 
-// Enabled for the features `vci` and `status-list`; the stores are used from `komainu-vc-postgres`.
-#[cfg(feature = "postgres")]
+// `postgres` enables `komainu-vc-postgres`, which has no types without `vci`; it is
+// re-exported as `vc_postgres` only when both are on. This keeps the dependency used otherwise.
+#[cfg(all(feature = "postgres", not(feature = "vci")))]
 use komainu_vc_postgres as _;
 
-// Enabled for the feature `vci`; the routers are used from `komainu-vc-http`.
-#[cfg(feature = "vci")]
-use komainu_vc_http as _;
-
 #[cfg(feature = "reqwest")]
+#[cfg_attr(docsrs, doc(cfg(feature = "reqwest")))]
 pub use komainu_adapter_reqwest as adapter_reqwest;
 
 #[cfg(feature = "http")]
+#[cfg_attr(docsrs, doc(cfg(feature = "http")))]
 pub use komainu_http as http;
 
-#[cfg(feature = "http")]
+#[cfg(any(feature = "http", feature = "vci"))]
+#[cfg_attr(docsrs, doc(cfg(any(feature = "http", feature = "vci"))))]
 pub use komainu_resource_server as resource_server;
 
 #[cfg(feature = "vci")]
+#[cfg_attr(docsrs, doc(cfg(feature = "vci")))]
 pub use komainu_vci as vci;
 
+#[cfg(feature = "vci")]
+#[cfg_attr(docsrs, doc(cfg(feature = "vci")))]
+pub use komainu_vc_http as vc_http;
+
+#[cfg(feature = "vci")]
+#[cfg_attr(docsrs, doc(cfg(feature = "vci")))]
+pub use komainu_sd_jwt as sd_jwt;
+
+#[cfg(all(feature = "postgres", feature = "vci"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "postgres", feature = "vci"))))]
+pub use komainu_vc_postgres as vc_postgres;
+
+#[cfg(feature = "mdoc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
+pub use komainu_mdoc as mdoc;
+
+#[cfg(feature = "mdoc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
+pub use komainu_cose as cose;
+
 #[cfg(feature = "status-list")]
+#[cfg_attr(docsrs, doc(cfg(feature = "status-list")))]
 pub use komainu_status_list as status_list;
 
 pub use komainu_application::{

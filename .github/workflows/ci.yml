@@ -62,6 +62,7 @@ jobs:
       - run: cargo clippy -p komainu-resource-server --all-targets --all-features -- -D warnings
       - run: cargo clippy -p komainu-vci --all-targets -- -D warnings
       - run: cargo clippy -p komainu --all-targets --features vci -- -D warnings
+      - run: cargo clippy -p komainu --all-targets --no-default-features --features vci -- -D warnings
       - run: cargo clippy -p komainu --all-targets --all-features -- -D warnings
       - name: komainu-resource-server without features depends on neither reqwest nor komainu-jose
         run: |
@@ -155,6 +156,8 @@ jobs:
       - run: cargo test -p komainu --features mdoc,test-util
       - run: cargo test -p komainu --no-default-features --features http,std,test-util --test wallet_attestation
       - run: cargo check -p komainu --features status-list
+      - run: cargo check -p komainu --no-default-features --features vci
+      - run: cargo test -p komainu --no-default-features --features vci --test vci_minimal
       - run: cargo check -p komainu-vc-postgres --features vci
       - run: cargo check -p komainu-vc-postgres --features status-list
 

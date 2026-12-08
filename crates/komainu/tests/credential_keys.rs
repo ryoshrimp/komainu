@@ -15,10 +15,10 @@ use komainu::application::{AuditActor, port::BoxFuture};
 use komainu::http::HttpConfig;
 use komainu::jose::jws::{self, SignOptions};
 use komainu::jose::x509::test_util::{DsOptions, TestCa, TestCurve};
+use komainu::mdoc::{IssuerSigned, Value};
 use komainu::resource_server::{
     BearerConfig, BearerLayer, BearerToken, TokenVerifier, VerifiedToken, VerifyError,
 };
-use komainu::vci::mdoc::{IssuerSigned, Value};
 use komainu::vci::{
     CredentialConfiguration, CredentialData, CredentialDataError, CredentialDataRequest,
     CredentialDataSource, CredentialEndpoint, CredentialIssuance, CredentialIssuerMetadata,

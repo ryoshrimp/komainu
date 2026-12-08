@@ -23,6 +23,10 @@ a breaking change bumps the minor version.
   `axum` of `komainu-status-list`, and the dependencies of `komainu-vci` on axum and
   `komainu-resource-server` (with its re-exports of `BearerLayer` and `VerifiedToken`) are gone.
   The feature `vci` of `komainu` enables the crate.
+- `komainu`: every public crate a feature pulls in is re-exported at the top level, as the crate
+  name without `komainu-` and with `_`: `vc_http` and `sd_jwt` (feature `vci`; `vc_postgres` too
+  with `postgres`), `mdoc` and `cose` (feature `mdoc`), and `resource_server` with `vci` as well as
+  `http`.
 - `komainu-vci` has the features `qr`, `mdoc`, `status-list` and `test-util` only. The Credential
   Endpoint, the Deferred Credential and Notification Endpoints and the Credential Offer need no
   feature, and `komainu-sd-jwt` and `tracing` are dependencies of the crate. The feature `mdoc`
@@ -213,8 +217,8 @@ a breaking change bumps the minor version.
   [docs/security/status-list.md](docs/security/status-list.md)
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
 - `komainu-vci` has the feature `status-list`: `CredentialEndpointBuilder::status_list` takes a
-  `StatusListManager` (the crate `komainu-status-list` is re-exported as the module
-  `komainu_vci::status_list`), and the Credential Endpoint gives every Credential (each one of a
+  `StatusListManager` (the crate `komainu-status-list` is `komainu::status_list` in the facade),
+  and the Credential Endpoint gives every Credential (each one of a
   batch) its own Status List entry, writes `status.status_list` (`idx` and `uri`) and records who
   it was issued to, so that the application can revoke it later
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
@@ -277,7 +281,7 @@ a breaking change bumps the minor version.
   is the key of the `jwt` proof (P-256), the signing algorithm of the configuration must list -7 or -9
   (ES256), and the MSO carries a Token Status List reference when `status_list` is set. A `Pending`
   answer, the Deferred Credential Endpoint and the `notification_id` work for `mso_mdoc` too. The
-  crate `komainu-mdoc` is re-exported as `komainu_vci::mdoc`.
+  crate `komainu-mdoc` is `komainu::mdoc` in the facade.
 - Keys and certificates for signing Credentials: `CredentialKeyService` (in `komainu-application`)
   makes an ES256 key inside the store (sealed with the `KeySealer`), returns the CSR, and attaches
   the certificate chain that your CA (for mdoc, the IACA) issued after validating it against the

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use komainu::vci::mdoc::Value as CborValue;
+use komainu::mdoc::Value as CborValue;
 use komainu::vci::{
     BoxFuture, CredentialData, CredentialDataError, CredentialDataRequest, CredentialDataSource,
     CredentialIssuance, Pending,

@@ -52,12 +52,6 @@ pub use jwt_vc_issuer::JwtVcIssuerMetadata;
 pub use key_attestation::{AttestationStatus, KeyAttestation};
 pub use komainu_jose::VerifyingKey;
 pub use komainu_jose::{CertificateChain, SigningKey};
-#[cfg(feature = "mdoc")]
-#[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
-pub use komainu_mdoc as mdoc;
-#[cfg(feature = "status-list")]
-#[cfg_attr(docsrs, doc(cfg(feature = "status-list")))]
-pub use komainu_status_list as status_list;
 pub use metadata::{CredentialIssuerMetadata, CredentialIssuerMetadataBuilder};
 pub use nonce::{NonceIssuer, NonceKey};
 pub use offer::{
