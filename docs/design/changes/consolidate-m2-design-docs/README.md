@@ -289,15 +289,15 @@ M1 と同じ扱いにする。
 | `oid4vci.md` §8.2 の `di_vp` の行 | `Gap (#36)` | `Gap (#<C-security-1>)`。タイトル案「Credential Request の `di_vp` proof に対応するかを決める（OpenID4VCI 1.0 §8.2）」 | §4.10 | C-security-1 |
 | `oid4vci.md` App. F の `x5c`、`kid`（DID）、`trust_chain` の行 | `Gap (#36)` | `Gap (#<C-security-2>)`。タイトル案「jwt proof の鍵を `x5c`・`kid`（DID）・`trust_chain` で示す方式に対応するかを決める（OpenID4VCI 1.0 付録 F）」 | §4.10 | C-security-2 |
 | `oid4vci.md` §7 の行の「The `DPoP-Nonce` header is a Gap (#32)」 | `#32` | 「…is a Gap (#<C-security-3>)」。タイトル案「Nonce エンドポイントで `DPoP-Nonce` ヘッダーを返す（OpenID4VCI 1.0 §7.2）」 | §4.10 | C-security-3 |
-| `rfc9449.md` §9 の行と `### Out of scope` の「A nonce at the resource server」 | `Not implemented` | `Gap (#<C-security-4>)`。`### Out of scope` の項目は消す。タイトル案「リソースサーバーが DPoP の nonce を出すかを決める（RFC 9449 §9 MAY）」 | §4.10（Notes の旧文書へのリンクの付け替えは T13） | C-security-4 |
-| `README.md`（`docs/security/`）の索引の OpenID4VCI と RFC 9449 の行の Open gaps | `#36`、`—` | 起票した Issue の番号 | §4.10 | — |
+| `rfc9449.md` §9 の行、§7.1 の行の「`use_dpop_nonce` is not sent: the resource server has no nonce (§9)」、`### Out of scope` の「A nonce at the resource server」 | `Not implemented`（古い。RS の DPoP-Nonce は PR #190 で実装済み: `komainu-resource-server` の `DpopNonces`、`DpopConfig::with_nonces`、Credential Endpoint が使う） | §9 の行を `Met` にし、Notes に今の振る舞いを書く。§7.1 の行の該当の文を今の振る舞い（nonce を設定したとき `use_dpop_nonce` と `DPoP-Nonce` を返す）に直す。`### Out of scope` の項目を消す。Notes の旧文書へのリンクは T13 で付け替える | T12 | — |
+| `README.md`（`docs/security/`）の索引の OpenID4VCI の行の Open gaps | `#36` | 起票した Issue の番号 | §4.10 | — |
 | `oid4vci.md` 冒頭の「Issue #36 tracks OpenID4VCI as a whole…」の段落（3 文） | #36 が全体を追う説明 | 段落を消す（行ごとに Issue を持つので不要） | T12 | — |
 | `haip.md` 冒頭の「Issue #39 tracks HAIP.」 | 閉じた #39 | 文を消す | T12 | — |
 | `wallet-attestation.md` 冒頭の「…, and the tracking issue is #39.」 | 閉じた #39 | 「, and the tracking issue is #39」を消す | T12 | — |
 | ルートの `README.md` の cnf の項の「The authorization server does not issue such tokens yet (DPoP, #32)」 | 古い（DPoP は実装済み） | 今の振る舞い（AS は DPoP トークンを発行し、`BearerLayer` の DPoP モードで受ける）に合わせて直す。`#32` を消す | T12 | — |
 | ルートの `README.md` のそのほかの閉じた Issue への言及（`#38` など） | 出どころとしての言及 | 機能の出どころとして挙げているだけなら残す。「未対応」「今後」の意味で挙げていれば直す | T12 | — |
 
-ラベルは C-security-1・2・4 が `question`、3 が `enhancement`。`candidates.md` の「記載した新しい節」には、直す行（`docs/security/<ファイル>` の §）を書く。
+ラベルは C-security-1・2 が `question`、3 が `enhancement`。（RS の nonce は実装済みとわかったので、C-security-4 は欠番とする。）`candidates.md` の「記載した新しい節」には、直す行（`docs/security/<ファイル>` の §）を書く。
 
 **閉じた Issue の検査**（§4.10 の手順 2 の後に行う。PR は除き、閉じた Issue だけを出す）:
 
@@ -448,10 +448,10 @@ graph LR
 ### T12. チェックリストとルートの README
 
 - 依存: T11
-- 対象: `docs/security/README.md`、`docs/security/oid4vci.md`、`docs/security/haip.md`、`docs/security/wallet-attestation.md`、`README.md`、`docs/design/README.md`、`candidates.md`
-- 内容: §4.9 の小節を英語で足す。§4.8 の「直すとき」が T12 の行を直し、候補 C-security-1〜4 を `candidates.md` に書く（Status を変える行は §4.10 で直すので、ここでは変えない）。ルートの `README.md` の `komainu-adapter-reqwest` の行に `StatusListAttestationCheck` を足す（§4.7）。M2 の対応表で、T8 が作った `haip-issuer-checklist/` の行の「新しい節」に `docs/security/README.md` の小節（`../security/README.md#...`）を追記し、§4.6 の #203 の行を足す
+- 対象: `docs/security/README.md`、`docs/security/oid4vci.md`、`docs/security/rfc9449.md`、`docs/security/haip.md`、`docs/security/wallet-attestation.md`、`README.md`、`docs/design/README.md`、`candidates.md`
+- 内容: §4.9 の小節を英語で足す。§4.8 の「直すとき」が T12 の行を直し、候補 C-security-1〜3 を `candidates.md` に書く（Status を変える行は §4.10 で直すので、ここでは変えない）。ルートの `README.md` の `komainu-adapter-reqwest` の行に `StatusListAttestationCheck` を足す（§4.7）。M2 の対応表で、T8 が作った `haip-issuer-checklist/` の行の「新しい節」に `docs/security/README.md` の小節（`../security/README.md#...`）を追記し、§4.6 の #203 の行を足す
 - 完了条件: 既存の索引の表と、チェックリストの §4.8 で T12 が直す箇所以外が変わっていない
-- 検証: `python3 -I scripts/check_md_links.py README.md docs/security/*.md docs/design/README.md` が 0。`git diff --stat HEAD -- docs/security` が `README.md`、`oid4vci.md`、`haip.md`、`wallet-attestation.md` だけを挙げる。`cd site && npm ci && npm run build && npm run check:links` が 0
+- 検証: `python3 -I scripts/check_md_links.py README.md docs/security/*.md docs/design/README.md` が 0。`git diff --stat HEAD -- docs/security` が `README.md`、`oid4vci.md`、`rfc9449.md`、`haip.md`、`wallet-attestation.md` だけを挙げる。`cd site && npm ci && npm run build && npm run check:links` が 0
 
 ### T13. 旧文書の削除とリンクの付け替え
 
