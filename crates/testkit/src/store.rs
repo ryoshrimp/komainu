@@ -675,18 +675,6 @@ impl PushedAuthorizationRequestRepository for InMemoryUnitOfWork {
         };
         ready(Ok(marked))
     }
-
-    fn take(
-        &mut self,
-        request_uri_hash: &TokenHash,
-    ) -> BoxFuture<'_, Result<Option<PushedAuthorizationRequest>, StoreError>> {
-        let taken = self
-            .working
-            .pushed_authorization_requests
-            .remove(request_uri_hash)
-            .map(PushedAuthorizationRequest::from_record);
-        ready(Ok(taken))
-    }
 }
 
 impl AuthorizationCodeRepository for InMemoryUnitOfWork {

@@ -42,7 +42,7 @@ fn push_with(
         },
         fx.env.clock.now(),
         ttl,
-        Duration::seconds(600),
+        config().authorization_request_ttl,
     );
     block_on(async {
         let mut uow = fx.env.store.begin().await.unwrap();
@@ -92,7 +92,7 @@ fn start(
     block_on(fx.authz.start(&ctx(), params, None))
 }
 
-fn assert_invalid_request_uri(result: Result<komainu_application::StartResult, AuthorizeError>) {
+fn assert_invalid_request_uri<T: std::fmt::Debug>(result: Result<T, AuthorizeError>) {
     assert!(
         matches!(
             result,
@@ -171,26 +171,246 @@ fn stored_values_make_the_consent_screen_and_the_code() {
     );
 }
 
+/// Starts from `uri` without a session and returns the request and its CSRF token.
+fn start_pending(
+    fx: &Fixture,
+    client: &ClientId,
+    uri: &str,
+) -> (komainu_domain::AuthorizationRequestId, OpaqueToken) {
+    let started = start(fx, by_uri(client, uri, &[])).unwrap();
+    assert!(
+        matches!(started.outcome, AuthorizeOutcome::LoginRequired { .. }),
+        "{:?}",
+        started.outcome
+    );
+    (request_id(&started.outcome), started.csrf_token.unwrap())
+}
+
+fn log_in(
+    fx: &Fixture,
+    rid: komainu_domain::AuthorizationRequestId,
+    csrf: &OpaqueToken,
+) -> OpaqueToken {
+    block_on(
+        fx.authz
+            .login(&ctx(), rid, csrf, credentials("alice", PASSWORD)),
+    )
+    .unwrap()
+    .session_token
+}
+
+fn resume(
+    fx: &Fixture,
+    rid: komainu_domain::AuthorizationRequestId,
+    session: &OpaqueToken,
+) -> Result<AuthorizeOutcome, AuthorizeError> {
+    block_on(fx.authz.resume(&ctx(), rid, Some(session)))
+}
+
+fn decide(
+    fx: &Fixture,
+    rid: komainu_domain::AuthorizationRequestId,
+    csrf: &OpaqueToken,
+    session: &OpaqueToken,
+    approve: bool,
+) -> Result<String, AuthorizeError> {
+    block_on(fx.authz.decide(&ctx(), rid, csrf, Some(session), approve))
+}
+
+fn used_at_of_pushed_rows(fx: &Fixture) -> Vec<Option<time::OffsetDateTime>> {
+    fx.env
+        .store
+        .state()
+        .pushed_authorization_requests
+        .values()
+        .map(|row| row.used_at)
+        .collect()
+}
+
+fn code_count(fx: &Fixture) -> usize {
+    fx.env.store.state().authorization_codes.len()
+}
+
+fn pending_count(fx: &Fixture) -> usize {
+    fx.env
+        .store
+        .state()
+        .authorization_requests
+        .values()
+        .filter(|r| r.status == komainu_domain::AuthorizationRequestStatus::Pending)
+        .count()
+}
+
 #[test]
-fn request_uri_is_single_use() {
+fn request_uri_can_be_loaded_again_before_the_authorization_completes() {
+    // F-1
     let (fx, client) = setup();
     let uri = push(&fx, &client.id, &[]);
-    assert!(start(&fx, by_uri(&client.id, &uri, &[])).is_ok());
+    let (first, _) = start_pending(&fx, &client.id, &uri);
+    let (second, csrf) = start_pending(&fx, &client.id, &uri);
+    assert_ne!(first, second);
+    assert_eq!(used_at_of_pushed_rows(&fx), [None]);
+    let session = log_in(&fx, second, &csrf);
+    assert!(matches!(
+        resume(&fx, second, &session).unwrap(),
+        AuthorizeOutcome::ConsentRequired { .. }
+    ));
+    let location = decide(&fx, second, &csrf, &session, true).unwrap();
+    assert!(query_param(&location, "code").is_some(), "{location}");
+}
+
+#[test]
+fn request_uri_is_single_use() {
+    // F-2, issuing a code without a prompt
+    let (fx, _) = setup();
+    let mut input = confidential(&ALL_GRANTS);
+    input.skip_consent = true;
+    let trusted = register(&fx, input);
+    let session = session_for(&fx, &trusted.id);
+    let uri = push(&fx, &trusted.id, &[]);
+    let result = start_with(&fx, by_uri(&trusted.id, &uri, &[]), Some(&session)).unwrap();
+    assert!(matches!(result.outcome, AuthorizeOutcome::Redirect { .. }));
+    assert_eq!(code_count(&fx), 1);
+    assert_invalid_request_uri(start_with(
+        &fx,
+        by_uri(&trusted.id, &uri, &[]),
+        Some(&session),
+    ));
+    assert_eq!(code_count(&fx), 1);
+}
+
+#[test]
+fn request_uri_is_used_up_by_an_approval_and_by_a_denial() {
+    // F-2
+    for approve in [true, false] {
+        let (fx, client) = setup();
+        let uri = push(&fx, &client.id, &[]);
+        let (rid, csrf) = start_pending(&fx, &client.id, &uri);
+        let session = log_in(&fx, rid, &csrf);
+        decide(&fx, rid, &csrf, &session, approve).unwrap();
+        assert_eq!(used_at_of_pushed_rows(&fx), [Some(fx.env.clock.now())]);
+        assert_invalid_request_uri(start(&fx, by_uri(&client.id, &uri, &[])));
+    }
+}
+
+#[test]
+fn a_request_made_from_a_used_request_uri_cannot_be_decided() {
+    // F-3
+    for (first_approves, second_approves) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        let (fx, client) = setup();
+        let uri = push(&fx, &client.id, &[]);
+        let (a, csrf_a) = start_pending(&fx, &client.id, &uri);
+        let (b, csrf_b) = start_pending(&fx, &client.id, &uri);
+        let session = log_in(&fx, b, &csrf_b);
+        decide(&fx, b, &csrf_b, &session, first_approves).unwrap();
+        let codes = code_count(&fx);
+        let audits = fx.env.store.audit_events().len();
+        let consents = fx.env.store.state().consents.len();
+        assert_invalid_request_uri(decide(&fx, a, &csrf_a, &session, second_approves));
+        assert_eq!(code_count(&fx), codes);
+        assert_eq!(fx.env.store.audit_events().len(), audits);
+        assert_eq!(fx.env.store.state().consents.len(), consents);
+        assert_eq!(pending_count(&fx), 1, "A stays pending");
+    }
+}
+
+#[test]
+fn resume_of_a_request_from_a_used_request_uri() {
+    // F-3: a consent that covers the request makes `resume` complete it, which fails.
+    let (fx, client) = setup();
+    let uri = push(&fx, &client.id, &[]);
+    let (a, _) = start_pending(&fx, &client.id, &uri);
+    let (b, csrf_b) = start_pending(&fx, &client.id, &uri);
+    let session = log_in(&fx, b, &csrf_b);
+    decide(&fx, b, &csrf_b, &session, true).unwrap();
+    let codes = code_count(&fx);
+    assert_invalid_request_uri(resume(&fx, a, &session));
+    assert_eq!(code_count(&fx), codes);
+    assert_eq!(pending_count(&fx), 1);
+
+    // Without a covering consent `resume` shows the prompt; the decision fails.
+    let (fx, client) = setup();
+    let uri = push(&fx, &client.id, &[]);
+    let (a, csrf_a) = start_pending(&fx, &client.id, &uri);
+    let (b, csrf_b) = start_pending(&fx, &client.id, &uri);
+    let session = log_in(&fx, b, &csrf_b);
+    decide(&fx, b, &csrf_b, &session, false).unwrap();
+    assert!(matches!(
+        resume(&fx, a, &session).unwrap(),
+        AuthorizeOutcome::ConsentRequired { .. }
+    ));
+    assert_invalid_request_uri(decide(&fx, a, &csrf_a, &session, true));
+    assert_eq!(code_count(&fx), 0);
+}
+
+#[test]
+fn a_pushed_request_that_expired_after_loading_can_still_be_completed() {
+    // F-5
+    let (fx, client) = setup();
+    let uri = push(&fx, &client.id, &[]);
+    let (rid, csrf) = start_pending(&fx, &client.id, &uri);
+    fx.env.clock.advance(Duration::seconds(61));
+    let session = log_in(&fx, rid, &csrf);
+    assert!(matches!(
+        resume(&fx, rid, &session).unwrap(),
+        AuthorizeOutcome::ConsentRequired { .. }
+    ));
+    let location = decide(&fx, rid, &csrf, &session, true).unwrap();
+    assert!(query_param(&location, "code").is_some(), "{location}");
+    // A new load of the expired request_uri is refused.
     assert_invalid_request_uri(start(&fx, by_uri(&client.id, &uri, &[])));
 }
 
 #[test]
-fn request_uri_is_consumed_even_when_the_request_fails() {
+fn request_uri_is_not_used_up_when_the_request_fails_validation() {
+    // F-6, deferred until login
     let (fx, client) = setup();
     let uri = push(&fx, &client.id, &[("scope", "no-such-scope")]);
-    let first = start(&fx, by_uri(&client.id, &uri, &[])).unwrap();
-    // Without a session the scope error is deferred until after login.
-    assert!(
-        matches!(first.outcome, AuthorizeOutcome::LoginRequired { .. }),
-        "{:?}",
-        first.outcome
+    for _ in 0..2 {
+        let started = start(&fx, by_uri(&client.id, &uri, &[])).unwrap();
+        assert!(
+            matches!(started.outcome, AuthorizeOutcome::LoginRequired { .. }),
+            "{:?}",
+            started.outcome
+        );
+    }
+    assert_eq!(used_at_of_pushed_rows(&fx), [None]);
+
+    // F-6, redirected at once for a signed-in user of an admin client
+    let session = session_for(&fx, &client.id);
+    let uri = push_with(
+        &fx,
+        "failfailfailfailfailfailfailfailfailfail12",
+        &client.id,
+        stored(&client.id, &[("scope", "no-such-scope")]),
+        Duration::seconds(60),
     );
-    assert_invalid_request_uri(start(&fx, by_uri(&client.id, &uri, &[])));
+    let first = redirected(&fx, by_uri(&client.id, &uri, &[]), &session);
+    let second = redirected(&fx, by_uri(&client.id, &uri, &[]), &session);
+    assert_eq!(first, second);
+    assert_eq!(
+        query_param(&first, "error").as_deref(),
+        Some("invalid_scope")
+    );
+}
+
+#[test]
+fn request_uri_is_not_used_up_when_the_client_is_unusable() {
+    // F-6, a failure before validation
+    let (fx, client) = setup();
+    let uri = push(&fx, &client.id, &[]);
+    block_on(fx.admin.disable_client(&ctx(), &client.id)).unwrap();
+    assert!(matches!(
+        start(&fx, by_uri(&client.id, &uri, &[])),
+        Err(AuthorizeError::NonRedirectable(
+            NonRedirectableError::UnknownClient
+        ))
+    ));
+    assert_eq!(used_at_of_pushed_rows(&fx), [None]);
+    block_on(fx.admin.enable_client(&ctx(), &client.id)).unwrap();
+    start_pending(&fx, &client.id, &uri);
 }
 
 #[test]
@@ -220,8 +440,9 @@ fn request_uri_of_another_client() {
     let other = register(&fx, confidential(&ALL_GRANTS));
     let uri = push(&fx, &client.id, &[]);
     assert_invalid_request_uri(start(&fx, by_uri(&other.id, &uri, &[])));
-    // The row is gone: the owner cannot use it either.
-    assert_invalid_request_uri(start(&fx, by_uri(&client.id, &uri, &[])));
+    // The row is left alone: the owner can still use it.
+    assert_eq!(used_at_of_pushed_rows(&fx), [None]);
+    start_pending(&fx, &client.id, &uri);
 }
 
 #[test]
@@ -476,7 +697,34 @@ mod par {
             started.outcome,
             AuthorizeOutcome::LoginRequired { .. }
         ));
-        assert_eq!(pushed_rows(&fx), 0);
+        // `/authorize` only reads the row; it is used up when the authorization completes.
+        assert_eq!(pushed_rows(&fx), 1);
+        assert!(
+            fx.env
+                .store
+                .state()
+                .pushed_authorization_requests
+                .values()
+                .all(|row| row.used_at.is_none())
+        );
+    }
+
+    #[test]
+    fn retain_until_follows_the_configuration() {
+        let fx = Fixture::with_config(
+            config()
+                .with_pushed_authorization_request_ttl(Duration::seconds(90))
+                .with_authorization_request_ttl(Duration::seconds(777)),
+        );
+        let client = register(&fx, confidential(&ALL_GRANTS));
+        push_with_auth(&fx, client.basic(), body(&client.id, &[])).unwrap();
+        let rows = fx.env.store.state().pushed_authorization_requests;
+        let row = rows.values().next().unwrap();
+        assert_eq!(
+            row.retain_until,
+            fx.env.clock.now() + Duration::seconds(90 + 777)
+        );
+        assert_eq!(row.used_at, None);
     }
 
     #[test]

@@ -103,23 +103,4 @@ impl PushedAuthorizationRequestRepository for PgUnitOfWork {
             Ok(done.rows_affected() == 1)
         })
     }
-
-    fn take(
-        &mut self,
-        request_uri_hash: &TokenHash,
-    ) -> BoxFuture<'_, Result<Option<PushedAuthorizationRequest>, StoreError>> {
-        let hash = *request_uri_hash;
-        Box::pin(async move {
-            let row = sqlx::query(
-                "DELETE FROM pushed_authorization_requests WHERE request_uri_hash = $1 \
-                 RETURNING request_uri_hash, client_id, parameters, issuer_state, created_at, expires_at, \
-                 used_at, retain_until",
-            )
-            .bind(hash_to_db(&hash))
-            .fetch_optional(&mut *self.tx)
-            .await
-            .map_err(map_sqlx)?;
-            row.as_ref().map(from_row).transpose()
-        })
-    }
 }

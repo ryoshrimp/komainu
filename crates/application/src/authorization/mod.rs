@@ -9,7 +9,7 @@ use komainu_domain::{
     AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, AuthorizationRequestStatus,
     Client, ClientId, ClientOrigin, Consent, DeferredAuthorizationError, LoginSession,
     NewAuthorizationRequest, NewDeferredAuthorizationError, OpaqueToken, Origin, RedirectUri,
-    Secret, State, Subject,
+    Secret, State, Subject, TokenHash,
 };
 use time::OffsetDateTime;
 
@@ -252,9 +252,12 @@ impl AuthorizationService {
 
         // A: the stored parameters of a pushed request (RFC 9126) replace the query.
         let pushed_params;
+        let mut request_uri_hash = None;
         let (params, entry) = match params.request_uri.as_deref() {
             Some(raw) => {
-                pushed_params = self.take_pushed(&params, raw, now).await?;
+                let (loaded, hash) = self.load_pushed(&params, raw, now).await?;
+                pushed_params = loaded;
+                request_uri_hash = Some(hash);
                 (&pushed_params, RequestEntry::FromPushed)
             }
             None => (&params, RequestEntry::Front),
@@ -335,7 +338,7 @@ impl AuthorizationService {
                 authorization_details,
                 dpop_jkt,
                 issuer_state,
-                request_uri_hash: None,
+                request_uri_hash,
                 state,
                 csrf_token_hash: csrf.hash(),
                 pkce,
@@ -356,15 +359,16 @@ impl AuthorizationService {
         })
     }
 
-    /// Step A of `start`: takes the pushed request named by `raw` (`request_uri`) and returns its
-    /// parameters with the `client_id` of the query. The row is deleted at once and is not
-    /// restored when a later step fails.
-    async fn take_pushed(
+    /// Step A of `start`: reads the pushed request named by `raw` (`request_uri`) and returns its
+    /// parameters with the `client_id` of the query, and the hash of the `request_uri`. The row
+    /// is not changed: it is used up when an authorization made from it completes
+    /// (`use_up_request_uri`).
+    async fn load_pushed(
         &self,
         params: &AuthorizeParams,
         raw: &str,
         now: OffsetDateTime,
-    ) -> Result<AuthorizeParams, AuthorizeError> {
+    ) -> Result<(AuthorizeParams, TokenHash), AuthorizeError> {
         let has = |name: &str| params.duplicated.contains(&name);
         if has("request_uri") || has("client_id") {
             return Err(non_redirectable(NonRedirectableError::DuplicateParameter));
@@ -377,14 +381,16 @@ impl AuthorizationService {
             .strip_prefix(REQUEST_URI_PREFIX)
             .and_then(|rest| OpaqueToken::try_new(Secret::new(rest.to_owned())).ok())
             .ok_or_else(invalid)?;
+        let hash = token.hash();
+        // The row is not changed, so the unit of work is dropped without a commit.
         let mut uow = self.deps.store.begin().await?;
-        let pushed = uow
-            .pushed_authorization_requests()
-            .take(&token.hash())
-            .await?;
-        uow.commit().await?;
+        let pushed = uow.pushed_authorization_requests().find(&hash).await?;
         let pushed = pushed
-            .filter(|pushed| !pushed.is_expired(now) && pushed.client_id().as_inner() == client_id)
+            .filter(|pushed| {
+                !pushed.is_expired(now)
+                    && !pushed.is_used()
+                    && pushed.client_id().as_inner() == client_id
+            })
             .ok_or_else(invalid)?;
         let mut params = AuthorizeParams::from_pairs(
             pushed
@@ -395,7 +401,29 @@ impl AuthorizationService {
         );
         // The value `/par` accepted comes from its own column, not from `parameters`.
         params.issuer_state = pushed.issuer_state().map(|value| value.as_str().to_owned());
-        Ok(params)
+        Ok((params, hash))
+    }
+
+    /// Marks the pushed request of `request` used (FAPI 2.0 SP 5.3.2.2 Note 3). `Ok` when the
+    /// request did not come from `/par`. The caller returns without committing on an error, so
+    /// nothing is written.
+    async fn use_up_request_uri(
+        uow: &mut dyn UnitOfWork,
+        request: &AuthorizationRequest,
+        now: OffsetDateTime,
+    ) -> Result<(), AuthorizeError> {
+        let Some(hash) = request.request_uri_hash() else {
+            return Ok(());
+        };
+        if uow
+            .pushed_authorization_requests()
+            .mark_used(hash, now)
+            .await?
+        {
+            Ok(())
+        } else {
+            Err(non_redirectable(NonRedirectableError::InvalidRequestUri))
+        }
     }
 
     /// Reports a redirectable error found by `start` (RFC 9700 §4.11.2).
@@ -704,6 +732,7 @@ impl AuthorizationService {
         let not_found = |_| non_redirectable(NonRedirectableError::RequestNotFound);
         let mut events = Vec::new();
         let location = if approve {
+            Self::use_up_request_uri(uow.as_mut(), &request, now).await?;
             let scope = request.scope().clone();
             let resources = request.resources().to_vec();
             let mut consent = match uow.consents().find(&subject, request.client_id()).await? {
@@ -730,6 +759,7 @@ impl AuthorizationService {
             events.extend(code_events(deps, ctx, &mut code));
             location
         } else {
+            Self::use_up_request_uri(uow.as_mut(), &request, now).await?;
             request.deny(subject, now).map_err(not_found)?;
             uow.authorization_requests().update(&request).await?;
             events.extend(request_events(deps, ctx, &mut request));
@@ -904,6 +934,7 @@ impl AuthorizationService {
         // A request with `authorization_details` always asks, unless the client skips consent.
         let covered = covered && request.authorization_details().is_empty();
         if client.skip_consent() || covered {
+            Self::use_up_request_uri(uow.as_mut(), &request, now).await?;
             request
                 .approve(subject, now)
                 .map_err(|_| non_redirectable(NonRedirectableError::RequestNotFound))?;

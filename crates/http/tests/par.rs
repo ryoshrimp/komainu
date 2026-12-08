@@ -194,31 +194,52 @@ async fn push_and_authorize(h: &Harness, c: &Registered, extra: &str) -> (String
     push_and_authorize_with(h, c, extra, None).await
 }
 
-async fn push_and_authorize_with(
+/// Pushes `pushed_params(extra)` for `c` and returns the `request_uri`.
+async fn push_request_uri(
     h: &Harness,
     c: &Registered,
     extra: &str,
     proof: Option<String>,
-) -> (String, String) {
+) -> String {
     let mut request = form(Some(&basic(&c.id(), &c.secret())), &pushed_params(extra));
     if let Some(proof) = proof {
         request.headers_mut().insert("dpop", value(&proof));
     }
     let pushed = h.send(request).await;
     assert_eq!(pushed.status, StatusCode::CREATED);
-    let request_uri = json(&pushed.body)["request_uri"]
+    json(&pushed.body)["request_uri"]
         .as_str()
         .unwrap()
-        .to_owned();
+        .to_owned()
+}
 
+/// Gets `/authorize` with `request_uri` and returns the URI, the `request_id` and the CSRF value
+/// of the login redirect.
+async fn load_authorize(
+    h: &Harness,
+    c: &Registered,
+    request_uri: &str,
+) -> (String, String, String) {
     let uri = format!(
         "/authorize?client_id={}&request_uri={}",
         c.id(),
         request_uri.replace(':', "%3A")
     );
     let started = h.send(get(&uri, "")).await;
+    assert_eq!(started.status, StatusCode::FOUND, "{}", started.body);
     let rid = query_param(started.location(), "request_id").unwrap();
     let csrf = started.cookie_value("komainu_csrf").unwrap();
+    (uri, rid, csrf)
+}
+
+async fn push_and_authorize_with(
+    h: &Harness,
+    c: &Registered,
+    extra: &str,
+    proof: Option<String>,
+) -> (String, String) {
+    let request_uri = push_request_uri(h, c, extra, proof).await;
+    let (uri, rid, csrf) = load_authorize(h, c, &request_uri).await;
     let csrf_cookie = format!("komainu_csrf={csrf}");
     let login = h
         .send(post_form(
@@ -240,6 +261,57 @@ async fn push_and_authorize_with(
         Some("xyz")
     );
     (query_param(decision.location(), "code").unwrap(), uri)
+}
+
+/// The `request_uri` can be loaded twice before an authorization completes; once one completes,
+/// the request made from the other load cannot.
+#[tokio::test]
+async fn a_request_made_from_a_used_request_uri_cannot_be_decided() {
+    let h = Harness::new();
+    h.create_user("alice").await;
+    let c = h
+        .register(confidential(&[GrantType::AuthorizationCode]))
+        .await;
+    let request_uri = push_request_uri(&h, &c, "", None).await;
+    let (_, rid_a, csrf_a) = load_authorize(&h, &c, &request_uri).await;
+    let (_, rid_b, csrf_b) = load_authorize(&h, &c, &request_uri).await;
+    assert_ne!(rid_a, rid_b);
+    assert_ne!(csrf_a, csrf_b);
+
+    let cookie_b = format!("komainu_csrf={csrf_b}");
+    let login = h
+        .send(post_form(
+            "/login",
+            &cookie_b,
+            &format!(
+                "request_id={rid_b}&csrf_token={csrf_b}&username=alice&password=correct+horse"
+            ),
+        ))
+        .await;
+    let session = login.cookie_value("komainu_session").unwrap();
+    let decision = h
+        .send(post_form(
+            "/authorize/decision",
+            &format!("{cookie_b}; komainu_session={session}"),
+            &format!("request_id={rid_b}&csrf_token={csrf_b}&decision=approve"),
+        ))
+        .await;
+    assert!(query_param(decision.location(), "code").is_some());
+
+    let late = h
+        .send(post_form(
+            "/authorize/decision",
+            &format!("komainu_csrf={csrf_a}; komainu_session={session}"),
+            &format!("request_id={rid_a}&csrf_token={csrf_a}&decision=approve"),
+        ))
+        .await;
+    assert_eq!(late.status, StatusCode::BAD_REQUEST);
+    assert!(
+        late.body
+            .contains("The request_uri is invalid, expired or already used."),
+        "{}",
+        late.body
+    );
 }
 
 const CODE_EXCHANGE: &str = "grant_type=authorization_code&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&code_verifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

@@ -568,37 +568,6 @@ async fn pushed_authorization_request_roundtrip(store: Store) -> CaseResult {
         "find of an expired row did not return it"
     );
     drop(uow);
-
-    // `take` is kept until the authorization flow stops using it.
-    let mut uow = store.begin().await?;
-    ensure!(
-        uow.pushed_authorization_requests()
-            .take(&hash(43))
-            .await?
-            .is_none(),
-        "take returned a row that was never inserted"
-    );
-    uow.pushed_authorization_requests()
-        .insert(&pushed(43, "c1", 600, 1200))
-        .await?;
-    uow.commit().await?;
-    let mut uow = store.begin().await?;
-    ensure_eq!(
-        uow.pushed_authorization_requests()
-            .take(&hash(43))
-            .await?
-            .map(|r| r.to_record()),
-        Some(pushed(43, "c1", 600, 1200).to_record()),
-        "take after roundtrip"
-    );
-    ensure!(
-        uow.pushed_authorization_requests()
-            .take(&hash(43))
-            .await?
-            .is_none(),
-        "second take returned a row"
-    );
-    uow.commit().await?;
     Ok(())
 }
 
@@ -3017,7 +2986,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
     );
     ensure!(
         uow.pushed_authorization_requests()
-            .take(&hash(84))
+            .find(&hash(84))
             .await?
             .is_none(),
         "a pushed authorization request of a deleted metadata document client remains"
@@ -3431,7 +3400,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
     );
     ensure!(
         uow.pushed_authorization_requests()
-            .take(&hash(31))
+            .find(&hash(31))
             .await?
             .is_none(),
         "the pushed authorization request of the purged client remains"
@@ -3457,7 +3426,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 .is_some()
             && uow
                 .pushed_authorization_requests()
-                .take(&hash(32))
+                .find(&hash(32))
                 .await?
                 .is_some()
             && uow
