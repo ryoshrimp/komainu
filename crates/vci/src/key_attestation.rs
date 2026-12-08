@@ -170,7 +170,7 @@ fn read_x5c(header: &Map<String, Value>) -> Option<CertificateChain> {
 }
 
 /// Verifies the Key Attestation `jwt`. The first failing check is returned, in the order of the
-/// design (`docs/design/changes/key-attestation/proof-verification.md`).
+/// design (`docs/design/credential-issuer/key-attestation.md`, the section "Key Attestation の検証").
 pub(crate) fn verify_key_attestation(
     jwt: &str,
     v: &Verification<'_>,

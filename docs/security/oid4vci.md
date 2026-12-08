@@ -17,13 +17,14 @@ wallet's report. The Credential Offer (types, URIs, a store and an endpoint for
 - Checked on: 2026-12-06, against the code at the commit that adds this file.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
-- Design notes: [Credential Issuer metadata design](../design/changes/credential-issuer-metadata/README.md),
-  [Nonce Endpoint and jwt proof design](../design/changes/nonce-endpoint-jwt-proof/README.md),
-  [Credential Endpoint design](../design/changes/credential-endpoint/README.md),
-  [Credential Offer and Pre-Authorized Code design](../design/changes/credential-offer-pre-authorized-code/README.md),
-  [Deferred Credential and Notification Endpoint design](../design/changes/deferred-credential-notification/README.md),
-  [mdoc MSO and issuer certificate design](../design/changes/mdoc-mso/README.md),
-  [Key Attestation design](../design/changes/key-attestation/README.md).
+- Design notes: [Credential Issuer metadata design](../design/credential-issuer/metadata.md#振る舞いの決定),
+  [Nonce Endpoint and jwt proof design](../design/credential-issuer/nonce-and-proof.md#振る舞いの決定),
+  [Credential Endpoint design](../design/credential-issuer/credential-endpoint.md#振る舞いの決定),
+  [Credential Offer and Pre-Authorized Code design](../design/credential-issuer/offer.md#振る舞いの決定),
+  [Deferred Credential and Notification Endpoint design](../design/credential-issuer/deferred-and-notification.md#振る舞いの決定),
+  [mdoc design](../design/credential-formats/mdoc.md#振る舞いの決定),
+  [issuer keys and certificates design](../design/credential-formats/issuer-keys.md#振る舞いの決定),
+  [Key Attestation design](../design/credential-issuer/key-attestation.md#振る舞いの決定).
 - See also: the [RFC 9728 checklist](rfc9728.md), the [RFC 8414 checklist](rfc8414.md), the [ISO/IEC 18013-5 checklist](iso18013-5.md) and the [HAIP 1.0 checklist](haip.md).
 
 `Status` is one of:

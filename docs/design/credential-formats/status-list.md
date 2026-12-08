@@ -124,8 +124,7 @@
 ### 確認器を `komainu-status-list` に置く
 
 - 決めたこと: Status List Token の取得の port と、検証とキャッシュは `komainu-status-list` に置く。
-- 理由: 確認器を使う `komainu-vci`（feature `status-list`）と `komainu-adapter-reqwest` が、どちらもすでに `komainu-status-list` に依存している。`komainu-application` は依存しない（→ [library §5 application は VC の crate に依存しない](../library/README.md#application-は-vc-の-crate-に依存しない)）。
-- 旧文書との食い違い: 旧文書の置き場の判断は「vci も application も既に依存している」を理由にしていたが、application は今は `komainu-status-list` に依存せず、port（`AttestationStatusCheck`）を自分で持つ。
+- 理由: 確認器を使う `komainu-vci`（feature `status-list`）と `komainu-adapter-reqwest` が、どちらもすでに `komainu-status-list` に依存している。`komainu-application` は依存せず、port（`AttestationStatusCheck`）を自分で持つ（→ [library §5 application は VC の crate に依存しない](../library/README.md#application-は-vc-の-crate-に依存しない)）。
 - 却下した案: 別の新規 crate、`komainu-vci` への複製。
 - 出どころ: #39、PR #189（Wallet Attestation は #39、PR #185）
 

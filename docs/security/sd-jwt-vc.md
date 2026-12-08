@@ -17,7 +17,7 @@ certificate chain and the transport. komainu does not make or serve Type Metadat
 - Checked on: 2026-12-02, against the code at the commit that adds this file.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
-- Design notes: [SD-JWT VC issuance design](../design/changes/sd-jwt-vc/README.md).
+- Design notes: [SD-JWT VC issuance design](../design/credential-formats/sd-jwt-vc.md#振る舞いの決定).
 - See also: the [RFC 9901 checklist](rfc9901.md), the [RFC 7800 checklist](rfc7800.md), the
   [Token Status List checklist](status-list.md) and the [OpenID4VCI checklist](oid4vci.md).
 

@@ -1,5 +1,5 @@
-//! Key Attestation at the Credential Endpoint (docs/design/changes/key-attestation/endpoint.md,
-//! E-1 to E-13).
+//! Key Attestation at the Credential Endpoint (docs/design/credential-issuer/key-attestation.md,
+//! the section "振る舞いの決定").
 use komainu_resource_server::VerifiedToken;
 use komainu_vc_http::BearerLayer;
 use std::collections::BTreeSet;
