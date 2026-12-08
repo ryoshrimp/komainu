@@ -56,7 +56,7 @@ RFC 9449 §10.1 は、PAR を持つ AS に、PAR エンドポイントで `DPoP`
 - Proof の鍵のサムプリントを、押し込む要求の `dpop_jkt` にする。本文に `dpop_jkt` がなければ Proof の値を入れ、あって Proof の鍵と食い違えば 400 `invalid_dpop_proof` にする。この照合は `/authorize` と同じ検証（`redirect_uri`、scope、PKCE など）より前に行うので、ほかの誤りと重なれば `invalid_dpop_proof` が返る。食い違ったときは PAR の行も監査も残さず、記録済みの `jti` だけが残る。本文の `dpop_jkt` の形が不正なら、Proof の有無にかかわらず `invalid_request`（`dpop_jkt is malformed`）である。
 - 保存した `dpop_jkt` が認可コードに入り、`/token` で同じ鍵の Proof と照合される（[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。
 - `/par` のすべての応答に、nonce の設定があれば `DPoP-Nonce` を付け、常に `Access-Control-Expose-Headers: DPoP-Nonce` を付ける。`OPTIONS /par` のプリフライトは `/token`・`/revoke` と共用で、`DPoP` ヘッダーを許可する。
-- Proof の鍵はクライアント認証にも渡る。Wallet Attestation の結合モード（`attest_jwt_client_auth_dpop`）のクライアントは、PoP JWT の代わりに Proof で `/par` でも認証できる（→ `clients/` の Wallet Attestation）。
+- Proof の鍵はクライアント認証にも渡る。Wallet Attestation の結合モード（`attest_jwt_client_auth_dpop`）のクライアントは、PoP JWT の代わりに Proof で `/par` でも認証できる（[clients の Wallet Attestation](../clients/wallet-attestation.md#結合モード)）。
 - 監査 `authorization_request.pushed` の detail に、押し込んだ要求の `dpop_jkt`（本文か Proof のどちらの由来でも）を入れる。押し込んだパラメータは監査に残さない方針の例外である。`dpop_jkt` は公開鍵のサムプリントで秘密ではなく、`token.issued` も同じ値を残している。
 
 ### RFC 9126 より厳しくしている点

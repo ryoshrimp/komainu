@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-08
 - 関連仕様: [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（認可サーバーメタデータ）、[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)（認可応答の `iss`）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 5646](https://www.rfc-editor.org/rfc/rfc5646)（言語タグ）、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（RAR）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）
 - 関連 crate: `komainu-application`、`komainu-http`、`komainu-server`、`komainu`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[keys](../keys/README.md)
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[Wallet Attestation](../clients/wallet-attestation.md)、[tokens](../tokens/README.md)、[keys](../keys/README.md)
 
 ## 1. 概要
 
@@ -21,6 +21,7 @@
 - RFC 8414 の必須メンバーと、実装済みの任意メンバーの公開（エンドポイント、`response_types_supported`、グラント種別、認証方式、署名アルゴリズム、`code_challenge_methods_supported`、`scopes_supported`、`jwks_uri`、`registration_endpoint`、`client_id_metadata_document_supported`、`authorization_response_iss_parameter_supported` など）
 - 運用者が書くメンバー（`service_documentation`、`op_policy_uri`、`op_tos_uri`、`ui_locales_supported`）と、`scopes_supported` を隠す設定
 - `signed_metadata`（RFC 8414 §2.1）の生成とキャッシュ
+- 登録した `ExtensionClientAuth` が足すメンバー（Wallet Attestation の `client_attestation_*` と `challenge_endpoint` など。§4.6）
 - パスを持つ issuer のためにメタデータの応答だけを取り出せる口（`metadata_response()`）
 
 ### やらないこと
@@ -142,6 +143,15 @@ location /auth/ {
 - 組み込みでは、`Router::nest("/auth", ...)` の内側の `/.well-known/...` へ RFC のパスを振り分けるか、自分のルートから `Komainu::metadata_response()` を返す。
 - 手順は `docs/getting-started.md` の運用の注意に書く。
 
+### 4.6 拡張が足すメンバー
+
+登録した `ExtensionClientAuth`（[keys §4.20](../keys/README.md#420-クライアント認証の拡張の口)）は、AS メタデータに足すメンバーを返せる。組み込み利用者が任意のフィールドを足す API（#84）ではなく、クライアント認証の拡張が自分の仕様のメンバーを出すための口である。
+
+- メンバーは `issuer` だけで決まる値で、登録順に組み込みのメンバーの後ろへ足す。`signed_metadata` の署名の対象にも同じメンバーが入る。
+- 拡張の認証方式の名前は、`token_endpoint_auth_methods_supported`、`revocation_endpoint_auth_methods_supported`、`introspection_endpoint_auth_methods_supported` に、組み込みの方式の後ろへ並べる（広告する名前だけ）。
+- メンバー名が組み込みのメンバー名（`RESERVED_METADATA_MEMBERS`。この文書の表と `signed_metadata`、`op_policy_uri`、`op_tos_uri` など、komainu が出しうる名前をすべて並べた定数）や、ほかの拡張のメンバー名と重なると、`build()` が `InvalidExtension` で失敗する。
+- Wallet Attestation が足すメンバーは `client_attestation_signing_alg_values_supported`、`client_attestation_pop_signing_alg_values_supported`、`client_attestation_pop_methods_supported`（運用者が選んだときだけ）、`challenge_endpoint`（challenge が有効なときだけ）で、値と条件は [clients の Wallet Attestation](../clients/wallet-attestation.md#as-メタデータ) にある。
+
 ## 5. 設計判断の記録
 
 ### 機能の一覧をアプリケーション層に置き、URL は HTTP 層で足す
@@ -178,6 +188,12 @@ location /auth/ {
 - 理由: メタデータの JSON の組み立ては HTTP 層の関心事である。
 - 却下した案: `ApplicationConfig` に置く
 - 出どころ: #23、PR #85
+
+### 拡張のメンバーは予約名と衝突させず、組み込みの後ろに足す
+
+- 決めたこと: 拡張が足すメンバーは、組み込みのメンバーの一覧（`RESERVED_METADATA_MEMBERS`）とほかの拡張のメンバーに重なれば `build()` で失敗させ、重ならなければ組み込みのメンバーの後ろに足す。
+- 理由: 拡張が組み込みの値（`issuer` や `token_endpoint` など）を上書きできると、メタデータの信頼が崩れる。実行時に気づくより、組み立ての時点で止めるほうが安全である。
+- 出どころ: #39、PR #185
 
 ## 6. 未対応と今後
 

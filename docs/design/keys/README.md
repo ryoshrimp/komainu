@@ -23,6 +23,7 @@
 - `GET /jwks` とメタデータの `jwks_uri`
 - application 内の署名 API（`sign_jws`、`sign_jwt`）
 - グラント種別とクライアント認証方式の内部レジストリと、supported 一覧の自動生成、設定による個別の無効化
+- 公開拡張点 `ExtensionClientAuth` の口（追加の方式名、メタデータへの寄与、再送防止の記録、インスタンス鍵、検証済み DPoP の鍵、challenge 系の拒否。§4.20）
 - `komainu-jose`: 鍵の生成（ES256、RSA 2048 / 3072 / 4096）、PKCS#8（PEM / DER）の秘密鍵、SPKI と公開 JWK の読み書き、JWK Set、RFC 7638 のサムプリントと JWK Thumbprint URI（RFC 9278）、`cnf` クレーム（RFC 7800）、DPoP の Proof の検証（RFC 9449。§4.19）、JWS Compact の署名と検証、JWT の符号化と復号
 
 ### やらないこと
@@ -266,6 +267,19 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 - `htu` の正規化は、scheme と host を小文字にし、既定のポートとクエリ、フラグメントを除く。URL として読めなければ一致しない。
 - `nonce` は取り出すだけで、検証は呼び出し側が行う。
 
+### 4.20 クライアント認証の拡張の口
+
+`ExtensionClientAuth`（§4.11）は、Wallet Attestation（[clients の Wallet Attestation](../clients/wallet-attestation.md)）を載せるために、判断以外の次の口を持つ。固有の処理は持たず、コア（application と http）が扱う。
+
+- **追加の方式名と広告**: 1 つの実装が `method()` のほかに追加の方式名を検証できる。追加の方式名も `method()` と同じ規則（組み込みの名前、ほかの拡張の名前、同じ拡張の中での重複を拒む）で検査し、クライアントの登録（DCR と管理）で受け付ける名前に含める。AS メタデータの認証方式の一覧に出す名前は、広告する名前（既定は `method()` と追加の方式名）だけで、広告をやめた名前も認証はできる。広告する名前は、`method()` か追加の方式名のどれかでなければならない。
+- **メタデータへの寄与**: 拡張は AS メタデータに足すメンバーを返せる。仕組みは [metadata §4.6](../metadata/README.md#46-拡張が足すメンバー) にある。
+- **検証結果**: `verify` は、受け入れたことに加えて、再送防止のために記録してほしい `jti`（1〜255 バイト）と期限、インスタンス鍵の JWK Thumbprint を `ClientAuthVerified` で返せる。記録はコアが `used_assertions` に種別 `extension_client_authentication`（発行者は `client_id`）で行い、`jti` が空か長すぎれば `invalid_jti`、すでにあれば `replayed` で `invalid_client` にする。インスタンス鍵は、そのとき発行する Refresh Token に結び付き、refresh で同じ鍵での認証を求める（[clients の Wallet Attestation](../clients/wallet-attestation.md#インスタンス鍵と-refresh-token)）。
+- **検証済み DPoP の鍵**: トークンエンドポイントと PAR では、コアが検証した DPoP の Proof の JWK Thumbprint を `verify` に渡す。Proof がないとき、失効と Introspection では渡さない。組み込みの方式は使わない。
+- **拒否の種類**: `invalid_client` とサーバーのエラーのほか、新しい challenge を求める（400 `use_attestation_challenge`、`OAuth-Client-Attestation-Challenge` ヘッダー、`Cache-Control: no-store`）、新しい credential を求める（400 `use_fresh_attestation`）、今は確かめられない（503 `temporarily_unavailable`）を返せる。トークン・PAR・失効・Introspection で同じ応答になる。challenge の値は `Debug` に出さない。
+- **トランザクション**: `verify` は HTTP の取得を含みうるので、DB のトランザクションを握ったまま待たない。クライアントを短いトランザクションで読んで閉じ、`verify` を待ち、`jti` を別のトランザクションで記録して確定してから、要求のトランザクションを開いてクライアントを読み直す。読み直しで消えた、無効、方式が違うなら拒否する。
+- **監査の `method`**: クライアントが登録した方式名（`method()` ではなく、追加の方式名のこともある）を使う。クライアントが分からない段階の失敗だけ `method()` を使う。
+- 公開の列挙型 `TokenError`、`AssertionKind` と、PAR・失効・Introspection の拒否の列挙型は `#[non_exhaustive]` である。拒否の種類や記録の種別が増える口なので、変種の追加で利用者のコードを壊さないためである。
+
 ## 5. 設計判断の記録
 
 ### 署名鍵は鍵暗号化鍵があるときだけ有効にする
@@ -348,6 +362,19 @@ JOSE の公開面は `jws` と `jwt` のモジュールと、`Algorithm`、`Jose
 - 決めたこと: 小数の NumericDate を `InvalidClaim` で拒む。
 - 理由: 解釈のぶれを避ける。外部との相互運用の見直しは #98 で扱う。
 - 出どころ: PR #16、#98
+
+### 拡張の再送防止の記録はコアが行い、拡張は依頼だけをする
+
+- 決めたこと: 拡張は `verify` の結果で `jti` の記録を頼み、記録はコアが `used_assertions` に別のトランザクションで行って確定する。
+- 理由: 拡張にメモリ上の再送防止を持たせると、複数台で効かない。`private_key_jwt` と同じく、記録を先に確定すれば、後続の処理が失敗しても再送できない。
+- 却下した案: 拡張が自前で再送を防ぐ。
+- 出どころ: #39、PR #185
+
+### `verify` の間はトランザクションを握らない
+
+- 決めたこと: クライアントを読むトランザクションを閉じてから `verify` を待ち、`jti` の記録のあとで要求のトランザクションを開き直してクライアントを読み直す。
+- 理由: 拡張の検証が HTTP の取得（最大 5 秒）を含みうる（Wallet Attestation の Status List の取得など）。待つ間コネクションを握ると、プールを使い切る。読み直せば、検証の間に管理者がクライアントを変えても、前提が崩れた認証を通さない。
+- 出どころ: #39、PR #185
 
 ## 6. 未対応と今後
 
