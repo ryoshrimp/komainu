@@ -501,14 +501,16 @@ a breaking change bumps the minor version.
   `OAuth-Client-Attestation-Challenge` header) and `use_fresh_attestation` (400, set by
   `max_attestation_age_secs`).
 - A check of the attestation's `status` claim against a Token Status List (JWT form): the
-  `StatusListFetcher` port, `ReqwestStatusListFetcher` and `StatusListFetcherConfig` in
-  `komainu-adapter-reqwest`, and a cache of at most `status_max_cache_secs`. A status that is not
-  valid is `invalid_client`; a list that cannot be fetched or verified is `temporarily_unavailable`
-  (503).
+  `AttestationStatusCheck` port (with `StatusListReference`, `AttestationStatusOutcome` and
+  `AttestationStatusError`) in `komainu-application`, which has no dependency on
+  `komainu-status-list`; `StatusListAttestationCheck`, `ReqwestStatusListFetcher` and
+  `StatusListFetcherConfig` in `komainu-adapter-reqwest`; and a cache of at most
+  `status_max_cache_secs`. A status that is not valid is `invalid_client`; a list that cannot be
+  fetched or verified is `temporarily_unavailable` (503).
 - The metadata members `client_attestation_signing_alg_values_supported`,
   `client_attestation_pop_signing_alg_values_supported`, `challenge_endpoint` and, with
   `advertise_pop_methods`, `client_attestation_pop_methods_supported`.
-- `KomainuBuilder::wallet_attestation` and `KomainuBuilder::status_list_fetcher`, and the server
+- `KomainuBuilder::wallet_attestation` and `KomainuBuilder::attestation_status_check`, and the server
   section `[wallet_attestation]` (`pop_iat_window_secs`, `max_attestation_age_secs`, `combined_mode`,
   `advertise_pop_methods`, `status_check`, `status_max_cache_secs`, `challenge_secret`,
   `challenge_lifetime_secs`, `challenge_required` and `[wallet_attestation.clients]`, a PEM file of
@@ -572,8 +574,6 @@ a breaking change bumps the minor version.
 - `ClientAuthRequest::dpop_jkt` is now also set at `/par`.
 - A `DPoP` header sent to `/par` was ignored and is now verified: a proof for `/token`, without the
   nonce, or reused, is refused with `400`.
-- `StatusListFetcher` and `StatusListFetchError` now live in `komainu-status-list`, next to the new
-  `StatusListChecker`; `komainu_application::port` re-exports them at the same paths.
 - `komainu-vci`: `VerifiedProof::key` is now the key that signed a `jwt` proof (or the first
   attested key of an `attestation` proof); use the new `VerifiedProof::keys` for the keys to bind
   a Credential to (all `attested_keys` with a Key Attestation). `CredentialDataRequest` has a new
@@ -735,7 +735,7 @@ a breaking change bumps the minor version.
   `komainu_server::config::Config` have the new public field `wallet_attestation` (a struct literal
   must set it).
 - `BuildError` (already `#[non_exhaustive]`) has the new values `WalletAttestation`,
-  `MissingStatusListFetcher`, `StatusListFetcher` and `AttestationChallengeWithoutDpopNonce`.
+  `MissingAttestationStatusCheck`, `AttestationStatusCheck` and `AttestationChallengeWithoutDpopNonce`.
 - `validate_extensions` (and so `KomainuBuilder::build`) rejects an extension whose metadata member is
   in `RESERVED_METADATA_MEMBERS` or is returned by another extension.
 - The token endpoint now answers an authorization code request without `code_verifier` with

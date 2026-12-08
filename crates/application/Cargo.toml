@@ -12,7 +12,6 @@ categories = ["authentication"]
 [dependencies]
 komainu-domain.workspace = true
 komainu-jose.workspace = true
-komainu-status-list.workspace = true
 time = { workspace = true, features = ["formatting"] }
 serde.workspace = true
 uuid.workspace = true

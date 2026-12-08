@@ -106,12 +106,22 @@ impl WalletAttestationConfig {
 
     /// Checks the `status` claim, reusing a fetched Status List for at most `max_cache`
     /// (1 to 3600 seconds, else `WalletAttestationAuth::new` fails). Needs
-    /// `WalletAttestationAuth::with_status_fetcher`. Without it, an attestation with `status`
+    /// `WalletAttestationAuth::with_status_check`. Without it, an attestation with `status`
     /// is rejected (fail closed).
+    ///
+    /// `max_cache` is used when the facade's builder makes the default check
+    /// (`StatusListAttestationCheck`). With a check of your own, passed to
+    /// `WalletAttestationAuth::with_status_check` or `KomainuBuilder::attestation_status_check`,
+    /// it only turns status checking on.
     #[must_use]
     pub fn status_checking(mut self, max_cache: Duration) -> Self {
         self.status_max_cache = Some(max_cache);
         self
+    }
+
+    /// How long a Status List may be cached; `None` when status checking is off.
+    pub fn status_max_cache(&self) -> Option<Duration> {
+        self.status_max_cache
     }
 
     pub(crate) fn validate(&self) -> Result<(), WalletAttestationConfigError> {

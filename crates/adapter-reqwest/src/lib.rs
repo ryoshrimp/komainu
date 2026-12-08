@@ -13,7 +13,9 @@ use komainu_domain::JwksUri;
 pub use metadata_document::{MetadataDocumentFetcherConfig, ReqwestMetadataDocumentFetcher};
 pub use safe_client::BuildError;
 use safe_client::{Failure, SafeHttpClient};
-pub use status_list::{ReqwestStatusListFetcher, StatusListFetcherConfig};
+pub use status_list::{
+    ReqwestStatusListFetcher, StatusListAttestationCheck, StatusListFetcherConfig,
+};
 
 /// Settings of [`ReqwestJwksFetcher`].
 #[derive(Debug, Clone)]

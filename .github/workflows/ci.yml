@@ -116,6 +116,11 @@ jobs:
           set -o pipefail
           deps=$(cargo tree -p komainu-vci -e normal --prefix none --features credential-offer,qr | tail -n +2)
           if grep -vE '^komainu-jose ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest) '; then exit 1; fi
+      - name: komainu-application depends on no komainu crate other than komainu-domain and komainu-jose
+        run: |
+          set -o pipefail
+          deps=$(cargo tree -p komainu-application -e normal --prefix none | tail -n +2)
+          if grep -vE '^(komainu-domain|komainu-jose) ' <<<"$deps" | grep -E '^komainu-[a-z-]+ '; then exit 1; fi
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
   test:

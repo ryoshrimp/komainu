@@ -1,8 +1,17 @@
 //! SSRF-safe Status List Token fetcher.
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use komainu_application::{BoxFuture, StatusListFetchError, StatusListFetcher};
+use komainu_application::{
+    AttestationStatusCheck, AttestationStatusError, AttestationStatusOutcome, BoxFuture,
+    StatusListReference,
+};
+use komainu_jose::x509::TrustAnchors;
+use komainu_status_list::{
+    CheckError, Status, StatusListFetchError, StatusListFetcher, StatusListRef,
+};
+use time::OffsetDateTime;
 
 use crate::safe_client::{BuildError, Failure, SafeHttpClient};
 
@@ -73,7 +82,10 @@ impl From<Failure> for StatusListFetchError {
 }
 
 impl StatusListFetcher for ReqwestStatusListFetcher {
-    fn fetch<'a>(&'a self, uri: &'a str) -> BoxFuture<'a, Result<String, StatusListFetchError>> {
+    fn fetch<'a>(
+        &'a self,
+        uri: &'a str,
+    ) -> komainu_status_list::BoxFuture<'a, Result<String, StatusListFetchError>> {
         Box::pin(async move {
             // The Content-Type is not checked: servers answer `text/plain` too, and the token
             // is verified by its signature and `typ`.
@@ -83,6 +95,61 @@ impl StatusListFetcher for ReqwestStatusListFetcher {
                 .await?;
             String::from_utf8(response.body)
                 .map_err(|_| StatusListFetchError::Transport("invalid utf-8".to_owned()))
+        })
+    }
+}
+
+/// [`AttestationStatusCheck`] over `komainu_status_list::StatusListChecker`.
+pub struct StatusListAttestationCheck {
+    checker: komainu_status_list::StatusListChecker,
+}
+
+impl StatusListAttestationCheck {
+    /// Keeps a list for at most `max_cache` (less if the token says so).
+    pub fn new(fetcher: Arc<dyn StatusListFetcher>, max_cache: Duration) -> Self {
+        Self {
+            checker: komainu_status_list::StatusListChecker::new(fetcher, max_cache),
+        }
+    }
+}
+
+impl std::fmt::Debug for StatusListAttestationCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.checker.fmt(f)
+    }
+}
+
+impl AttestationStatusCheck for StatusListAttestationCheck {
+    fn check<'a>(
+        &'a self,
+        client_id: &'a str,
+        reference: &'a StatusListReference,
+        anchors: &'a TrustAnchors,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'a, Result<AttestationStatusOutcome, AttestationStatusError>> {
+        Box::pin(async move {
+            let Some(list_ref) = StatusListRef::new(reference.idx(), reference.uri()) else {
+                return Err(AttestationStatusError::Unavailable);
+            };
+            match self.checker.check(client_id, &list_ref, anchors, now).await {
+                Ok(Status::VALID) => Ok(AttestationStatusOutcome::Valid),
+                Ok(_) => Ok(AttestationStatusOutcome::NotValid),
+                Err(CheckError::IndexOutOfRange) => Err(AttestationStatusError::IndexOutOfRange),
+                // Fail closed: any failure to get a verified list is `Unavailable`.
+                Err(error) => {
+                    let uri = reference.uri();
+                    match &error {
+                        CheckError::Token(why) => {
+                            tracing::warn!(uri, why, "status list token rejected");
+                        }
+                        CheckError::Fetch(e) => {
+                            tracing::warn!(uri, error = %e, "status list fetch failed");
+                        }
+                        _ => tracing::warn!(uri, %error, "status list check failed"),
+                    }
+                    Err(AttestationStatusError::Unavailable)
+                }
+            }
         })
     }
 }
