@@ -3,11 +3,13 @@
 use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use komainu_resource_server::{Authenticated, BoxFuture};
+use komainu_resource_server::Authenticated;
 
 use super::endpoint::{Inner, error, internal, no_store};
 use super::request::{self, MAX_BODY_BYTES};
 use super::store::{IdHash, IssuedCredentials};
+
+use crate::future::BoxFuture;
 
 /// Receives the notifications of wallets (OID4VCI 1.0 section 11). Called on every notification,
 /// also for the same `notification_id` and event more than once.

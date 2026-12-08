@@ -5,11 +5,12 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use komainu_resource_server::BoxFuture;
 use rand::{TryRng, rngs::SysRng};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
+
+use crate::future::BoxFuture;
 
 const MAX_STORED: usize = 10_000;
 const ID_BYTES: usize = 32;

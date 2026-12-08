@@ -2,13 +2,14 @@
 
 use std::io;
 
-use komainu_resource_server::BoxFuture;
 use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::migrate::MigrateError;
 use time::OffsetDateTime;
 
 use super::store::{IdHash, IssuanceStore, IssuanceStoreError, IssuedCredentials, PendingIssuance};
+
+use crate::future::BoxFuture;
 
 /// Keeps transactions and notification records in Postgres. Call
 /// [`PostgresIssuanceStore::migrate`] once first.
