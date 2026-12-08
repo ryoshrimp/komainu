@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use crate::Exit;
 use crate::config::CredentialIssuerSettings;
 use crate::credential_issuer::build_metadata;
-use crate::issuer_state::IssuerStateKey;
+use crate::credential_issuer::issuer_state::IssuerStateKey;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum OfferOutput {

@@ -4,9 +4,7 @@
 pub mod cleanup;
 pub mod cli;
 pub mod config;
-pub(crate) mod credential_data;
 pub(crate) mod credential_issuer;
-pub(crate) mod issuer_state;
 pub mod ops;
 pub mod rotation;
 pub mod serve;
@@ -135,8 +133,8 @@ async fn execute(cli: Cli) -> Result<(), Exit> {
         }
         Command::CredentialData(command) => {
             let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
-            let repository = credential_data::CredentialDataRepository::new(pool.clone());
-            let formats = credential_data::formats(settings.credential_issuer.as_ref());
+            let repository = credential_issuer::data::CredentialDataRepository::new(pool.clone());
+            let formats = credential_issuer::data::formats(settings.credential_issuer.as_ref());
             let credential_keys = if settings.credential_issuer.is_some() {
                 Some(settings.credential_keys.load().map_err(Exit::usage)?)
             } else {

@@ -16,7 +16,7 @@ use komainu::vci::IssuanceTime;
 use serde::Deserialize;
 
 use super::{Config, ConfigError, invalid};
-use crate::credential_data::ConfigurationFormat;
+use crate::credential_issuer::data::ConfigurationFormat;
 
 const DEFAULT_ENC: [&str; 2] = ["A128GCM", "A256GCM"];
 
@@ -630,7 +630,10 @@ fn enc_values(
         .collect()
 }
 
-fn zip_values(section: &str, values: &[String]) -> Result<Vec<CompressionAlgorithm>, ConfigError> {
+pub(in crate::config) fn zip_values(
+    section: &str,
+    values: &[String],
+) -> Result<Vec<CompressionAlgorithm>, ConfigError> {
     values
         .iter()
         .map(|value| {
@@ -651,7 +654,7 @@ const P256_PKCS8_PREFIX: [u8; 35] = [
 ];
 
 /// Reads the private keys of a JWK Set file. Never puts key material into a message.
-fn decryption_keys(path: &str) -> Result<Vec<DecryptionKey>, ConfigError> {
+pub(in crate::config) fn decryption_keys(path: &str) -> Result<Vec<DecryptionKey>, ConfigError> {
     let name = "credential_issuer.request_encryption.keys";
     let path = path.trim();
     if path.is_empty() {
@@ -709,69 +712,4 @@ fn decryption_keys(path: &str) -> Result<Vec<DecryptionKey>, ConfigError> {
         keys.push(key);
     }
     Ok(keys)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn keys_file(name: &str, jwk: &serde_json::Value) -> String {
-        let path =
-            std::env::temp_dir().join(format!("komainu-jwks-{}-{name}.json", std::process::id()));
-        std::fs::write(&path, serde_json::json!({ "keys": [jwk] }).to_string()).expect("write");
-        path.to_string_lossy().into_owned()
-    }
-
-    fn jwk(extra: serde_json::Value) -> serde_json::Value {
-        let mut jwk = serde_json::json!({
-            "kty": "EC", "crv": "P-256", "kid": "k1",
-            "d": URL_SAFE_NO_PAD.encode([7u8; 32]),
-        });
-        jwk.as_object_mut()
-            .expect("object")
-            .extend(extra.as_object().expect("object").clone());
-        jwk
-    }
-
-    fn error(name: &str, jwk: &serde_json::Value) -> String {
-        decryption_keys(&keys_file(name, jwk))
-            .expect_err("rejected")
-            .to_string()
-    }
-
-    #[test]
-    fn zip_values_read_def_only() {
-        assert!(zip_values("request_encryption", &[]).unwrap().is_empty());
-        assert_eq!(
-            zip_values("request_encryption", &["DEF".to_owned()]).unwrap(),
-            [CompressionAlgorithm::Deflate]
-        );
-        for bad in ["def", "GZ"] {
-            let message = zip_values("request_encryption", &[bad.to_owned()])
-                .expect_err("rejected")
-                .to_string();
-            assert!(
-                message.contains(&format!(
-                    "credential_issuer.request_encryption.zip_values: unknown value: {bad}"
-                )),
-                "{message}"
-            );
-        }
-    }
-
-    #[test]
-    fn alg_defaults_to_ecdh_es() {
-        let keys = decryption_keys(&keys_file("default", &jwk(serde_json::json!({})))).expect("ok");
-        assert_eq!(keys.len(), 1);
-    }
-
-    #[test]
-    fn rsa_oaep_and_other_curves_are_rejected() {
-        let rsa = jwk(serde_json::json!({ "alg": "RSA-OAEP-256" }));
-        assert!(error("rsa", &rsa).contains("alg must be"));
-        let curve = jwk(serde_json::json!({ "crv": "P-384" }));
-        assert!(error("curve", &curve).contains("P-256"));
-        let kty = jwk(serde_json::json!({ "kty": "RSA" }));
-        assert!(error("kty", &kty).contains("P-256"));
-    }
 }
