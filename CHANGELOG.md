@@ -729,6 +729,12 @@ a breaking change bumps the minor version.
 - Breaking (new value; `RefreshTokenEvent` is exhaustive): `komainu_domain::RefreshTokenEvent::Used`.
   New method `RefreshToken::use_in_place`.
 
+### Security
+
+- The workspace now requires `serde_json` 1.0.157 or later, which fixes RUSTSEC-2026-0649
+  (a `RawValue` read from a map skips JSON validation) and RUSTSEC-2026-0650 (parsing a `Value`
+  from untrusted input can overflow the stack).
+
 ## [0.1.0-alpha.4] - 2026-12-01
 
 ### Added
