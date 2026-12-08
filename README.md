@@ -86,7 +86,7 @@ Grants and endpoints:
   token as a Bearer token. The authorization server does not issue such tokens yet (DPoP, #32)
 - Credential Issuer metadata and the Credential Endpoint ([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §8, §12.2): the
   `komainu-vci` crate builds and checks the metadata (Credential configurations for `dc+sd-jwt`
-  and `mso_mdoc`, their claims and display, `batch_size`) and serves it with an axum `Router`.
+  and `mso_mdoc`, their claims and display, `batch_size`); `komainu-vc-http` serves it with an axum `Router`.
   With its feature `credential-endpoint` (the `vci` feature of `komainu`), `CredentialEndpoint`
   issues SD-JWT VCs, immediately or later: access token check with `BearerLayer`, `jwt` key
   proof, one Credential or a batch, claims from your `CredentialDataSource` (which can answer
@@ -213,8 +213,8 @@ Grants and endpoints:
 - Token Status List ([draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21))
   in the `komainu-status-list` crate: the Status Issuer and the Status Provider. It encodes the
   Status List, makes and signs Status List Tokens (JWT and CWT), allocates random entries without
-  reuse, changes statuses, keeps them in memory or Postgres (`komainu-vc-postgres`), and serves the tokens and the
-  Aggregation with an axum `Router`. With the feature `status-list` of `komainu-vci` (and of
+  reuse, changes statuses, keeps them in memory or Postgres (`komainu-vc-postgres`), and
+  `komainu-vc-http` serves the tokens and the Aggregation with an axum `Router`. With the feature `status-list` of `komainu-vci` (and of
   `komainu`), the Credential Endpoint gives every Credential a Status List entry and writes its
   `status` claim. `komainu-server` serves the lists with `[credential_issuer.status_list]` and
   changes a status with `komainu credential-status set`; there is no HTTP API to change a status,
@@ -586,15 +586,16 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-adapter-reqwest` | `ReqwestJwksFetcher`, `ReqwestMetadataDocumentFetcher` and `ReqwestStatusListFetcher`, which fetch client `jwks_uri`, client ID metadata documents and Status List Tokens |
 | `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
-| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder and an axum `Router` for `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`) with its own `Router`; with the feature `credential-endpoint`, the Credential Endpoint (immediate issuance of `dc+sd-jwt`, and `mso_mdoc` with the feature `mso-mdoc`); with `credential-offer`, the Credential Offer endpoint and store; with `qr`, `qr_svg`; with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` (plus `komainu-resource-server` and `komainu-sd-jwt` with that feature, and `komainu-status-list` with the feature `status-list`) |
+| `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder for the metadata served at `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`); with the feature `credential-endpoint`, the Credential Endpoint (immediate issuance of `dc+sd-jwt`, and `mso_mdoc` with the feature `mso-mdoc`); with `credential-offer`, the Credential Offer endpoint and store; with `qr`, `qr_svg`; with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` (plus `komainu-sd-jwt` with that feature, and `komainu-status-list` with the feature `status-list`); no HTTP framework |
 | `komainu-vc-postgres` | PostgreSQL stores (sqlx) with migrations for `komainu-vci` (`PostgresIssuanceStore`, `PostgresCredentialOfferStore`, feature `vci`) and `komainu-status-list` (`PostgresStatusListStore`, feature `status-list`) |
+| `komainu-vc-http` | axum `Router`s for `komainu-vci` (Credential Issuer metadata, JWT VC Issuer Metadata, Nonce Endpoint, Credential, Deferred Credential and Notification Endpoints behind a `BearerLayer`, Credential Offer) and, with the feature `status-list`, for `komainu-status-list` (Status List Tokens and the Aggregation) |
 | `komainu-http` | axum router and screens |
 | `komainu-server` | the `komainu` binary |
 | `komainu-jose` | JWS, JWK and JWT with RS256 and ES256; `jwe`: JWE Compact Serialization (`ECDH-ES`, `ECDH-ES+A128KW`, `ECDH-ES+A256KW` on P-256 and `RSA-OAEP-256`, with `A128GCM` and `A256GCM`); JWK Thumbprint types, JWK Thumbprint URI (RFC 9278) and the `cnf` claim (RFC 7800); `x509`: CSRs and certificate chain validation, including the mdoc Document Signer profile of ISO/IEC 18013-5 Annex B.1.4 |
 | `komainu-cose` | CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) with deterministic encoding, COSE_Sign1 with ES256 and COSE_Key for P-256 ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052), [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)); the building block of `komainu-mdoc` |
 | `komainu-mdoc` | mdoc (ISO/IEC 18013-5) issuer side: `IssuerSignedItem`s, the Mobile Security Object, `issuerAuth` and `IssuerSigned`, signed in the process or by an external signer, and read back with checks; depends on `komainu-cose` and `komainu-jose` |
 | `komainu-sd-jwt` | SD-JWT ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) issuance: Disclosures, decoy digests, `cnf`, signing with `komainu-jose` or an external signer; SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) in the `vc` module |
-| `komainu-status-list` | Token Status List (draft-ietf-oauth-status-list-21) for the Status Issuer and the Status Provider: Status List encoding, Status List Tokens (JWT and CWT), index allocation, status updates, `MemoryStore`, and (feature `axum`) a `Router` for the tokens and the Aggregation; depends only on `komainu-jose` and `komainu-cose` |
+| `komainu-status-list` | Token Status List (draft-ietf-oauth-status-list-21) for the Status Issuer and the Status Provider: Status List encoding, Status List Tokens (JWT and CWT), index allocation, status updates and `MemoryStore`; depends only on `komainu-jose` and `komainu-cose` |
 
 ## Development
 

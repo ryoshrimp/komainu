@@ -67,9 +67,6 @@ pub use komainu_jose::{CertificateChain, SigningKey};
 #[cfg(feature = "mso-mdoc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
 pub use komainu_mdoc as mdoc;
-#[cfg(feature = "credential-endpoint")]
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
-pub use komainu_resource_server::{BearerLayer, VerifiedToken};
 #[cfg(feature = "status-list")]
 #[cfg_attr(docsrs, doc(cfg(feature = "status-list")))]
 pub use komainu_status_list as status_list;

@@ -333,7 +333,7 @@ not encrypted (the specification does not ask for it). Error responses stay plai
    `RequestEncryption::enc_values`, `ResponseEncryption::alg_values` and `enc_values` narrow the
    advertised values (the defaults are the full lists above). `required(true)` makes
    `credential_request_encryption.encryption_required` true, and a plaintext request is then
-   `400 invalid_encryption_parameters`. Serve the metadata with `router()` or `document()` of `CredentialIssuerMetadata`:
+   `400 invalid_encryption_parameters`. Serve the metadata with `komainu_vc_http::metadata_router`, or build the JSON with `document()` or `document_bytes()` of `CredentialIssuerMetadata`:
    it lists the public keys in `credential_request_encryption.jwks` (`use: "enc"`, `alg`, `kid`).
 
 3. Rotating the key is by hand, because a Wallet may have cached the metadata (its

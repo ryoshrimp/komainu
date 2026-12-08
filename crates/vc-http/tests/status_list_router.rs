@@ -46,7 +46,7 @@ async fn fixture(base: &str) -> Fixture {
         })
         .await
         .unwrap();
-    let app = manager.router();
+    let app = komainu_vc_http::status_list_router(&manager);
     Fixture {
         manager,
         store,

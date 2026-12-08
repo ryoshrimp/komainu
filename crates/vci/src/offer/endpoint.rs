@@ -1,12 +1,5 @@
 use std::sync::Arc;
 
-use axum::{
-    Router,
-    extract::{Path, State},
-    http::{HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
-    routing::get,
-};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::{TryRng, rngs::SysRng};
 use time::OffsetDateTime;
@@ -37,7 +30,7 @@ pub enum PublishError {
 /// Serves Credential Offers by reference: `GET {credential_issuer}/credential-offer/{id}`.
 ///
 /// [`publish`](Self::publish) saves an offer and returns the by reference URI;
-/// [`router`](Self::router) answers the wallet. This type does not log: put logging in your
+/// `komainu-vc-http` answers the wallet. This type does not log: put logging in your
 /// [`CredentialOfferStore`].
 #[derive(Clone)]
 pub struct CredentialOfferEndpoint {
@@ -122,44 +115,5 @@ impl CredentialOfferEndpoint {
         }
         let offer = self.store.get(id, OffsetDateTime::now_utc()).await?;
         Ok(offer.map(|offer| offer.to_json()))
-    }
-
-    /// A router that answers `GET` at `{path of credential_issuer}/credential-offer/{id}`.
-    ///
-    /// The answer is 200 with the JSON of the offer, `Content-Type: application/json`,
-    /// `Cache-Control: no-store` and `Access-Control-Allow-Origin: *`. An unknown or expired id,
-    /// or one that is not 22 characters of base64url, gets 404 with no body; a failing store gets
-    /// 500 with no body. Other methods get 405.
-    pub fn router<S>(&self) -> Router<S>
-    where
-        S: Clone + Send + Sync + 'static,
-    {
-        Router::new()
-            .route(&format!("{}/{{id}}", self.path()), get(serve))
-            .with_state(self.clone())
-    }
-}
-
-async fn serve(
-    State(endpoint): State<CredentialOfferEndpoint>,
-    Path(id): Path<String>,
-) -> Response {
-    match endpoint.offer_json(&id).await {
-        Ok(Some(json)) => {
-            let mut response = Response::new(axum::body::Body::from(json));
-            let headers = response.headers_mut();
-            headers.insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/json"),
-            );
-            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            headers.insert(
-                header::ACCESS_CONTROL_ALLOW_ORIGIN,
-                HeaderValue::from_static("*"),
-            );
-            response
-        }
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

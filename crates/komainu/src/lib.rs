@@ -85,6 +85,10 @@ pub use komainu_adapter_postgres as adapter_postgres;
 #[cfg(feature = "postgres")]
 use komainu_vc_postgres as _;
 
+// Enabled for the feature `vci`; the routers are used from `komainu-vc-http`.
+#[cfg(feature = "vci")]
+use komainu_vc_http as _;
+
 #[cfg(feature = "reqwest")]
 pub use komainu_adapter_reqwest as adapter_reqwest;
 

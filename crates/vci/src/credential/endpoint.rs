@@ -5,15 +5,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::body::Body;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
-use axum::routing::post;
 use komainu_jose::VerifyingKey;
 use komainu_jose::jwe::{self, DecryptOptions, EncryptOptions};
 use komainu_jose::x509::TrustAnchors;
-use komainu_resource_server::{Authenticated, BearerLayer, VerifiedToken};
 use komainu_sd_jwt::vc::SdJwtVcBuilder;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -42,8 +36,6 @@ pub(super) type StatusContext = komainu_status_list::EntryContext;
 #[cfg(not(feature = "status-list"))]
 pub(super) type StatusContext = std::convert::Infallible;
 
-const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
-const JWT_CONTENT_TYPE: &str = "application/jwt";
 /// The longest `Pending::reference`.
 const MAX_REFERENCE_BYTES: usize = 1024;
 /// The default of `transaction_ttl` and `notification_ttl`.
@@ -110,12 +102,12 @@ pub(super) struct Inner {
 ///
 /// A [`CredentialDataSource`] answering [`CredentialIssuance::Pending`] makes the Credential
 /// Endpoint reply `202` with a `transaction_id`; the wallet then polls `POST` at the path of
-/// `deferred_credential_endpoint`, which [`router`](Self::router) serves too (an
-/// [`IssuanceStore`] is required).
+/// `deferred_credential_endpoint` (an [`IssuanceStore`] is required).
 ///
-/// [`router`](Self::router) serves `POST` at the path of the metadata's `credential_endpoint`,
-/// behind a [`BearerLayer`]. The request is checked in this order, and the first failure is the
-/// answer: the access token (401), `Content-Type`, body size, JSON object, response encryption,
+/// [`credential`](Self::credential) answers `POST` at the path of the metadata's
+/// `credential_endpoint`; `komainu-vc-http` serves it over HTTP, behind a bearer layer. The
+/// request is checked in this order, and the first failure is the answer: the access token
+/// (checked by the HTTP layer, 401), `Content-Type`, body size, JSON object, response encryption,
 /// the identifier or configuration id, the authorization of the configuration, the proofs, then
 /// the [`CredentialDataSource`] is called once, and every Credential is built and signed.
 ///
@@ -198,57 +190,6 @@ impl CredentialEndpoint {
             notification: self.inner.notification_path.clone(),
         }
     }
-
-    /// A router answering `POST` at the path of `metadata.credential_endpoint()`, and at the paths
-    /// of `metadata.deferred_credential_endpoint()` and `metadata.notification_endpoint()` when
-    /// the metadata declares them, behind `bearer` (which checks the access token). Other methods
-    /// get 405.
-    pub fn router<S>(&self, bearer: BearerLayer) -> Router<S>
-    where
-        S: Clone + Send + Sync + 'static,
-    {
-        let paths = self.paths();
-        let route = |which: Which| {
-            let endpoint = self.clone();
-            post(move |auth: Authenticated, headers: HeaderMap, body: Body| {
-                let endpoint = endpoint.clone();
-                async move { endpoint.http(which, auth, headers, body).await }
-            })
-        };
-        let mut router = Router::new().route(&paths.credential, route(Which::Credential));
-        if let Some(path) = &paths.deferred {
-            router = router.route(path, route(Which::Deferred));
-        }
-        if let Some(path) = &paths.notification {
-            router = router.route(path, route(Which::Notification));
-        }
-        router.route_layer(bearer)
-    }
-
-    /// Reads the HTTP request, calls the endpoint and writes the answer.
-    async fn http(
-        &self,
-        which: Which,
-        auth: Authenticated,
-        headers: HeaderMap,
-        body: Body,
-    ) -> Response {
-        let token = access_token(auth.token());
-        let content_type = headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok());
-        let bytes = axum::body::to_bytes(body, MAX_REQUEST_BYTES).await.ok();
-        let request = EndpointRequest {
-            content_type,
-            body: bytes.as_deref(),
-        };
-        let response = match which {
-            Which::Credential => self.credential(&token, request).await,
-            Which::Deferred => self.deferred_credential(&token, request).await,
-            Which::Notification => self.notification(&token, request).await,
-        };
-        http_response(response, &auth)
-    }
 }
 
 /// The paths of the endpoints the metadata declares.
@@ -262,65 +203,6 @@ pub struct EndpointPaths {
     pub deferred: Option<String>,
     /// The path of the Notification Endpoint, when the metadata declares it.
     pub notification: Option<String>,
-}
-
-/// Which endpoint of the router a request is for.
-#[derive(Clone, Copy)]
-enum Which {
-    Credential,
-    Deferred,
-    Notification,
-}
-
-/// The token as the issuer needs it.
-fn access_token(token: &VerifiedToken) -> AccessToken {
-    let access = AccessToken::new(token.client_id.as_str())
-        .with_scopes(token.scopes.iter().cloned())
-        .with_authorization_details(token.authorization_details.clone());
-    match &token.subject {
-        Some(subject) => access.with_subject(subject.as_str()),
-        None => access,
-    }
-}
-
-/// The HTTP answer, with `Cache-Control: no-store` (also on the 403).
-fn http_response(response: EndpointResponse, auth: &Authenticated) -> Response {
-    let mut response = match response {
-        EndpointResponse::Success { status, body } => {
-            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            match body {
-                ResponseBody::Empty => {
-                    let mut response = Response::new(Body::empty());
-                    *response.status_mut() = status;
-                    response
-                }
-                ResponseBody::Json(body) => json(status, body),
-                ResponseBody::Jwt(jwe) => {
-                    let mut response = Response::new(Body::from(jwe));
-                    *response.status_mut() = status;
-                    response.headers_mut().insert(
-                        header::CONTENT_TYPE,
-                        HeaderValue::from_static(JWT_CONTENT_TYPE),
-                    );
-                    response
-                }
-            }
-        }
-        EndpointResponse::BadRequest { error } => json(
-            StatusCode::BAD_REQUEST,
-            serde_json::json!({ "error": error }).to_string(),
-        ),
-        EndpointResponse::InsufficientScope { scopes } => {
-            let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
-            auth.insufficient_scope(&scopes).into_response()
-        }
-        EndpointResponse::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-        EndpointResponse::Internal => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
 }
 
 /// A builder of [`CredentialEndpoint`].
@@ -1370,17 +1252,6 @@ pub(super) fn answer(
 /// A 400 with `{"error":"<code>"}`.
 pub(super) fn error(code: ErrorCode) -> EndpointResponse {
     EndpointResponse::BadRequest { error: code }
-}
-
-/// A JSON answer.
-fn json(status: StatusCode, body: String) -> Response {
-    let mut response = Response::new(Body::from(body));
-    *response.status_mut() = status;
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(JSON_CONTENT_TYPE),
-    );
-    response
 }
 
 /// A 500 with no body. Only the `Display` of `cause` is logged (never claims or tokens).

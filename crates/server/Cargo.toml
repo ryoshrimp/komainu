@@ -21,6 +21,7 @@ pg-tests = []
 komainu = { workspace = true, features = ["vci", "mso-mdoc", "status-list"] }
 komainu-vci = { workspace = true, features = ["status-list", "credential-offer"] }
 komainu-vc-postgres = { workspace = true, features = ["vci", "status-list"] }
+komainu-vc-http = { workspace = true, features = ["status-list"] }
 komainu-status-list.workspace = true
 komainu-adapter-reqwest.workspace = true
 komainu-resource-server = { workspace = true, features = ["dpop"] }

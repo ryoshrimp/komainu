@@ -1,7 +1,7 @@
 //! Key Attestation at the Credential Endpoint (docs/design/changes/key-attestation/endpoint.md,
 //! E-1 to E-13).
-#![cfg(feature = "credential-endpoint")]
-
+use komainu_resource_server::VerifiedToken;
+use komainu_vc_http::BearerLayer;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
@@ -20,12 +20,12 @@ use komainu_jose::x509::test_util::{DsOptions, TestCa, TestCurve};
 use komainu_jose::{CertificateChain, Kid, Secret, SigningKey, VerifyingKey};
 use komainu_resource_server::{BearerConfig, BearerToken, TokenVerifier, VerifyError};
 use komainu_vci::{
-    BearerLayer, BoxFuture, Clock, CredentialConfiguration, CredentialData, CredentialDataError,
+    BoxFuture, Clock, CredentialConfiguration, CredentialData, CredentialDataError,
     CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialEndpointBuilder,
     CredentialEndpointError, CredentialIssuance, CredentialIssuerMetadata,
     CredentialIssuerMetadataBuilder, InMemoryIssuanceStore, KeyAttestationRequirement,
     KeyAttestationsRequired, KeySigner, NonceIssuer, NonceKey, Pending, RequestEncryption,
-    StaticDecryptionKeys, VerifiedToken,
+    StaticDecryptionKeys,
 };
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -168,7 +168,7 @@ fn try_harness(
         Arc::new(Tokens),
     );
     Ok(Harness {
-        app: endpoint.router(bearer),
+        app: komainu_vc_http::credential_router(&endpoint, bearer),
         data,
     })
 }
@@ -619,14 +619,12 @@ mod status {
         assert_eq!(res.status(), StatusCode::OK);
     }
 }
-
-#[cfg(feature = "mso-mdoc")]
 #[tokio::test]
 async fn e11_the_attested_key_is_the_device_key() {
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use komainu_cose::CoseKey;
+    use komainu_mdoc::IssuerSigned;
     use komainu_vci::CredentialSigningAlg;
-    use komainu_vci::mdoc::IssuerSigned;
 
     const DOCTYPE: &str = "org.iso.18013.5.1.mDL";
     const NS: &str = "org.iso.18013.5.1";
@@ -682,10 +680,13 @@ async fn e11_the_attested_key_is_the_device_key() {
     .mdoc_signer(signer)
     .build()
     .unwrap();
-    let app = endpoint.router(BearerLayer::new(
-        BearerConfig::new(format!("{ISSUER}/credential")).unwrap(),
-        Arc::new(Tokens),
-    ));
+    let app = komainu_vc_http::credential_router(
+        &endpoint,
+        BearerLayer::new(
+            BearerConfig::new(format!("{ISSUER}/credential")).unwrap(),
+            Arc::new(Tokens),
+        ),
+    );
     let (a, b) = (es_key(), es_key());
     let att = attestation(&ca, &att_claims(&[&a, &b]));
     let body = attestation_request("mdl", &[&att]);

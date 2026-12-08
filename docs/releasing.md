@@ -1,6 +1,6 @@
 # Releasing to crates.io
 
-komainu is published as seventeen crates. They depend on each other, so they are published in this
+komainu is published as eighteen crates. They depend on each other, so they are published in this
 order (the order is encoded in `scripts/release.py`):
 
 1. `komainu-jose`
@@ -17,9 +17,10 @@ order (the order is encoded in `scripts/release.py`):
 12. `komainu-resource-server`
 13. `komainu-vci`
 14. `komainu-vc-postgres`
-15. `komainu-http`
-16. `komainu`
-17. `komainu-server`
+15. `komainu-vc-http`
+16. `komainu-http`
+17. `komainu`
+18. `komainu-server`
 
 `komainu-jose` does not depend on the other crates, so it goes first.
 `komainu-cose` and `komainu-sd-jwt` depend only on `komainu-jose`, `komainu-status-list` depends
@@ -60,7 +61,7 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
 
 1. Create the GitHub `crates-io` deployment environment. Restrict deployment branches to `main`;
    enable required reviewers if your plan supports it.
-2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the seventeen
+2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the eighteen
    crates above and add the same GitHub publisher:
 
    | Field | Value |
@@ -75,7 +76,7 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
    with `python3 scripts/release.py --publish` and your local cargo credentials, then set up
    Trusted Publishing.
 
-   As described above, `komainu-sd-jwt`, `komainu-vci` and `komainu-vc-postgres` are new
+   As described above, `komainu-sd-jwt`, `komainu-vci`, `komainu-vc-postgres` and `komainu-vc-http` are new
    crates, so publish them manually with a token at the next release, before you set up Trusted
    Publishing for them.
    `komainu-cose` and `komainu-status-list` need the same procedure at the next release.

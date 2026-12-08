@@ -15,6 +15,14 @@ a breaking change bumps the minor version.
   migrations: `PostgresIssuanceStore` and `PostgresCredentialOfferStore` (feature `vci`) for
   `komainu-vci`, and `PostgresStatusListStore` (feature `status-list`) for `komainu-status-list`.
   `komainu-vci` and `komainu-status-list` no longer depend on sqlx.
+- `komainu-vc-http`: the axum `Router`s of the Verifiable Credential crates: `metadata_router`,
+  `jwt_vc_issuer_router`, `nonce_router`, `credential_offer_router`, `credential_router`
+  (the Credential, Deferred Credential and Notification Endpoints, behind a `BearerLayer`, which it
+  re-exports) and, with the feature `status-list`, `status_list_router`. They answer as the
+  `router` methods of `komainu-vci` and `komainu-status-list` did; those methods, the feature
+  `axum` of `komainu-status-list`, and the dependencies of `komainu-vci` on axum and
+  `komainu-resource-server` (with its re-exports of `BearerLayer` and `VerifiedToken`) are gone.
+  The feature `vci` of `komainu` enables the crate.
 - `komainu-vci`: entry points that do not use HTTP, for HTTP frameworks other than axum:
   `CredentialEndpoint::credential`, `deferred_credential`, `notification` and `paths`
   (with `EndpointRequest`, `EndpointResponse`, `ResponseBody`, `EndpointPaths` and
@@ -23,7 +31,7 @@ a breaking change bumps the minor version.
   take, and `CredentialDataRequest::token` is an `AccessToken` now (it was a
   `komainu_resource_server::VerifiedToken`). `komainu_vci::Clock` and `SystemClock` are the
   traits of `komainu-vci` (not those of `komainu-resource-server`), taken by
-  `CredentialEndpointBuilder::clock`. The `router` methods answer as before.
+  `CredentialEndpointBuilder::clock`.
 - `komainu-server`: `komainu serve` takes its listeners from the parent process when they are
   handed over as in systemd socket activation (`LISTEN_FDS=2`: file descriptor 3 is the main
   listener, 4 is the ops listener), and does not bind `server.listen` and `ops.listen` then. Any
@@ -192,8 +200,8 @@ a breaking change bumps the minor version.
   a `StatusListSigner` such as `KeySigner`); `StatusListManager` allocates random
   indexes without reuse, opens and closes lists, changes statuses (`set_status`), finds entries by
   their context and caches the tokens until `ttl`. Storage is `MemoryStore` or
-  `PostgresStatusListStore` of `komainu-vc-postgres` (its own migration history table). With the
-  feature `axum`, `StatusListManager::router` serves `GET {base}/status-lists/{list_id}` (JWT or CWT by `Accept`, CORS)
+  `PostgresStatusListStore` of `komainu-vc-postgres` (its own migration history table).
+  `status_list_router` of `komainu-vc-http` serves `GET {base}/status-lists/{list_id}` (JWT or CWT by `Accept`, CORS)
   and the Aggregation `GET {base}/status-lists`. Historical requests (`time`) answer `501`, the response
   is not compressed (see the gzip example in the checklist), and there is no HTTP API to change a
   status. With the feature `test-util`, `komainu_status_list::conformance::run_store_conformance`
@@ -297,8 +305,8 @@ a breaking change bumps the minor version.
   from and to its coordinates or SEC1 encoding
   ([#38](https://github.com/ryoshrimp/komainu/issues/38)).
 - `komainu-vci` has the Credential Endpoint (OpenID4VCI 1.0 §8) behind the feature
-  `credential-endpoint`: `CredentialEndpoint` answers `POST {credential_issuer}/credential` behind a
-  `BearerLayer`, checks the `jwt` key proofs (one Credential for each key, up to `batch_size`),
+  `credential-endpoint`: `CredentialEndpoint` answers `POST {credential_issuer}/credential` (`credential_router` of
+  `komainu-vc-http`, behind a `BearerLayer`), checks the `jwt` key proofs (one Credential for each key, up to `batch_size`),
   and issues `dc+sd-jwt` Credentials immediately or later. You give it a `CredentialDataSource` for
   the claims (it returns a `CredentialIssuance`: `Ready` with the `CredentialData`, or `Pending` to
   answer `202`, see the Deferred Credential Endpoint below) and a `CredentialSigner` (`KeySigner`
@@ -356,7 +364,7 @@ a breaking change bumps the minor version.
   are not included.
 - `JwtVcIssuerMetadata` in `komainu-vci`: the JWT VC Issuer Metadata of SD-JWT VC
   (draft-ietf-oauth-sd-jwt-vc-28 §4), with either a `jwks_uri` or an inline `JwkSet`. It checks
-  that the issuer is an `https` URL, and its `router()` serves it at
+  that the issuer is an `https` URL, and `jwt_vc_issuer_router` of `komainu-vc-http` serves it at
   `/.well-known/jwt-vc-issuer` ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
 - The `komainu-sd-jwt` crate issues SD-JWTs ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)):
   Disclosures, decoy digests, `cnf`, and signing with `komainu-jose` or an external signer
@@ -366,9 +374,9 @@ a breaking change bumps the minor version.
   [#36](https://github.com/ryoshrimp/komainu/issues/36)): `CredentialIssuerMetadata` (§12.2), built with a
   builder that checks the identifier, the authorization servers, the display and the Credential
   configurations for `dc+sd-jwt` and `mso_mdoc` (`CredentialConfiguration`, `ClaimDescription`,
-  `IssuerDisplay`, `CredentialDisplay`). It serializes to the JSON document, and its `router()`
+  `IssuerDisplay`, `CredentialDisplay`). It serializes to the JSON document, and `metadata_router` of `komainu-vc-http`
   serves it at `/.well-known/openid-credential-issuer`. It also has a Nonce Endpoint (§7:
-  `NonceKey`, `NonceIssuer`, whose `router` answers `POST` with a stateless `c_nonce`) and publishes
+  `NonceKey`, `NonceIssuer`, whose `nonce_router` answers `POST` with a stateless `c_nonce`) and publishes
   `nonce_endpoint` when a configuration has `key_binding`. `ProofVerifier` checks the `jwt` proof of a
   Credential Request (Appendix F.1: `typ`, algorithm, the `jwk` header, `aud`, `iss`, `iat`, and the
   `c_nonce`) and returns the key to bind the credential to; it always requires a nonce. The crate
@@ -629,7 +637,7 @@ a breaking change bumps the minor version.
   message of the argument parser.
 - **Breaking:** `komainu-vci`: `CredentialIssuerMetadata` is no longer `Eq` (it is still
   `PartialEq`) and no longer implements `IntoResponse`, because the keys of the request encryption
-  are read asynchronously. `router()` serves `document()`. `Serialize` leaves out
+  are read asynchronously. The router of `komainu-vc-http` serves `document_bytes()`. `Serialize` leaves out
   `credential_request_encryption.jwks`; serve `document()` instead.
 - `komainu-vci`: `komainu_vci::BoxFuture` is available when neither the feature
   `credential-offer` nor `credential-endpoint` is on (it is the same type as `komainu_resource_server::BoxFuture`).

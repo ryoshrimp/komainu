@@ -1,0 +1,52 @@
+[package]
+name = "komainu-vc-http"
+description = "axum routers for komainu-vci and komainu-status-list"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["openid4vci", "verifiable-credentials", "axum", "oauth2", "status-list"]
+categories = ["authentication", "web-programming::http-server"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# `status_list_router`.
+status-list = ["dep:komainu-status-list", "komainu-vci/status-list"]
+
+[dependencies]
+komainu-vci = { workspace = true, features = ["credential-endpoint", "credential-offer"] }
+komainu-resource-server = { workspace = true, default-features = false }
+komainu-status-list = { workspace = true, optional = true }
+axum.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+komainu-vci = { workspace = true, features = ["mso-mdoc", "qr"] }
+komainu-jose = { workspace = true, features = ["test-util"] }
+komainu-mdoc.workspace = true
+komainu-cose.workspace = true
+komainu-sd-jwt.workspace = true
+url.workspace = true
+sha2.workspace = true
+serde.workspace = true
+base64.workspace = true
+tower = { workspace = true, features = ["util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+http-body-util.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "status_list"
+required-features = ["status-list"]
+
+[[test]]
+name = "status_list_router"
+required-features = ["status-list"]

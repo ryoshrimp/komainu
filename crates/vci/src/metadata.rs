@@ -1,13 +1,5 @@
 //! Credential Issuer metadata (OID4VCI §12.2.4) and its well-known document (§12.2.2).
 
-use std::sync::Arc;
-
-use axum::{
-    Router,
-    http::{HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
-    routing::get,
-};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 use url::{Host, Url};
@@ -18,13 +10,11 @@ use crate::encryption::{DecryptionKeyError, RequestEncryption, ResponseEncryptio
 use crate::error::MetadataError;
 
 const WELL_KNOWN_PREFIX: &str = "/.well-known/openid-credential-issuer";
-const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
 
 /// OID4VCI §12.2.4 Credential Issuer metadata. Built only through the builder, so every value
 /// has passed the checks of [`build`](CredentialIssuerMetadataBuilder::build).
 ///
 /// ```
-/// use axum::Router;
 /// use komainu_vci::{
 ///     ClaimDescription, ClaimPathElement, CredentialConfiguration, CredentialIssuerMetadata,
 ///     CredentialSigningAlg, IssuerDisplay,
@@ -46,9 +36,6 @@ const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
 ///
 /// assert_eq!(metadata.well_known_path(), "/.well-known/openid-credential-issuer");
 /// assert_eq!(metadata.credential_endpoint().as_str(), "https://issuer.example/credential");
-///
-/// let app: Router = Router::new().merge(metadata.router());
-/// # let _ = app;
 /// # Ok(())
 /// # }
 /// ```
@@ -116,7 +103,7 @@ impl Serialize for Configurations {
 }
 
 /// Parses `s` when it is a valid identifier URL: canonical form, `https` (or loopback `http`),
-/// no query, fragment or userinfo, and no path segment axum would read as a parameter.
+/// no query, fragment or userinfo, and no path segment that a router would read as a parameter.
 pub(crate) fn parse_identifier(s: &str) -> Option<Url> {
     let url = Url::parse(s).ok()?;
     let canonical =
@@ -176,9 +163,8 @@ impl CredentialIssuerMetadata {
 
     /// `{credential_issuer}/credential`.
     ///
-    /// With the `credential-endpoint` feature, serve it with `CredentialEndpoint::router`.
-    /// Without the feature, this crate does not answer at this URL (a 404 unless the embedding
-    /// application provides one).
+    /// With the `credential-endpoint` feature, `CredentialEndpoint::credential` answers requests
+    /// to it; `komainu-vc-http` serves it over HTTP. This crate does not answer HTTP itself.
     pub fn credential_endpoint(&self) -> &Url {
         &self.credential_endpoint
     }
@@ -186,7 +172,7 @@ impl CredentialIssuerMetadata {
     /// `{credential_issuer}/nonce` when at least one configuration has `key_binding`, otherwise
     /// `None` (and the member is left out of the metadata).
     ///
-    /// Serve it with [`NonceIssuer::router`](crate::NonceIssuer::router).
+    /// `komainu-vc-http` serves it over HTTP (`nonce_router`).
     pub fn nonce_endpoint(&self) -> Option<&Url> {
         self.nonce_endpoint.as_ref()
     }
@@ -244,42 +230,8 @@ impl CredentialIssuerMetadata {
         url
     }
 
-    /// A router that answers `GET` (and `HEAD`) at [`well_known_path`](Self::well_known_path) only.
-    ///
-    /// The answer is 200 with `Content-Type: application/json;charset=UTF-8`,
-    /// `Cache-Control: public, max-age=3600` and `Access-Control-Allow-Origin: *`. Every locale of
-    /// every display object is returned; `Accept-Language` is not used.
-    pub fn router<S>(&self) -> Router<S>
-    where
-        S: Clone + Send + Sync + 'static,
-    {
-        let metadata = Arc::new(self.clone());
-        Router::new().route(
-            &self.well_known_path(),
-            get(move || {
-                let metadata = Arc::clone(&metadata);
-                async move { metadata.response().await }
-            }),
-        )
-    }
-
     fn parsed_issuer(&self) -> Url {
         Url::parse(&self.credential_issuer).expect("validated by `build`")
-    }
-
-    async fn response(&self) -> Response {
-        match self.document_bytes().await {
-            Ok(document) => json_response(document),
-            Err(_error) => {
-                #[cfg(feature = "credential-endpoint")]
-                tracing::error!(error = %_error, "the Credential Issuer metadata could not be built");
-                let mut response = StatusCode::INTERNAL_SERVER_ERROR.into_response();
-                response
-                    .headers_mut()
-                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-                response
-            }
-        }
     }
 
     /// A copy whose `credential_request_encryption` has its `jwks`.
@@ -303,7 +255,7 @@ impl CredentialIssuerMetadata {
         Ok(document)
     }
 
-    /// The bytes that [`router`](Self::router) serves at [`well_known_path`](Self::well_known_path):
+    /// The bytes that `komainu-vc-http` serves at [`well_known_path`](Self::well_known_path):
     /// the JSON of the metadata with the `jwks` of `credential_request_encryption` filled in.
     ///
     /// They are the same bytes as `serde_json::to_vec` of the metadata would give, with the
@@ -317,7 +269,7 @@ impl CredentialIssuerMetadata {
         Ok(serde_json::to_vec(&document).expect("the metadata serializes to JSON"))
     }
 
-    /// The document that [`router`](Self::router) serves.
+    /// The document that `komainu-vc-http` serves.
     ///
     /// `Serialize` gives the same document except that `credential_request_encryption` has no
     /// `jwks`, because the keys are read asynchronously; this is the one to serve. `jwks.keys` are
@@ -341,26 +293,6 @@ impl CredentialIssuerMetadata {
     pub fn credential_response_encryption(&self) -> Option<&ResponseEncryption> {
         self.credential_response_encryption.as_ref()
     }
-}
-
-/// A 200 response with the JSON `body`, `Content-Type`, `Cache-Control` and
-/// `Access-Control-Allow-Origin` of a well-known metadata document.
-pub(crate) fn json_response(body: Vec<u8>) -> Response {
-    let mut response = Response::new(axum::body::Body::from(body));
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(JSON_CONTENT_TYPE),
-    );
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=3600"),
-    );
-    headers.insert(
-        header::ACCESS_CONTROL_ALLOW_ORIGIN,
-        HeaderValue::from_static("*"),
-    );
-    response
 }
 
 /// A builder of [`CredentialIssuerMetadata`]. Nothing is checked until
