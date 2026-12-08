@@ -878,8 +878,13 @@ async fn issues_sd_jwt_vc_and_mdoc_with_dpop_bound_tokens_batch_notification_and
     let issuer = Issuer::start(&Options {
         issuer: "batch_size = 2\ndeferred = true\nnotification = true\n".to_owned(),
         configurations: format!(
-            "{SD_JWT_CONFIGURATION}{MDOC_CONFIGURATION}{LATE_CONFIGURATION}{NODATA_CONFIGURATION}"
+            "{SD_JWT_CONFIGURATION}{}{}{}",
+            MDOC_CONFIGURATION.replace("scope = \"read\"", "scope = \"mdl\""),
+            LATE_CONFIGURATION.replace("scope = \"read\"", "scope = \"late\""),
+            NODATA_CONFIGURATION.replace("scope = \"read\"", "scope = \"nodata\"")
         ),
+        extra: "\n[[scopes]]\nname = \"mdl\"\ndescription = \"mDL\"\n\n[[scopes]]\nname = \"late\"\ndescription = \"Late\"\n\n[[scopes]]\nname = \"nodata\"\ndescription = \"No data\"\n".to_owned(),
+        client_scope: Some("read mdl late nodata".to_owned()),
         ..Options::default()
     })
     .await;
@@ -887,7 +892,7 @@ async fn issues_sd_jwt_vc_and_mdoc_with_dpop_bound_tokens_batch_notification_and
     issuer.set_data("mdl", &Issuer::mdoc_claims(), false);
     issuer.set_data("late", &Issuer::sd_jwt_claims(), true);
     // No row for "nodata": the Credential is refused.
-    let (token, key, _) = issuer.token(None).await;
+    let (token, key, _) = issuer.token_with_scope(None, "read mdl late nodata").await;
     let holder = komainu_jose::SigningKey::generate_es256().unwrap();
 
     // SD-JWT VC, one key.
@@ -1480,7 +1485,11 @@ async fn credential_offer_create_prints_by_value_and_by_reference_offers() {
     use e2e::*;
     let issuer = Issuer::start(&Options {
         issuer: format!("issuer_state_secret = \"{ISSUER_STATE_SECRET}\"\n"),
-        configurations: format!("{SD_JWT_CONFIGURATION}{MDOC_CONFIGURATION}"),
+        configurations: format!(
+            "{SD_JWT_CONFIGURATION}{}",
+            MDOC_CONFIGURATION.replace("scope = \"read\"", "scope = \"mdl\"")
+        ),
+        extra: "\n[[scopes]]\nname = \"mdl\"\ndescription = \"mDL\"\n".to_owned(),
         ..Options::default()
     })
     .await;
