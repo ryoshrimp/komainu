@@ -1,4 +1,3 @@
-#![cfg(feature = "credential-endpoint")]
 //! The `notification_id` and the Notification Endpoint (design notification.md section 5).
 
 use std::collections::VecDeque;

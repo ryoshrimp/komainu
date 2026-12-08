@@ -18,12 +18,10 @@ reqwest = ["dep:komainu-adapter-reqwest"]
 vci = [
     "dep:komainu-vci",
     "dep:komainu-vc-http",
-    "komainu-vci/credential-endpoint",
-    "komainu-vci/credential-offer",
     "komainu-vci/qr",
     "komainu-vc-postgres?/vci",
 ]
-mso-mdoc = ["vci", "komainu-vci/mso-mdoc"]
+mdoc = ["vci", "komainu-vci/mdoc"]
 # `komainu::jose::x509::test_util` (a throwaway CA) for tests and examples.
 test-util = ["komainu-jose/test-util"]
 status-list = ["vci", "komainu-vci/status-list", "dep:komainu-status-list", "komainu-vc-http/status-list", "komainu-vc-postgres?/status-list"]
@@ -63,11 +61,11 @@ required-features = ["http", "std", "vci"]
 
 [[example]]
 name = "mdoc_issuance"
-required-features = ["http", "std", "mso-mdoc", "test-util"]
+required-features = ["http", "std", "mdoc", "test-util"]
 
 [[test]]
 name = "credential_keys"
-required-features = ["http", "std", "mso-mdoc", "test-util"]
+required-features = ["http", "std", "mdoc", "test-util"]
 
 [[test]]
 name = "status_list_signer"

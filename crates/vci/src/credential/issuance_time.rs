@@ -12,7 +12,6 @@ use time::{Duration, OffsetDateTime};
 /// the Credential becomes valid and expires up to `window` (or `unit`) earlier than the data
 /// source asked. Times are never moved forward, and never before the `notBefore` of the signing
 /// certificate.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum IssuanceTime {

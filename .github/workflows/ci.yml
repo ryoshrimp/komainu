@@ -60,7 +60,7 @@ jobs:
       - run: cargo clippy -p komainu-resource-server --all-targets --features jwt -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features introspection -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --all-features -- -D warnings
-      - run: cargo clippy -p komainu-vci --no-default-features --features credential-offer --all-targets -- -D warnings
+      - run: cargo clippy -p komainu-vci --all-targets -- -D warnings
       - run: cargo clippy -p komainu --all-targets --features vci -- -D warnings
       - run: cargo clippy -p komainu --all-targets --all-features -- -D warnings
       - name: komainu-resource-server without features depends on neither reqwest nor komainu-jose
@@ -71,29 +71,18 @@ jobs:
         run: |
           deps=$(cargo tree -p komainu-resource-server -e normal --prefix none --features introspection)
           if grep -E '^komainu-jose ' <<<"$deps"; then exit 1; fi
-      - name: komainu-vci depends on no komainu crate other than komainu-jose and not on reqwest or axum
+      - name: komainu-vci depends on no komainu crate other than komainu-jose and komainu-sd-jwt, and not on reqwest, sqlx, axum or qrcode
         run: |
           set -o pipefail
           deps=$(cargo tree -p komainu-vci -e normal --prefix none | tail -n +2)
-          if grep -vE '^komainu-jose ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|axum) '; then exit 1; fi
+          if grep -vE '^(komainu-jose|komainu-sd-jwt) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|sqlx|axum) '; then exit 1; fi
           if grep -E '^qrcode ' <<<"$deps"; then exit 1; fi
-      - name: komainu-vci with credential-offer depends on no komainu crate other than komainu-jose, not on reqwest or axum and not on qrcode
+      - name: komainu-vci with qr, mdoc and status-list depends on no komainu crate other than komainu-jose, komainu-sd-jwt, komainu-mdoc, komainu-cose and komainu-status-list, and not on reqwest, sqlx or axum
         run: |
           set -o pipefail
-          deps=$(cargo tree -p komainu-vci -e normal --prefix none --features credential-offer | tail -n +2)
-          if grep -vE '^komainu-jose ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|axum) '; then exit 1; fi
-          if grep -E '^qrcode ' <<<"$deps"; then exit 1; fi
-      - name: komainu-vci with credential-endpoint depends on no komainu crate other than komainu-jose and komainu-sd-jwt, and not on reqwest or axum
-        run: |
-          set -o pipefail
-          deps=$(cargo tree -p komainu-vci -e normal --prefix none --features credential-endpoint | tail -n +2)
-          if grep -vE '^(komainu-jose|komainu-sd-jwt) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|axum) '; then exit 1; fi
-      - name: komainu-vci with status-list depends on no komainu crate other than komainu-jose, komainu-cose, komainu-sd-jwt and komainu-status-list, and not on reqwest or axum
-        run: |
-          set -o pipefail
-          deps=$(cargo tree -p komainu-vci -e normal --prefix none --features status-list | tail -n +2)
-          if grep -vE '^(komainu-jose|komainu-cose|komainu-sd-jwt|komainu-status-list) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|axum) '; then exit 1; fi
-      - run: cargo clippy -p komainu-vci --all-targets --features status-list -- -D warnings
+          deps=$(cargo tree -p komainu-vci -e normal --prefix none --features qr,mdoc,status-list | tail -n +2)
+          if grep -vE '^(komainu-jose|komainu-sd-jwt|komainu-mdoc|komainu-cose|komainu-status-list) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|sqlx|axum) '; then exit 1; fi
+      - run: cargo clippy -p komainu-vci --all-targets --all-features -- -D warnings
       - run: cargo clippy -p komainu-status-list --all-targets --all-features -- -D warnings
       - name: komainu-status-list depends on no komainu crate other than komainu-jose and komainu-cose and not on reqwest or axum
         run: |
@@ -119,11 +108,6 @@ jobs:
           set -o pipefail
           deps=$(cargo tree -p komainu-vc-http -e normal --prefix none --all-features | tail -n +2)
           if grep -vE '^(komainu-vci|komainu-resource-server|komainu-status-list|komainu-jose|komainu-sd-jwt|komainu-cose) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|sqlx) '; then exit 1; fi
-      - name: komainu-vci with credential-offer and qr depends on no komainu crate other than komainu-jose and not on reqwest or axum
-        run: |
-          set -o pipefail
-          deps=$(cargo tree -p komainu-vci -e normal --prefix none --features credential-offer,qr | tail -n +2)
-          if grep -vE '^komainu-jose ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|axum) '; then exit 1; fi
       - name: komainu-application depends on no komainu crate other than komainu-domain and komainu-jose
         run: |
           set -o pipefail
@@ -162,15 +146,13 @@ jobs:
       - run: cargo test -p komainu-resource-server
       - run: cargo test -p komainu-resource-server --all-features
       - run: cargo test -p komainu-vci
-      - run: cargo test -p komainu-vci --features credential-endpoint
+      - run: cargo test -p komainu-vci --all-features
       - run: cargo test -p komainu-status-list
       - run: cargo test -p komainu-status-list --all-features
       - run: cargo test -p komainu-vc-http
       - run: cargo test -p komainu-vc-http --all-features
-      - run: cargo test -p komainu-vci --features status-list
-      - run: cargo test -p komainu-vci --features credential-offer,qr
       - run: cargo test -p komainu --features vci
-      - run: cargo test -p komainu --features mso-mdoc,test-util
+      - run: cargo test -p komainu --features mdoc,test-util
       - run: cargo test -p komainu --no-default-features --features http,std,test-util --test wallet_attestation
       - run: cargo check -p komainu --features status-list
       - run: cargo check -p komainu-vc-postgres --features vci

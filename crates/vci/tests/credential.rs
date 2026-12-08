@@ -1,5 +1,3 @@
-#![cfg(feature = "credential-endpoint")]
-
 use std::sync::{Arc, Mutex};
 
 use komainu_jose::jws::{self, SignOptions};
@@ -127,7 +125,7 @@ fn f14_build_errors() {
         )
         .build()
         .unwrap();
-    #[cfg(not(feature = "mso-mdoc"))]
+    #[cfg(not(feature = "mdoc"))]
     {
         let err = CredentialEndpoint::builder(&mdoc, nonces(), signer(), data())
             .build()
@@ -135,7 +133,7 @@ fn f14_build_errors() {
             .unwrap();
         assert!(matches!(err, CredentialEndpointError::UnsupportedFormat(id) if id == "mdl"));
     }
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     let _ = mdoc;
 
     let es384 = CredentialIssuerMetadata::builder(ISSUER)

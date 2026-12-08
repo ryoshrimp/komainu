@@ -7,7 +7,6 @@ use time::OffsetDateTime;
 use crate::future::BoxFuture;
 
 /// Signs SD-JWT VC issuer-signed JWTs.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub trait CredentialSigner: Send + Sync + 'static {
     /// The JWS `alg` (for example `ES256`). Checked against the configurations at build time.
     fn algorithm(&self) -> &str;
@@ -35,7 +34,6 @@ pub trait CredentialSigner: Send + Sync + 'static {
 ///
 /// The header has `typ: dc+sd-jwt`, the key's `kid` when it has one, and `x5c` after
 /// [`with_x5c`](Self::with_x5c).
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug)]
 pub struct KeySigner {
     key: SigningKey,
@@ -79,7 +77,6 @@ impl CredentialSigner for KeySigner {
 }
 
 /// A signing failure.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, thiserror::Error)]
 #[error("credential signing failed: {0}")]
 pub struct SignerError(#[source] Box<dyn std::error::Error + Send + Sync>);
@@ -92,8 +89,8 @@ impl SignerError {
 }
 
 /// Signs the `issuerAuth` of an mdoc (ISO/IEC 18013-5 section 9.1.2.4). ES256 only.
-#[cfg(feature = "mso-mdoc")]
-#[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+#[cfg(feature = "mdoc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
 pub trait MdocSigner: Send + Sync + 'static {
     /// Starts the signing of one Credential, fixing a certificate chain and its key as a pair.
     ///
@@ -104,8 +101,8 @@ pub trait MdocSigner: Send + Sync + 'static {
 }
 
 /// The signing of one mdoc: a certificate chain and the key of its first certificate.
-#[cfg(feature = "mso-mdoc")]
-#[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+#[cfg(feature = "mdoc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
 pub trait MdocSigning: Send + Sync {
     /// The certificate chain, the leaf first. The key of the leaf is the signing key.
     fn certificate_chain(&self) -> &CertificateChain;
@@ -118,13 +115,13 @@ pub trait MdocSigning: Send + Sync {
     fn sign<'a>(&'a self, to_be_signed: &'a [u8]) -> BoxFuture<'a, Result<Vec<u8>, SignerError>>;
 }
 
-#[cfg(feature = "mso-mdoc")]
+#[cfg(feature = "mdoc")]
 struct KeySigning {
     key: SigningKey,
     chain: CertificateChain,
 }
 
-#[cfg(feature = "mso-mdoc")]
+#[cfg(feature = "mdoc")]
 impl MdocSigning for KeySigning {
     fn certificate_chain(&self) -> &CertificateChain {
         &self.chain
@@ -141,8 +138,8 @@ impl MdocSigning for KeySigning {
 
 /// Signs with the ES256 key and the chain given to [`KeySigner::with_x5c`]. `begin` fails
 /// without either.
-#[cfg(feature = "mso-mdoc")]
-#[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+#[cfg(feature = "mdoc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
 impl MdocSigner for KeySigner {
     fn begin<'a>(&'a self) -> BoxFuture<'a, Result<Box<dyn MdocSigning>, SignerError>> {
         Box::pin(async move {

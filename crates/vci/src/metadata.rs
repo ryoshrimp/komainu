@@ -163,8 +163,8 @@ impl CredentialIssuerMetadata {
 
     /// `{credential_issuer}/credential`.
     ///
-    /// With the `credential-endpoint` feature, `CredentialEndpoint::credential` answers requests
-    /// to it; `komainu-vc-http` serves it over HTTP. This crate does not answer HTTP itself.
+    /// `CredentialEndpoint::credential` answers requests to it; `komainu-vc-http` serves it over
+    /// HTTP. This crate does not answer HTTP itself.
     pub fn credential_endpoint(&self) -> &Url {
         &self.credential_endpoint
     }
@@ -246,7 +246,6 @@ impl CredentialIssuerMetadata {
                 .filter(|key| key.kid().is_some())
                 .map(|key| key.public_jwk())
                 .collect();
-            #[cfg(feature = "credential-endpoint")]
             if keys.is_empty() {
                 tracing::warn!("credential_request_encryption has no key with a kid");
             }

@@ -4,7 +4,7 @@ mod data;
 mod deferred;
 mod endpoint;
 mod issuance_time;
-#[cfg(feature = "mso-mdoc")]
+#[cfg(feature = "mdoc")]
 mod mdoc;
 mod notification;
 mod request;
@@ -20,7 +20,7 @@ pub use issuance_time::IssuanceTime;
 pub use notification::{Notification, NotificationError, NotificationEvent, NotificationHandler};
 pub(crate) use request::{ErrorCode, ResponseEncryptionParams};
 pub use signer::{CredentialSigner, KeySigner, SignerError};
-#[cfg(feature = "mso-mdoc")]
+#[cfg(feature = "mdoc")]
 pub use signer::{MdocSigner, MdocSigning};
 pub use store::{
     IdHash, InMemoryIssuanceStore, IssuanceStore, IssuanceStoreError, IssuedCredentials,

@@ -18,7 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 status-list = ["dep:komainu-status-list", "komainu-vci/status-list"]
 
 [dependencies]
-komainu-vci = { workspace = true, features = ["credential-endpoint", "credential-offer"] }
+komainu-vci.workspace = true
 komainu-resource-server = { workspace = true, default-features = false }
 komainu-status-list = { workspace = true, optional = true }
 axum.workspace = true
@@ -27,7 +27,7 @@ tracing.workspace = true
 time.workspace = true
 
 [dev-dependencies]
-komainu-vci = { workspace = true, features = ["mso-mdoc", "qr"] }
+komainu-vci = { workspace = true, features = ["mdoc", "qr"] }
 komainu-jose = { workspace = true, features = ["test-util"] }
 komainu-mdoc.workspace = true
 komainu-cose.workspace = true

@@ -204,13 +204,11 @@ impl ProofError {
 }
 
 /// Why a `CredentialEndpoint` could not be built.
-#[cfg(feature = "credential-endpoint")]
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum CredentialEndpointError {
     /// A configuration has a format this endpoint cannot issue: `mso_mdoc` without the feature
-    /// `mso-mdoc`. Holds its id.
+    /// `mdoc`. Holds its id.
     #[error("credential configuration {0:?} has a format this endpoint cannot issue")]
     UnsupportedFormat(String),
     /// The signer's algorithm is not in a configuration's
@@ -244,20 +242,20 @@ pub enum CredentialEndpointError {
     #[error("credential configuration {0:?} uses key attestations but no trust anchors were given")]
     KeyAttestationTrustMissing(String),
     /// An `mso_mdoc` configuration needs an mdoc signer and the builder has none. Holds its id.
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     #[error("mso_mdoc configuration {0} needs an mdoc signer")]
     MdocSignerMissing(String),
     /// An `mso_mdoc` configuration has no key binding (the `deviceKey` needs the holder's key).
     /// Holds its id.
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     #[error("mso_mdoc configuration {0} must require key binding")]
     MdocKeyBindingRequired(String),
     /// An `mso_mdoc` configuration lists a proof algorithm other than `ES256`. Holds its id.
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     #[error("mso_mdoc configuration {0} may only accept ES256 proofs")]
     MdocProofAlgorithmNotSupported(String),
     /// The validity given to `CredentialEndpointBuilder::mdoc_validity` is not positive.
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     #[error("mdoc validity must be positive")]
     InvalidMdocValidity,
     /// The `window` or `unit` of `issuance_time` is not positive or is more than 7 days.

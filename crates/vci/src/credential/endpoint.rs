@@ -56,7 +56,7 @@ pub(super) enum Kind {
     SdJwtVc {
         vct: String,
     },
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     MsoMdoc {
         doctype: String,
     },
@@ -71,9 +71,9 @@ pub(super) struct Inner {
     pub(super) configurations: HashMap<String, Configuration>,
     proofs: ProofVerifier,
     signer: Arc<dyn CredentialSigner>,
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     mdoc_signer: Option<Arc<dyn super::signer::MdocSigner>>,
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     mdoc_validity: time::Duration,
     issuance_time: IssuanceTime,
     pub(super) data: Arc<dyn CredentialDataSource>,
@@ -97,7 +97,7 @@ pub(super) struct Inner {
 }
 
 /// The Credential Endpoint (OID4VCI 1.0 section 8) for `dc+sd-jwt` and, with the feature
-/// `mso-mdoc`, `mso_mdoc`, and the Deferred Credential Endpoint (section 9) when the metadata
+/// `mdoc`, `mso_mdoc`, and the Deferred Credential Endpoint (section 9) when the metadata
 /// declares it.
 ///
 /// A [`CredentialDataSource`] answering [`CredentialIssuance::Pending`] makes the Credential
@@ -114,7 +114,6 @@ pub(super) struct Inner {
 /// Every answer except 401 has `Cache-Control: no-store`. A 400 has the body
 /// `{"error":"<code>"}` only. A failure of the data source or the signer is a 500 with no body,
 /// and only the `Display` of the error is logged.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Clone)]
 pub struct CredentialEndpoint {
     inner: Arc<Inner>,
@@ -132,9 +131,9 @@ impl CredentialEndpoint {
             metadata: metadata.clone(),
             proofs: ProofVerifier::new(metadata, nonces),
             signer,
-            #[cfg(feature = "mso-mdoc")]
+            #[cfg(feature = "mdoc")]
             mdoc_signer: None,
-            #[cfg(feature = "mso-mdoc")]
+            #[cfg(feature = "mdoc")]
             mdoc_validity: time::Duration::days(365),
             issuance_time: IssuanceTime::default(),
             data,
@@ -193,7 +192,6 @@ impl CredentialEndpoint {
 }
 
 /// The paths of the endpoints the metadata declares.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct EndpointPaths {
@@ -206,15 +204,14 @@ pub struct EndpointPaths {
 }
 
 /// A builder of [`CredentialEndpoint`].
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[must_use]
 pub struct CredentialEndpointBuilder {
     metadata: CredentialIssuerMetadata,
     proofs: ProofVerifier,
     signer: Arc<dyn CredentialSigner>,
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     mdoc_signer: Option<Arc<dyn super::signer::MdocSigner>>,
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     mdoc_validity: time::Duration,
     issuance_time: IssuanceTime,
     data: Arc<dyn CredentialDataSource>,
@@ -313,8 +310,8 @@ impl CredentialEndpointBuilder {
 
     /// The signer of the `issuerAuth` of `mso_mdoc` Credentials. Needed by every `mso_mdoc`
     /// configuration, and not used for `dc+sd-jwt`.
-    #[cfg(feature = "mso-mdoc")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+    #[cfg(feature = "mdoc")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
     pub fn mdoc_signer(mut self, signer: Arc<dyn super::signer::MdocSigner>) -> Self {
         self.mdoc_signer = Some(signer);
         self
@@ -323,8 +320,8 @@ impl CredentialEndpointBuilder {
     /// How long an mdoc is valid when the data has no `expires_at`: `validUntil` is
     /// `validFrom` plus this, clipped to the `notAfter` of the signing certificate. Default 365
     /// days. A value that is not positive makes `build` fail.
-    #[cfg(feature = "mso-mdoc")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+    #[cfg(feature = "mdoc")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
     pub fn mdoc_validity(mut self, validity: time::Duration) -> Self {
         self.mdoc_validity = validity;
         self
@@ -345,18 +342,18 @@ impl CredentialEndpointBuilder {
     ///
     /// The first error in the order of the configurations:
     /// [`CredentialEndpointError::UnsupportedFormat`] for an `mso_mdoc` configuration without
-    /// the feature `mso-mdoc`, and
+    /// the feature `mdoc`, and
     /// [`CredentialEndpointError::SigningAlgorithmNotSupported`] when a configuration lists
     /// `credential_signing_alg_values_supported` without the signer's algorithm (for
     /// `mso_mdoc`, without -7 or -9, checked after `MdocKeyBindingRequired`).
     ///
-    /// With the feature `mso-mdoc`, an `mso_mdoc` configuration also fails with
+    /// With the feature `mdoc`, an `mso_mdoc` configuration also fails with
     /// `MdocSignerMissing` (no [`mdoc_signer`](Self::mdoc_signer)), `MdocKeyBindingRequired`
     /// (no key binding) or `MdocProofAlgorithmNotSupported` (a proof algorithm other than
     /// `ES256`), in this order, and a non-positive [`mdoc_validity`](Self::mdoc_validity) with
     /// `InvalidMdocValidity` before any of them. An [`issuance_time`](Self::issuance_time) out of
     /// range fails with `InvalidIssuanceTime` right after `InvalidMdocValidity` (first without
-    /// the feature `mso-mdoc`).
+    /// the feature `mdoc`).
     ///
     /// A configuration that uses key attestations fails with
     /// [`CredentialEndpointError::KeyAttestationTrustMissing`] when
@@ -371,7 +368,7 @@ impl CredentialEndpointBuilder {
     /// [`CredentialEndpointError::UnusedNotificationHandler`] when there is one and the metadata
     /// does not declare it.
     pub fn build(self) -> Result<CredentialEndpoint, CredentialEndpointError> {
-        #[cfg(feature = "mso-mdoc")]
+        #[cfg(feature = "mdoc")]
         if !self.mdoc_validity.is_positive() {
             return Err(CredentialEndpointError::InvalidMdocValidity);
         }
@@ -399,14 +396,14 @@ impl CredentialEndpointBuilder {
                     vct: vct.to_owned(),
                 }
             } else {
-                #[cfg(feature = "mso-mdoc")]
+                #[cfg(feature = "mdoc")]
                 {
                     self.check_mdoc(id, configuration)?;
                     Kind::MsoMdoc {
                         doctype: configuration.doctype().unwrap_or_default().to_owned(),
                     }
                 }
-                #[cfg(not(feature = "mso-mdoc"))]
+                #[cfg(not(feature = "mdoc"))]
                 return Err(CredentialEndpointError::UnsupportedFormat(id.to_owned()));
             };
             configurations.insert(
@@ -461,9 +458,9 @@ impl CredentialEndpointBuilder {
                 configurations,
                 proofs,
                 signer: self.signer,
-                #[cfg(feature = "mso-mdoc")]
+                #[cfg(feature = "mdoc")]
                 mdoc_signer: self.mdoc_signer,
-                #[cfg(feature = "mso-mdoc")]
+                #[cfg(feature = "mdoc")]
                 mdoc_validity: self.mdoc_validity,
                 issuance_time: self.issuance_time,
                 data: self.data,
@@ -484,7 +481,7 @@ impl CredentialEndpointBuilder {
     }
 }
 
-#[cfg(feature = "mso-mdoc")]
+#[cfg(feature = "mdoc")]
 impl CredentialEndpointBuilder {
     /// The checks of an `mso_mdoc` configuration (F-16).
     fn check_mdoc(
@@ -1009,7 +1006,7 @@ impl Inner {
     ) -> Result<Issued, EndpointResponse> {
         let vct = match &configuration.kind {
             Kind::SdJwtVc { vct } => vct,
-            #[cfg(feature = "mso-mdoc")]
+            #[cfg(feature = "mdoc")]
             Kind::MsoMdoc { doctype } => {
                 return self
                     .issue_mdoc(doctype, data, key, now, offset, context)
@@ -1065,7 +1062,7 @@ impl Inner {
     }
 }
 
-#[cfg(feature = "mso-mdoc")]
+#[cfg(feature = "mdoc")]
 impl Inner {
     /// Step 9 for one key of an `mso_mdoc` configuration. `Issued::status` is the JSON form of
     /// the Status List reference put into the MSO, as for SD-JWT VC.
@@ -1123,7 +1120,7 @@ pub(super) fn check_data(
     configuration: &Configuration,
     data: &CredentialData,
 ) -> Result<(), EndpointResponse> {
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     match &configuration.kind {
         Kind::SdJwtVc { .. } if !data.mdoc.is_empty() => Err(internal(
             &"CredentialData has mdoc elements for a dc+sd-jwt configuration",
@@ -1145,7 +1142,7 @@ pub(super) fn check_data(
         }
         Kind::SdJwtVc { .. } => Ok(()),
     }
-    #[cfg(not(feature = "mso-mdoc"))]
+    #[cfg(not(feature = "mdoc"))]
     {
         let _ = (configuration, data);
         Ok(())

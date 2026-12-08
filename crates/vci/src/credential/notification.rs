@@ -15,7 +15,6 @@ use crate::token::AccessToken;
 /// yourself whether `credential_failure` or `credential_deleted` should revoke a Credential
 /// (`Notification::issued` has the `status` references of the Credentials, for example Token
 /// Status List entries).
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub trait NotificationHandler: Send + Sync + 'static {
     /// Handles one notification.
     ///
@@ -31,7 +30,6 @@ pub trait NotificationHandler: Send + Sync + 'static {
 /// One notification.
 ///
 /// `Debug` does not show `event_description`.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct Notification {
@@ -72,7 +70,6 @@ impl std::fmt::Debug for Notification {
 }
 
 /// The `event` of a notification.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NotificationEvent {
@@ -96,7 +93,6 @@ impl NotificationEvent {
 }
 
 /// A failure of the handler (answered with 500).
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, thiserror::Error)]
 #[error("notification handler failed: {0}")]
 pub struct NotificationError(#[source] pub Box<dyn std::error::Error + Send + Sync>);

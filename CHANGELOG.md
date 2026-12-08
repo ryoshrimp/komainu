@@ -23,6 +23,10 @@ a breaking change bumps the minor version.
   `axum` of `komainu-status-list`, and the dependencies of `komainu-vci` on axum and
   `komainu-resource-server` (with its re-exports of `BearerLayer` and `VerifiedToken`) are gone.
   The feature `vci` of `komainu` enables the crate.
+- `komainu-vci` has the features `qr`, `mdoc`, `status-list` and `test-util` only. The Credential
+  Endpoint, the Deferred Credential and Notification Endpoints and the Credential Offer need no
+  feature, and `komainu-sd-jwt` and `tracing` are dependencies of the crate. The feature `mdoc`
+  enables `mso_mdoc` Credentials, and the feature `mdoc` of `komainu` enables it in `komainu-vci`.
 - `komainu-vci`: entry points that do not use HTTP, for HTTP frameworks other than axum:
   `CredentialEndpoint::credential`, `deferred_credential`, `notification` and `paths`
   (with `EndpointRequest`, `EndpointResponse`, `ResponseBody`, `EndpointPaths` and
@@ -236,10 +240,10 @@ a breaking change bumps the minor version.
   and only when `CredentialDatasets` is given. Anonymous access (a token request without `client_id`) is not supported.
 - `komainu-vci` has the Credential Offer: `CredentialOffer` (a builder, JSON, `check_against` the
   metadata), `PreAuthorizedCodeGrant`, `TxCode`, `AuthorizationCodeGrant`, and `OfferUri` for the
-  by value and the by reference `openid-credential-offer://` URIs. The feature `credential-offer`
-  adds `CredentialOfferEndpoint` (serves `GET {credential_issuer}/credential-offer/{id}`), the port
-  `CredentialOfferStore` and `InMemoryCredentialOfferStore`. The feature `qr` adds `qr_svg` (and the
-  `qrcode` dependency). The `vci` feature of `komainu` turns them all on, and the example
+  by value and the by reference `openid-credential-offer://` URIs. It also has `CredentialOfferEndpoint` (serves
+  `GET {credential_issuer}/credential-offer/{id}`), the port `CredentialOfferStore` and
+  `InMemoryCredentialOfferStore`. The feature `qr` adds `qr_svg` (and the
+  `qrcode` dependency). The `vci` feature of `komainu` turns them on, and the example
   `pre_authorized_offer` shows the flow.
 - Extension points for the token endpoint ([#151](https://github.com/ryoshrimp/komainu/issues/151)):
   the traits `ExtensionGrant` (a grant type with an absolute URI) and `ExtensionClientAuth` (a
@@ -267,7 +271,7 @@ a breaking change bumps the minor version.
   methods `leaf_subject` and `leaf_issuer` (RFC 4514 strings).
 - `StatusReference::to_cbor` of `komainu-status-list` makes the `status` of an mdoc MSO
   (draft-ietf-oauth-status-list-21 §6.3).
-- `komainu-vci` has the feature `mso-mdoc`: the Credential Endpoint issues `mso_mdoc` Credentials
+- `komainu-vci` has the feature `mdoc`: the Credential Endpoint issues `mso_mdoc` Credentials
   (`MdocSigner`, `MdocSigning`, `CredentialData::mdoc` and `mdoc_namespace`,
   `CredentialEndpointBuilder::mdoc_signer` and `mdoc_validity`, 365 days by default). The device key
   is the key of the `jwt` proof (P-256), the signing algorithm of the configuration must list -7 or -9
@@ -286,7 +290,7 @@ a breaking change bumps the minor version.
   see the conformance suite).
 - `komainu`: `KomainuBuilder::credential_keys` builds the `CredentialKeyService` (it needs a
   `KeySealer`, independent of `[signing]`), and `StoreCredentialSigner::mdoc` and `sd_jwt_vc`
-  sign Credentials with the stored keys. The feature `mso-mdoc` enables the `mso-mdoc` feature of
+  sign Credentials with the stored keys. The feature `mdoc` enables the `mdoc` feature of
   `komainu-vci`, and `test-util` the one of `komainu-jose`. `komainu::jose` re-exports
   `komainu-jose`. The example `mdoc_issuance` issues an mdoc with a test CA.
 - `komainu credential-key create|attach-cert|list|revoke` and the section `[credential_keys]`
@@ -304,8 +308,8 @@ a breaking change bumps the minor version.
   `VerifyingKey::from_p256_coordinates` and `VerifyingKey::from_p256_sec1` convert a P-256 key
   from and to its coordinates or SEC1 encoding
   ([#38](https://github.com/ryoshrimp/komainu/issues/38)).
-- `komainu-vci` has the Credential Endpoint (OpenID4VCI 1.0 §8) behind the feature
-  `credential-endpoint`: `CredentialEndpoint` answers `POST {credential_issuer}/credential` (`credential_router` of
+- `komainu-vci` has the Credential Endpoint (OpenID4VCI 1.0 §8):
+  `CredentialEndpoint` answers `POST {credential_issuer}/credential` (`credential_router` of
   `komainu-vc-http`, behind a `BearerLayer`), checks the `jwt` key proofs (one Credential for each key, up to `batch_size`),
   and issues `dc+sd-jwt` Credentials immediately or later. You give it a `CredentialDataSource` for
   the claims (it returns a `CredentialIssuance`: `Ready` with the `CredentialData`, or `Pending` to
@@ -316,7 +320,7 @@ a breaking change bumps the minor version.
   `batch_credential_issuance`. The checklist is [docs/security/oid4vci.md](docs/security/oid4vci.md)
   ([#36](https://github.com/ryoshrimp/komainu/issues/36)).
 - `komainu-vci` has the Deferred Credential Endpoint (OpenID4VCI 1.0 §9) and the Notification
-  Endpoint (§11), behind the feature `credential-endpoint`. Declare them with
+  Endpoint (§11). Declare them with
   `CredentialIssuerMetadataBuilder::deferred_credential_endpoint` and `notification_endpoint`
   (they publish `deferred_credential_endpoint` and `notification_endpoint`). When your
   `CredentialDataSource` returns `Pending`, the Credential Endpoint answers `202` with a
@@ -343,8 +347,7 @@ a breaking change bumps the minor version.
   `credential_identifiers` in the token response, the JWT access token and the introspection
   answer. `BuildError::AuthorizationDetailsTypeConflict` is a new variant when the type is defined
   twice. `komainu-server` does not use it.
-- `komainu`: the feature `vci` re-exports `komainu-vci` as `komainu::vci`, with its feature
-  `credential-endpoint`.
+- `komainu`: the feature `vci` re-exports `komainu-vci` as `komainu::vci`.
 - `komainu-jose` can sign a JWS with its public key in the `jwk` header (`SignOptions::embed_jwk`)
   and verify one with that key (`jws::verify_embedded_jwk`, which returns `EmbeddedKeyVerified`).
   It rejects `x5c`, `x5u` and `jku`, private key parameters in `jwk`, and a key that does not
@@ -380,7 +383,7 @@ a breaking change bumps the minor version.
   `nonce_endpoint` when a configuration has `key_binding`. `ProofVerifier` checks the `jwt` proof of a
   Credential Request (Appendix F.1: `typ`, algorithm, the `jwk` header, `aud`, `iss`, `iat`, and the
   `c_nonce`) and returns the key to bind the credential to; it always requires a nonce. The crate
-  depends on no komainu crate other than `komainu-jose` (without the feature `credential-endpoint`). The checklist is
+  depends on no komainu crate other than `komainu-jose` and `komainu-sd-jwt`. The checklist is
   [docs/security/oid4vci.md](docs/security/oid4vci.md).
 - The `cnf` claim (RFC 7800) and JWK Thumbprint URI (RFC 9278), as parts for DPoP
   ([#32](https://github.com/ryoshrimp/komainu/issues/32)). `komainu-jose` has `JwkThumbprint`,
@@ -639,8 +642,7 @@ a breaking change bumps the minor version.
   `PartialEq`) and no longer implements `IntoResponse`, because the keys of the request encryption
   are read asynchronously. The router of `komainu-vc-http` serves `document_bytes()`. `Serialize` leaves out
   `credential_request_encryption.jwks`; serve `document()` instead.
-- `komainu-vci`: `komainu_vci::BoxFuture` is available when neither the feature
-  `credential-offer` nor `credential-endpoint` is on (it is the same type as `komainu_resource_server::BoxFuture`).
+- `komainu-vci`: `komainu_vci::BoxFuture` is the same type as `komainu_resource_server::BoxFuture`.
 - `komainu_jose::JoseError` has a new variant, `DecryptionFailed` (the type is `#[non_exhaustive]`,
   so adding it is compatible).
 - Breaking (new value; `CredentialKeyUsage` is exhaustive): `CredentialKeyUsage::RequestEncryption`.

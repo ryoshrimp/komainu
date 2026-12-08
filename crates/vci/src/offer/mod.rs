@@ -1,15 +1,12 @@
 //! The Credential Offer of OID4VCI 1.0 section 4.
 //!
 //! [`CredentialOffer`] builds and reads the offer, [`OfferUri`] turns it into the URI a wallet
-//! opens (by value or by reference). With the `credential-offer` feature,
-//! `CredentialOfferEndpoint` serves offers by reference; with the `qr` feature, `qr_svg` draws
-//! the URI as a QR code.
+//! opens (by value or by reference). `CredentialOfferEndpoint` serves offers by reference; with
+//! the `qr` feature, `qr_svg` draws the URI as a QR code.
 
-#[cfg(feature = "credential-offer")]
 mod endpoint;
 #[cfg(feature = "qr")]
 mod qr;
-#[cfg(feature = "credential-offer")]
 mod store;
 mod uri;
 
@@ -21,11 +18,9 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::display::is_plain;
 use crate::metadata::{CredentialIssuerMetadata, parse_identifier};
 
-#[cfg(feature = "credential-offer")]
 pub use endpoint::{CredentialOfferEndpoint, PublishError};
 #[cfg(feature = "qr")]
 pub use qr::{QrError, qr_svg};
-#[cfg(feature = "credential-offer")]
 pub use store::{
     CredentialOfferStore, CredentialOfferStoreError, InMemoryCredentialOfferStore, StoredOffer,
 };

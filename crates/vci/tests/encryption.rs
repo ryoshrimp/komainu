@@ -1,4 +1,3 @@
-#![cfg(feature = "credential-endpoint")]
 //! Encryption of the Credential Request and Response (design vci-encryption.md).
 
 use std::sync::Arc;

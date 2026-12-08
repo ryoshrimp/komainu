@@ -7,7 +7,7 @@
 //! `StoreCredentialSigner::mdoc`.
 //!
 //! ```text
-//! cargo run -p komainu --example mdoc_issuance --features mso-mdoc,test-util
+//! cargo run -p komainu --example mdoc_issuance --features mdoc,test-util
 //! ```
 
 use std::collections::BTreeSet;

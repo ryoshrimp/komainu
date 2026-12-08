@@ -1,4 +1,3 @@
-#![cfg(feature = "credential-endpoint")]
 //! The 202 of the Credential Endpoint and the Deferred Credential Endpoint
 //! (design deferred-credential.md section 7).
 

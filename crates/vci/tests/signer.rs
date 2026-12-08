@@ -1,5 +1,3 @@
-#![cfg(feature = "credential-endpoint")]
-
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use komainu_jose::jws::{self, VerifyOptions};
