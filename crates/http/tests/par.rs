@@ -232,14 +232,8 @@ async fn load_authorize(
     (uri, rid, csrf)
 }
 
-async fn push_and_authorize_with(
-    h: &Harness,
-    c: &Registered,
-    extra: &str,
-    proof: Option<String>,
-) -> (String, String) {
-    let request_uri = push_request_uri(h, c, extra, proof).await;
-    let (uri, rid, csrf) = load_authorize(h, c, &request_uri).await;
+/// Logs in as `alice` and approves the request. Returns the decision reply and the session value.
+async fn login_and_consent(h: &Harness, rid: &str, csrf: &str) -> (Reply, String) {
     let csrf_cookie = format!("komainu_csrf={csrf}");
     let login = h
         .send(post_form(
@@ -256,6 +250,18 @@ async fn push_and_authorize_with(
             &format!("request_id={rid}&csrf_token={csrf}&decision=approve"),
         ))
         .await;
+    (decision, session)
+}
+
+async fn push_and_authorize_with(
+    h: &Harness,
+    c: &Registered,
+    extra: &str,
+    proof: Option<String>,
+) -> (String, String) {
+    let request_uri = push_request_uri(h, c, extra, proof).await;
+    let (uri, rid, csrf) = load_authorize(h, c, &request_uri).await;
+    let (decision, _) = login_and_consent(h, &rid, &csrf).await;
     assert_eq!(
         query_param(decision.location(), "state").as_deref(),
         Some("xyz")
@@ -278,24 +284,7 @@ async fn a_request_made_from_a_used_request_uri_cannot_be_decided() {
     assert_ne!(rid_a, rid_b);
     assert_ne!(csrf_a, csrf_b);
 
-    let cookie_b = format!("komainu_csrf={csrf_b}");
-    let login = h
-        .send(post_form(
-            "/login",
-            &cookie_b,
-            &format!(
-                "request_id={rid_b}&csrf_token={csrf_b}&username=alice&password=correct+horse"
-            ),
-        ))
-        .await;
-    let session = login.cookie_value("komainu_session").unwrap();
-    let decision = h
-        .send(post_form(
-            "/authorize/decision",
-            &format!("{cookie_b}; komainu_session={session}"),
-            &format!("request_id={rid_b}&csrf_token={csrf_b}&decision=approve"),
-        ))
-        .await;
+    let (decision, session) = login_and_consent(&h, &rid_b, &csrf_b).await;
     assert!(query_param(decision.location(), "code").is_some());
 
     let late = h

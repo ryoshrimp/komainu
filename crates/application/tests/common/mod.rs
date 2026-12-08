@@ -739,3 +739,18 @@ pub fn assert_encryption_refused(fx: &Fixture, grant_type: &str) {
     assert!(events.iter().all(|e| e.kind != AuditKind::TokenIssued));
     assert!(fx.env.store.state().access_tokens.is_empty());
 }
+
+/// A public client (authentication method `none`; refresh tokens have no sender constraint and
+/// are rotated) with a user `alice`, and an authorization code for `scope`.
+/// Returns the fixture, the client id and the code.
+pub fn public_client_flow(mut cfg: ApplicationConfig, scope: &str) -> (Fixture, String, String) {
+    cfg.allow_public_clients = true;
+    let fx = Fixture::with_config(cfg);
+    let id = register_public(
+        &fx,
+        public(&[GrantType::AuthorizationCode, GrantType::RefreshToken]),
+    );
+    create_user(&fx, "alice");
+    let code = obtain_code(&fx, &id, "alice", &[("scope", scope)]);
+    (fx, id.as_inner().to_string(), code)
+}

@@ -225,22 +225,9 @@ fn nonce_is_not_issued_when_off() {
     assert!(Fixture::new().token.dpop_nonce().is_none());
 }
 
-fn public_flow() -> (Fixture, String, String) {
-    let mut cfg = config();
-    cfg.allow_public_clients = true;
-    let fx = Fixture::with_config(cfg);
-    let id = register_public(
-        &fx,
-        public(&[GrantType::AuthorizationCode, GrantType::RefreshToken]),
-    );
-    create_user(&fx, "alice");
-    let code = obtain_code(&fx, &id, "alice", &[("scope", "read")]);
-    (fx, id.as_inner().to_string(), code)
-}
-
 #[test]
 fn a_public_clients_refresh_token_is_bound_to_the_proof_key() {
-    let (fx, id, code) = public_flow();
+    let (fx, id, code) = public_client_flow(config(), "read");
     let auth = || komainu_application::ClientAuthentication::PublicId {
         client_id: id.clone(),
     };
@@ -296,7 +283,7 @@ fn a_public_clients_refresh_token_is_bound_to_the_proof_key() {
 
 #[test]
 fn an_unbound_public_token_is_rotated_into_one_bound_to_the_proof_key() {
-    let (fx, id, code) = public_flow();
+    let (fx, id, code) = public_client_flow(config(), "read");
     let auth = || komainu_application::ClientAuthentication::PublicId {
         client_id: id.clone(),
     };

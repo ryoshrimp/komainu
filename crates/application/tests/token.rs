@@ -20,21 +20,6 @@ fn setup() -> (Fixture, Registered, String) {
     (fx, client, code)
 }
 
-/// Like [`setup`] with a public client (authentication method `none`), whose refresh tokens
-/// have no sender constraint and are rotated.
-fn public_setup(cfg: komainu_application::ApplicationConfig) -> (Fixture, String, String) {
-    let mut cfg = cfg;
-    cfg.allow_public_clients = true;
-    let fx = Fixture::with_config(cfg);
-    let id = register_public(
-        &fx,
-        public(&[GrantType::AuthorizationCode, GrantType::RefreshToken]),
-    );
-    create_user(&fx, "alice");
-    let code = obtain_code(&fx, &id, "alice", &[("scope", "read write")]);
-    (fx, id.as_inner().to_string(), code)
-}
-
 fn public_auth(id: &str) -> komainu_application::ClientAuthentication {
     komainu_application::ClientAuthentication::PublicId {
         client_id: id.to_owned(),
@@ -438,7 +423,7 @@ fn client_credentials_has_no_refresh_token() {
 
 #[test]
 fn refresh_rotation_and_replay_detection() {
-    let (fx, id, code) = public_setup(config());
+    let (fx, id, code) = public_client_flow(config(), "read write");
     let first = exchange(&fx, public_auth(&id), code_request(&code)).unwrap();
     let old = first.refresh_token.unwrap();
     let second = exchange(&fx, public_auth(&id), refresh_request(old.expose(), None)).unwrap();
@@ -553,7 +538,7 @@ fn public_max_lifetime_setup(max: Option<Duration>) -> (Fixture, String, String)
     if let Some(max) = max {
         cfg = cfg.with_refresh_token_max_lifetime(max);
     }
-    public_setup(cfg)
+    public_client_flow(cfg, "read write")
 }
 
 #[test]
