@@ -18,9 +18,10 @@ path = "src/main.rs"
 pg-tests = []
 
 [dependencies]
-komainu = { workspace = true, features = ["vci", "mso-mdoc", "status-list"] }
-komainu-vci = { workspace = true, features = ["status-list", "credential-offer"] }
+komainu = { workspace = true, features = ["vci", "mdoc", "status-list"] }
+komainu-vci = { workspace = true, features = ["status-list"] }
 komainu-vc-postgres = { workspace = true, features = ["vci", "status-list"] }
+komainu-vc-http = { workspace = true, features = ["status-list"] }
 komainu-status-list.workspace = true
 komainu-adapter-reqwest.workspace = true
 komainu-resource-server = { workspace = true, features = ["dpop"] }

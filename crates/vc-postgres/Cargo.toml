@@ -15,7 +15,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 # `PostgresIssuanceStore` and `PostgresCredentialOfferStore`.
-vci = ["dep:komainu-vci", "komainu-vci/credential-endpoint", "komainu-vci/credential-offer"]
+vci = ["dep:komainu-vci"]
 # `PostgresStatusListStore`.
 status-list = ["dep:komainu-status-list"]
 # Tests against a Postgres in Docker. Also enables `vci` and `status-list`.

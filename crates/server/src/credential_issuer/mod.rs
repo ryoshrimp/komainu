@@ -348,13 +348,13 @@ pub(crate) fn build(
     let offers = CredentialOfferEndpoint::new(&metadata, offer_store.clone());
 
     let mut router = Router::new()
-        .merge(metadata.router())
-        .merge(offers.router())
-        .merge(nonces.router(&metadata))
-        .merge(endpoint.router(bearer))
+        .merge(komainu_vc_http::metadata_router(&metadata))
+        .merge(komainu_vc_http::credential_offer_router(&offers))
+        .merge(komainu_vc_http::nonce_router(&nonces, &metadata))
+        .merge(komainu_vc_http::credential_router(&endpoint, bearer))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
     if let Some(manager) = &status_list {
-        router = router.merge(manager.router());
+        router = router.merge(komainu_vc_http::status_list_router(manager));
     }
     Ok(CredentialIssuer {
         router,

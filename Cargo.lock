@@ -2168,12 +2168,16 @@ dependencies = [
  "komainu-adapter-reqwest",
  "komainu-adapter-std",
  "komainu-application",
+ "komainu-cose",
  "komainu-domain",
  "komainu-http",
  "komainu-jose",
+ "komainu-mdoc",
  "komainu-resource-server",
+ "komainu-sd-jwt",
  "komainu-status-list",
  "komainu-testkit",
+ "komainu-vc-http",
  "komainu-vc-postgres",
  "komainu-vci",
  "serde_json",
@@ -2400,6 +2404,7 @@ dependencies = [
  "komainu-resource-server",
  "komainu-status-list",
  "komainu-testkit",
+ "komainu-vc-http",
  "komainu-vc-postgres",
  "komainu-vci",
  "listenfd",
@@ -2425,10 +2430,8 @@ dependencies = [
 name = "komainu-status-list"
 version = "0.1.0-alpha.4"
 dependencies = [
- "axum",
  "base64 0.23.1",
  "bytes",
- "http-body-util",
  "komainu-cose",
  "komainu-jose",
  "miniz_oxide",
@@ -2437,8 +2440,6 @@ dependencies = [
  "thiserror",
  "time",
  "tokio",
- "tower",
- "tracing",
  "url",
 ]
 
@@ -2453,6 +2454,30 @@ dependencies = [
  "time",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "komainu-vc-http"
+version = "0.1.0-alpha.4"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "http-body-util",
+ "komainu-cose",
+ "komainu-jose",
+ "komainu-mdoc",
+ "komainu-resource-server",
+ "komainu-sd-jwt",
+ "komainu-status-list",
+ "komainu-vci",
+ "serde",
+ "serde_json",
+ "sha2",
+ "time",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -2472,14 +2497,11 @@ dependencies = [
 name = "komainu-vci"
 version = "0.1.0-alpha.4"
 dependencies = [
- "axum",
  "base64 0.23.1",
  "hmac",
- "http-body-util",
  "komainu-cose",
  "komainu-jose",
  "komainu-mdoc",
- "komainu-resource-server",
  "komainu-sd-jwt",
  "komainu-status-list",
  "qrcode",
@@ -2490,7 +2512,6 @@ dependencies = [
  "thiserror",
  "time",
  "tokio",
- "tower",
  "tracing",
  "url",
 ]

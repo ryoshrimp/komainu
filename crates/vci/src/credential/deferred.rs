@@ -1,35 +1,23 @@
 //! The Deferred Credential Endpoint (OID4VCI 1.0 section 9).
 #![allow(clippy::result_large_err)] // private helpers whose `Err` is the HTTP answer itself
 
-use axum::body::Body;
-use axum::http::HeaderMap;
-use axum::response::{IntoResponse, Response};
 use komainu_jose::VerifyingKey;
-use komainu_resource_server::Authenticated;
 
 use super::data::{CredentialDataError, CredentialDataRequest, CredentialIssuance};
-use super::endpoint::{Inner, Rejected, check_data, error, internal, no_store, pending_response};
+use super::endpoint::{Inner, Rejected, check_data, error, internal, pending_response};
 use super::request::{self, Selector};
 use super::store::{IdHash, PendingIssuance};
 use crate::encryption::response_encryption;
+use crate::response::{EndpointRequest, EndpointResponse};
+use crate::token::AccessToken;
 
 impl Inner {
-    pub(super) async fn handle_deferred(
+    pub(super) async fn serve_deferred(
         &self,
-        auth: Authenticated,
-        headers: HeaderMap,
-        body: Body,
-    ) -> Response {
-        no_store(self.serve_deferred(&auth, &headers, body).await)
-    }
-
-    async fn serve_deferred(
-        &self,
-        auth: &Authenticated,
-        headers: &HeaderMap,
-        body: Body,
-    ) -> Result<Response, Response> {
-        let (bytes, encrypted) = self.read_request(headers, body).await?;
+        token: &AccessToken,
+        request: EndpointRequest<'_>,
+    ) -> Result<EndpointResponse, EndpointResponse> {
+        let (bytes, encrypted) = self.read_request(request).await?;
         let request = request::parse_deferred(&bytes).map_err(error)?;
         let encryption = response_encryption(
             request.response_encryption,
@@ -46,7 +34,6 @@ impl Inner {
         };
         let hash = IdHash::of(&id);
         let now = self.now();
-        let token = auth.token();
 
         let record = store
             .get_transaction(&hash, now)
@@ -61,7 +48,7 @@ impl Inner {
             .filter(|c| c.key_binding != record.holder_keys.is_empty())
             .ok_or_else(|| error("credential_request_denied"))?;
 
-        let (configuration_id, identifier) = self.reauthorize(auth, &record)?;
+        let (configuration_id, identifier) = self.reauthorize(token, &record)?;
 
         let data_request = CredentialDataRequest::new(configuration_id, identifier, token)
             .deferred(record.reference.as_deref());
@@ -123,17 +110,19 @@ impl Inner {
     /// Step 11: the selection of the first request, made again with the token of this request.
     fn reauthorize<'a>(
         &'a self,
-        auth: &Authenticated,
+        token: &AccessToken,
         record: &'a PendingIssuance,
-    ) -> Result<(&'a str, Option<&'a str>), Response> {
+    ) -> Result<(&'a str, Option<&'a str>), EndpointResponse> {
         let selector = match &record.credential_identifier {
             Some(identifier) => Selector::Identifier(identifier.clone()),
             None => Selector::Configuration(record.credential_configuration_id.clone()),
         };
-        let forbidden = || auth.insufficient_scope(&[]).into_response();
-        let (configuration_id, _) = match self.select(auth, &selector) {
+        let forbidden = || EndpointResponse::InsufficientScope { scopes: vec![] };
+        let (configuration_id, _) = match self.select(token, &selector) {
             Ok(selected) => selected,
-            Err(Rejected::Scope(rejection)) => return Err(rejection.into_response()),
+            Err(Rejected::Scope(scopes)) => {
+                return Err(EndpointResponse::InsufficientScope { scopes });
+            }
             Err(Rejected::Code(_)) => return Err(forbidden()),
         };
         if configuration_id != record.credential_configuration_id {

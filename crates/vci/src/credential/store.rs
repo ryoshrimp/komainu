@@ -18,7 +18,6 @@ const ID_BYTES: usize = 32;
 /// SHA-256 of a `transaction_id` or `notification_id`. The ids themselves are never stored.
 ///
 /// `Debug` does not show the bytes.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IdHash([u8; 32]);
 
@@ -58,7 +57,6 @@ impl std::fmt::Debug for IdHash {
 /// A deferred issuance waiting for the data source.
 ///
 /// `Debug` does not show the `reference`.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PendingIssuance {
@@ -119,7 +117,6 @@ impl std::fmt::Debug for PendingIssuance {
 }
 
 /// What was issued in one 200 response, kept for the Notification Endpoint.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct IssuedCredentials {
@@ -165,14 +162,12 @@ impl IssuedCredentials {
 }
 
 /// A failure of the store (answered with 500).
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, thiserror::Error)]
 #[error("issuance store failed: {0}")]
 pub struct IssuanceStoreError(#[source] pub Box<dyn std::error::Error + Send + Sync>);
 
 /// Storage of transactions and notification records. Every method ignores and never returns a
 /// record with `expires_at <= now`.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub trait IssuanceStore: Send + Sync + 'static {
     /// Saves a new transaction. Ids are random, so a duplicate `id` may overwrite.
     fn put_transaction<'a>(
@@ -218,7 +213,6 @@ pub trait IssuanceStore: Send + Sync + 'static {
 ///
 /// Every `put_*` drops the expired records of its kind. At the limit a `put_*` first drops the
 /// record that expires first.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, Default)]
 pub struct InMemoryIssuanceStore {
     transactions: Mutex<HashMap<IdHash, PendingIssuance>>,

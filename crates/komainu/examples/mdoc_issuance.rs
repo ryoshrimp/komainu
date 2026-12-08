@@ -7,7 +7,7 @@
 //! `StoreCredentialSigner::mdoc`.
 //!
 //! ```text
-//! cargo run -p komainu --example mdoc_issuance --features mso-mdoc,test-util
+//! cargo run -p komainu --example mdoc_issuance --features mdoc,test-util
 //! ```
 
 use std::collections::BTreeSet;
@@ -21,12 +21,14 @@ use http_body_util::BodyExt;
 use komainu::application::port::BoxFuture;
 use komainu::jose::jws::{self, SignOptions};
 use komainu::jose::x509::test_util::{DsOptions, TestCa, TestCurve};
-use komainu::resource_server::{BearerConfig, BearerToken, TokenVerifier, VerifyError};
-use komainu::vci::mdoc::{IssuerSigned, Value};
+use komainu::mdoc::{IssuerSigned, Value};
+use komainu::resource_server::{
+    BearerConfig, BearerLayer, BearerToken, TokenVerifier, VerifiedToken, VerifyError,
+};
 use komainu::vci::{
-    BearerLayer, CredentialConfiguration, CredentialData, CredentialDataError,
-    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
-    CredentialIssuerMetadata, KeySigner, NonceIssuer, NonceKey, SigningKey, VerifiedToken,
+    CredentialConfiguration, CredentialData, CredentialDataError, CredentialDataRequest,
+    CredentialDataSource, CredentialEndpoint, CredentialIssuance, CredentialIssuerMetadata,
+    KeySigner, NonceIssuer, NonceKey, SigningKey,
 };
 use time::{Duration, OffsetDateTime};
 use tower::ServiceExt;
@@ -107,10 +109,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .mdoc_signer(Arc::new(signer))
     .build()?;
-    let app = endpoint.router(BearerLayer::new(
-        BearerConfig::new(format!("{ISSUER}/credential"))?,
-        Arc::new(Tokens),
-    ));
+    let app = komainu_vc_http::credential_router(
+        &endpoint,
+        BearerLayer::new(
+            BearerConfig::new(format!("{ISSUER}/credential"))?,
+            Arc::new(Tokens),
+        ),
+    );
 
     // What a wallet sends: a key proof over a fresh nonce.
     let holder = SigningKey::generate_es256()?;

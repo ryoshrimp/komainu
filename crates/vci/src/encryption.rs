@@ -10,7 +10,6 @@ use serde::Serialize;
 use serde::Serializer;
 use serde::ser::SerializeMap;
 
-#[cfg(feature = "credential-endpoint")]
 use crate::credential::{ErrorCode, ResponseEncryptionParams};
 use crate::future::BoxFuture;
 
@@ -232,7 +231,6 @@ impl Default for ResponseEncryption {
 
 /// The rules of `credential_response_encryption` that depend on the settings. `Ok(None)` means a
 /// plaintext answer.
-#[cfg(feature = "credential-endpoint")]
 pub(crate) fn response_encryption(
     requested: Option<ResponseEncryptionParams>,
     settings: Option<&ResponseEncryption>,

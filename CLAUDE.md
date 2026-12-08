@@ -1,6 +1,6 @@
 # komainu
 
-Rust で書いた OAuth 2.0 認可サーバー。`crates/` 配下の 17 クレートのワークスペースと、
+Rust で書いた OAuth 2.0 認可サーバー。`crates/` 配下の 18 クレートのワークスペースと、
 `site/`（Astro 製の https://komainu.id）からなる。
 
 ## ブランチと開発フロー

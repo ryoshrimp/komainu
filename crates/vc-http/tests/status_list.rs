@@ -1,5 +1,7 @@
 #![cfg(feature = "status-list")]
 
+use komainu_resource_server::VerifiedToken;
+use komainu_vc_http::BearerLayer;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -13,16 +15,16 @@ use http_body_util::BodyExt;
 use komainu_jose::jws::{self, SignOptions};
 use komainu_jose::{Secret, SigningKey};
 use komainu_resource_server::{BearerConfig, BearerToken, TokenVerifier, VerifyError};
-use komainu_vci::status_list::{
+use komainu_status_list::{
     Allocation, Bits, Entry, EntryContext, EntryQuery, ListId, ListInfo, MemoryStore, NewList,
     SetOutcome, Snapshot, Status, StatusList, StatusListConfig, StatusListManager, StatusListStore,
     StoreError, TokenFormat,
 };
 use komainu_vci::{
-    BearerLayer, BoxFuture, Clock, CredentialConfiguration, CredentialData, CredentialDataError,
+    BoxFuture, Clock, CredentialConfiguration, CredentialData, CredentialDataError,
     CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
     CredentialIssuerMetadata, CredentialSigner, InMemoryIssuanceStore, KeySigner, NonceIssuer,
-    NonceKey, Notification, NotificationError, NotificationHandler, Pending, VerifiedToken,
+    NonceKey, Notification, NotificationError, NotificationHandler, Pending,
 };
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -238,7 +240,7 @@ fn manager(store: Arc<dyn StatusListStore>) -> StatusListManager {
     StatusListManager::builder(
         StatusListConfig::new(Url::parse(ISSUER).unwrap()),
         store,
-        Arc::new(komainu_vci::status_list::KeySigner::new(key())),
+        Arc::new(komainu_status_list::KeySigner::new(key())),
     )
     .build()
     .unwrap()
@@ -268,7 +270,7 @@ fn harness(store: Arc<dyn StatusListStore>, with_status: bool) -> Harness {
         Arc::new(Tokens),
     );
     Harness {
-        app: endpoint.router(bearer),
+        app: komainu_vc_http::credential_router(&endpoint, bearer),
         manager,
     }
 }
@@ -498,7 +500,7 @@ fn deferred_harness(with_status: bool) -> Harness {
         Arc::new(Tokens),
     );
     Harness {
-        app: endpoint.router(bearer),
+        app: komainu_vc_http::credential_router(&endpoint, bearer),
         manager,
     }
 }
@@ -605,7 +607,7 @@ async fn a_notification_carries_the_status_references_of_the_credentials() {
         BearerConfig::new(format!("{ISSUER}/credential")).unwrap(),
         Arc::new(Tokens),
     );
-    let app = endpoint.router(bearer);
+    let app = komainu_vc_http::credential_router(&endpoint, bearer);
     let res = app
         .clone()
         .oneshot(

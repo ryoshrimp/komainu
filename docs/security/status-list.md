@@ -12,8 +12,8 @@ are out of scope.
 
 komainu covers the **Status Issuer** and the **Status Provider** as a library: `komainu-status-list`
 makes the Status List, signs the Status List Token (JWT and CWT), allocates the entries, changes
-statuses, keeps them in memory or in Postgres, and serves the tokens and the Aggregation with an
-axum `Router`. `komainu-vci` (feature `status-list`) writes `status.status_list` into every
+statuses, keeps them in memory or in Postgres. `komainu-vc-http` serves the tokens and the
+Aggregation with an axum `Router` (`status_list_router`). `komainu-vci` (feature `status-list`) writes `status.status_list` into every
 `dc+sd-jwt` Credential it issues. None of it is part of the authorization server binary
 (`komainu-server`), and there is no HTTP API to change a status: the application calls
 `StatusListManager::set_status`. komainu has no Verifier (Relying Party) side: it does not fetch or
@@ -40,9 +40,10 @@ SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, NOT RECOMMENDED, MAY, OPTIONAL). A s
 keywords is one row. A field list item such as `bits: REQUIRED` is one row. The rows of §8 are
 Verifier requirements, except §8.1, §8.2 and the Status Provider sentences of §8.4, which komainu's
 router answers. Test names are in `crates/status-list/tests/` (`encoding.rs`, `token.rs`,
-`manager.rs`, `router.rs`, `memory.rs`; the Postgres store is tested in
-`crates/vc-postgres/tests/status_list.rs`) and, where marked `(vci)`, in
-`crates/vci/tests/status_list.rs`.
+`manager.rs`, `memory.rs`; the router is tested in
+`crates/vc-http/tests/status_list_router.rs`; the Postgres store is tested in
+`crates/vc-postgres/tests/status_list.rs`) and, where marked `(vc-http)`, in
+`crates/vc-http/tests/status_list.rs` and `crates/vc-http/tests/mdoc.rs`.
 
 | Section | Requirement | Status | Notes |
 |---|---|---|---|
@@ -61,7 +62,7 @@ router answers. Test names are in `crates/status-list/tests/` (`encoding.rs`, `t
 | §5.1 | MUST: [JWT Status List Token] The JWT type MUST be statuslist+jwt. | Met | The `typ` is the constant `statuslist+jwt`, with no argument to change it. Tests: `jwt_verifies_for_es256_and_rs256`, `media_types` |
 | §5.1 | REQUIRED: [JWT Status List Token] sub: REQUIRED. | Met | `sub` is always written. Test: `jwt_verifies_for_es256_and_rs256` |
 | §5.1 | MUST: The sub (subject) claim MUST specify the URI of the Status List Token. | Met | `TokenClaims::uri` is the URI of the list (`{base}/status-lists/{list_id}`) and becomes `sub`. Tests: `jwt_verifies_for_es256_and_rs256`, `token_reflects_status_and_claims` |
-| §5.1 | MUST: The value MUST be equal to that of the uri claim contained in the status_list claim of the Referenced Token. | Met | The manager builds the Status List Token with the same `uri` that `StatusReference::to_json` puts in `status.status_list.uri`. Tests: `token_reflects_status_and_claims` (checks `sub` equals the `uri` of the allocated reference); `issues_a_status_reference_and_records_the_context` (vci) |
+| §5.1 | MUST: The value MUST be equal to that of the uri claim contained in the status_list claim of the Referenced Token. | Met | The manager builds the Status List Token with the same `uri` that `StatusReference::to_json` puts in `status.status_list.uri`. Tests: `token_reflects_status_and_claims` (checks `sub` equals the `uri` of the allocated reference); `issues_a_status_reference_and_records_the_context` (vc-http) |
 | §5.1 | REQUIRED: [JWT Status List Token] iat: REQUIRED. | Met | `iat` is always written. Test: `jwt_verifies_for_es256_and_rs256` |
 | §5.1 | MUST: The iat (issued at) claim MUST specify the time at which the Status List Token was issued. | Met | `iat` is `TokenClaims::issued_at`, the manager's clock at generation time. Test: `token_reflects_status_and_claims` |
 | §5.1 | RECOMMENDED: [JWT Status List Token] exp: RECOMMENDED. | Met | `exp` is always written (the manager uses `validity`, 24 hours by default). Test: `token_reflects_status_and_claims` |
@@ -96,9 +97,9 @@ router answers. Test names are in `crates/status-list/tests/` (`encoding.rs`, `t
 | §5.2 | MUST: The CWT MUST be secured using a cryptographic signature or MAC algorithm. | Met | `build_cwt` signs with ES256 only (`komainu-cose` does not support others) and returns `TokenError::UnsupportedAlgorithm` for an RS256 key. Tests: `cwt_verifies_and_has_claims`, `cwt_rejects_rs256` |
 | §5.2 | MUST: Relying Parties MUST reject CWTs with an invalid signature. | Not applicable | The Verifier (Relying Party) does this; komainu does not fetch or validate Status List Tokens. `komainu-status-list` only offers `StatusList::from_lst` and `from_compressed` for decoding |
 | §5.2 | MUST: Relying Parties MUST reject CWTs that are not valid in all other respects per "CBOR Web Token (CWT)" [RFC8392]. | Not applicable | The Verifier (Relying Party) does this; komainu does not fetch or validate Status List Tokens. `komainu-status-list` only offers `StatusList::from_lst` and `from_compressed` for decoding |
-| §6.2 | MAY: The Referenced Token MAY be encoded as a "JSON Web Token (JWT)" according to [RFC7519], as an SD-JWT [RFC9901], as an SD-JWT VC [I-D.ietf-oauth-sd-jwt-vc] or other formats based on JOSE. | Met | The `status-list` feature of `komainu-vci` writes `status.status_list` into `dc+sd-jwt` Credentials (SD-JWT VC). Test: `issues_a_status_reference_and_records_the_context` (vci) |
-| §6.2 | REQUIRED: [Referenced Token (JOSE)] status: REQUIRED. | Met | `CredentialEndpoint` writes `status` at the top level of the Credential when a Status List is configured. Test: `issues_a_status_reference_and_records_the_context` (vci) |
-| §6.2 | MUST: The status (status) claim MUST specify a JSON Object that contains at least one reference to a status mechanism. | Met | `status` is `{"status_list": {...}}`. Test: `issues_a_status_reference_and_records_the_context` (vci) |
+| §6.2 | MAY: The Referenced Token MAY be encoded as a "JSON Web Token (JWT)" according to [RFC7519], as an SD-JWT [RFC9901], as an SD-JWT VC [I-D.ietf-oauth-sd-jwt-vc] or other formats based on JOSE. | Met | The `status-list` feature of `komainu-vci` writes `status.status_list` into `dc+sd-jwt` Credentials (SD-JWT VC). Test: `issues_a_status_reference_and_records_the_context` (vc-http) |
+| §6.2 | REQUIRED: [Referenced Token (JOSE)] status: REQUIRED. | Met | `CredentialEndpoint` writes `status` at the top level of the Credential when a Status List is configured. Test: `issues_a_status_reference_and_records_the_context` (vc-http) |
+| §6.2 | MUST: The status (status) claim MUST specify a JSON Object that contains at least one reference to a status mechanism. | Met | `status` is `{"status_list": {...}}`. Test: `issues_a_status_reference_and_records_the_context` (vc-http) |
 | §6.2 | REQUIRED: status_list: REQUIRED when the status mechanism defined in this specification is used. | Met | `StatusReference::to_json` returns the `status_list` member. Test: `uris_and_reference` |
 | §6.2 | MUST: It MUST specify a JSON Object that contains a reference to a Status List Token. | Met | `StatusReference::to_json` returns a JSON object with `idx` and `uri`. Test: `uris_and_reference` |
 | §6.2 | MUST: It MUST at least contain the following claims: | Met | Both `idx` and `uri` are always present. Test: `uris_and_reference` |
@@ -107,23 +108,23 @@ router answers. Test names are in `crates/status-list/tests/` (`encoding.rs`, `t
 | §6.2 | REQUIRED: [Referenced Token (JOSE)] uri: REQUIRED. | Met | `uri` is always present. Test: `uris_and_reference` |
 | §6.2 | MUST: The uri (URI) claim MUST specify a String value that identifies the Status List Token containing the status information for the Referenced Token. | Met | `uri` is a string, `{base}/status-lists/{list_id}`. Test: `uris_and_reference` |
 | §6.2 | MUST: The value of uri MUST be a URI conforming to [RFC3986]. | Met | `StatusListConfig` takes `base_url` as `url::Url` and requires `https` (`http` only for localhost and 127.0.0.1). Test: `config_errors` |
-| §6.3 | MAY: The Referenced Token MAY be encoded as a "CBOR Web Token (CWT)" object according to [RFC8392], as an SD-CWTs [I-D.ietf-spice-sd-cwt] or as an ISO mdoc according to [ISO.mdoc] or other formats based on COSE. | Met | Optional. komainu issues mdoc Referenced Tokens: with the features `mso-mdoc` and `status-list`, the Credential Endpoint writes `status` into the MSO of an `mso_mdoc` Credential (`StatusReference::to_cbor`). It does not issue CWT or SD-CWT Referenced Tokens. The CWT Status List Token itself is made by `build_cwt`. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vci) |
-| §6.3 | SHOULD: Referenced Tokens in CBOR SHOULD share the same core data structure for a status list reference: | Met | The mdoc `status` has the same `status_list` member with `idx` and `uri` as the JSON claim. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vci) |
-| §6.3 | MUST: The Status CBOR structure is a Map that MUST include at least one data item that refers to a status mechanism. | Met | `StatusReference::to_cbor` returns a map with one entry, `status_list`. The MSO `status` holds it as is. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vci) |
-| §6.3 | MUST: key MUST be a CBOR text string (major type 3) specifying the identifier of the status mechanism and the corresponding value defines its contents. | Met | The key is the text string `status_list`. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vci) |
-| §6.3 | REQUIRED: status_list (status list): REQUIRED when the status mechanism defined in this specification is used. | Met | `to_cbor` always writes `status_list`. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vci) |
-| §6.3 | MUST: It has the same definition as the status_list claim in Section 6.2 but MUST be encoded as a StatusListInfo CBOR structure with the following fields: | Met | `to_cbor` writes the same `idx` and `uri` as `to_json`, as a CBOR map. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vci) |
-| §6.3 | REQUIRED: [Referenced Token (COSE)] idx: REQUIRED. | Met | `idx` is always present in the `status_list` map. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vci) |
-| §6.3 | MUST: The idx (index) claim MUST specify a non-negative Integer that represents the index to check for status information in the Status List for the current Referenced Token. | Met | `idx` is written as a CBOR unsigned integer from a `u32`. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vci) |
-| §6.3 | REQUIRED: [Referenced Token (COSE)] uri: REQUIRED. | Met | `uri` is always present in the `status_list` map. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vci) |
-| §6.3 | MUST: The uri (URI) claim MUST specify a String value that identifies the Status List Token containing the status information for the Referenced Token. | Met | `uri` is written as a CBOR text string, `{base}/status-lists/{list_id}`. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vci) |
+| §6.3 | MAY: The Referenced Token MAY be encoded as a "CBOR Web Token (CWT)" object according to [RFC8392], as an SD-CWTs [I-D.ietf-spice-sd-cwt] or as an ISO mdoc according to [ISO.mdoc] or other formats based on COSE. | Met | Optional. komainu issues mdoc Referenced Tokens: with the features `mdoc` and `status-list`, the Credential Endpoint writes `status` into the MSO of an `mso_mdoc` Credential (`StatusReference::to_cbor`). It does not issue CWT or SD-CWT Referenced Tokens. The CWT Status List Token itself is made by `build_cwt`. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vc-http) |
+| §6.3 | SHOULD: Referenced Tokens in CBOR SHOULD share the same core data structure for a status list reference: | Met | The mdoc `status` has the same `status_list` member with `idx` and `uri` as the JSON claim. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vc-http) |
+| §6.3 | MUST: The Status CBOR structure is a Map that MUST include at least one data item that refers to a status mechanism. | Met | `StatusReference::to_cbor` returns a map with one entry, `status_list`. The MSO `status` holds it as is. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vc-http) |
+| §6.3 | MUST: key MUST be a CBOR text string (major type 3) specifying the identifier of the status mechanism and the corresponding value defines its contents. | Met | The key is the text string `status_list`. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vc-http) |
+| §6.3 | REQUIRED: status_list (status list): REQUIRED when the status mechanism defined in this specification is used. | Met | `to_cbor` always writes `status_list`. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vc-http) |
+| §6.3 | MUST: It has the same definition as the status_list claim in Section 6.2 but MUST be encoded as a StatusListInfo CBOR structure with the following fields: | Met | `to_cbor` writes the same `idx` and `uri` as `to_json`, as a CBOR map. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vc-http) |
+| §6.3 | REQUIRED: [Referenced Token (COSE)] idx: REQUIRED. | Met | `idx` is always present in the `status_list` map. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vc-http) |
+| §6.3 | MUST: The idx (index) claim MUST specify a non-negative Integer that represents the index to check for status information in the Status List for the current Referenced Token. | Met | `idx` is written as a CBOR unsigned integer from a `u32`. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vc-http) |
+| §6.3 | REQUIRED: [Referenced Token (COSE)] uri: REQUIRED. | Met | `uri` is always present in the `status_list` map. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vc-http) |
+| §6.3 | MUST: The uri (URI) claim MUST specify a String value that identifies the Status List Token containing the status information for the Referenced Token. | Met | `uri` is written as a CBOR text string, `{base}/status-lists/{list_id}`. Tests: `reference_to_cbor` (status-list), `f15_status_reference_is_in_the_mso` (vc-http) |
 | §6.3 | MUST: The value of uri MUST be a URI conforming to [RFC3986]. | Met | The `uri` is the same string as in the JSON claim, built from the `https` `base_url` of `StatusListConfig` (see the §6.2 row). Test: `config_errors` |
 | §6.3 | REQUIRED: [Referenced Token (COSE)] 65535 (status): REQUIRED. | Not applicable | 65535 is the claim key of a CWT. The MSO of an mdoc is a text-keyed map and carries the structure under the text key `status` (ISO/IEC 18013-5 `MobileSecurityObject`), which komainu writes. komainu issues no CWT Referenced Token |
 | §7 | MUST: If the Status List contains more than one bit per token (as defined by bits in the Status List), then the whole value of bits MUST describe one value. | Met | A value of 2, 4 or 8 bits is one whole status in `StatusList::get` and `set`. Tests: `set_and_get_for_every_bits`, `lsb_first_packing` |
 | §7 | MUST: Status Types MUST have a numeric value between 0 and 255 for their representation in the Status List. | Met | `Status` wraps a `u8`; a value that does not fit in `bits` is rejected with `StatusTooLarge`. Tests: `status_values`, `out_of_range_status_and_index` |
 | §7 | MUST: The issuer of the Status List MUST choose an adequate bits value (bit size) to be able to describe the required Status Types for its application. | Met | `StatusListConfig::bits` takes the size and the caller chooses it (default 1 bit). `set_status` rejects a status that does not fit. Tests: `set_status_errors`, `out_of_range_status_and_index` |
 | §7.1 | MUST: To improve interoperability, applications MUST use registered values for statuses if they have the same or compatiable semantics of the use-case. | Met | `Status::VALID` (0), `INVALID` (1) and `SUSPENDED` (2) are the registered values; others are application-specific and only accepted when they fit in `bits`. Test: `status_values` |
-| §8.1 | MUST: The Status Provider MUST return the Status List Token in response to an HTTP GET request to the URI provided in the Referenced Token, unless the Relying Party and the Status Provider have alternative methods of distribution for the Status List Token. | Met | `StatusListManager::router` serves `GET {base}/status-lists/{list_id}`. Tests: `jwt_for_missing_wildcard_and_explicit_accept`, `cwt_when_asked` |
+| §8.1 | MUST: The Status Provider MUST return the Status List Token in response to an HTTP GET request to the URI provided in the Referenced Token, unless the Relying Party and the Status Provider have alternative methods of distribution for the Status List Token. | Met | `komainu_vc_http::status_list_router` serves `GET {base}/status-lists/{list_id}`. Tests: `jwt_for_missing_wildcard_and_explicit_accept`, `cwt_when_asked` |
 | §8.1 | SHOULD: The HTTP endpoint SHOULD support the use of Cross-Origin Resource Sharing (CORS) [CORS] and/or other methods as appropriate to enable Browser-based clients to access it, unless ecosystems using this specification choose not to support Browser-based clients. | Met | Every 200, 404, 406 and 501 answer has `Access-Control-Allow-Origin: *`. Tests: `jwt_for_missing_wildcard_and_explicit_accept`, `unknown_or_malformed_list_is_not_found` |
 | §8.2 | MUST: A successful response that contains a Status List Token MUST use an HTTP status code in the 2xx range. | Met | A token is returned with 200. Test: `jwt_for_missing_wildcard_and_explicit_accept` |
 | §8.2 | MAY and SHOULD: A response MAY also choose to redirect the client to another URI using an HTTP status code in the 3xx range, which clients SHOULD follow. | Not applicable | The router never redirects. A proxy in front of it may |
@@ -181,7 +182,7 @@ router answers. Test names are in `crates/status-list/tests/` (`encoding.rs`, `t
 
 ## Compressing the response (§8.2)
 
-The router does not compress its answer, because `komainu-status-list` does not depend on a
+The router does not compress its answer, because `komainu-vc-http` does not depend on a
 compression crate. A Status List can be large (2^20 entries at 1 bit are about 128 KiB before ZLIB),
 and the draft says a JWT response SHOULD use `Content-Encoding`. Put a compression layer over the
 router in your own application. This example uses `tower-http` (your application adds it with the
@@ -193,7 +194,7 @@ use tower_http::compression::CompressionLayer;
 
 fn status_routes(manager: &StatusListManager) -> axum::Router {
     // Answers with `Content-Encoding: gzip` when the client sends `Accept-Encoding: gzip`.
-    manager.router().layer(CompressionLayer::new())
+    komainu_vc_http::status_list_router(manager).layer(CompressionLayer::new())
 }
 ```
 

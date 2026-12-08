@@ -1,4 +1,4 @@
-//! The HTTP router: Status List Tokens and the Aggregation endpoint (draft-21 §8, §9).
+//! The Status List Tokens and the Aggregation endpoint (draft-ietf-oauth-status-list-21 §8, §9).
 
 use axum::Router;
 use axum::extract::{Path, RawQuery, State};
@@ -7,31 +7,30 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
-use crate::manager::StatusListManager;
-use crate::store::ListId;
-use crate::token::TokenFormat;
+use komainu_status_list::{ListId, StatusListError, StatusListManager, TokenFormat};
 
-impl StatusListManager {
-    /// Routes `GET {base path}/status-lists/{list_id}` (a JWT or CWT chosen by `Accept`) and
-    /// `GET {base path}/status-lists` (the Aggregation endpoint).
-    ///
-    /// Answers 404 for an unknown or malformed `list_id`, 406 for an `Accept` that matches
-    /// neither format, 501 when the query has a `time` parameter (history is not kept) and 500
-    /// when the store or the signer fails.
-    ///
-    /// Responses are not compressed. To gzip them, wrap the router in
-    /// `tower_http::compression::CompressionLayer`:
-    ///
-    /// ```text
-    /// let app = manager.router().layer(tower_http::compression::CompressionLayer::new());
-    /// ```
-    pub fn router<S: Clone + Send + Sync + 'static>(&self) -> Router<S> {
-        let path = self.base_path();
-        Router::new()
-            .route(&format!("{path}/status-lists"), get(aggregation))
-            .route(&format!("{path}/status-lists/{{list_id}}"), get(list_token))
-            .with_state(self.clone())
-    }
+/// Routes `GET {base path}/status-lists/{list_id}` (a JWT or CWT chosen by `Accept`) and
+/// `GET {base path}/status-lists` (the Aggregation endpoint).
+///
+/// Answers 404 for an unknown or malformed `list_id`, 406 for an `Accept` that matches
+/// neither format, 501 when the query has a `time` parameter (history is not kept) and 500
+/// when the store or the signer fails.
+///
+/// Responses are not compressed. To gzip them, wrap the router in
+/// `tower_http::compression::CompressionLayer`:
+///
+/// ```text
+/// let app = komainu_vc_http::status_list_router(&manager)
+///     .layer(tower_http::compression::CompressionLayer::new());
+/// ```
+pub fn status_list_router<S: Clone + Send + Sync + 'static>(
+    manager: &StatusListManager,
+) -> Router<S> {
+    let path = manager.base_path();
+    Router::new()
+        .route(&format!("{path}/status-lists"), get(aggregation))
+        .route(&format!("{path}/status-lists/{{list_id}}"), get(list_token))
+        .with_state(manager.clone())
 }
 
 fn cors<T: IntoResponse>(body: T) -> Response {
@@ -87,7 +86,7 @@ async fn list_token(
     }
 }
 
-fn internal_error(e: &crate::StatusListError) -> Response {
+fn internal_error(e: &StatusListError) -> Response {
     tracing::error!("status list request failed: {e}");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }

@@ -1,15 +1,14 @@
 //! The port that supplies the claims of a Credential.
 
-use komainu_resource_server::VerifiedToken;
 use serde_json::{Map, Value};
 use std::time::Duration;
 use time::OffsetDateTime;
 
 use crate::future::BoxFuture;
 use crate::proof::VerifiedProof;
+use crate::token::AccessToken;
 
 /// Supplies the claims of a Credential.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub trait CredentialDataSource: Send + Sync + 'static {
     /// Called once per Credential Request, after the access token and the proofs are checked, and
     /// again on every Deferred Credential Request of a pending transaction.
@@ -28,7 +27,6 @@ pub trait CredentialDataSource: Send + Sync + 'static {
 }
 
 /// What the data source answers.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum CredentialIssuance {
@@ -53,7 +51,6 @@ impl From<Pending> for CredentialIssuance {
 /// A deferred issuance.
 ///
 /// `Debug` does not show the `reference`.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Clone)]
 pub struct Pending {
     pub(crate) interval: Duration,
@@ -100,7 +97,6 @@ impl Pending {
 /// What the endpoint knows about the Credential Request when it asks for the claims.
 ///
 /// `Debug` does not show the `reference`, and shows only the number of `proofs`.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct CredentialDataRequest<'a> {
@@ -110,7 +106,7 @@ pub struct CredentialDataRequest<'a> {
     pub credential_identifier: Option<&'a str>,
     /// The verified access token (subject, client, scopes, authorization_details). On a
     /// Deferred Credential Request this is the token of that request, not of the first one.
-    pub token: &'a VerifiedToken,
+    pub token: &'a AccessToken,
     /// `true` on a Deferred Credential Request.
     pub deferred: bool,
     /// The `reference` of the [`Pending`] that started this transaction (Deferred only).
@@ -141,7 +137,7 @@ impl<'a> CredentialDataRequest<'a> {
     pub fn new(
         credential_configuration_id: &'a str,
         credential_identifier: Option<&'a str>,
-        token: &'a VerifiedToken,
+        token: &'a AccessToken,
     ) -> Self {
         Self {
             credential_configuration_id,
@@ -172,7 +168,6 @@ impl<'a> CredentialDataRequest<'a> {
 /// The claims and options of the Credentials to issue. Used for every Credential of a batch.
 ///
 /// `Debug` shows the claim names only, never their values.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Clone)]
 pub struct CredentialData {
     pub(crate) claims: Map<String, Value>,
@@ -182,7 +177,7 @@ pub struct CredentialData {
     pub(crate) not_before: Option<OffsetDateTime>,
     pub(crate) status: Option<Map<String, Value>>,
     /// `(name space, element identifier, value)` in the order given.
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     pub(crate) mdoc: Vec<(String, String, komainu_cose::cbor::Value)>,
 }
 
@@ -192,7 +187,7 @@ impl std::fmt::Debug for CredentialData {
         debug
             .field("claims", &self.claims.keys().collect::<Vec<_>>())
             .field("disclosable", &self.disclosable.len());
-        #[cfg(feature = "mso-mdoc")]
+        #[cfg(feature = "mdoc")]
         debug.field(
             "mdoc",
             &self
@@ -217,15 +212,15 @@ impl CredentialData {
             expires_at: None,
             not_before: None,
             status: None,
-            #[cfg(feature = "mso-mdoc")]
+            #[cfg(feature = "mdoc")]
             mdoc: Vec::new(),
         }
     }
 
     /// Data with no JSON claims, for an `mso_mdoc` Credential built from
     /// [`mdoc_namespace`](Self::mdoc_namespace) alone.
-    #[cfg(feature = "mso-mdoc")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+    #[cfg(feature = "mdoc")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
     pub fn mdoc() -> Self {
         Self::new(Map::new())
     }
@@ -236,8 +231,8 @@ impl CredentialData {
     /// An `mso_mdoc` Credential needs at least one element, and a `dc+sd-jwt` Credential must
     /// have none; either mismatch makes the request fail with a 500. `Debug` shows the
     /// identifiers only.
-    #[cfg(feature = "mso-mdoc")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+    #[cfg(feature = "mdoc")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
     pub fn mdoc_namespace(
         mut self,
         name_space: impl Into<String>,
@@ -289,7 +284,6 @@ impl CredentialData {
 }
 
 /// Why a [`CredentialDataSource`] gave no data.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum CredentialDataError {

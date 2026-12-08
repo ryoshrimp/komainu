@@ -24,6 +24,7 @@ ORDER = (
     "komainu-resource-server",
     "komainu-vci",
     "komainu-vc-postgres",
+    "komainu-vc-http",
     "komainu-http",
     "komainu",
     "komainu-server",

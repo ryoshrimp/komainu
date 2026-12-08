@@ -6,7 +6,7 @@
 - `build_jwt` and `build_cwt`: the Status List Token as a JWT (`statuslist+jwt`) or a CWT (`application/statuslist+cwt`), signed with a `StatusListSigner` (`KeySigner` for a key in memory, optionally with `x5c`; a CWT is ES256 only)
 - `StatusListManager`: allocates a random index from several open lists without ever reusing one, closes a list that is filling up and opens a new one, changes a status (`set_status`; INVALID is final), finds entries by their context, and caches the signed tokens until `ttl`
 - `MemoryStore`; the Postgres store, `PostgresStatusListStore`, is in `komainu-vc-postgres` (its own migration history, so it can share a database with `komainu-adapter-postgres`)
-- With the feature `axum`, `StatusListManager::router` serves `GET {base}/status-lists/{list_id}` (a JWT or a CWT chosen by `Accept`, with CORS) and the Aggregation `GET {base}/status-lists`
+- The HTTP endpoints (`GET {base}/status-lists/{list_id}`, a JWT or a CWT chosen by `Accept`, with CORS, and the Aggregation `GET {base}/status-lists`) are in `komainu-vc-http`: `status_list_router`
 
 ```rust
 use std::sync::Arc;
@@ -48,13 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Serve the tokens with the feature `axum`. The router does not compress its answers: a Status List
-can be large, so wrap it in `tower_http::compression::CompressionLayer` (your application adds
-`tower-http` with the feature `compression-gzip`).
-
-```rust,ignore
-let app = manager.router().layer(tower_http::compression::CompressionLayer::new());
-```
+To serve the tokens over HTTP with axum, use `komainu_vc_http::status_list_router` (feature `status-list`). It does not compress its answers; see the `komainu-vc-http` documentation for gzip.
 
 `komainu-vci` has the feature `status-list`, which gives every Credential of the Credential
 Endpoint its own entry and writes the `status` claim. There is no HTTP API to change a status: call

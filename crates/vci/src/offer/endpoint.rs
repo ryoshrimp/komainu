@@ -1,12 +1,5 @@
 use std::sync::Arc;
 
-use axum::{
-    Router,
-    extract::{Path, State},
-    http::{HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
-    routing::get,
-};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::{TryRng, rngs::SysRng};
 use time::OffsetDateTime;
@@ -37,7 +30,7 @@ pub enum PublishError {
 /// Serves Credential Offers by reference: `GET {credential_issuer}/credential-offer/{id}`.
 ///
 /// [`publish`](Self::publish) saves an offer and returns the by reference URI;
-/// [`router`](Self::router) answers the wallet. This type does not log: put logging in your
+/// `komainu-vc-http` answers the wallet. This type does not log: put logging in your
 /// [`CredentialOfferStore`].
 #[derive(Clone)]
 pub struct CredentialOfferEndpoint {
@@ -101,49 +94,26 @@ impl CredentialOfferEndpoint {
         Ok(CredentialOffer::by_reference_uri(&url))
     }
 
-    /// A router that answers `GET` at `{path of credential_issuer}/credential-offer/{id}`.
-    ///
-    /// The answer is 200 with the JSON of the offer, `Content-Type: application/json`,
-    /// `Cache-Control: no-store` and `Access-Control-Allow-Origin: *`. An unknown or expired id,
-    /// or one that is not 22 characters of base64url, gets 404 with no body; a failing store gets
-    /// 500 with no body. Other methods get 405.
-    pub fn router<S>(&self) -> Router<S>
-    where
-        S: Clone + Send + Sync + 'static,
-    {
-        Router::new()
-            .route(&format!("{}/{{id}}", self.base.path()), get(serve))
-            .with_state(Arc::clone(&self.store))
+    /// The path the offers are served under (`{path}/{id}`).
+    pub fn path(&self) -> &str {
+        self.base.path()
     }
-}
 
-async fn serve(
-    State(store): State<Arc<dyn CredentialOfferStore>>,
-    Path(id): Path<String>,
-) -> Response {
-    let well_formed = id.len() == ID_CHARS
-        && URL_SAFE_NO_PAD
-            .decode(&id)
-            .is_ok_and(|raw| raw.len() == ID_BYTES);
-    if !well_formed {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    match store.get(&id, OffsetDateTime::now_utc()).await {
-        Ok(Some(offer)) => {
-            let mut response = Response::new(axum::body::Body::from(offer.to_json()));
-            let headers = response.headers_mut();
-            headers.insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/json"),
-            );
-            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            headers.insert(
-                header::ACCESS_CONTROL_ALLOW_ORIGIN,
-                HeaderValue::from_static("*"),
-            );
-            response
+    /// The JSON of the offer `id`. `Ok(None)` for an unknown or expired id and for an id that is
+    /// not 22 characters of base64url of 16 bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialOfferStoreError`] when the store fails.
+    pub async fn offer_json(&self, id: &str) -> Result<Option<String>, CredentialOfferStoreError> {
+        let well_formed = id.len() == ID_CHARS
+            && URL_SAFE_NO_PAD
+                .decode(id)
+                .is_ok_and(|raw| raw.len() == ID_BYTES);
+        if !well_formed {
+            return Ok(None);
         }
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        let offer = self.store.get(id, OffsetDateTime::now_utc()).await?;
+        Ok(offer.map(|offer| offer.to_json()))
     }
 }

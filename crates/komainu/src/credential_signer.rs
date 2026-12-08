@@ -10,7 +10,7 @@ use komainu_vci::{BoxFuture, CredentialSigner, SignerError};
 ///
 /// Every signature looks up the current key of the usage, so a new certificate takes effect
 /// within the service's cache time (60 seconds) and a revoked key stops being used without a
-/// restart. A signer made with [`mdoc`](Self::mdoc) is an `MdocSigner` (feature `mso-mdoc`) and
+/// restart. A signer made with [`mdoc`](Self::mdoc) is an `MdocSigner` (feature `mdoc`) and
 /// one made with [`sd_jwt_vc`](Self::sd_jwt_vc) is a [`CredentialSigner`]. Using it as the other
 /// one fails when signing, with a [`SignerError`] saying
 /// `credential signing key usage mismatch`.
@@ -29,7 +29,7 @@ impl std::fmt::Debug for StoreCredentialSigner {
 }
 
 impl StoreCredentialSigner {
-    /// Signs the `issuerAuth` of mdocs with the current `mdoc` key (feature `mso-mdoc`).
+    /// Signs the `issuerAuth` of mdocs with the current `mdoc` key (feature `mdoc`).
     pub fn mdoc(service: CredentialKeyService) -> Self {
         Self {
             service,
@@ -91,7 +91,7 @@ impl CredentialSigner for StoreCredentialSigner {
     }
 }
 
-#[cfg(feature = "mso-mdoc")]
+#[cfg(feature = "mdoc")]
 impl komainu_vci::MdocSigner for StoreCredentialSigner {
     fn begin<'a>(
         &'a self,

@@ -15,13 +15,14 @@ use komainu::application::{AuditActor, port::BoxFuture};
 use komainu::http::HttpConfig;
 use komainu::jose::jws::{self, SignOptions};
 use komainu::jose::x509::test_util::{DsOptions, TestCa, TestCurve};
-use komainu::resource_server::{BearerConfig, BearerToken, TokenVerifier, VerifyError};
-use komainu::vci::mdoc::{IssuerSigned, Value};
+use komainu::mdoc::{IssuerSigned, Value};
+use komainu::resource_server::{
+    BearerConfig, BearerLayer, BearerToken, TokenVerifier, VerifiedToken, VerifyError,
+};
 use komainu::vci::{
-    BearerLayer, CredentialConfiguration, CredentialData, CredentialDataError,
-    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
-    CredentialIssuerMetadata, CredentialSigner, MdocSigner, NonceIssuer, NonceKey,
-    RequestEncryption, SigningKey, VerifiedToken,
+    CredentialConfiguration, CredentialData, CredentialDataError, CredentialDataRequest,
+    CredentialDataSource, CredentialEndpoint, CredentialIssuance, CredentialIssuerMetadata,
+    CredentialSigner, MdocSigner, NonceIssuer, NonceKey, RequestEncryption, SigningKey,
 };
 use komainu::{
     BuildError, CredentialKeyConfig, CredentialKeyStatus, CredentialKeyUsage, Komainu,
@@ -165,7 +166,7 @@ async fn env(attach: bool) -> Env {
         Arc::new(Tokens),
     );
     Env {
-        app: endpoint.router(bearer),
+        app: komainu_vc_http::credential_router(&endpoint, bearer),
         nonces,
         sd_jwt_kid,
     }

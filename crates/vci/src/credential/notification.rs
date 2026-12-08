@@ -1,15 +1,12 @@
 //! The port that receives the notifications of wallets (OID4VCI 1.0 section 11).
 
-use axum::body::Body;
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
-use komainu_resource_server::Authenticated;
-
-use super::endpoint::{Inner, error, internal, no_store};
-use super::request::{self, MAX_BODY_BYTES};
+use super::endpoint::{Inner, error, internal};
+use super::request;
 use super::store::{IdHash, IssuedCredentials};
 
 use crate::future::BoxFuture;
+use crate::response::{EndpointRequest, EndpointResponse, MAX_REQUEST_BYTES, ResponseBody};
+use crate::token::AccessToken;
 
 /// Receives the notifications of wallets (OID4VCI 1.0 section 11). Called on every notification,
 /// also for the same `notification_id` and event more than once.
@@ -18,7 +15,6 @@ use crate::future::BoxFuture;
 /// yourself whether `credential_failure` or `credential_deleted` should revoke a Credential
 /// (`Notification::issued` has the `status` references of the Credentials, for example Token
 /// Status List entries).
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub trait NotificationHandler: Send + Sync + 'static {
     /// Handles one notification.
     ///
@@ -34,7 +30,6 @@ pub trait NotificationHandler: Send + Sync + 'static {
 /// One notification.
 ///
 /// `Debug` does not show `event_description`.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct Notification {
@@ -75,7 +70,6 @@ impl std::fmt::Debug for Notification {
 }
 
 /// The `event` of a notification.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NotificationEvent {
@@ -99,43 +93,32 @@ impl NotificationEvent {
 }
 
 /// A failure of the handler (answered with 500).
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Debug, thiserror::Error)]
 #[error("notification handler failed: {0}")]
 pub struct NotificationError(#[source] pub Box<dyn std::error::Error + Send + Sync>);
 
 impl Inner {
-    pub(super) async fn handle_notification(
+    #[allow(clippy::result_large_err)] // `Err` is the answer itself
+    pub(super) async fn serve_notification(
         &self,
-        auth: Authenticated,
-        headers: HeaderMap,
-        body: Body,
-    ) -> Response {
-        no_store(self.serve_notification(&auth, &headers, body).await)
-    }
-
-    #[allow(clippy::result_large_err)] // `Err` is the HTTP answer itself
-    async fn serve_notification(
-        &self,
-        auth: &Authenticated,
-        headers: &HeaderMap,
-        body: Body,
-    ) -> Result<Response, Response> {
+        token: &AccessToken,
+        request: EndpointRequest<'_>,
+    ) -> Result<EndpointResponse, EndpointResponse> {
         const INVALID_REQUEST: &str = "invalid_notification_request";
-        if !request::is_json(headers) {
+        if !request::is_json(request.content_type) {
             return Err(error(INVALID_REQUEST));
         }
-        let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
-            .await
-            .map_err(|_| error(INVALID_REQUEST))?;
-        let request = request::parse_notification(&bytes).map_err(error)?;
+        let bytes = request
+            .body
+            .filter(|b| b.len() <= MAX_REQUEST_BYTES)
+            .ok_or_else(|| error(INVALID_REQUEST))?;
+        let request = request::parse_notification(bytes).map_err(error)?;
         if !request::is_id(&request.id) {
             return Err(error("invalid_notification_id"));
         }
         let (Some(store), Some(handler)) = (&self.store, &self.notifications) else {
             return Err(internal(&"the Notification Endpoint has no handler"));
         };
-        let token = auth.token();
         let issued = store
             .get_notification(&IdHash::of(&request.id), self.now())
             .await
@@ -147,8 +130,9 @@ impl Inner {
             .notify(&notification)
             .await
             .map_err(|e| internal(&e))?;
-        let mut response = Response::new(Body::empty());
-        *response.status_mut() = StatusCode::NO_CONTENT;
-        Ok(response)
+        Ok(EndpointResponse::Success {
+            status: 204,
+            body: ResponseBody::Empty,
+        })
     }
 }

@@ -379,9 +379,9 @@ impl StatusListManager {
         Ok(self.inner.store.find(query, FIND_LIMIT).await?)
     }
 
-    /// The path of the base URL without a trailing `/`: empty for the root.
-    #[cfg(feature = "axum")]
-    pub(crate) fn base_path(&self) -> String {
+    /// The path part of the configured base URI, without a trailing `/`. The lists are served at
+    /// `{base_path}/status-lists/{list_id}`.
+    pub fn base_path(&self) -> String {
         self.inner
             .config
             .base_url
@@ -391,8 +391,7 @@ impl StatusListManager {
     }
 
     /// The current time of the manager's clock.
-    #[cfg(feature = "axum")]
-    pub(crate) fn now(&self) -> OffsetDateTime {
+    pub fn now(&self) -> OffsetDateTime {
         self.inner.clock.now()
     }
 

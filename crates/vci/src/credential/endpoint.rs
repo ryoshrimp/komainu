@@ -5,17 +5,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::body::Body;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
-use axum::routing::post;
 use komainu_jose::VerifyingKey;
 use komainu_jose::jwe::{self, DecryptOptions, EncryptOptions};
 use komainu_jose::x509::TrustAnchors;
-use komainu_resource_server::{
-    Authenticated, BearerLayer, BearerRejection, Clock, SystemClock, VerifiedToken,
-};
 use komainu_sd_jwt::vc::SdJwtVcBuilder;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -26,23 +18,24 @@ use super::data::{
 };
 use super::issuance_time::IssuanceTime;
 use super::notification::NotificationHandler;
-use super::request::{self, ErrorCode, MAX_BODY_BYTES, Proofs, ResponseEncryptionParams, Selector};
+use super::request::{self, ErrorCode, Proofs, ResponseEncryptionParams, Selector};
 use super::signer::CredentialSigner;
 use super::store::{IdHash, IssuanceStore, IssuedCredentials, PendingIssuance};
+use crate::clock::{Clock, SystemClock};
 use crate::configuration::CredentialSigningAlg;
 use crate::encryption::{RequestEncryption, ResponseEncryption, response_encryption};
 use crate::error::CredentialEndpointError;
 use crate::metadata::CredentialIssuerMetadata;
 use crate::nonce::NonceIssuer;
 use crate::proof::{ProofContext, ProofVerifier, VerifiedProof};
+use crate::response::{EndpointRequest, EndpointResponse, MAX_REQUEST_BYTES, ResponseBody};
+use crate::token::AccessToken;
 
 #[cfg(feature = "status-list")]
 pub(super) type StatusContext = komainu_status_list::EntryContext;
 #[cfg(not(feature = "status-list"))]
 pub(super) type StatusContext = std::convert::Infallible;
 
-const JSON_CONTENT_TYPE: &str = "application/json;charset=UTF-8";
-const JWT_CONTENT_TYPE: &str = "application/jwt";
 /// The longest `Pending::reference`.
 const MAX_REFERENCE_BYTES: usize = 1024;
 /// The default of `transaction_ttl` and `notification_ttl`.
@@ -63,7 +56,7 @@ pub(super) enum Kind {
     SdJwtVc {
         vct: String,
     },
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     MsoMdoc {
         doctype: String,
     },
@@ -78,9 +71,9 @@ pub(super) struct Inner {
     pub(super) configurations: HashMap<String, Configuration>,
     proofs: ProofVerifier,
     signer: Arc<dyn CredentialSigner>,
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     mdoc_signer: Option<Arc<dyn super::signer::MdocSigner>>,
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     mdoc_validity: time::Duration,
     issuance_time: IssuanceTime,
     pub(super) data: Arc<dyn CredentialDataSource>,
@@ -104,24 +97,23 @@ pub(super) struct Inner {
 }
 
 /// The Credential Endpoint (OID4VCI 1.0 section 8) for `dc+sd-jwt` and, with the feature
-/// `mso-mdoc`, `mso_mdoc`, and the Deferred Credential Endpoint (section 9) when the metadata
+/// `mdoc`, `mso_mdoc`, and the Deferred Credential Endpoint (section 9) when the metadata
 /// declares it.
 ///
 /// A [`CredentialDataSource`] answering [`CredentialIssuance::Pending`] makes the Credential
 /// Endpoint reply `202` with a `transaction_id`; the wallet then polls `POST` at the path of
-/// `deferred_credential_endpoint`, which [`router`](Self::router) serves too (an
-/// [`IssuanceStore`] is required).
+/// `deferred_credential_endpoint` (an [`IssuanceStore`] is required).
 ///
-/// [`router`](Self::router) serves `POST` at the path of the metadata's `credential_endpoint`,
-/// behind a [`BearerLayer`]. The request is checked in this order, and the first failure is the
-/// answer: the access token (401), `Content-Type`, body size, JSON object, response encryption,
+/// [`credential`](Self::credential) answers `POST` at the path of the metadata's
+/// `credential_endpoint`; `komainu-vc-http` serves it over HTTP, behind a bearer layer. The
+/// request is checked in this order, and the first failure is the answer: the access token
+/// (checked by the HTTP layer, 401), `Content-Type`, body size, JSON object, response encryption,
 /// the identifier or configuration id, the authorization of the configuration, the proofs, then
 /// the [`CredentialDataSource`] is called once, and every Credential is built and signed.
 ///
 /// Every answer except 401 has `Cache-Control: no-store`. A 400 has the body
 /// `{"error":"<code>"}` only. A failure of the data source or the signer is a 500 with no body,
 /// and only the `Display` of the error is logged.
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[derive(Clone)]
 pub struct CredentialEndpoint {
     inner: Arc<Inner>,
@@ -139,9 +131,9 @@ impl CredentialEndpoint {
             metadata: metadata.clone(),
             proofs: ProofVerifier::new(metadata, nonces),
             signer,
-            #[cfg(feature = "mso-mdoc")]
+            #[cfg(feature = "mdoc")]
             mdoc_signer: None,
-            #[cfg(feature = "mso-mdoc")]
+            #[cfg(feature = "mdoc")]
             mdoc_validity: time::Duration::days(365),
             issuance_time: IssuanceTime::default(),
             data,
@@ -159,56 +151,67 @@ impl CredentialEndpoint {
         }
     }
 
-    /// A router answering `POST` at the path of `metadata.credential_endpoint()`, and at the paths
-    /// of `metadata.deferred_credential_endpoint()` and `metadata.notification_endpoint()` when
-    /// the metadata declares them, behind `bearer` (which checks the access token). Other methods
-    /// get 405.
-    pub fn router<S>(&self, bearer: BearerLayer) -> Router<S>
-    where
-        S: Clone + Send + Sync + 'static,
-    {
-        let inner = Arc::clone(&self.inner);
-        let mut router = Router::new().route(
-            &self.inner.path,
-            post(move |auth: Authenticated, headers: HeaderMap, body: Body| {
-                let inner = Arc::clone(&inner);
-                async move { inner.handle(auth, headers, body).await }
-            }),
-        );
-        if let Some(path) = &self.inner.deferred_path {
-            let inner = Arc::clone(&self.inner);
-            router = router.route(
-                path,
-                post(move |auth: Authenticated, headers: HeaderMap, body: Body| {
-                    let inner = Arc::clone(&inner);
-                    async move { inner.handle_deferred(auth, headers, body).await }
-                }),
-            );
+    /// OID4VCI section 8. `POST` at [`paths().credential`](EndpointPaths::credential).
+    ///
+    /// The request is checked in the order described on the type, and the first failure is the
+    /// answer. `token` is the verified access token (checked by the HTTP layer).
+    pub async fn credential(
+        &self,
+        token: &AccessToken,
+        request: EndpointRequest<'_>,
+    ) -> EndpointResponse {
+        merge(self.inner.serve(token, request).await)
+    }
+
+    /// Section 9. `POST` at [`paths().deferred`](EndpointPaths::deferred).
+    pub async fn deferred_credential(
+        &self,
+        token: &AccessToken,
+        request: EndpointRequest<'_>,
+    ) -> EndpointResponse {
+        merge(self.inner.serve_deferred(token, request).await)
+    }
+
+    /// Section 11. `POST` at [`paths().notification`](EndpointPaths::notification).
+    pub async fn notification(
+        &self,
+        token: &AccessToken,
+        request: EndpointRequest<'_>,
+    ) -> EndpointResponse {
+        merge(self.inner.serve_notification(token, request).await)
+    }
+
+    /// The paths of the endpoints the metadata declares.
+    pub fn paths(&self) -> EndpointPaths {
+        EndpointPaths {
+            credential: self.inner.path.clone(),
+            deferred: self.inner.deferred_path.clone(),
+            notification: self.inner.notification_path.clone(),
         }
-        if let Some(path) = &self.inner.notification_path {
-            let inner = Arc::clone(&self.inner);
-            router = router.route(
-                path,
-                post(move |auth: Authenticated, headers: HeaderMap, body: Body| {
-                    let inner = Arc::clone(&inner);
-                    async move { inner.handle_notification(auth, headers, body).await }
-                }),
-            );
-        }
-        router.route_layer(bearer)
     }
 }
 
+/// The paths of the endpoints the metadata declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct EndpointPaths {
+    /// The path of the Credential Endpoint.
+    pub credential: String,
+    /// The path of the Deferred Credential Endpoint, when the metadata declares it.
+    pub deferred: Option<String>,
+    /// The path of the Notification Endpoint, when the metadata declares it.
+    pub notification: Option<String>,
+}
+
 /// A builder of [`CredentialEndpoint`].
-#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 #[must_use]
 pub struct CredentialEndpointBuilder {
     metadata: CredentialIssuerMetadata,
     proofs: ProofVerifier,
     signer: Arc<dyn CredentialSigner>,
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     mdoc_signer: Option<Arc<dyn super::signer::MdocSigner>>,
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     mdoc_validity: time::Duration,
     issuance_time: IssuanceTime,
     data: Arc<dyn CredentialDataSource>,
@@ -307,8 +310,8 @@ impl CredentialEndpointBuilder {
 
     /// The signer of the `issuerAuth` of `mso_mdoc` Credentials. Needed by every `mso_mdoc`
     /// configuration, and not used for `dc+sd-jwt`.
-    #[cfg(feature = "mso-mdoc")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+    #[cfg(feature = "mdoc")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
     pub fn mdoc_signer(mut self, signer: Arc<dyn super::signer::MdocSigner>) -> Self {
         self.mdoc_signer = Some(signer);
         self
@@ -317,8 +320,8 @@ impl CredentialEndpointBuilder {
     /// How long an mdoc is valid when the data has no `expires_at`: `validUntil` is
     /// `validFrom` plus this, clipped to the `notAfter` of the signing certificate. Default 365
     /// days. A value that is not positive makes `build` fail.
-    #[cfg(feature = "mso-mdoc")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
+    #[cfg(feature = "mdoc")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mdoc")))]
     pub fn mdoc_validity(mut self, validity: time::Duration) -> Self {
         self.mdoc_validity = validity;
         self
@@ -339,18 +342,18 @@ impl CredentialEndpointBuilder {
     ///
     /// The first error in the order of the configurations:
     /// [`CredentialEndpointError::UnsupportedFormat`] for an `mso_mdoc` configuration without
-    /// the feature `mso-mdoc`, and
+    /// the feature `mdoc`, and
     /// [`CredentialEndpointError::SigningAlgorithmNotSupported`] when a configuration lists
     /// `credential_signing_alg_values_supported` without the signer's algorithm (for
     /// `mso_mdoc`, without -7 or -9, checked after `MdocKeyBindingRequired`).
     ///
-    /// With the feature `mso-mdoc`, an `mso_mdoc` configuration also fails with
+    /// With the feature `mdoc`, an `mso_mdoc` configuration also fails with
     /// `MdocSignerMissing` (no [`mdoc_signer`](Self::mdoc_signer)), `MdocKeyBindingRequired`
     /// (no key binding) or `MdocProofAlgorithmNotSupported` (a proof algorithm other than
     /// `ES256`), in this order, and a non-positive [`mdoc_validity`](Self::mdoc_validity) with
     /// `InvalidMdocValidity` before any of them. An [`issuance_time`](Self::issuance_time) out of
     /// range fails with `InvalidIssuanceTime` right after `InvalidMdocValidity` (first without
-    /// the feature `mso-mdoc`).
+    /// the feature `mdoc`).
     ///
     /// A configuration that uses key attestations fails with
     /// [`CredentialEndpointError::KeyAttestationTrustMissing`] when
@@ -365,7 +368,7 @@ impl CredentialEndpointBuilder {
     /// [`CredentialEndpointError::UnusedNotificationHandler`] when there is one and the metadata
     /// does not declare it.
     pub fn build(self) -> Result<CredentialEndpoint, CredentialEndpointError> {
-        #[cfg(feature = "mso-mdoc")]
+        #[cfg(feature = "mdoc")]
         if !self.mdoc_validity.is_positive() {
             return Err(CredentialEndpointError::InvalidMdocValidity);
         }
@@ -393,14 +396,14 @@ impl CredentialEndpointBuilder {
                     vct: vct.to_owned(),
                 }
             } else {
-                #[cfg(feature = "mso-mdoc")]
+                #[cfg(feature = "mdoc")]
                 {
                     self.check_mdoc(id, configuration)?;
                     Kind::MsoMdoc {
                         doctype: configuration.doctype().unwrap_or_default().to_owned(),
                     }
                 }
-                #[cfg(not(feature = "mso-mdoc"))]
+                #[cfg(not(feature = "mdoc"))]
                 return Err(CredentialEndpointError::UnsupportedFormat(id.to_owned()));
             };
             configurations.insert(
@@ -455,9 +458,9 @@ impl CredentialEndpointBuilder {
                 configurations,
                 proofs,
                 signer: self.signer,
-                #[cfg(feature = "mso-mdoc")]
+                #[cfg(feature = "mdoc")]
                 mdoc_signer: self.mdoc_signer,
-                #[cfg(feature = "mso-mdoc")]
+                #[cfg(feature = "mdoc")]
                 mdoc_validity: self.mdoc_validity,
                 issuance_time: self.issuance_time,
                 data: self.data,
@@ -478,7 +481,7 @@ impl CredentialEndpointBuilder {
     }
 }
 
-#[cfg(feature = "mso-mdoc")]
+#[cfg(feature = "mdoc")]
 impl CredentialEndpointBuilder {
     /// The checks of an `mso_mdoc` configuration (F-16).
     fn check_mdoc(
@@ -528,17 +531,12 @@ pub(super) struct Issued {
 }
 
 impl Inner {
-    async fn handle(&self, auth: Authenticated, headers: HeaderMap, body: Body) -> Response {
-        no_store(self.serve(&auth, &headers, body).await)
-    }
-
     async fn serve(
         &self,
-        auth: &Authenticated,
-        headers: &HeaderMap,
-        body: Body,
-    ) -> Result<Response, Response> {
-        let (bytes, encrypted) = self.read_request(headers, body).await?;
+        token: &AccessToken,
+        request: EndpointRequest<'_>,
+    ) -> Result<EndpointResponse, EndpointResponse> {
+        let (bytes, encrypted) = self.read_request(request).await?;
         let request = request::parse(&bytes).map_err(error)?;
         let response_encryption = response_encryption(
             request.response_encryption,
@@ -546,11 +544,10 @@ impl Inner {
             encrypted,
         )
         .map_err(error)?;
-        let token = auth.token();
 
         let (configuration_id, identifier) = self
-            .select(auth, &request.selector)
-            .map_err(IntoResponse::into_response)?;
+            .select(token, &request.selector)
+            .map_err(EndpointResponse::from)?;
         let configuration = &self.configurations[configuration_id];
 
         let now = self.now();
@@ -611,27 +608,27 @@ impl Inner {
     /// Shared with the Deferred Credential Endpoint.
     pub(super) async fn read_request(
         &self,
-        headers: &HeaderMap,
-        body: Body,
-    ) -> Result<(Vec<u8>, bool), Response> {
+        request: EndpointRequest<'_>,
+    ) -> Result<(Vec<u8>, bool), EndpointResponse> {
         const INVALID: ErrorCode = "invalid_encryption_parameters";
-        let encrypted = if request::is_json(headers) {
+        let encrypted = if request::is_json(request.content_type) {
             if self.request_encryption.as_ref().is_some_and(|e| e.required) {
                 return Err(error(INVALID));
             }
             false
-        } else if request::is_jwt(headers) && self.request_encryption.is_some() {
+        } else if request::is_jwt(request.content_type) && self.request_encryption.is_some() {
             true
         } else {
             return Err(error("invalid_credential_request"));
         };
-        let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
-            .await
-            .map_err(|_| error("invalid_credential_request"))?;
+        let bytes = request
+            .body
+            .filter(|b| b.len() <= MAX_REQUEST_BYTES)
+            .ok_or_else(|| error("invalid_credential_request"))?;
         let Some(settings) = self.request_encryption.as_ref().filter(|_| encrypted) else {
             return Ok((bytes.to_vec(), false));
         };
-        let jwe = std::str::from_utf8(&bytes).map_err(|_| error(INVALID))?;
+        let jwe = std::str::from_utf8(bytes).map_err(|_| error(INVALID))?;
         let header = jwe::peek_header(jwe).map_err(|_| error(INVALID))?;
         if header.kid.is_none()
             || !settings.enc_values.contains(&header.enc)
@@ -644,7 +641,7 @@ impl Inner {
         let keys = settings.keys.keys().await.map_err(|e| internal(&e))?;
         let options = DecryptOptions::new(&settings.enc_values)
             .allowed_zip(&settings.zip_values)
-            .max_plaintext_len(MAX_BODY_BYTES);
+            .max_plaintext_len(MAX_REQUEST_BYTES);
         let decrypted =
             jwe::decrypt_with_any_options(jwe, &keys, &options).map_err(|_| error(INVALID))?;
         Ok((decrypted.plaintext.to_vec(), true))
@@ -663,7 +660,7 @@ impl Inner {
         subject: Option<&str>,
         now: OffsetDateTime,
         encryption: Option<&ResponseEncryptionParams>,
-    ) -> Result<Response, Response> {
+    ) -> Result<EndpointResponse, EndpointResponse> {
         let mut notification_id = None;
         if let (Some(_), Some(store)) = (&self.notifications, &self.store) {
             let (id, hash) = IdHash::new_id()
@@ -685,7 +682,7 @@ impl Inner {
         }
         let credentials = issued.into_iter().map(|i| i.credential).collect();
         answer(
-            StatusCode::OK,
+            200,
             credentials_body(credentials, notification_id.as_deref()),
             encryption,
         )
@@ -701,14 +698,14 @@ impl Inner {
     #[allow(clippy::too_many_arguments)] // the encryption is one more fact of the same answer
     async fn defer(
         &self,
-        token: &VerifiedToken,
+        token: &AccessToken,
         configuration_id: &str,
         identifier: Option<&str>,
         proofs: &[VerifiedProof],
         pending: &Pending,
         now: OffsetDateTime,
         encryption: Option<&ResponseEncryptionParams>,
-    ) -> Result<Response, Response> {
+    ) -> Result<EndpointResponse, EndpointResponse> {
         let store = match &self.store {
             Some(store) if self.deferred => store,
             _ => {
@@ -752,13 +749,12 @@ impl Inner {
 
     /// Step 6: the configuration id (and the identifier, if the request used one).
     ///
-    /// `Err` is the answer, or (for a `scope` configuration) the 403 of `require_scopes`.
+    /// `Err` is the answer, or (for a `scope` configuration) the 403 of `require_scope`.
     pub(super) fn select<'a>(
         &'a self,
-        auth: &Authenticated,
+        token: &AccessToken,
         selector: &'a Selector,
     ) -> Result<(&'a str, Option<&'a str>), Rejected> {
-        let token = auth.token();
         match selector {
             Selector::Identifier(identifier) => {
                 let id = token
@@ -795,7 +791,7 @@ impl Inner {
                 let Some(scope) = &configuration.scope else {
                     return Err(Rejected::Code("invalid_credential_request"));
                 };
-                auth.require_scopes(&[scope]).map_err(Rejected::Scope)?;
+                require_scope(token, scope).map_err(Rejected::Scope)?;
                 Ok((key.as_str(), None))
             }
         }
@@ -809,9 +805,9 @@ impl Inner {
         configuration: &Configuration,
         configuration_id: &str,
         proofs: &Option<Value>,
-        token: &VerifiedToken,
+        token: &AccessToken,
         now: OffsetDateTime,
-    ) -> Result<Vec<VerifiedProof>, Response> {
+    ) -> Result<Vec<VerifiedProof>, EndpointResponse> {
         let proofs = match (configuration.key_binding, proofs) {
             (true, None) => return Err(error("invalid_proof")),
             (false, Some(_)) => return Err(error("invalid_credential_request")),
@@ -870,7 +866,7 @@ impl Inner {
         &self,
         status: &crate::key_attestation::AttestationStatus,
         now: OffsetDateTime,
-    ) -> Result<(), Response> {
+    ) -> Result<(), EndpointResponse> {
         use komainu_status_list::{CheckError, Status, StatusListRef};
 
         let (Some(checker), Some(anchors)) = (
@@ -893,7 +889,7 @@ impl Inner {
             Ok(_) | Err(CheckError::IndexOutOfRange) => Err(error("invalid_proof")),
             Err(e) => {
                 tracing::warn!(uri = status.uri(), reason = %e, "key attestation status list unavailable");
-                Err(StatusCode::SERVICE_UNAVAILABLE.into_response())
+                Err(EndpointResponse::ServiceUnavailable)
             }
         }
     }
@@ -905,7 +901,7 @@ impl Inner {
         &self,
         _status: &crate::key_attestation::AttestationStatus,
         _now: OffsetDateTime,
-    ) -> Result<(), Response> {
+    ) -> Result<(), EndpointResponse> {
         tracing::warn!(
             reason = "key_attestation_status_unchecked",
             "key attestation rejected"
@@ -927,7 +923,7 @@ impl Inner {
         configuration_id: &str,
         identifier: Option<&str>,
         now: OffsetDateTime,
-    ) -> Result<Option<StatusContext>, Response> {
+    ) -> Result<Option<StatusContext>, EndpointResponse> {
         match &self.status_list {
             Some(_) if data.status.is_some() => Err(internal(
                 &"CredentialData::status conflicts with the status list",
@@ -954,7 +950,7 @@ impl Inner {
         _configuration_id: &str,
         _identifier: Option<&str>,
         _now: OffsetDateTime,
-    ) -> Result<Option<StatusContext>, Response> {
+    ) -> Result<Option<StatusContext>, EndpointResponse> {
         Ok(None)
     }
 
@@ -966,7 +962,7 @@ impl Inner {
         keys: &[&VerifyingKey],
         now: OffsetDateTime,
         context: Option<&StatusContext>,
-    ) -> Result<Vec<Issued>, Response> {
+    ) -> Result<Vec<Issued>, EndpointResponse> {
         // Draw every offset before anything is signed or a status index is allocated.
         let mut offsets = (0..keys.len().max(1))
             .map(|_| self.issuance_time.offset(now))
@@ -1007,10 +1003,10 @@ impl Inner {
         now: OffsetDateTime,
         offset: time::Duration,
         context: Option<&StatusContext>,
-    ) -> Result<Issued, Response> {
+    ) -> Result<Issued, EndpointResponse> {
         let vct = match &configuration.kind {
             Kind::SdJwtVc { vct } => vct,
-            #[cfg(feature = "mso-mdoc")]
+            #[cfg(feature = "mdoc")]
             Kind::MsoMdoc { doctype } => {
                 return self
                     .issue_mdoc(doctype, data, key, now, offset, context)
@@ -1066,7 +1062,7 @@ impl Inner {
     }
 }
 
-#[cfg(feature = "mso-mdoc")]
+#[cfg(feature = "mdoc")]
 impl Inner {
     /// Step 9 for one key of an `mso_mdoc` configuration. `Issued::status` is the JSON form of
     /// the Status List reference put into the MSO, as for SD-JWT VC.
@@ -1078,7 +1074,7 @@ impl Inner {
         now: OffsetDateTime,
         offset: time::Duration,
         context: Option<&StatusContext>,
-    ) -> Result<Issued, Response> {
+    ) -> Result<Issued, EndpointResponse> {
         let (Some(signer), Some(key)) = (&self.mdoc_signer, key) else {
             return Err(internal(&"mso_mdoc needs a signer and a proof key"));
         };
@@ -1123,8 +1119,8 @@ impl Inner {
 pub(super) fn check_data(
     configuration: &Configuration,
     data: &CredentialData,
-) -> Result<(), Response> {
-    #[cfg(feature = "mso-mdoc")]
+) -> Result<(), EndpointResponse> {
+    #[cfg(feature = "mdoc")]
     match &configuration.kind {
         Kind::SdJwtVc { .. } if !data.mdoc.is_empty() => Err(internal(
             &"CredentialData has mdoc elements for a dc+sd-jwt configuration",
@@ -1146,7 +1142,7 @@ pub(super) fn check_data(
         }
         Kind::SdJwtVc { .. } => Ok(()),
     }
-    #[cfg(not(feature = "mso-mdoc"))]
+    #[cfg(not(feature = "mdoc"))]
     {
         let _ = (configuration, data);
         Ok(())
@@ -1157,25 +1153,39 @@ pub(super) fn check_data(
 pub(super) enum Rejected {
     /// A 400 with this `error`.
     Code(ErrorCode),
-    /// The 403 of `require_scopes`.
-    Scope(BearerRejection),
+    /// The 403 of `require_scope`, with the scopes it lists.
+    Scope(Vec<String>),
 }
 
-impl IntoResponse for Rejected {
-    fn into_response(self) -> Response {
-        match self {
-            Self::Code(code) => error(code),
-            Self::Scope(rejection) => rejection.into_response(),
+impl From<Rejected> for EndpointResponse {
+    fn from(rejected: Rejected) -> Self {
+        match rejected {
+            Rejected::Code(error) => Self::BadRequest { error },
+            Rejected::Scope(scopes) => Self::InsufficientScope { scopes },
         }
     }
 }
 
-/// Adds `Cache-Control: no-store` to the answer.
-pub(super) fn no_store(result: Result<Response, Response>) -> Response {
-    let (Ok(mut response) | Err(mut response)) = result;
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+/// `Ok` when the token has `scope`. The scope must be a scope-token (RFC 6749 section 3.3); the
+/// `Err` lists it.
+fn require_scope(token: &AccessToken, scope: &str) -> Result<(), Vec<String>> {
+    if is_scope_token(scope) && token.scopes.contains(scope) {
+        Ok(())
+    } else {
+        Err(vec![scope.to_owned()])
+    }
+}
+
+/// RFC 6749 section 3.3: `1*( %x21 / %x23-5B / %x5D-7E )`.
+fn is_scope_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| matches!(b, 0x21 | 0x23..=0x5B | 0x5D..=0x7E))
+}
+
+/// The answer of either arm of a `Result` that carries answers on both sides.
+pub(super) fn merge(result: Result<EndpointResponse, EndpointResponse>) -> EndpointResponse {
+    let (Ok(response) | Err(response)) = result;
     response
 }
 
@@ -1199,9 +1209,9 @@ pub(super) fn pending_response(
     transaction_id: &str,
     interval: u64,
     encryption: Option<&ResponseEncryptionParams>,
-) -> Result<Response, Response> {
+) -> Result<EndpointResponse, EndpointResponse> {
     answer(
-        StatusCode::ACCEPTED,
+        202,
         serde_json::json!({ "transaction_id": transaction_id, "interval": interval }).to_string(),
         encryption,
     )
@@ -1210,12 +1220,15 @@ pub(super) fn pending_response(
 /// A successful answer: the JSON `body`, or a JWE of it (`application/jwt`) when the Wallet asked
 /// for encryption. The key and `enc` were checked, so a failure is a 500.
 pub(super) fn answer(
-    status: StatusCode,
+    status: u16,
     body: String,
     encryption: Option<&ResponseEncryptionParams>,
-) -> Result<Response, Response> {
+) -> Result<EndpointResponse, EndpointResponse> {
     let Some(params) = encryption else {
-        return Ok(json(status, body));
+        return Ok(EndpointResponse::Success {
+            status,
+            body: ResponseBody::Json(body),
+        });
     };
     let jwe = jwe::encrypt(
         body.as_bytes(),
@@ -1227,35 +1240,19 @@ pub(super) fn answer(
         },
     )
     .map_err(|e| internal(&e))?;
-    let mut response = Response::new(Body::from(jwe));
-    *response.status_mut() = status;
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(JWT_CONTENT_TYPE),
-    );
-    Ok(response)
+    Ok(EndpointResponse::Success {
+        status,
+        body: ResponseBody::Jwt(jwe),
+    })
 }
 
 /// A 400 with `{"error":"<code>"}`.
-pub(super) fn error(code: ErrorCode) -> Response {
-    json(
-        StatusCode::BAD_REQUEST,
-        serde_json::json!({ "error": code }).to_string(),
-    )
-}
-
-pub(super) fn json(status: StatusCode, body: String) -> Response {
-    let mut response = Response::new(Body::from(body));
-    *response.status_mut() = status;
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(JSON_CONTENT_TYPE),
-    );
-    response
+pub(super) fn error(code: ErrorCode) -> EndpointResponse {
+    EndpointResponse::BadRequest { error: code }
 }
 
 /// A 500 with no body. Only the `Display` of `cause` is logged (never claims or tokens).
-pub(super) fn internal(cause: &dyn std::fmt::Display) -> Response {
+pub(super) fn internal(cause: &dyn std::fmt::Display) -> EndpointResponse {
     tracing::error!(%cause, "credential issuance failed");
-    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    EndpointResponse::Internal
 }

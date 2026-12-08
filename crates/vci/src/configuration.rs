@@ -140,7 +140,6 @@ impl CredentialConfiguration {
     }
 
     /// The `vct`, or `None` for `mso_mdoc`.
-    #[cfg(feature = "credential-endpoint")]
     pub(crate) fn vct(&self) -> Option<&str> {
         match &self.format {
             Format::SdJwtVc { vct } => Some(vct),
@@ -149,7 +148,7 @@ impl CredentialConfiguration {
     }
 
     /// The `doctype`, or `None` for `dc+sd-jwt`.
-    #[cfg(feature = "mso-mdoc")]
+    #[cfg(feature = "mdoc")]
     pub(crate) fn doctype(&self) -> Option<&str> {
         match &self.format {
             Format::SdJwtVc { .. } => None,
@@ -168,7 +167,6 @@ impl CredentialConfiguration {
     }
 
     /// The values of `credential_signing_alg_values_supported`, if set.
-    #[cfg(feature = "credential-endpoint")]
     pub(crate) fn signing_algs(&self) -> Option<&[CredentialSigningAlg]> {
         self.signing_algs.as_deref()
     }

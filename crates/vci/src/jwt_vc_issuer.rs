@@ -1,15 +1,12 @@
 //! JWT VC Issuer Metadata (draft-ietf-oauth-sd-jwt-vc-28 §4) and its well-known document.
 
-use std::sync::Arc;
-
-use axum::{Router, routing::get};
 use komainu_jose::JwkSet;
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 use url::Url;
 
 use crate::error::IssuerMetadataError;
-use crate::metadata::{json_response, parse_identifier};
+use crate::metadata::parse_identifier;
 
 const WELL_KNOWN_PREFIX: &str = "/.well-known/jwt-vc-issuer";
 
@@ -21,7 +18,6 @@ const WELL_KNOWN_PREFIX: &str = "/.well-known/jwt-vc-issuer";
 /// The `iss` claim of a VC must equal [`issuer`](Self::issuer); this type does not check that.
 ///
 /// ```
-/// use axum::Router;
 /// use komainu_vci::{JwtVcIssuerMetadata, Url};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -30,9 +26,6 @@ const WELL_KNOWN_PREFIX: &str = "/.well-known/jwt-vc-issuer";
 ///     Url::parse("https://issuer.example/jwks")?,
 /// )?;
 /// assert_eq!(metadata.well_known_path(), "/.well-known/jwt-vc-issuer/tenant");
-///
-/// let app: Router = Router::new().merge(metadata.router());
-/// # let _ = app;
 /// # Ok(())
 /// # }
 /// ```
@@ -105,28 +98,6 @@ impl JwtVcIssuerMetadata {
         let mut url = self.parsed_issuer();
         url.set_path(&self.well_known_path());
         url
-    }
-
-    /// A router that answers `GET` (and `HEAD`) at [`well_known_path`](Self::well_known_path) only.
-    ///
-    /// The answer is 200 with `Content-Type: application/json;charset=UTF-8`,
-    /// `Cache-Control: public, max-age=3600` and `Access-Control-Allow-Origin: *`.
-    pub fn router<S>(&self) -> Router<S>
-    where
-        S: Clone + Send + Sync + 'static,
-    {
-        let metadata = Arc::new(self.clone());
-        Router::new().route(
-            &self.well_known_path(),
-            get(move || {
-                let metadata = Arc::clone(&metadata);
-                async move {
-                    json_response(
-                        serde_json::to_vec(&*metadata).expect("the metadata serializes to JSON"),
-                    )
-                }
-            }),
-        )
     }
 
     fn parsed_issuer(&self) -> Url {

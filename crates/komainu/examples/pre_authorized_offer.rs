@@ -27,13 +27,12 @@ use komainu::domain::{
     ScopeSet, SigningAlgorithm, Subject, TokenEndpointAuthMethod,
 };
 use komainu::http::{HttpConfig, TokenServiceVerifier};
-use komainu::resource_server::BearerConfig;
+use komainu::resource_server::{BearerConfig, BearerLayer};
 use komainu::vci::{
-    BearerLayer, CredentialConfiguration, CredentialData, CredentialDataError,
-    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialIssuance,
-    CredentialIssuerMetadata, CredentialOffer, CredentialOfferEndpoint,
-    InMemoryCredentialOfferStore, KeySigner, NonceIssuer, NonceKey, PreAuthorizedCodeGrant,
-    SigningKey, TxCode, qr_svg,
+    CredentialConfiguration, CredentialData, CredentialDataError, CredentialDataRequest,
+    CredentialDataSource, CredentialEndpoint, CredentialIssuance, CredentialIssuerMetadata,
+    CredentialOffer, CredentialOfferEndpoint, InMemoryCredentialOfferStore, KeySigner, NonceIssuer,
+    NonceKey, PreAuthorizedCodeGrant, SigningKey, TxCode, qr_svg,
 };
 use komainu_testkit::InMemoryUnitOfWorkFactory;
 
@@ -191,10 +190,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = komainu
         .router()
-        .merge(metadata.router())
-        .merge(nonces.router(&metadata))
-        .merge(endpoint.router(bearer))
-        .merge(offers.router());
+        .merge(komainu_vc_http::metadata_router(&metadata))
+        .merge(komainu_vc_http::nonce_router(&nonces, &metadata))
+        .merge(komainu_vc_http::credential_router(&endpoint, bearer))
+        .merge(komainu_vc_http::credential_offer_router(&offers));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
     axum::serve(
         listener,
