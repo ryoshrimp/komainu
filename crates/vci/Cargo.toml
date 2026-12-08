@@ -27,12 +27,10 @@ credential-endpoint = [
 ]
 # Token Status List entries for every Credential (`CredentialEndpointBuilder::status_list`).
 status-list = ["credential-endpoint", "dep:komainu-status-list"]
-# `PostgresIssuanceStore`.
-postgres = ["credential-endpoint", "dep:sqlx"]
-# Tests against a Postgres in Docker. Also enables `postgres`.
-pg-tests = ["postgres"]
 # `mso_mdoc` Credentials (ISO/IEC 18013-5 mdoc): `MdocSigner` and the `mso_mdoc` format of the endpoint.
 mso-mdoc = ["credential-endpoint", "dep:komainu-mdoc", "dep:komainu-cose"]
+# `conformance`: the store conformance tests, for store implementations. Not for production use.
+test-util = ["credential-endpoint", "dep:tokio"]
 
 [dependencies]
 axum.workspace = true
@@ -53,14 +51,13 @@ komainu-status-list = { workspace = true, optional = true }
 komainu-mdoc = { workspace = true, optional = true }
 komainu-cose = { workspace = true, optional = true }
 qrcode = { workspace = true, optional = true }
-sqlx = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt"], optional = true }
 
 [dev-dependencies]
 komainu-jose = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 http-body-util.workspace = true
-testcontainers-modules.workspace = true
 
 [lints]
 workspace = true
@@ -75,7 +72,7 @@ required-features = ["credential-endpoint"]
 
 [[test]]
 name = "store"
-required-features = ["credential-endpoint"]
+required-features = ["credential-endpoint", "test-util"]
 
 [[test]]
 name = "status_list"
@@ -100,7 +97,3 @@ required-features = ["credential-endpoint"]
 [[test]]
 name = "notification"
 required-features = ["credential-endpoint"]
-
-[[test]]
-name = "postgres"
-required-features = ["pg-tests"]

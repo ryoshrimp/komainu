@@ -9,9 +9,10 @@ use std::time::Duration as StdDuration;
 use common::*;
 use komainu_application::{
     ATTEST_JWT_CLIENT_AUTH, ATTEST_JWT_CLIENT_AUTH_DPOP, AttestationChallengeConfig,
-    AttestationChallenges, CLIENT_ATTESTATION_HEADER, CLIENT_ATTESTATION_POP_HEADER,
+    AttestationChallenges, AttestationStatusCheck, AttestationStatusError,
+    AttestationStatusOutcome, CLIENT_ATTESTATION_HEADER, CLIENT_ATTESTATION_POP_HEADER,
     ChallengeSecret, ClientAuthentication, Clock, ExtensionClientAuth, PresentedClientCredentials,
-    PushedAuthorizationService, StatusListFetchError, StatusListFetcher, TokenError, TokenRequest,
+    PushedAuthorizationService, StatusListReference, TokenError, TokenRequest,
     WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
 };
 use komainu_domain::{
@@ -19,13 +20,13 @@ use komainu_domain::{
     OpaqueToken, RedirectUri, RegistrationMetadata, Secret, TokenEndpointAuthMethod,
 };
 use komainu_jose::jws::{self, SignOptions};
+use komainu_jose::x509::TrustAnchors;
 use komainu_jose::x509::test_util::{DsOptions, TestCa, TestCurve};
 use komainu_jose::{CertificateChain, Kid, SigningKey};
-use komainu_status_list::{Bits, Status, StatusList};
 use komainu_testkit::TestEnv;
 use serde_json::{Value, json};
 use std::sync::Mutex;
-use time::Duration;
+use time::{Duration, OffsetDateTime};
 
 const ID: &str = "wallet-app";
 
@@ -48,14 +49,14 @@ fn setup(
 fn setup_with(
     method: &str,
     configure: impl FnOnce(WalletAttestationConfig) -> WalletAttestationConfig,
-    fetcher: Option<Arc<dyn StatusListFetcher>>,
+    check: Option<Arc<dyn AttestationStatusCheck>>,
 ) -> Setup {
     let env = TestEnv::new(config());
     let ca = TestCa::iaca(TestCurve::P256, env.clock.now());
     let config = configure(WalletAttestationConfig::new().trust(ID, ca.trust_anchors()));
     let mut auth = WalletAttestationAuth::new(config, Arc::new(env.clock.clone())).unwrap();
-    if let Some(fetcher) = fetcher {
-        auth = auth.with_status_fetcher(fetcher);
+    if let Some(check) = check {
+        auth = auth.with_status_check(check);
     }
     let auth = Arc::new(auth);
     let now = env.clock.now().unix_timestamp();
@@ -825,16 +826,18 @@ fn an_old_attestation_asks_for_a_fresh_one() {
 
 const LIST_URI: &str = "https://wallet-provider.example/statuslists/1";
 
-/// A fetcher that answers from memory and counts the calls.
-#[derive(Default)]
-struct MemoryFetcher {
-    answer: Mutex<Option<Result<String, StatusListFetchError>>>,
-    calls: Mutex<Vec<String>>,
+/// A check that returns a fixed result and records the calls.
+struct FixedCheck {
+    result: Result<AttestationStatusOutcome, AttestationStatusError>,
+    calls: Mutex<Vec<(String, StatusListReference, OffsetDateTime)>>,
 }
 
-impl MemoryFetcher {
-    fn answer(&self, token: Result<String, StatusListFetchError>) {
-        *self.answer.lock().unwrap() = Some(token);
+impl FixedCheck {
+    fn new(result: Result<AttestationStatusOutcome, AttestationStatusError>) -> Arc<Self> {
+        Arc::new(Self {
+            result,
+            calls: Mutex::new(Vec::new()),
+        })
     }
 
     fn calls(&self) -> usize {
@@ -842,60 +845,31 @@ impl MemoryFetcher {
     }
 }
 
-impl StatusListFetcher for MemoryFetcher {
-    fn fetch<'a>(
+impl AttestationStatusCheck for FixedCheck {
+    fn check<'a>(
         &'a self,
-        uri: &'a str,
-    ) -> komainu_application::BoxFuture<'a, Result<String, StatusListFetchError>> {
-        self.calls.lock().unwrap().push(uri.to_owned());
-        let answer = match self.answer.lock().unwrap().as_ref() {
-            Some(Ok(token)) => Ok(token.clone()),
-            _ => Err(StatusListFetchError::Timeout),
+        client_id: &'a str,
+        reference: &'a StatusListReference,
+        _anchors: &'a TrustAnchors,
+        now: OffsetDateTime,
+    ) -> komainu_application::BoxFuture<'a, Result<AttestationStatusOutcome, AttestationStatusError>>
+    {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((client_id.to_owned(), reference.clone(), now));
+        let result = match &self.result {
+            Ok(outcome) => Ok(*outcome),
+            Err(AttestationStatusError::IndexOutOfRange) => {
+                Err(AttestationStatusError::IndexOutOfRange)
+            }
+            Err(_) => Err(AttestationStatusError::Unavailable),
         };
-        Box::pin(async move { answer })
+        Box::pin(async move { result })
     }
-}
-
-/// 8 entries of 2 bits: 0 valid, 1 invalid, 2 suspended, the rest valid.
-fn status_list() -> StatusList {
-    let mut list = StatusList::new(Bits::Two, 8).unwrap();
-    list.set(1, Status::INVALID).unwrap();
-    list.set(2, Status::SUSPENDED).unwrap();
-    list
 }
 
 impl Setup {
-    /// A Status List Token signed through `ca`; `edit` changes the payload.
-    fn list_token(&self, ca: &TestCa, typ: &str, edit: impl FnOnce(&mut Value)) -> String {
-        let key = SigningKey::generate_es256().unwrap();
-        let chain = ca.issue(
-            &key.verifying_key(),
-            &DsOptions {
-                basic: true,
-                ..DsOptions::default()
-            },
-            self.fx.env.clock.now(),
-        );
-        let mut claims = json!({
-            "sub": LIST_URI,
-            "iat": self.now,
-            "exp": self.now + 3600,
-            "ttl": 600,
-            "status_list": {"bits": 2, "lst": status_list().to_lst()},
-        });
-        edit(&mut claims);
-        jws::sign(
-            claims.to_string().as_bytes(),
-            &key,
-            &SignOptions::new().typ(typ).x5c(chain),
-        )
-        .unwrap()
-    }
-
-    fn good_list(&self) -> String {
-        self.list_token(&self.ca, "statuslist+jwt", |_| {})
-    }
-
     fn with_idx(&self, idx: u32) -> String {
         self.attestation_with(Setup::jwk_of(&self.instance), |c| {
             c["status"] = json!({"status_list": {"idx": idx, "uri": LIST_URI}});
@@ -912,34 +886,71 @@ impl Setup {
     }
 }
 
-fn status_setup(max_cache: u64) -> (Setup, Arc<MemoryFetcher>) {
-    let fetcher = Arc::new(MemoryFetcher::default());
+fn status_setup(
+    result: Result<AttestationStatusOutcome, AttestationStatusError>,
+) -> (Setup, Arc<FixedCheck>) {
+    let check = FixedCheck::new(result);
     let s = setup_with(
         ATTEST_JWT_CLIENT_AUTH,
-        |c| c.status_checking(StdDuration::from_secs(max_cache)),
-        Some(fetcher.clone()),
+        |c| c.status_checking(StdDuration::from_secs(300)),
+        Some(check.clone()),
     );
-    fetcher.answer(Ok(s.good_list()));
-    (s, fetcher)
+    (s, check)
+}
+
+fn assert_unavailable(
+    r: Result<komainu_application::TokenResponse, TokenError>,
+    s: &Setup,
+    reason: &str,
+) {
+    assert!(
+        matches!(r, Err(TokenError::TemporarilyUnavailable)),
+        "{r:?}"
+    );
+    assert_eq!(
+        failure_reasons(&s.fx).last().map(String::as_str),
+        Some(reason)
+    );
 }
 
 #[test]
-fn the_status_decides_the_result() {
-    let (s, _) = status_setup(300);
+fn a_valid_status_passes_and_the_check_gets_the_reference() {
+    let (s, check) = status_setup(Ok(AttestationStatusOutcome::Valid));
     assert!(s.auth.status_checking_enabled());
-    assert!(s.call(&s.with_idx(0), "a").is_ok());
-    assert!(s.call(&s.with_idx(7), "b").is_ok());
-    for (idx, jti) in [(1, "c"), (2, "d")] {
-        let r = s.call(&s.with_idx(idx), jti);
-        assert_invalid(r, &s, "attestation_revoked");
-    }
-    let r = s.call(&s.with_idx(8), "e");
+    assert!(s.call(&s.with_idx(3), "a").is_ok());
+    let calls = check.calls.lock().unwrap();
+    let [(client_id, reference, now)] = calls.as_slice() else {
+        panic!("{} calls", calls.len());
+    };
+    assert_eq!(client_id, ID);
+    assert_eq!(*reference, StatusListReference::new(3, LIST_URI).unwrap());
+    assert_eq!(now.unix_timestamp(), s.now);
+}
+
+#[test]
+fn a_status_that_is_not_valid_is_revoked() {
+    let (s, _) = status_setup(Ok(AttestationStatusOutcome::NotValid));
+    let r = s.call(&s.with_idx(1), "a");
+    assert_invalid(r, &s, "attestation_revoked");
+}
+
+#[test]
+fn an_index_out_of_range_is_invalid() {
+    let (s, _) = status_setup(Err(AttestationStatusError::IndexOutOfRange));
+    let r = s.call(&s.with_idx(8), "a");
     assert_invalid(r, &s, "attestation_status");
 }
 
 #[test]
+fn an_unavailable_list_is_unavailable() {
+    let (s, _) = status_setup(Err(AttestationStatusError::Unavailable));
+    let r = s.call(&s.with_idx(0), "a");
+    assert_unavailable(r, &s, "status_list_unavailable");
+}
+
+#[test]
 fn a_malformed_status_is_invalid() {
-    let (s, fetcher) = status_setup(300);
+    let (s, check) = status_setup(Ok(AttestationStatusOutcome::Valid));
     for (i, status) in [
         json!(null),
         json!({}),
@@ -956,194 +967,36 @@ fn a_malformed_status_is_invalid() {
         let r = s.call(&att, &format!("m{i}"));
         assert_invalid(r, &s, "attestation_status");
     }
-    assert_eq!(fetcher.calls(), 0);
+    assert_eq!(check.calls(), 0);
 }
 
 #[test]
-fn a_list_is_reused_until_max_cache_passes() {
-    let (s, fetcher) = status_setup(10);
-    assert!(s.call(&s.with_idx(0), "a").is_ok());
-    assert!(s.call(&s.with_idx(0), "b").is_ok());
-    assert_eq!(fetcher.calls(), 1);
-    s.fx.env.clock.advance(Duration::seconds(11));
-    // The token is fetched again; it is still valid at this time.
-    assert!(s.call(&s.with_idx(0), "c").is_ok());
-    assert_eq!(fetcher.calls(), 2);
-}
-
-#[test]
-fn the_ttl_of_the_list_shortens_the_cache() {
-    let (s, fetcher) = status_setup(300);
-    fetcher.answer(Ok(
-        s.list_token(&s.ca, "statuslist+jwt", |c| c["ttl"] = json!(5))
-    ));
-    assert!(s.call(&s.with_idx(0), "a").is_ok());
-    s.fx.env.clock.advance(Duration::seconds(6));
-    assert!(s.call(&s.with_idx(0), "b").is_ok());
-    assert_eq!(fetcher.calls(), 2);
-}
-
-#[test]
-fn the_exp_of_the_list_ends_the_cache_when_there_is_no_ttl() {
-    let (s, fetcher) = status_setup(300);
-    fetcher.answer(Ok(s.list_token(&s.ca, "statuslist+jwt", |c| {
-        c["exp"] = json!(s.now + 5);
-        c.as_object_mut().unwrap().remove("ttl");
-    })));
-    assert!(s.call(&s.with_idx(0), "a").is_ok());
-    assert!(s.call(&s.with_idx(0), "b").is_ok());
-    assert_eq!(fetcher.calls(), 1);
-    s.fx.env.clock.advance(Duration::seconds(6));
-    // Fetched again; the same (now expired) token is rejected.
-    let r = s.call(&s.with_idx(0), "c");
-    assert!(
-        matches!(r, Err(TokenError::TemporarilyUnavailable)),
-        "{r:?}"
-    );
-    assert_eq!(fetcher.calls(), 2);
-}
-
-#[test]
-fn a_typ_with_the_application_prefix_is_accepted() {
-    let (s, fetcher) = status_setup(300);
-    fetcher.answer(Ok(s.list_token(
-        &s.ca,
-        "application/statuslist+jwt",
-        |_| {},
-    )));
-    assert!(s.call(&s.with_idx(0), "a").is_ok());
-}
-
-#[test]
-fn the_cache_is_kept_per_client() {
-    const B: &str = "wallet-b";
-    let ca_b = TestCa::iaca(TestCurve::P256, TestEnv::new(config()).clock.now());
-    let fetcher = Arc::new(MemoryFetcher::default());
-    let anchors_b = ca_b.trust_anchors();
-    let s = setup_with(
-        ATTEST_JWT_CLIENT_AUTH,
-        |c| {
-            c.trust(B, anchors_b)
-                .status_checking(StdDuration::from_secs(300))
-        },
-        Some(fetcher.clone()),
-    );
-    insert_client(&s.fx, B, ATTEST_JWT_CLIENT_AUTH);
-    // A list that only B's CA signed, for the same uri.
-    fetcher.answer(Ok(s.list_token(&ca_b, "statuslist+jwt", |_| {})));
-    let status = json!({"status_list": {"idx": 0, "uri": LIST_URI}});
-    let b_att = s.attestation_full(
-        &ca_b,
-        SignOptions::new(),
-        Setup::jwk_of(&s.instance),
-        |c| {
-            c["sub"] = json!(B);
-            c["status"] = status;
-        },
-        true,
-    );
-    assert!(s.call(&b_att, "b1").is_ok());
-    assert_eq!(fetcher.calls(), 1);
-    // A must not use the list that B verified.
-    let r = s.call(&s.with_idx(0), "a1");
-    assert!(
-        matches!(r, Err(TokenError::TemporarilyUnavailable)),
-        "{r:?}"
-    );
-    assert_eq!(
-        failure_reasons(&s.fx).last().map(String::as_str),
-        Some("status_list_unavailable")
-    );
-    assert_eq!(fetcher.calls(), 2);
-}
-
-#[test]
-fn a_failed_fetch_is_unavailable() {
-    let (s, fetcher) = status_setup(300);
-    *fetcher.answer.lock().unwrap() = Some(Err(StatusListFetchError::Timeout));
-    let r = s.call(&s.with_idx(0), "a");
-    assert!(
-        matches!(r, Err(TokenError::TemporarilyUnavailable)),
-        "{r:?}"
-    );
-    assert_eq!(
-        failure_reasons(&s.fx).last().map(String::as_str),
-        Some("status_list_unavailable")
-    );
-}
-
-#[test]
-fn a_bad_status_list_token_is_unavailable() {
-    let (s, fetcher) = status_setup(300);
-    let other_ca = TestCa::iaca(TestCurve::P256, s.fx.env.clock.now());
-    let bad = [
-        s.list_token(&other_ca, "statuslist+jwt", |_| {}),
-        s.list_token(&s.ca, "statuslist+jwt", |c| {
-            c["sub"] = json!("https://wallet-provider.example/statuslists/2")
-        }),
-        s.list_token(&s.ca, "other+jwt", |_| {}),
-        s.list_token(&s.ca, "statuslist+jwt", |c| c["exp"] = json!(s.now)),
-        s.list_token(&s.ca, "statuslist+jwt", |c| {
-            c.as_object_mut().unwrap().remove("iat");
-        }),
-        s.list_token(&s.ca, "statuslist+jwt", |c| c["ttl"] = json!(0)),
-        s.list_token(&s.ca, "statuslist+jwt", |c| {
-            c["status_list"]["bits"] = json!(3)
-        }),
-        s.list_token(&s.ca, "statuslist+jwt", |c| {
-            c["status_list"]["lst"] = json!("!!")
-        }),
-        "not-a-jwt".to_owned(),
-    ];
-    for (i, token) in bad.into_iter().enumerate() {
-        fetcher.answer(Ok(token));
-        let r = s.call(&s.with_idx(0), &format!("j{i}"));
-        assert!(
-            matches!(r, Err(TokenError::TemporarilyUnavailable)),
-            "{i}: {r:?}"
-        );
-        assert_eq!(
-            failure_reasons(&s.fx).last().map(String::as_str),
-            Some("status_list_unavailable")
-        );
-    }
-}
-
-#[test]
-fn status_without_checking_or_a_fetcher_fails_closed() {
+fn status_without_checking_or_a_check_fails_closed() {
     // Checking off.
     let s = s_normal();
     assert!(!s.auth.status_checking_enabled());
     let r = s.call(&s.with_idx(0), "a");
-    assert!(
-        matches!(r, Err(TokenError::TemporarilyUnavailable)),
-        "{r:?}"
-    );
-    assert_eq!(
-        failure_reasons(&s.fx).last().map(String::as_str),
-        Some("status_unchecked")
-    );
-    // Checking on, no fetcher.
+    assert_unavailable(r, &s, "status_unchecked");
+    // Checking off, with a check.
+    let check = FixedCheck::new(Ok(AttestationStatusOutcome::Valid));
+    let s = setup_with(ATTEST_JWT_CLIENT_AUTH, |c| c, Some(check.clone()));
+    let r = s.call(&s.with_idx(0), "a");
+    assert_unavailable(r, &s, "status_unchecked");
+    assert_eq!(check.calls(), 0);
+    // Checking on, no check.
     let s = setup(ATTEST_JWT_CLIENT_AUTH, |c| {
         c.status_checking(StdDuration::from_secs(60))
     });
     assert!(s.auth.status_checking_enabled());
     let r = s.call(&s.with_idx(0), "a");
-    assert!(
-        matches!(r, Err(TokenError::TemporarilyUnavailable)),
-        "{r:?}"
-    );
-    assert_eq!(
-        failure_reasons(&s.fx).last().map(String::as_str),
-        Some("status_unchecked")
-    );
+    assert_unavailable(r, &s, "status_unchecked");
 }
 
 #[test]
-fn an_attestation_without_status_does_not_fetch() {
-    let (s, fetcher) = status_setup(300);
+fn an_attestation_without_status_does_not_check() {
+    let (s, check) = status_setup(Ok(AttestationStatusOutcome::Valid));
     assert!(normal(&s).is_ok());
-    assert_eq!(fetcher.calls(), 0);
+    assert_eq!(check.calls(), 0);
 }
 
 #[test]

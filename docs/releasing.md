@@ -1,6 +1,6 @@
 # Releasing to crates.io
 
-komainu is published as sixteen crates. They depend on each other, so they are published in this
+komainu is published as seventeen crates. They depend on each other, so they are published in this
 order (the order is encoded in `scripts/release.py`):
 
 1. `komainu-jose`
@@ -16,9 +16,10 @@ order (the order is encoded in `scripts/release.py`):
 11. `komainu-adapter-postgres`
 12. `komainu-resource-server`
 13. `komainu-vci`
-14. `komainu-http`
-15. `komainu`
-16. `komainu-server`
+14. `komainu-vc-postgres`
+15. `komainu-http`
+16. `komainu`
+17. `komainu-server`
 
 `komainu-jose` does not depend on the other crates, so it goes first.
 `komainu-cose` and `komainu-sd-jwt` depend only on `komainu-jose`, `komainu-status-list` depends
@@ -59,7 +60,7 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
 
 1. Create the GitHub `crates-io` deployment environment. Restrict deployment branches to `main`;
    enable required reviewers if your plan supports it.
-2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the sixteen
+2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the seventeen
    crates above and add the same GitHub publisher:
 
    | Field | Value |
@@ -74,8 +75,9 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
    with `python3 scripts/release.py --publish` and your local cargo credentials, then set up
    Trusted Publishing.
 
-   As described above, `komainu-sd-jwt` and `komainu-vci` are new crates, so publish them
-   manually with a token at the next release, before you set up Trusted Publishing for them.
+   As described above, `komainu-sd-jwt`, `komainu-vci` and `komainu-vc-postgres` are new
+   crates, so publish them manually with a token at the next release, before you set up Trusted
+   Publishing for them.
    `komainu-cose` and `komainu-status-list` need the same procedure at the next release.
 3. Do not add a `CARGO_REGISTRY_TOKEN` secret; there is intentionally no fallback to a long-lived
    token.

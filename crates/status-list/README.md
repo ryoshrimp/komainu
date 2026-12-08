@@ -5,7 +5,7 @@
 - `StatusList`: 1, 2, 4 or 8 bits per status, compressed with ZLIB and encoded as base64url (the `lst` of a Status List Token)
 - `build_jwt` and `build_cwt`: the Status List Token as a JWT (`statuslist+jwt`) or a CWT (`application/statuslist+cwt`), signed with a `StatusListSigner` (`KeySigner` for a key in memory, optionally with `x5c`; a CWT is ES256 only)
 - `StatusListManager`: allocates a random index from several open lists without ever reusing one, closes a list that is filling up and opens a new one, changes a status (`set_status`; INVALID is final), finds entries by their context, and caches the signed tokens until `ttl`
-- `MemoryStore`, and `PostgresStore` with the feature `postgres` (its own migration history, so it can share a database with `komainu-adapter-postgres`)
+- `MemoryStore`; the Postgres store, `PostgresStatusListStore`, is in `komainu-vc-postgres` (its own migration history, so it can share a database with `komainu-adapter-postgres`)
 - With the feature `axum`, `StatusListManager::router` serves `GET {base}/status-lists/{list_id}` (a JWT or a CWT chosen by `Accept`, with CORS) and the Aggregation `GET {base}/status-lists`
 
 ```rust

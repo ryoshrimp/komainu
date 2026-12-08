@@ -1,9 +1,8 @@
 //! `komainu credential-offer ...`
 
 use clap::{Subcommand, ValueEnum};
-use komainu::vci::{
-    AuthorizationCodeGrant, CredentialOffer, CredentialOfferEndpoint, PostgresCredentialOfferStore,
-};
+use komainu::vci::{AuthorizationCodeGrant, CredentialOffer, CredentialOfferEndpoint};
+use komainu_vc_postgres::PostgresCredentialOfferStore;
 use serde_json::json;
 use sqlx::PgPool;
 use std::sync::Arc;

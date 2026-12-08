@@ -5,8 +5,9 @@ use sqlx::PgPool;
 use sqlx::migrate::MigrateError;
 use time::OffsetDateTime;
 
-use super::{CredentialOffer, CredentialOfferStore, CredentialOfferStoreError, StoredOffer};
-use crate::future::BoxFuture;
+use komainu_vci::{
+    BoxFuture, CredentialOffer, CredentialOfferStore, CredentialOfferStoreError, StoredOffer,
+};
 
 /// Keeps credential offers in Postgres. Call [`PostgresCredentialOfferStore::migrate`] once
 /// first.
@@ -36,7 +37,7 @@ impl PostgresCredentialOfferStore {
     ///
     /// Fails if the database rejects a migration.
     pub async fn migrate(&self) -> Result<(), MigrateError> {
-        crate::migrations::migrator().run(&self.pool).await
+        crate::migrations::vci().run(&self.pool).await
     }
 
     /// Deletes the offers that have expired at `now`. Returns how many rows went.

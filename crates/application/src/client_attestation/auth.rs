@@ -10,9 +10,11 @@ use serde_json::{Map, Value, json};
 use time::{Duration as TimeDuration, OffsetDateTime};
 
 use super::jwt::{read_x5c, unverified_sub};
-use super::status::{CheckOutcome, StatusListChecker, parse_status};
 use super::{AttestationChallenges, WalletAttestationConfig, WalletAttestationConfigError};
-use crate::port::{BoxFuture, Clock, StatusListFetcher};
+use crate::port::{
+    AttestationStatusCheck, AttestationStatusError, AttestationStatusOutcome, BoxFuture, Clock,
+    StatusListReference,
+};
 use crate::token::{
     ClientAuthRejection, ClientAuthRequest, ClientAuthVerified, CredentialNames,
     ExtensionClientAuth, PresentedClientCredentials,
@@ -41,7 +43,7 @@ pub struct WalletAttestationAuth {
     config: WalletAttestationConfig,
     challenges: Option<AttestationChallenges>,
     clock: Arc<dyn Clock>,
-    status: Option<StatusListChecker>,
+    status: Option<Arc<dyn AttestationStatusCheck>>,
 }
 
 impl std::fmt::Debug for WalletAttestationAuth {
@@ -75,15 +77,12 @@ impl WalletAttestationAuth {
         })
     }
 
-    /// The fetcher for status checks. Without it while status checking is on, an attestation
-    /// with `status` fails with `Unavailable { reason: "status_unchecked" }`. Has no effect when
-    /// status checking is off.
+    /// The status check. Without it while status checking is on, an attestation with `status`
+    /// fails with `Unavailable { reason: "status_unchecked" }`. Has no effect when status
+    /// checking is off.
     #[must_use]
-    pub fn with_status_fetcher(mut self, fetcher: Arc<dyn StatusListFetcher>) -> Self {
-        self.status = self
-            .config
-            .status_max_cache
-            .map(|max_cache| StatusListChecker::new(fetcher, self.clock.clone(), max_cache));
+    pub fn with_status_check(mut self, check: Arc<dyn AttestationStatusCheck>) -> Self {
+        self.status = self.config.status_max_cache.map(|_| check);
         self
     }
 
@@ -311,17 +310,32 @@ impl WalletAttestationAuth {
         };
         // Step 8: status.
         if let Some(status) = &attestation.status {
-            let reference = parse_status(status).ok_or_else(|| invalid("attestation_status"))?;
+            let reference = StatusListReference::from_claim(status)
+                .ok_or_else(|| invalid("attestation_status"))?;
             let client_id = request.client.id().as_inner();
             let anchors = self.config.trusted.get(client_id.as_str());
-            let (Some(checker), Some(anchors)) = (&self.status, anchors) else {
+            let (Some(check), Some(anchors)) = (&self.status, anchors) else {
                 return Err(ClientAuthRejection::Unavailable {
                     reason: "status_unchecked",
                 });
             };
-            match checker.check(client_id, &reference, anchors).await? {
-                CheckOutcome::Valid => {}
-                CheckOutcome::NotValid => return Err(invalid("attestation_revoked")),
+            match check
+                .check(client_id, &reference, anchors, self.clock.now())
+                .await
+            {
+                Ok(AttestationStatusOutcome::Valid) => {}
+                Ok(AttestationStatusOutcome::NotValid) => {
+                    return Err(invalid("attestation_revoked"));
+                }
+                Err(AttestationStatusError::IndexOutOfRange) => {
+                    return Err(invalid("attestation_status"));
+                }
+                // Fail closed: any failure to get a verified list is `status_list_unavailable`.
+                Err(AttestationStatusError::Unavailable) => {
+                    return Err(ClientAuthRejection::Unavailable {
+                        reason: "status_list_unavailable",
+                    });
+                }
             }
         }
         Ok(verified)

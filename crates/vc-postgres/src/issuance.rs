@@ -7,13 +7,12 @@ use sqlx::PgPool;
 use sqlx::migrate::MigrateError;
 use time::OffsetDateTime;
 
-use super::store::{IdHash, IssuanceStore, IssuanceStoreError, IssuedCredentials, PendingIssuance};
-
-use crate::future::BoxFuture;
+use komainu_vci::{
+    BoxFuture, IdHash, IssuanceStore, IssuanceStoreError, IssuedCredentials, PendingIssuance,
+};
 
 /// Keeps transactions and notification records in Postgres. Call
 /// [`PostgresIssuanceStore::migrate`] once first.
-#[cfg_attr(docsrs, doc(cfg(feature = "postgres")))]
 #[derive(Debug, Clone)]
 pub struct PostgresIssuanceStore {
     pool: PgPool,
@@ -55,7 +54,7 @@ impl PostgresIssuanceStore {
     ///
     /// Fails if the database rejects a migration.
     pub async fn migrate(&self) -> Result<(), MigrateError> {
-        crate::migrations::migrator().run(&self.pool).await
+        crate::migrations::vci().run(&self.pool).await
     }
 
     /// Deletes expired transactions and notification records. Returns how many rows went.

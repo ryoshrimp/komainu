@@ -1,23 +1,19 @@
-//! The Postgres store.
+//! The Postgres [`StatusListStore`].
 
-use std::borrow::Cow;
 use std::io;
 
-use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
-use sqlx::{PgPool, SqlSafeStr};
+use sqlx::PgPool;
+use sqlx::migrate::MigrateError;
 use time::OffsetDateTime;
 
-use crate::encoding::Bits;
-use crate::signer::BoxFuture;
-use crate::status::Status;
-use crate::store::{
-    Allocation, Entry, EntryContext, EntryQuery, ListId, ListInfo, NewList, SetOutcome, Snapshot,
-    StatusListStore, StoreError,
+use komainu_status_list::{
+    Allocation, Bits, BoxFuture, Entry, EntryContext, EntryQuery, ListId, ListInfo, NewList,
+    SetOutcome, Snapshot, Status, StatusListStore, StoreError,
 };
 
-/// Keeps lists and entries in Postgres. Call [`PostgresStore::migrate`] once first.
+/// Keeps lists and entries in Postgres. Call [`PostgresStatusListStore::migrate`] once first.
 #[derive(Debug, Clone)]
-pub struct PostgresStore {
+pub struct PostgresStatusListStore {
     pool: PgPool,
 }
 
@@ -32,11 +28,11 @@ type EntryRow = (
     OffsetDateTime,
 );
 
-impl PostgresStore {
+impl PostgresStatusListStore {
     /// A store on the pool.
     #[must_use]
-    pub fn new(pool: PgPool) -> PostgresStore {
-        PostgresStore { pool }
+    pub fn new(pool: PgPool) -> PostgresStatusListStore {
+        PostgresStatusListStore { pool }
     }
 
     /// Runs the migrations of this crate, recorded in `_komainu_status_list_migrations`
@@ -46,16 +42,7 @@ impl PostgresStore {
     ///
     /// Fails if the database rejects a migration.
     pub async fn migrate(&self) -> Result<(), MigrateError> {
-        let status_list = Migration::new(
-            1,
-            Cow::Borrowed("status_list"),
-            MigrationType::Simple,
-            include_str!("../migrations/0001_status_list.sql").into_sql_str(),
-            false,
-        );
-        let mut migrator = Migrator::with_migrations(vec![status_list]);
-        migrator.dangerous_set_table_name("_komainu_status_list_migrations");
-        migrator.run(&self.pool).await
+        crate::migrations::status_list().run(&self.pool).await
     }
 }
 
@@ -91,7 +78,7 @@ fn entry_from_row(row: EntryRow) -> Result<Entry, StoreError> {
     })
 }
 
-impl StatusListStore for PostgresStore {
+impl StatusListStore for PostgresStatusListStore {
     fn create_list<'a>(&'a self, list: &'a NewList) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
             let size = to_i32(list.size)?;

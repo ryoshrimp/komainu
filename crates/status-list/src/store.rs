@@ -177,7 +177,9 @@ impl EntryQuery {
         self
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    /// Whether no field is set. An empty query matches nothing: a store returns no entries for it.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.subject.is_none()
             && self.client_id.is_none()
             && self.credential_configuration_id.is_none()

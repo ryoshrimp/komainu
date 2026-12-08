@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use komainu::adapter_postgres::{PgUnitOfWorkFactory, connect, migrate};
-use komainu::vci::PostgresIssuanceStore;
+use komainu_vc_postgres::{PostgresIssuanceStore, PostgresStatusListStore};
 use listenfd::ListenFd;
 use metrics_exporter_prometheus::PrometheusHandle;
 use tokio::net::TcpListener;
@@ -24,7 +24,7 @@ pub(crate) async fn run_migrate(settings: Settings) -> Result<(), Exit> {
         .migrate()
         .await
         .map_err(Exit::runtime)?;
-    komainu_status_list::PostgresStore::new(pool)
+    PostgresStatusListStore::new(pool)
         .migrate()
         .await
         .map_err(Exit::runtime)?;
@@ -57,10 +57,7 @@ pub(crate) async fn run_serve(
         tracing::error!(%error, "migration of the issuance store failed");
         return Err(Exit::runtime(error));
     }
-    if migrate_first
-        && let Err(error) = komainu_status_list::PostgresStore::new(pool.clone())
-            .migrate()
-            .await
+    if migrate_first && let Err(error) = PostgresStatusListStore::new(pool.clone()).migrate().await
     {
         tracing::error!(%error, "migration of the status list store failed");
         return Err(Exit::runtime(error));

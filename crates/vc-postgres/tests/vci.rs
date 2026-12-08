@@ -2,9 +2,51 @@ mod common;
 
 use std::sync::Arc;
 
-use common::store::{id, issued, now, pending, store_conformance};
-use komainu_vci::{IssuanceStore, PostgresIssuanceStore};
-use time::Duration;
+use komainu_vc_postgres::PostgresIssuanceStore;
+use komainu_vci::conformance::run_issuance_store_conformance;
+use komainu_vci::{IdHash, IssuanceStore, IssuedCredentials, PendingIssuance};
+use serde_json::{Map, Value, json};
+use time::{Duration, OffsetDateTime};
+
+fn now() -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap()
+}
+
+fn id(n: u8) -> IdHash {
+    IdHash::from_bytes([n; 32])
+}
+
+fn pending(expires_at: OffsetDateTime) -> PendingIssuance {
+    PendingIssuance::new(
+        "identity".to_owned(),
+        Some("id-1".to_owned()),
+        "client-1".to_owned(),
+        Some("sub-1".to_owned()),
+        vec![
+            r#"{"kty":"EC","crv":"P-256","x":"a","y":"b"}"#.to_owned(),
+            r#"{"kty":"EC","crv":"P-256","x":"c","y":"d"}"#.to_owned(),
+        ],
+        Some("job-7".to_owned()),
+        expires_at,
+    )
+}
+
+fn issued(expires_at: OffsetDateTime) -> IssuedCredentials {
+    let status: Map<String, Value> =
+        json!({ "status_list": { "idx": 3, "uri": "https://issuer.example/status/1" } })
+            .as_object()
+            .unwrap()
+            .clone();
+    IssuedCredentials::new(
+        "identity".to_owned(),
+        Some("id-1".to_owned()),
+        "client-1".to_owned(),
+        Some("sub-1".to_owned()),
+        now(),
+        vec![Some(status), None],
+        expires_at,
+    )
+}
 
 async fn migrated() -> (common::postgres::TestDb, PostgresIssuanceStore) {
     let db = common::postgres::start().await;
@@ -16,7 +58,7 @@ async fn migrated() -> (common::postgres::TestDb, PostgresIssuanceStore) {
 #[tokio::test(flavor = "multi_thread")]
 async fn postgres_store_conforms() {
     let (_db, store) = migrated().await;
-    store_conformance(Arc::new(store)).await;
+    run_issuance_store_conformance(Arc::new(store)).await;
 }
 
 #[tokio::test]
@@ -116,13 +158,13 @@ async fn a_malformed_row_is_a_store_error() {
     assert!(store.get_notification(&id(9), at).await.is_err());
 }
 
-#[cfg(feature = "credential-offer")]
 mod offers {
     use std::sync::Arc;
 
+    use komainu_vc_postgres::{PostgresCredentialOfferStore, PostgresIssuanceStore};
     use komainu_vci::{
         AuthorizationCodeGrant, CredentialOffer, CredentialOfferEndpoint, CredentialOfferStore,
-        PostgresCredentialOfferStore, PostgresIssuanceStore, StoredOffer,
+        StoredOffer,
     };
     use time::{Duration, OffsetDateTime};
 
@@ -265,7 +307,7 @@ mod offers {
             1,
             std::borrow::Cow::Borrowed("issuance"),
             MigrationType::Simple,
-            include_str!("../migrations/0001_issuance.sql").into_sql_str(),
+            include_str!("../migrations/vci/0001_issuance.sql").into_sql_str(),
             false,
         )]);
         v1.dangerous_set_table_name("_komainu_vci_migrations");
@@ -282,4 +324,51 @@ mod offers {
             .await
             .unwrap();
     }
+}
+
+/// SHA-384 of the SQL files as they were before they moved to this crate. sqlx compares them
+/// with the checksums recorded in the history table, so a changed byte would fail every
+/// database migrated by an earlier release.
+const V1_CHECKSUM: &str = "c3b38b44e1392684cdbe8ce1ea9336111ad67419f61c26fe693364c7ee34f32582f8d4f6115e2fbd0527b41b92834df7";
+const V2_CHECKSUM: &str = "19e0e383d8a5ae0a61a21939b863819b2915e701bb1ed0db23a6f05bb67cb50a4854f67a0bb168322d580ce5ee158eb2";
+
+#[tokio::test]
+async fn migrate_accepts_a_history_applied_before_the_move() {
+    let db = common::postgres::start().await;
+    sqlx::query(
+        "CREATE TABLE _komainu_vci_migrations (\
+         version BIGINT PRIMARY KEY, description TEXT NOT NULL, \
+         installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL, \
+         checksum BYTEA NOT NULL, execution_time BIGINT NOT NULL)",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    for (version, description, checksum) in [
+        (1_i64, "issuance", V1_CHECKSUM),
+        (2, "credential_offers", V2_CHECKSUM),
+    ] {
+        sqlx::query(
+            "INSERT INTO _komainu_vci_migrations \
+             (version, description, success, checksum, execution_time) \
+             VALUES ($1, $2, true, decode($3, 'hex'), 0)",
+        )
+        .bind(version)
+        .bind(description)
+        .bind(checksum)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+
+    PostgresIssuanceStore::new(db.pool.clone())
+        .migrate()
+        .await
+        .expect("migrate");
+
+    let (rows,): (i64,) = sqlx::query_as("SELECT count(*) FROM _komainu_vci_migrations")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 2);
 }

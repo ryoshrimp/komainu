@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu-vc-postgres`: the PostgreSQL stores for the Verifiable Credential crates, with their
+  migrations: `PostgresIssuanceStore` and `PostgresCredentialOfferStore` (feature `vci`) for
+  `komainu-vci`, and `PostgresStatusListStore` (feature `status-list`) for `komainu-status-list`.
+  `komainu-vci` and `komainu-status-list` no longer depend on sqlx.
 - `komainu-server`: `komainu serve` takes its listeners from the parent process when they are
   handed over as in systemd socket activation (`LISTEN_FDS=2`: file descriptor 3 is the main
   listener, 4 is the ops listener), and does not bind `server.listen` and `ops.listen` then. Any
@@ -85,8 +89,8 @@ a breaking change bumps the minor version.
   a changed or expired `issuer_state` gets `invalid_request`. With `--by-reference` the offer is
   kept in Postgres for `offer_ttl_secs` and served at `/credential-offer/{id}`; the cleanup job
   deletes expired offers. `komainu migrate` creates the new table.
-- `komainu-vci`: `PostgresCredentialOfferStore` (feature `postgres` with `credential-offer`) and
-  `StoredOffer::new`. The Postgres stores of `komainu-vci` now share one migration history
+- `komainu-vci`: `StoredOffer::new`; `komainu-vc-postgres`: `PostgresCredentialOfferStore`
+  (feature `vci`). The Postgres stores for `komainu-vci` now share one migration history
   (`_komainu_vci_migrations`), so `PostgresIssuanceStore::migrate` and
   `PostgresCredentialOfferStore::migrate` can run in any order.
 - `komainu-resource-server`: DPoP nonces (RFC 9449 section 9). `DpopConfig::with_nonces` takes a
@@ -178,12 +182,14 @@ a breaking change bumps the minor version.
   `typ` `statuslist+jwt`, and CWT with `type` (label 16) `application/statuslist+cwt`, signed with
   a `StatusListSigner` such as `KeySigner`); `StatusListManager` allocates random
   indexes without reuse, opens and closes lists, changes statuses (`set_status`), finds entries by
-  their context and caches the tokens until `ttl`. Storage is `MemoryStore` or, with the feature
-  `postgres`, `PostgresStore` (its own migration history table). With the feature `axum`,
-  `StatusListManager::router` serves `GET {base}/status-lists/{list_id}` (JWT or CWT by `Accept`, CORS)
+  their context and caches the tokens until `ttl`. Storage is `MemoryStore` or
+  `PostgresStatusListStore` of `komainu-vc-postgres` (its own migration history table). With the
+  feature `axum`, `StatusListManager::router` serves `GET {base}/status-lists/{list_id}` (JWT or CWT by `Accept`, CORS)
   and the Aggregation `GET {base}/status-lists`. Historical requests (`time`) answer `501`, the response
   is not compressed (see the gzip example in the checklist), and there is no HTTP API to change a
-  status. The checklist is [docs/security/status-list.md](docs/security/status-list.md)
+  status. With the feature `test-util`, `komainu_status_list::conformance::run_store_conformance`
+  runs the store conformance tests against a `StatusListStore` of your own. The checklist is
+  [docs/security/status-list.md](docs/security/status-list.md)
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
 - `komainu-vci` has the feature `status-list`: `CredentialEndpointBuilder::status_list` takes a
   `StatusListManager` (the crate `komainu-status-list` is re-exported as the module
@@ -193,7 +199,7 @@ a breaking change bumps the minor version.
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
 - `komainu`: the feature `status-list` re-exports `komainu-status-list` as `komainu::status_list`
   and enables the `status-list` feature of `komainu-vci`. With the feature `postgres` it also
-  enables `PostgresStore`
+  enables the feature `status-list` of `komainu-vc-postgres`
   ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
 - The Pre-Authorized Code grant and Credential Offer of OpenID4VCI 1.0
   ([#36](https://github.com/ryoshrimp/komainu/issues/36), §3.5, §4, §6.1).
@@ -302,11 +308,13 @@ a breaking change bumps the minor version.
   Notification, a successful response has a `notification_id`, and
   `POST {credential_issuer}/notification` hands the event to your `NotificationHandler`. The port
   `IssuanceStore` keeps the transactions and notification records (ids are stored as SHA-256
-  hashes): `InMemoryIssuanceStore`, or with the feature `postgres`, `PostgresIssuanceStore` (its own
+  hashes): `InMemoryIssuanceStore`, or `PostgresIssuanceStore` of `komainu-vc-postgres` (its own
   migration history table, `delete_expired`). The builder has `issuance_store`, `transaction_ttl`,
   `notification_handler` and `notification_ttl`, and `build()` rejects a declaration and a builder
-  that disagree. Encryption of the response (§10) is still not supported. The `komainu` feature
-  `postgres` enables `PostgresIssuanceStore` with `vci`
+  that disagree. With the feature `test-util`,
+  `komainu_vci::conformance::run_issuance_store_conformance` runs the store conformance tests
+  against an `IssuanceStore` of your own. Encryption of the response (§10) is still not supported. The `komainu` feature
+  `postgres` enables the feature `vci` of `komainu-vc-postgres` with `vci`
   ([#36](https://github.com/ryoshrimp/komainu/issues/36)).
 - `komainu-resource-server`: `Authenticated::insufficient_scope` answers `403 insufficient_scope`
   for a requirement that is not a list of scopes (the Deferred Credential Endpoint uses it).
@@ -501,14 +509,16 @@ a breaking change bumps the minor version.
   `OAuth-Client-Attestation-Challenge` header) and `use_fresh_attestation` (400, set by
   `max_attestation_age_secs`).
 - A check of the attestation's `status` claim against a Token Status List (JWT form): the
-  `StatusListFetcher` port, `ReqwestStatusListFetcher` and `StatusListFetcherConfig` in
-  `komainu-adapter-reqwest`, and a cache of at most `status_max_cache_secs`. A status that is not
-  valid is `invalid_client`; a list that cannot be fetched or verified is `temporarily_unavailable`
-  (503).
+  `AttestationStatusCheck` port (with `StatusListReference`, `AttestationStatusOutcome` and
+  `AttestationStatusError`) in `komainu-application`, which has no dependency on
+  `komainu-status-list`; `StatusListAttestationCheck`, `ReqwestStatusListFetcher` and
+  `StatusListFetcherConfig` in `komainu-adapter-reqwest`; and a cache of at most
+  `status_max_cache_secs`. A status that is not valid is `invalid_client`; a list that cannot be
+  fetched or verified is `temporarily_unavailable` (503).
 - The metadata members `client_attestation_signing_alg_values_supported`,
   `client_attestation_pop_signing_alg_values_supported`, `challenge_endpoint` and, with
   `advertise_pop_methods`, `client_attestation_pop_methods_supported`.
-- `KomainuBuilder::wallet_attestation` and `KomainuBuilder::status_list_fetcher`, and the server
+- `KomainuBuilder::wallet_attestation` and `KomainuBuilder::attestation_status_check`, and the server
   section `[wallet_attestation]` (`pop_iat_window_secs`, `max_attestation_age_secs`, `combined_mode`,
   `advertise_pop_methods`, `status_check`, `status_max_cache_secs`, `challenge_secret`,
   `challenge_lifetime_secs`, `challenge_required` and `[wallet_attestation.clients]`, a PEM file of
@@ -572,8 +582,6 @@ a breaking change bumps the minor version.
 - `ClientAuthRequest::dpop_jkt` is now also set at `/par`.
 - A `DPoP` header sent to `/par` was ignored and is now verified: a proof for `/token`, without the
   nonce, or reused, is refused with `400`.
-- `StatusListFetcher` and `StatusListFetchError` now live in `komainu-status-list`, next to the new
-  `StatusListChecker`; `komainu_application::port` re-exports them at the same paths.
 - `komainu-vci`: `VerifiedProof::key` is now the key that signed a `jwt` proof (or the first
   attested key of an `attestation` proof); use the new `VerifiedProof::keys` for the keys to bind
   a Credential to (all `attested_keys` with a Key Attestation). `CredentialDataRequest` has a new
@@ -735,7 +743,7 @@ a breaking change bumps the minor version.
   `komainu_server::config::Config` have the new public field `wallet_attestation` (a struct literal
   must set it).
 - `BuildError` (already `#[non_exhaustive]`) has the new values `WalletAttestation`,
-  `MissingStatusListFetcher`, `StatusListFetcher` and `AttestationChallengeWithoutDpopNonce`.
+  `MissingAttestationStatusCheck`, `AttestationStatusCheck` and `AttestationChallengeWithoutDpopNonce`.
 - `validate_extensions` (and so `KomainuBuilder::build`) rejects an extension whose metadata member is
   in `RESERVED_METADATA_MEMBERS` or is returned by another extension.
 - The token endpoint now answers an authorization code request without `code_verifier` with

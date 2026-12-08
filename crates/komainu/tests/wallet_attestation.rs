@@ -9,9 +9,9 @@ use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use komainu::application::ApplicationConfig;
 use komainu::application::{
-    AttestationChallengeConfig, BoxFuture, ChallengeSecret, DpopNonceSecret, DpopPolicy,
-    RegisterClient, RequestContext, ScopeDefinition, StatusListFetchError, StatusListFetcher,
-    WalletAttestationConfig,
+    AttestationChallengeConfig, AttestationStatusCheck, AttestationStatusError,
+    AttestationStatusOutcome, BoxFuture, ChallengeSecret, DpopNonceSecret, DpopPolicy,
+    RegisterClient, RequestContext, ScopeDefinition, StatusListReference, WalletAttestationConfig,
 };
 use komainu::domain::{
     AccessTokenFormat, ClientId, ClientName, ClientType, GrantType, RedirectUri, ScopeSet,
@@ -20,6 +20,7 @@ use komainu::domain::{
 use komainu::http::HttpConfig;
 use komainu::jose::SigningKey;
 use komainu::jose::jws::{self, SignOptions};
+use komainu::jose::x509::TrustAnchors;
 use komainu::jose::x509::test_util::{DsOptions, TestCa, TestCurve};
 use komainu::{BuildError, Komainu};
 use komainu_testkit::{FixedClock, InMemoryUnitOfWorkFactory, PlainPasswordHasher, SequenceRandom};
@@ -430,18 +431,24 @@ async fn the_pop_methods_are_advertised_on_request() {
     );
 }
 
-struct CountingFetcher(std::sync::atomic::AtomicUsize);
+struct CountingCheck(std::sync::atomic::AtomicUsize);
 
-impl StatusListFetcher for CountingFetcher {
-    fn fetch<'a>(&'a self, _uri: &'a str) -> BoxFuture<'a, Result<String, StatusListFetchError>> {
+impl AttestationStatusCheck for CountingCheck {
+    fn check<'a>(
+        &'a self,
+        _client_id: &'a str,
+        _reference: &'a StatusListReference,
+        _anchors: &'a TrustAnchors,
+        _now: OffsetDateTime,
+    ) -> BoxFuture<'a, Result<AttestationStatusOutcome, AttestationStatusError>> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Box::pin(async { Err(StatusListFetchError::Timeout) })
+        Box::pin(async { Err(AttestationStatusError::Unavailable) })
     }
 }
 
 #[tokio::test]
-async fn the_given_status_list_fetcher_is_used() {
-    let fetcher = Arc::new(CountingFetcher(std::sync::atomic::AtomicUsize::new(0)));
+async fn the_given_attestation_status_check_is_used() {
+    let check = Arc::new(CountingCheck(std::sync::atomic::AtomicUsize::new(0)));
     let ca = TestCa::iaca(
         TestCurve::P256,
         OffsetDateTime::from_unix_timestamp(NOW).unwrap(),
@@ -450,7 +457,7 @@ async fn the_given_status_list_fetcher_is_used() {
         .trust(WALLET, ca.trust_anchors())
         .status_checking(Duration::from_secs(300));
     let komainu = builder(application_config(), config)
-        .status_list_fetcher(fetcher.clone())
+        .attestation_status_check(check.clone())
         .build()
         .unwrap();
     let w = Wallet {
@@ -474,11 +481,11 @@ async fn the_given_status_list_fetcher_is_used() {
         ))
         .await;
     assert_ne!(status, StatusCode::OK);
-    assert_eq!(fetcher.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(check.0.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
 #[test]
-fn a_status_check_without_a_fetcher_is_reported_without_the_reqwest_feature() {
+fn a_missing_status_check_is_reported_without_the_reqwest_feature() {
     let config = WalletAttestationConfig::new()
         .trust(
             WALLET,
@@ -493,7 +500,10 @@ fn a_status_check_without_a_fetcher_is_reported_without_the_reqwest_feature() {
     if cfg!(feature = "reqwest") {
         assert!(result.is_ok());
     } else {
-        assert!(matches!(result, Err(BuildError::MissingStatusListFetcher)));
+        assert!(matches!(
+            result,
+            Err(BuildError::MissingAttestationStatusCheck)
+        ));
     }
 }
 
