@@ -38,14 +38,15 @@ fn keys(config: &Path) -> Vec<serde_json::Value> {
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_publishes_jwks_and_key_commands_manage_keys() {
     let db = common::start_db().await;
-    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
     let config = common::write_config(&db.url, listen, ops);
     append(
         &config,
         &format!("\n[signing]\nencryption_key = \"{KEY}\"\nalgorithms = [\"ES256\"]\n"),
     );
 
-    let mut child = common::ServeProcess::spawn(&config);
+    let mut child = common::ServeProcess::spawn(&config, listeners);
     wait_ready(ops, &mut child).await;
 
     let http = reqwest::Client::new();
@@ -112,7 +113,8 @@ async fn serve_publishes_jwks_and_key_commands_manage_keys() {
 #[tokio::test(flavor = "multi_thread")]
 async fn disabled_grant_types_are_absent_from_metadata() {
     let db = common::start_db().await;
-    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
     let config = common::write_config(&db.url, listen, ops);
     let body = std::fs::read_to_string(&config).unwrap();
     std::fs::write(
@@ -121,7 +123,7 @@ async fn disabled_grant_types_are_absent_from_metadata() {
     )
     .unwrap();
 
-    let mut child = common::ServeProcess::spawn(&config);
+    let mut child = common::ServeProcess::spawn(&config, listeners);
     wait_ready(ops, &mut child).await;
     let metadata: serde_json::Value = reqwest::get(format!(
         "http://{listen}/.well-known/oauth-authorization-server"
@@ -140,7 +142,8 @@ async fn disabled_grant_types_are_absent_from_metadata() {
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_warns_about_jwt_clients_with_a_disabled_algorithm_and_starts() {
     let db = common::start_db().await;
-    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
     let config = common::write_config(&db.url, listen, ops);
     let base = std::fs::read_to_string(&config).unwrap();
     let with = |alg: &str| {
@@ -175,7 +178,7 @@ async fn serve_warns_about_jwt_clients_with_a_disabled_algorithm_and_starts() {
         .to_owned();
 
     std::fs::write(&config, with("RS256")).unwrap();
-    let mut child = common::ServeProcess::spawn(&config);
+    let mut child = common::ServeProcess::spawn(&config, listeners);
     wait_ready(ops, &mut child).await;
 
     let log = std::fs::read_to_string(config.with_file_name("serve.log")).unwrap();

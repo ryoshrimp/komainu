@@ -41,6 +41,7 @@ hmac.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 rand.workspace = true
+listenfd.workspace = true
 
 [dev-dependencies]
 figment = { workspace = true, features = ["test"] }
@@ -51,6 +52,7 @@ reqwest = { workspace = true, features = ["cookies"] }
 testcontainers-modules.workspace = true
 komainu-testkit.workspace = true
 komainu-jose = { workspace = true, features = ["test-util"] }
+command-fds.workspace = true
 
 [lints]
 workspace = true

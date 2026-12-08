@@ -25,7 +25,8 @@ struct Env {
 /// A configuration with the key encryption key and an IACA for both usages.
 async fn env(signing: bool) -> Env {
     let db = common::start_db().await;
-    let config = common::write_config(&db.url, common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let config = common::write_config(&db.url, listeners.main_addr(), listeners.ops_addr());
     let ca = TestCa::iaca(TestCurve::P256, OffsetDateTime::now_utc());
     let anchors = config.with_file_name("anchors.pem");
     std::fs::write(&anchors, ca.certificate_pem()).expect("write");

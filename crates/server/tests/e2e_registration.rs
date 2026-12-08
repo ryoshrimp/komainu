@@ -48,7 +48,8 @@ fn query(url: &Url, key: &str) -> Option<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn registered_public_client_runs_the_code_flow_until_it_is_deleted() {
     let db = common::start_db().await;
-    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
     let config_path = common::write_config(&db.url, listen, ops);
     let mut file = std::fs::read_to_string(&config_path).unwrap();
     file.push_str("\n[clients]\nallow_public = true\n\n[registration]\nmode = \"open\"\n");
@@ -56,7 +57,7 @@ async fn registered_public_client_runs_the_code_flow_until_it_is_deleted() {
     let output = common::run(&config_path, &["user", "create", "alice"], Some(PASSWORD));
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 
-    let mut server = common::ServeProcess::spawn(&config_path);
+    let mut server = common::ServeProcess::spawn(&config_path, listeners);
     let http = Client::builder()
         .cookie_store(true)
         .redirect(Policy::none())
@@ -235,14 +236,15 @@ async fn registered_public_client_runs_the_code_flow_until_it_is_deleted() {
 /// Starts a server that allows open dynamic registration and a user `alice`.
 async fn start_open_registration() -> (common::TestDb, common::ServeProcess, Client, String) {
     let db = common::start_db().await;
-    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
     let config_path = common::write_config(&db.url, listen, ops);
     let mut file = std::fs::read_to_string(&config_path).unwrap();
     file.push_str("\n[clients]\nallow_public = true\n\n[registration]\nmode = \"open\"\n");
     std::fs::write(&config_path, file).unwrap();
     let output = common::run(&config_path, &["user", "create", "alice"], Some(PASSWORD));
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let mut server = common::ServeProcess::spawn(&config_path);
+    let mut server = common::ServeProcess::spawn(&config_path, listeners);
     let http = Client::builder()
         .cookie_store(true)
         .redirect(Policy::none())

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use komainu::adapter_postgres::{PgUnitOfWorkFactory, connect, migrate};
 use komainu::vci::PostgresIssuanceStore;
+use listenfd::ListenFd;
 use metrics_exporter_prometheus::PrometheusHandle;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -35,6 +36,7 @@ pub(crate) async fn run_serve(
     settings: Settings,
     migrate_first: bool,
     metrics: PrometheusHandle,
+    mut inherited: ListenFd,
 ) -> Result<(), Exit> {
     // Handlers are installed before anything else so an early signal is not lost.
     let mut sigterm = signal(SignalKind::terminate()).map_err(Exit::runtime)?;
@@ -150,8 +152,18 @@ pub(crate) async fn run_serve(
         Err(error) => tracing::warn!(%error, "cannot check introspection clients"),
     }
 
-    let main_listener = bind(listen).await?;
-    let ops_listener = bind(ops_listen).await?;
+    let is_inherited = inherited.len() > 0;
+    let (main_listener, ops_listener) = if is_inherited {
+        (
+            take_inherited(&mut inherited, 0, 2)?,
+            take_inherited(&mut inherited, 1, 2)?,
+        )
+    } else {
+        (bind(listen).await?, bind(ops_listen).await?)
+    };
+
+    let main_addr = main_listener.local_addr().map_err(Exit::runtime)?;
+    let ops_addr = ops_listener.local_addr().map_err(Exit::runtime)?;
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let mut tasks = JoinSet::new();
@@ -230,8 +242,9 @@ pub(crate) async fn run_serve(
     }
 
     tracing::info!(
-        listen = %listen,
-        ops_listen = %ops_listen,
+        listen = %main_addr,
+        ops_listen = %ops_addr,
+        inherited = is_inherited,
         version = env!("CARGO_PKG_VERSION"),
         "komainu started"
     );
@@ -267,6 +280,26 @@ pub(crate) async fn run_serve(
             Err(Exit::runtime("shutdown timed out"))
         }
     }
+}
+
+/// Takes the inherited TCP listener at `index`; any other layout than `expected` listeners is
+/// an error.
+fn take_inherited(
+    inherited: &mut ListenFd,
+    index: usize,
+    expected: usize,
+) -> Result<TcpListener, Exit> {
+    let listener = match inherited.take_tcp_listener(index) {
+        Ok(Some(listener)) if inherited.len() == expected => listener,
+        _ => {
+            tracing::error!("inherited sockets: expected 2 TCP listeners (main, ops)");
+            return Err(Exit::runtime(
+                "inherited sockets: expected 2 TCP listeners (main, ops)",
+            ));
+        }
+    };
+    listener.set_nonblocking(true).map_err(Exit::runtime)?;
+    TcpListener::from_std(listener).map_err(Exit::runtime)
 }
 
 async fn bind(addr: SocketAddr) -> Result<TcpListener, Exit> {

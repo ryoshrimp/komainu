@@ -58,6 +58,12 @@ pub fn run() -> i32 {
             return code;
         }
     };
+    // `from_env` removes the `LISTEN_*` variables, which is only sound while no other thread
+    // reads the environment, so it runs before the runtime starts its threads.
+    let inherited = match cli.command {
+        Command::Serve { .. } => Some(listenfd::ListenFd::from_env()),
+        _ => None,
+    };
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -65,7 +71,7 @@ pub fn run() -> i32 {
             return 1;
         }
     };
-    match runtime.block_on(execute(cli)) {
+    match runtime.block_on(execute(cli, inherited)) {
         Ok(()) => 0,
         Err(exit) => {
             eprintln!("error: {}", exit.message);
@@ -74,7 +80,7 @@ pub fn run() -> i32 {
     }
 }
 
-async fn execute(cli: Cli) -> Result<(), Exit> {
+async fn execute(cli: Cli, inherited: Option<listenfd::ListenFd>) -> Result<(), Exit> {
     let Cli { config, command } = cli;
     if matches!(command, Command::Key(KeyCommand::GenerateEncryptionKey)) {
         let key = AesGcmKeySealer::generate_key_base64(&OsSecureRandom);
@@ -96,7 +102,8 @@ async fn execute(cli: Cli) -> Result<(), Exit> {
     match command {
         Command::Serve { migrate } => {
             let metrics = metrics.expect("serve initializes telemetry");
-            serve::run_serve(settings, migrate, metrics).await
+            let inherited = inherited.expect("serve takes the inherited sockets");
+            serve::run_serve(settings, migrate, metrics, inherited).await
         }
         Command::Migrate => serve::run_migrate(settings).await,
         Command::Client(command) => admin(settings, AdminCommand::Client(command)).await,

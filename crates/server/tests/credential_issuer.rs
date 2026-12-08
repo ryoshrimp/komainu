@@ -23,9 +23,10 @@ async fn wait_ready(child: &mut common::ServeProcess, ops: std::net::SocketAddr)
 #[tokio::test(flavor = "multi_thread")]
 async fn without_the_section_the_issuer_routes_do_not_exist() {
     let db = common::start_db().await;
-    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
     let config = common::write_config(&db.url, listen, ops);
-    let mut child = common::ServeProcess::spawn(&config);
+    let mut child = common::ServeProcess::spawn(&config, listeners);
     wait_ready(&mut child, ops).await;
     let http = reqwest::Client::new();
     for (method, path) in [
@@ -46,10 +47,11 @@ async fn without_the_section_the_issuer_routes_do_not_exist() {
 #[tokio::test(flavor = "multi_thread")]
 async fn with_the_section_the_issuer_serves_metadata_and_nonces() {
     let db = common::start_db().await;
-    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
     let config = common::write_config(&db.url, listen, ops);
     common::append_issuer(&config);
-    let mut child = common::ServeProcess::spawn(&config);
+    let mut child = common::ServeProcess::spawn(&config, listeners);
     wait_ready(&mut child, ops).await;
     let http = reqwest::Client::new();
 
@@ -99,7 +101,8 @@ async fn with_the_section_the_issuer_serves_metadata_and_nonces() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_section_without_the_encryption_key_exits_with_2() {
     let db = common::start_db().await;
-    let config = common::write_config(&db.url, common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let config = common::write_config(&db.url, listeners.main_addr(), listeners.ops_addr());
     common::append_issuer(&config);
     let body = std::fs::read_to_string(&config).expect("read");
     let body = body.replace(
@@ -119,7 +122,8 @@ async fn the_section_without_the_encryption_key_exits_with_2() {
 #[tokio::test(flavor = "multi_thread")]
 async fn credential_data_needs_the_section_and_a_known_configuration() {
     let db = common::start_db().await;
-    let config = common::write_config(&db.url, common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let config = common::write_config(&db.url, listeners.main_addr(), listeners.ops_addr());
     let out = common::run(
         &config,
         &["user", "create", "alice"],
@@ -300,7 +304,8 @@ mod e2e {
         /// clients.
         pub async fn start(options: &Options) -> Issuer {
             let db = common::start_db().await;
-            let (listen, ops) = (common::free_addr(), common::free_addr());
+            let listeners = common::Listeners::bind();
+            let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
             let config = common::write_config(&db.url, listen, ops);
             let ca = TestCa::iaca(TestCurve::P256, OffsetDateTime::now_utc());
             let anchors = config.with_file_name("anchors.pem");
@@ -405,7 +410,7 @@ mod e2e {
                 &["--authorization-details-types", "openid_credential"],
             );
 
-            let mut server = common::ServeProcess::spawn(&config);
+            let mut server = common::ServeProcess::spawn(&config, listeners);
             let http = Client::builder()
                 .cookie_store(true)
                 .redirect(Policy::none())
@@ -1673,7 +1678,8 @@ async fn par_accepts_the_issuer_state_of_an_offer_and_rejects_changed_or_expired
 async fn credential_offer_create_needs_the_secret_the_section_and_a_known_configuration() {
     // There is no [credential_issuer] section: exit code 2.
     let db = common::start_db().await;
-    let config = common::write_config(&db.url, common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let config = common::write_config(&db.url, listeners.main_addr(), listeners.ops_addr());
     let args = ["credential-offer", "create", "--configuration", "pid"];
     let out = common::run(&config, &args, None);
     assert_eq!(out.status.code(), Some(2), "{out:?}");

@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_health_metrics_and_sigterm() {
     let db = common::start_db().await;
-    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
     let config = common::write_config(&db.url, listen, ops);
 
     // Create a client for the /token call.
@@ -34,7 +35,7 @@ async fn serve_health_metrics_and_sigterm() {
             .to_owned()
     };
 
-    let mut child = common::ServeProcess::spawn(&config);
+    let mut child = common::ServeProcess::spawn(&config, listeners);
 
     let http = reqwest::Client::new();
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -118,4 +119,37 @@ async fn serve_health_metrics_and_sigterm() {
         .unwrap();
     assert_eq!(status.code(), Some(0));
     assert!(started.elapsed() < Duration::from_secs(30));
+}
+
+/// F-13: inherited sockets other than two TCP listeners are an error, not a fallback to bind.
+#[tokio::test(flavor = "multi_thread")]
+async fn inherited_sockets_of_a_wrong_count_exit_with_code_1() {
+    use command_fds::{CommandFdExt, FdMapping};
+
+    let db = common::start_db().await;
+    let listeners = common::Listeners::bind();
+    let config = common::write_config(&db.url, listeners.main_addr(), listeners.ops_addr());
+    let mut command = Command::new(env!("CARGO_BIN_EXE_komainu"));
+    command
+        .env_clear()
+        .arg("--config")
+        .arg(&config)
+        .arg("serve")
+        .env("LISTEN_FDS", "1")
+        .fd_mappings(vec![FdMapping {
+            parent_fd: listeners.main.into(),
+            child_fd: 3,
+        }])
+        .expect("map the listener fd");
+    let output = command.output().expect("run komainu");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        all.contains("inherited sockets: expected 2 TCP listeners (main, ops)"),
+        "{all}"
+    );
 }

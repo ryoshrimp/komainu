@@ -52,8 +52,9 @@ fn query(url: &Url, key: &str) -> Option<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn metadata_document_public_client_runs_the_code_flow() {
     let db = common::start_db().await;
-    let listen: SocketAddr = common::free_addr();
-    let config_path = common::write_config(&db.url, listen, common::free_addr());
+    let listeners = common::Listeners::bind();
+    let listen: SocketAddr = listeners.main_addr();
+    let config_path = common::write_config(&db.url, listen, listeners.ops_addr());
     let mut file = std::fs::read_to_string(&config_path).unwrap();
     file.push_str(
         "\n[clients]\nallow_public = true\n\n[client_metadata_document]\nenabled = true\n\
@@ -110,7 +111,9 @@ async fn metadata_document_public_client_runs_the_code_flow() {
         .komainu
         .router()
         .into_make_service_with_connect_info::<SocketAddr>();
-    let listener = TcpListener::bind(listen).await.unwrap();
+    let listener = listeners.main;
+    listener.set_nonblocking(true).unwrap();
+    let listener = TcpListener::from_std(listener).unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
 
     let http = Client::builder()
