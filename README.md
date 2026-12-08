@@ -154,6 +154,13 @@ Grants and endpoints:
   at `/token`). Optional `POST /challenge`, a Token Status List check, and refresh tokens bound to the
   instance key. Off until `[wallet_attestation]` has a client; see
   [docs/security/wallet-attestation.md](docs/security/wallet-attestation.md)
+- [OpenID4VC High Assurance Interoperability Profile 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html)
+  (HAIP, issuer side): a checklist of the requirements that concern a Credential Issuer and its
+  authorization server, with the status of each. Issuing SD-JWT VC and mdoc from one authorization
+  is met. Signed Credential Issuer Metadata is a gap (#203); the FAPI 2.0 Security Profile provisions
+  and the one-scope-per-Credential-Type rule are partially met: the rest of FAPI 2.0 (#40) and
+  refusing the same `scope` on two Credential Configurations (#204) are not done yet. See
+  [docs/security/haip.md](docs/security/haip.md)
 - JWT bearer authorization grant ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) §2.1,
   [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)): a client exchanges an assertion signed by a
   trusted external issuer (`komainu issuer`) for an access token. The assertion's `sub` is mapped
