@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-08
 - 関連仕様: [RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) 5.3.2.2 Note 3（`request_uri` の一回限りの強制）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §10.1（PAR での DPoP の Proof）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-postgres`、`komainu-testkit`、`komainu-server`
-- 関連する設計書: [core](README.md)（認可リクエストの検証は [§4.2](README.md#42-認可リクエストの検証)）、[clients §4.11 JWT アサーション](../clients/README.md#411-jwt-アサーション)（`private_key_jwt` の `aud`）、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)、[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)（DPoP）
+- 関連する設計書: [conformance §4.5](../conformance/README.md#45-ブラウザ操作で通らない-5-モジュール)、[core](README.md)（認可リクエストの検証は [§4.2](README.md#42-認可リクエストの検証)）、[clients §4.11 JWT アサーション](../clients/README.md#411-jwt-アサーション)（`private_key_jwt` の `aud`）、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)、[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)（DPoP）
 
 クライアントが認可要求のパラメータを先に `POST /par` へ送り（クライアント認証つき）、返された `request_uri` だけを付けて `/authorize` にブラウザを送る。`/par` は `/authorize` と同じ検証をして、通ったパラメータをそのまま保存する。`/authorize` は `request_uri` から保存したパラメータを読み、同じ検証をもう一度通してから、今までどおりの流れ（ログイン、同意、認可コード）に乗せる。DPoP の Proof は `/par` でも受け、`/token` と同じ規則で検証する（[PAR の DPoP Proof](#par-の-dpop-proof)。`/token` の側は [tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。
 
@@ -98,7 +98,7 @@ RFC 9449 §10.1 は、PAR を持つ AS に、PAR エンドポイントで `DPoP`
 ### 一回限りの強制を認可の完了時に行う
 
 - 決めたこと: `request_uri` を `/authorize` で読んだ時点で消さず、認可の完了（認可コードの発行か拒否）のときに、PAR の行の `used_at` を同じトランザクションで付ける。行は `retain_until` まで残す。
-- 理由: FAPI 2.0 Security Profile 5.3.2.2 Note 3 が、一回限りの強制を認可ページの読み込み時ではなく認可の時点で行うよう勧める。適合テスト `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds` もこれを確かめる。行ロックで同時の完了を直列化でき、テーブルが増えない。PAR の期限（既定 60 秒）より派生した認可要求の寿命（既定 600 秒）が長いので、`retain_until` で定期削除を遅らせる。後続の完了の失敗は、読み込み時の使用済みと同じ既存のエラー画面で足り、画面を増やさない。
+- 理由: FAPI 2.0 Security Profile 5.3.2.2 Note 3 が、一回限りの強制を認可ページの読み込み時ではなく認可の時点で行うよう勧める。適合テスト `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds` もこれを確かめる（→ [conformance §4.5](../conformance/README.md#45-ブラウザ操作で通らない-5-モジュール)）。行ロックで同時の完了を直列化でき、テーブルが増えない。PAR の期限（既定 60 秒）より派生した認可要求の寿命（既定 600 秒）が長いので、`retain_until` で定期削除を遅らせる。後続の完了の失敗は、読み込み時の使用済みと同じ既存のエラー画面で足り、画面を増やさない。
 - 却下した案: 読み込み時に `DELETE ... RETURNING` で消す（最初の実装。読み込み直しや先読みでエラーになり、読み込み後の CIMD の文書の取得失敗でも `request_uri` が戻らなかった）。使用済みのハッシュを別のテーブルに持つ（テーブルが増える）。完了時に同じ PAR 由来のほかの保留中の要求を無効にする（デッドロックの恐れ）。完了の失敗をクライアントへ `error` でリダイレクトする（読み込み時の扱いと揃わない）。
 - 出どころ: #202、#197、PR #212
 

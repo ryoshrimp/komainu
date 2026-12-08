@@ -99,7 +99,7 @@ graph LR
 - [CBOR と COSE](cose.md#設計判断の記録): 自前で実装する、`cbor` モジュールと `Value`、鍵に `komainu-jose` の型を使う、ES256 だけ、厳格なデコード。
 - [mdoc](mdoc.md#設計判断の記録): `komainu-mdoc` に置く、乱数を注入しない、構成の誤りを build で拒む、持たないもの。
 - [発行者の鍵と証明書](issuer-keys.md#設計判断の記録): チェーンの検証の自作、RustCrypto の利用、テスト用の CA、鍵のストア、`notBefore` が最新の鍵。
-- [Token Status List](status-list.md#設計判断の記録): 専用の crate、`miniz_oxide`、署名のトレイト、ランダムな割り当て、Postgres と HTTP の置き場、確認器の置き場、持たないもの。
+- [Token Status List](status-list.md#設計判断の記録): 専用の crate、`miniz_oxide`、署名のトレイト、ランダムな割り当て、Postgres と HTTP の置き場、確認器の置き場、CWT の型をラベル 16 に書く、持たないもの。
 
 ## 6. 未対応と今後
 

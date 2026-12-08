@@ -46,7 +46,7 @@
 
 ### サーバーの設定
 
-`[credential_issuer]` の `issuance_time`（`"randomized"`、`"rounded"`、`"exact"`。大文字と小文字を区別する。既定は `"randomized"`）と `issuance_time_secs`（1〜604800、既定は 86400。`randomized` の窓、`rounded` の単位で、`exact` でも範囲を確かめる）で選ぶ（[server.md](server.md#検査)）。OpenID4VCI と HAIP は `iat` の鮮度を求めていないので、適合テストの設定は変えず、既定のランダム化のまま走らせて、本番と同じ設定で確かめる。
+`[credential_issuer]` の `issuance_time`（`"randomized"`、`"rounded"`、`"exact"`。大文字と小文字を区別する。既定は `"randomized"`）と `issuance_time_secs`（1〜604800、既定は 86400。`randomized` の窓、`rounded` の単位で、`exact` でも範囲を確かめる）で選ぶ（[server.md](server.md#検査)）。OpenID4VCI と HAIP は `iat` の鮮度を求めていないので、適合テストの設定は変えず、既定のランダム化のまま走らせて、本番と同じ設定で確かめる（テスト用 PKI の `notBefore` は → [conformance §4.2](../conformance/README.md#42-テスト用-pki)）。
 
 ## 設計判断の記録
 

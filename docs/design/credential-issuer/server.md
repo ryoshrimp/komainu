@@ -56,7 +56,7 @@
 ### Token Status List
 
 - `[credential_issuer.status_list]`（`bits`、`list_size`、`ttl_secs`、`validity_secs`）があると、発行する Credential に `status` を付け、Status List Token を配信する。割り当てと `status` の付与は `komainu-vci` が行う（クレームに `status` を置けないのはそのため）。mdoc の Credential にも付く。
-- Status List Token は専用の鍵の用途 `status-list` で署名する。Credential の署名鍵と役割を分けるためで、mdoc だけの構成でも使える（鍵と証明書は [credential-formats §発行者の鍵と証明書](../credential-formats/issuer-keys.md)）。適合テストの設定の `credential.status_list_trust_anchor_pem` には、`[credential_keys]` の `status_list_trust_anchors` の PEM を渡す。
+- Status List Token は専用の鍵の用途 `status-list` で署名する。Credential の署名鍵と役割を分けるためで、mdoc だけの構成でも使える（鍵と証明書は [credential-formats §発行者の鍵と証明書](../credential-formats/issuer-keys.md)）。適合テストの設定の `credential.status_list_trust_anchor_pem` には、`[credential_keys]` の `status_list_trust_anchors` の PEM を渡す（→ [conformance §4.2](../conformance/README.md#42-テスト用-pki)）。
 - CLI `credential-status list --user <名前> [--configuration <ID>]` は、そのユーザーに発行した Credential の Status List の枠（リスト、インデックス、状態、構成、`client_id`、発行時刻）を出す。`credential-status set --list <リスト> --index <番号> --status valid|invalid|suspended` は状態を変える。失敗は終了コード 1 である。`[credential_issuer.status_list]` がなければ終了コード 2 である。状態を変える HTTP の管理 API は持たない（[credential-formats §Token Status List](../credential-formats/status-list.md)）。
 
 ### Combined Issuance

@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-08
 - 関連仕様: [draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21)（以下 draft-21。2026-12-05 の時点で RFC Editor 待ち）、[RFC 1950](https://www.rfc-editor.org/rfc/rfc1950)（ZLIB）、[RFC 9052](https://www.rfc-editor.org/rfc/rfc9052)（CWT の Status List Token の COSE_Sign1）
 - 関連 crate: `komainu-status-list`、`komainu-vc-http`、`komainu-vc-postgres`、`komainu-vci`、`komainu-adapter-reqwest`、`komainu-jose`、`komainu-cose`
-- 関連する設計書: [credential-formats](README.md)、[mdoc（`mdoc.md`）](mdoc.md)、[SD-JWT VC（`sd-jwt-vc.md`）](sd-jwt-vc.md)、[発行者の鍵と証明書（`issuer-keys.md`）](issuer-keys.md)、[clients Wallet Attestation Status List の確認](../clients/wallet-attestation.md#status-list-の確認)、チェックリスト [Token Status List](../../security/status-list.md)
+- 関連する設計書: [credential-formats](README.md)、[conformance §4.4](../conformance/README.md#44-想定する失敗とスキップ)、[mdoc（`mdoc.md`）](mdoc.md)、[SD-JWT VC（`sd-jwt-vc.md`）](sd-jwt-vc.md)、[発行者の鍵と証明書（`issuer-keys.md`）](issuer-keys.md)、[clients Wallet Attestation Status List の確認](../clients/wallet-attestation.md#status-list-の確認)、チェックリスト [Token Status List](../../security/status-list.md)
 
 `komainu-status-list` は、Token Status List（draft-21 に固定）の Status Issuer と Status Provider を担う。Status List の符号化、JWT と CWT の Status List Token、インデックスの割り当て、状態の更新、保存の抽象（メモリ実装つき）、Aggregation のための一覧を持つ。あわせて、Verifier 側のうち「Status List Token を取得して検証し、ある `idx` の状態を読む」確認器（`StatusListChecker`）を持つ。Credential Endpoint が発行する Credential ごとのインデックスの割り当て（→ [credential-issuer の Token Status List の発行への組み込み](../credential-issuer/credential-endpoint.md#token-status-list-の発行への組み込み)）と、状態の更新の CLI（→ [credential-issuer の Token Status List の CLI](../credential-issuer/server.md#token-status-list)）は `credential-issuer/` が扱う。HTTP での配布は `komainu-vc-http`、PostgreSQL の保存は `komainu-vc-postgres`、確認器が使う取得の実装は `komainu-adapter-reqwest` にあり、`komainu-status-list` は axum・sqlx・reqwest・tracing に依存しない。ほかの komainu の crate では `komainu-jose` と `komainu-cose` だけに依存する。
 
@@ -143,3 +143,10 @@
 
 - 決めたこと: 過去時点の取得（`time` クエリ、draft-21 §8.4）は持たず、受けたら 501 を返す（起票予定: C-credential-formats-6）。認可サーバーのメタデータ `status_list_aggregation_endpoint` は出さず、Aggregation はリストの `aggregation_uri` からたどる。レスポンスの gzip 圧縮は持たず、`CompressionLayer` を重ねる方法を rustdoc に書く。プロセスをまたいだキャッシュの無効化は持たない（起票予定: C-credential-formats-7）。
 - 出どころ: #37、PR #181
+
+### CWT の型をラベル 16 に書く
+
+- 決めたこと: CWT の Status List Token の型 `application/statuslist+cwt` は、protected header のラベル 16（`type`、RFC 9596）に書き、ラベル 3（content type）には書かない。値はテキストである。`komainu-cose` の `label::TYP` が 16 を持つ。`crit` にラベル 16 があれば拒み、`type` を読む機能は持たない。
+- 理由: draft-21 §5.2 が、型（ラベル 16）を REQUIRED とする。適合テストの `ValidateMdocRevocationListCwtFormat` が、ラベル 3 に書いていた型を指摘した（→ [conformance §4.4](../conformance/README.md#44-想定する失敗とスキップ)）。値はテキストと整数のどちらも draft-21 が認めるので、テキストにする。
+- 却下した案: CoAP Content-Format ID（整数）。
+- 出どころ: #39、PR #194
