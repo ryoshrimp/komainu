@@ -467,7 +467,7 @@ graph LR
 - 検証（`OLD` は §4.1 の旧ディレクトリ一覧を空白区切りで並べたもの）:
   - `python3 -I scripts/check_md_links.py README.md docs/*.md docs/design/*.md docs/design/*/*.md docs/security/*.md docs/conformance/*.md` が 0
   - 旧パスの検査: `` re=$(echo $OLD | tr ' ' '|'); git grep -nE "changes/($re)(/|\b)" -- docs scripts crates conformance site/src README.md CHANGELOG.md ':!docs/design/changes' `` が何も出さない（M2 の対応表の 1 列目は `changes/` を含まないので当たらない）
-  - `git grep -n '（→ ' -- docs/design ':!docs/design/changes'` が何も出さない（文字で書いたほかの領域への参照が残っていない）
+  - `` git grep -n '（→ `' -- docs/design ':!docs/design/changes' `` が何も出さない（文字で書いたほかの領域への参照が残っていない）
   - 対応表の検査: `for d in $OLD; do [ "$(grep -c "^| \`$d/\` |" docs/design/README.md)" = 1 ] || echo "missing or duplicated: $d"; done` が何も出さない
   - `git grep -n 'で書く）' -- docs/design ':!docs/design/changes'` が何も出さない
   - `ls docs/design` が `README.md changes clients conformance core credential-formats credential-issuer keys library metadata resource-server site tokens` だけを出す。`ls -A docs/design/changes` が `.gitkeep consolidate-m2-design-docs` だけを出す
