@@ -15,6 +15,15 @@ a breaking change bumps the minor version.
   migrations: `PostgresIssuanceStore` and `PostgresCredentialOfferStore` (feature `vci`) for
   `komainu-vci`, and `PostgresStatusListStore` (feature `status-list`) for `komainu-status-list`.
   `komainu-vci` and `komainu-status-list` no longer depend on sqlx.
+- `komainu-vci`: entry points that do not use HTTP, for HTTP frameworks other than axum:
+  `CredentialEndpoint::credential`, `deferred_credential`, `notification` and `paths`
+  (with `EndpointRequest`, `EndpointResponse`, `ResponseBody`, `EndpointPaths` and
+  `MAX_REQUEST_BYTES`), `CredentialIssuerMetadata::document_bytes`, and
+  `CredentialOfferEndpoint::path` and `offer_json`. `AccessToken` is the verified access token these
+  take, and `CredentialDataRequest::token` is an `AccessToken` now (it was a
+  `komainu_resource_server::VerifiedToken`). `komainu_vci::Clock` and `SystemClock` are the
+  traits of `komainu-vci` (not those of `komainu-resource-server`), taken by
+  `CredentialEndpointBuilder::clock`. The `router` methods answer as before.
 - `komainu-server`: `komainu serve` takes its listeners from the parent process when they are
   handed over as in systemd socket activation (`LISTEN_FDS=2`: file descriptor 3 is the main
   listener, 4 is the ops listener), and does not bind `server.listen` and `ops.listen` then. Any

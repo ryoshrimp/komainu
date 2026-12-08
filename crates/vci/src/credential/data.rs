@@ -1,12 +1,12 @@
 //! The port that supplies the claims of a Credential.
 
-use komainu_resource_server::VerifiedToken;
 use serde_json::{Map, Value};
 use std::time::Duration;
 use time::OffsetDateTime;
 
 use crate::future::BoxFuture;
 use crate::proof::VerifiedProof;
+use crate::token::AccessToken;
 
 /// Supplies the claims of a Credential.
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
@@ -110,7 +110,7 @@ pub struct CredentialDataRequest<'a> {
     pub credential_identifier: Option<&'a str>,
     /// The verified access token (subject, client, scopes, authorization_details). On a
     /// Deferred Credential Request this is the token of that request, not of the first one.
-    pub token: &'a VerifiedToken,
+    pub token: &'a AccessToken,
     /// `true` on a Deferred Credential Request.
     pub deferred: bool,
     /// The `reference` of the [`Pending`] that started this transaction (Deferred only).
@@ -141,7 +141,7 @@ impl<'a> CredentialDataRequest<'a> {
     pub fn new(
         credential_configuration_id: &'a str,
         credential_identifier: Option<&'a str>,
-        token: &'a VerifiedToken,
+        token: &'a AccessToken,
     ) -> Self {
         Self {
             credential_configuration_id,

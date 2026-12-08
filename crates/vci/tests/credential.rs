@@ -14,10 +14,11 @@ use komainu_jose::x509::test_util::{DsOptions, TestCa, TestCurve};
 use komainu_jose::{Kid, Secret};
 use komainu_resource_server::{BearerConfig, BearerToken, TokenVerifier, VerifyError};
 use komainu_vci::{
-    BearerLayer, BoxFuture, Clock, CredentialConfiguration, CredentialData, CredentialDataError,
-    CredentialDataRequest, CredentialDataSource, CredentialEndpoint, CredentialEndpointError,
-    CredentialIssuance, CredentialIssuerMetadata, CredentialSigner, CredentialSigningAlg,
-    IssuanceTime, KeySigner, NonceIssuer, NonceKey, SignerError, SigningKey, VerifiedToken,
+    AccessToken, BearerLayer, BoxFuture, Clock, CredentialConfiguration, CredentialData,
+    CredentialDataError, CredentialDataRequest, CredentialDataSource, CredentialEndpoint,
+    CredentialEndpointError, CredentialIssuance, CredentialIssuerMetadata, CredentialSigner,
+    CredentialSigningAlg, EndpointRequest, EndpointResponse, IssuanceTime, KeySigner,
+    MAX_REQUEST_BYTES, NonceIssuer, NonceKey, ResponseBody, SignerError, SigningKey, VerifiedToken,
     VerifyingKey,
 };
 use serde_json::{Map, Value, json};
@@ -846,4 +847,90 @@ async fn issuance_time_f11_x5c_iat_is_not_before_the_certificate() {
     }
     assert!(all.iter().all(|iat| (not_before..=NOW).contains(iat)));
     assert!(all.contains(&not_before));
+}
+
+/// The endpoint without HTTP: no router, no `HeaderMap`.
+fn bare_endpoint() -> CredentialEndpoint {
+    let data = Arc::new(Data {
+        mode: Mode::Ok,
+        calls: Mutex::new(Vec::new()),
+    });
+    CredentialEndpoint::builder(
+        &metadata(None),
+        nonces(),
+        Arc::new(KeySigner::new(issuer_key())),
+        data,
+    )
+    .clock(Arc::new(FixedClock))
+    .build()
+    .unwrap()
+}
+
+#[tokio::test]
+async fn endpoint_answers_without_http() {
+    let endpoint = bare_endpoint();
+    let token = AccessToken::new("wallet")
+        .with_subject("user-1")
+        .with_scopes(["pid"]);
+    let body = serde_json::to_vec(&json!({
+        "credential_configuration_id": "pid",
+        "proofs": { "jwt": [proof(&holder())] },
+    }))
+    .unwrap();
+    let response = endpoint
+        .credential(
+            &token,
+            EndpointRequest {
+                content_type: Some("application/json"),
+                body: Some(&body),
+            },
+        )
+        .await;
+    let EndpointResponse::Success {
+        status: 200,
+        body: ResponseBody::Json(json),
+    } = response
+    else {
+        panic!("not a 200 with a JSON body: {response:?}");
+    };
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["credentials"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn endpoint_without_a_body_is_invalid_credential_request() {
+    // A body longer than `MAX_REQUEST_BYTES` reaches the endpoint as `None`.
+    let endpoint = bare_endpoint();
+    let token = AccessToken::new("wallet").with_scopes(["pid"]);
+    let response = endpoint
+        .credential(
+            &token,
+            EndpointRequest {
+                content_type: Some("application/json"),
+                body: None,
+            },
+        )
+        .await;
+    assert_eq!(
+        response,
+        EndpointResponse::BadRequest {
+            error: "invalid_credential_request"
+        }
+    );
+    let too_long = vec![b' '; MAX_REQUEST_BYTES + 1];
+    let response = endpoint
+        .credential(
+            &token,
+            EndpointRequest {
+                content_type: Some("application/json"),
+                body: Some(&too_long),
+            },
+        )
+        .await;
+    assert_eq!(
+        response,
+        EndpointResponse::BadRequest {
+            error: "invalid_credential_request"
+        }
+    );
 }

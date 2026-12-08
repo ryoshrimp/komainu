@@ -268,10 +268,8 @@ impl CredentialIssuerMetadata {
     }
 
     async fn response(&self) -> Response {
-        match self.with_keys().await {
-            Ok(document) => json_response(
-                serde_json::to_vec(&document).expect("the metadata serializes to JSON"),
-            ),
+        match self.document_bytes().await {
+            Ok(document) => json_response(document),
             Err(_error) => {
                 #[cfg(feature = "credential-endpoint")]
                 tracing::error!(error = %_error, "the Credential Issuer metadata could not be built");
@@ -303,6 +301,20 @@ impl CredentialIssuerMetadata {
             settings.jwks = Some(keys);
         }
         Ok(document)
+    }
+
+    /// The bytes that [`router`](Self::router) serves at [`well_known_path`](Self::well_known_path):
+    /// the JSON of the metadata with the `jwks` of `credential_request_encryption` filled in.
+    ///
+    /// They are the same bytes as `serde_json::to_vec` of the metadata would give, with the
+    /// `jwks` (not through [`serde_json::Value`], which would reorder the keys).
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the key source.
+    pub async fn document_bytes(&self) -> Result<Vec<u8>, DecryptionKeyError> {
+        let document = self.with_keys().await?;
+        Ok(serde_json::to_vec(&document).expect("the metadata serializes to JSON"))
     }
 
     /// The document that [`router`](Self::router) serves.

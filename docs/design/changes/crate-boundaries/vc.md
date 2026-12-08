@@ -100,6 +100,7 @@ pub struct EndpointRequest<'a> {
     /// ASCII only), as today.
     pub content_type: Option<&'a str>,
     /// The body. `None` when it was longer than `MAX_REQUEST_BYTES` or could not be read.
+    /// A `Some` longer than `MAX_REQUEST_BYTES` is treated like `None`.
     pub body: Option<&'a [u8]>,
 }
 
@@ -115,6 +116,8 @@ pub enum EndpointResponse {
     /// 403 `insufficient_scope`; the HTTP layer answers as `BearerLayer` does for these scopes
     /// (an empty list for a token whose `authorization_details` select nothing).
     InsufficientScope { scopes: Vec<String> },
+    /// 503 with no body: the status list of a key attestation could not be fetched or verified.
+    ServiceUnavailable,
     /// 500 with no body. The cause was already logged.
     Internal,
 }
@@ -146,6 +149,7 @@ impl CredentialEndpoint {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+// src/credential/endpoint.rs（`pub use` で `komainu_vci::EndpointPaths`）
 #[non_exhaustive]
 pub struct EndpointPaths {
     pub credential: String,

@@ -15,7 +15,7 @@ pub use data::{
     CredentialData, CredentialDataError, CredentialDataRequest, CredentialDataSource,
     CredentialIssuance, Pending,
 };
-pub use endpoint::{CredentialEndpoint, CredentialEndpointBuilder};
+pub use endpoint::{CredentialEndpoint, CredentialEndpointBuilder, EndpointPaths};
 pub use issuance_time::IssuanceTime;
 pub use notification::{Notification, NotificationError, NotificationEvent, NotificationHandler};
 pub(crate) use request::{ErrorCode, ResponseEncryptionParams};

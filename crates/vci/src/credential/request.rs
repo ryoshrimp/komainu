@@ -1,13 +1,9 @@
 //! Parsing of the Credential Request (OID4VCI 1.0 section 8.2).
 
-use axum::http::{HeaderMap, header};
 use komainu_jose::jwe::{CompressionAlgorithm, ContentEncryptionAlgorithm, EncryptionKey};
 use serde_json::{Map, Value};
 
 use super::notification::NotificationEvent;
-
-/// The largest request body that is read.
-pub(crate) const MAX_BODY_BYTES: usize = 65536;
 
 /// How the request names what to issue.
 #[derive(Debug, PartialEq, Eq)]
@@ -49,22 +45,20 @@ pub(crate) struct DeferredCredentialRequest {
 pub(crate) type ErrorCode = &'static str;
 
 /// The media type of `Content-Type`, without parameters.
-fn media_type(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
+fn media_type(content_type: Option<&str>) -> Option<&str> {
+    content_type
         .and_then(|v| v.split(';').next())
         .map(str::trim)
 }
 
 /// `Content-Type` is `application/json`, ignoring parameters and case.
-pub(crate) fn is_json(headers: &HeaderMap) -> bool {
-    media_type(headers).is_some_and(|t| t.eq_ignore_ascii_case("application/json"))
+pub(crate) fn is_json(content_type: Option<&str>) -> bool {
+    media_type(content_type).is_some_and(|t| t.eq_ignore_ascii_case("application/json"))
 }
 
 /// `Content-Type` is `application/jwt`, ignoring parameters and case.
-pub(crate) fn is_jwt(headers: &HeaderMap) -> bool {
-    media_type(headers).is_some_and(|t| t.eq_ignore_ascii_case("application/jwt"))
+pub(crate) fn is_jwt(content_type: Option<&str>) -> bool {
+    media_type(content_type).is_some_and(|t| t.eq_ignore_ascii_case("application/jwt"))
 }
 
 /// The `credential_response_encryption` member: an object with a `jwk` object, a string `enc`

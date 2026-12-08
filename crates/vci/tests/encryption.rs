@@ -1066,7 +1066,7 @@ async fn a_bad_request_zip_is_invalid_encryption_parameters() {
         )
         .await;
     }
-    // Longer than MAX_BODY_BYTES (65536) once decompressed, though the JWE is small.
+    // Longer than MAX_REQUEST_BYTES (65536) once decompressed, though the JWE is small.
     let mut big = body.clone();
     big.resize(65537, b' ');
     let jwe = seal_zip(&server, &big);

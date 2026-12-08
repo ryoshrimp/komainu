@@ -3,6 +3,8 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod claims;
+#[cfg(feature = "credential-endpoint")]
+mod clock;
 mod configuration;
 #[cfg(feature = "test-util")]
 #[cfg_attr(docsrs, doc(cfg(feature = "test-util")))]
@@ -19,8 +21,15 @@ mod metadata;
 mod nonce;
 mod offer;
 mod proof;
+#[cfg(feature = "credential-endpoint")]
+mod response;
+#[cfg(feature = "credential-endpoint")]
+mod token;
 
 pub use claims::{ClaimDescription, ClaimPathElement};
+#[cfg(feature = "credential-endpoint")]
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
+pub use clock::{Clock, SystemClock};
 pub use configuration::{
     CredentialConfiguration, CredentialSigningAlg, KeyAttestationRequirement,
     KeyAttestationsRequired,
@@ -29,10 +38,10 @@ pub use configuration::{
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
 pub use credential::{
     CredentialData, CredentialDataError, CredentialDataRequest, CredentialDataSource,
-    CredentialEndpoint, CredentialEndpointBuilder, CredentialIssuance, CredentialSigner, IdHash,
-    InMemoryIssuanceStore, IssuanceStore, IssuanceStoreError, IssuanceTime, IssuedCredentials,
-    KeySigner, Notification, NotificationError, NotificationEvent, NotificationHandler, Pending,
-    PendingIssuance, SignerError,
+    CredentialEndpoint, CredentialEndpointBuilder, CredentialIssuance, CredentialSigner,
+    EndpointPaths, IdHash, InMemoryIssuanceStore, IssuanceStore, IssuanceStoreError, IssuanceTime,
+    IssuedCredentials, KeySigner, Notification, NotificationError, NotificationEvent,
+    NotificationHandler, Pending, PendingIssuance, SignerError,
 };
 #[cfg(feature = "mso-mdoc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "mso-mdoc")))]
@@ -60,7 +69,7 @@ pub use komainu_jose::{CertificateChain, SigningKey};
 pub use komainu_mdoc as mdoc;
 #[cfg(feature = "credential-endpoint")]
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
-pub use komainu_resource_server::{BearerLayer, Clock, SystemClock, VerifiedToken};
+pub use komainu_resource_server::{BearerLayer, VerifiedToken};
 #[cfg(feature = "status-list")]
 #[cfg_attr(docsrs, doc(cfg(feature = "status-list")))]
 pub use komainu_status_list as status_list;
@@ -80,4 +89,10 @@ pub use offer::{
 #[cfg_attr(docsrs, doc(cfg(feature = "qr")))]
 pub use offer::{QrError, qr_svg};
 pub use proof::{ProofContext, ProofVerifier, VerifiedProof};
+#[cfg(feature = "credential-endpoint")]
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
+pub use response::{EndpointRequest, EndpointResponse, MAX_REQUEST_BYTES, ResponseBody};
+#[cfg(feature = "credential-endpoint")]
+#[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]
+pub use token::AccessToken;
 pub use url::Url;

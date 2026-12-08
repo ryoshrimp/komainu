@@ -101,6 +101,29 @@ impl CredentialOfferEndpoint {
         Ok(CredentialOffer::by_reference_uri(&url))
     }
 
+    /// The path the offers are served under (`{path}/{id}`).
+    pub fn path(&self) -> &str {
+        self.base.path()
+    }
+
+    /// The JSON of the offer `id`. `Ok(None)` for an unknown or expired id and for an id that is
+    /// not 22 characters of base64url of 16 bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialOfferStoreError`] when the store fails.
+    pub async fn offer_json(&self, id: &str) -> Result<Option<String>, CredentialOfferStoreError> {
+        let well_formed = id.len() == ID_CHARS
+            && URL_SAFE_NO_PAD
+                .decode(id)
+                .is_ok_and(|raw| raw.len() == ID_BYTES);
+        if !well_formed {
+            return Ok(None);
+        }
+        let offer = self.store.get(id, OffsetDateTime::now_utc()).await?;
+        Ok(offer.map(|offer| offer.to_json()))
+    }
+
     /// A router that answers `GET` at `{path of credential_issuer}/credential-offer/{id}`.
     ///
     /// The answer is 200 with the JSON of the offer, `Content-Type: application/json`,
@@ -112,25 +135,18 @@ impl CredentialOfferEndpoint {
         S: Clone + Send + Sync + 'static,
     {
         Router::new()
-            .route(&format!("{}/{{id}}", self.base.path()), get(serve))
-            .with_state(Arc::clone(&self.store))
+            .route(&format!("{}/{{id}}", self.path()), get(serve))
+            .with_state(self.clone())
     }
 }
 
 async fn serve(
-    State(store): State<Arc<dyn CredentialOfferStore>>,
+    State(endpoint): State<CredentialOfferEndpoint>,
     Path(id): Path<String>,
 ) -> Response {
-    let well_formed = id.len() == ID_CHARS
-        && URL_SAFE_NO_PAD
-            .decode(&id)
-            .is_ok_and(|raw| raw.len() == ID_BYTES);
-    if !well_formed {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    match store.get(&id, OffsetDateTime::now_utc()).await {
-        Ok(Some(offer)) => {
-            let mut response = Response::new(axum::body::Body::from(offer.to_json()));
+    match endpoint.offer_json(&id).await {
+        Ok(Some(json)) => {
+            let mut response = Response::new(axum::body::Body::from(json));
             let headers = response.headers_mut();
             headers.insert(
                 header::CONTENT_TYPE,
