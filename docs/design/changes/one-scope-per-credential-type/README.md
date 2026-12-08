@@ -1,6 +1,6 @@
 # 1 つの scope を 1 つの Credential Type に限る 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-08
 - 関連: [#204](https://github.com/ryoshrimp/komainu/issues/204)、[#39](https://github.com/ryoshrimp/komainu/issues/39)、チェックリスト [HAIP 1.0](../../../security/haip.md)・[OpenID4VCI](../../../security/oid4vci.md)、[HAIP issuer checklist の設計書](../haip-issuer-checklist/README.md)、[Credential Issuer メタデータの設計書](../credential-issuer-metadata/README.md)
 
