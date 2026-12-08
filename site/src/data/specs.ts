@@ -585,11 +585,11 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'OpenID4VCI (issuing) and OpenID4VP (presenting) leave many choices open, so two products that both follow them may still not work together. HAIP closes most of them for SD-JWT VC and mdoc credentials: which key proofs, which signature algorithms, how the wallet authenticates, which sender constraint to use. Wallets, issuers and verifiers that follow HAIP can be expected to work together.',
-            'komainu has a checklist of the HAIP requirements that concern a credential issuer and its authorization server, with the status of each. SD-JWT VC and mdoc can both be issued from one authorization. komainu covers the issuing side only: the requirements of wallets, verifiers and OpenID4VP are out of the checklist. Signed Credential Issuer Metadata is a gap. The FAPI 2.0 Security Profile provisions and the one-scope-per-Credential-Type rule are partially met: the rest of FAPI 2.0 and refusing the same scope on two credential configurations are not done yet.',
+            'komainu has a checklist of the HAIP requirements that concern a credential issuer and its authorization server, with the status of each. SD-JWT VC and mdoc can both be issued from one authorization. komainu covers the issuing side only: the requirements of wallets, verifiers and OpenID4VP are out of the checklist. Signed Credential Issuer Metadata is a gap. The FAPI 2.0 Security Profile provisions are partially met: the rest of FAPI 2.0 is not done yet.',
           ],
           ja: [
             'OpenID4VCI（発行）と OpenID4VP（提示）は選択の余地が多く残っているため、どちらも仕様に従う製品同士でも、そのままでは連携できないことがあります。HAIP は SD-JWT VC と mdoc の Credential について、その多くを決めます。使える鍵の証明（key proof）、署名アルゴリズム、ウォレットの認証方法、使う送信者制約などです。HAIP に従うウォレット、Credential Issuer、Verifier は、連携できることが期待できます。',
-            'komainu には、Credential Issuer とその認可サーバーに関わる HAIP の要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。SD-JWT VC と mdoc は、1 回の認可でどちらも発行できます。komainu が扱うのは発行側だけで、ウォレット、Verifier、OpenID4VP の要件はチェックリストの対象外です。署名付き Credential Issuer Metadata は未対応です。FAPI 2.0 Security Profile の規定と、scope と Credential Type の 1 対 1 の対応は一部だけ満たしています。FAPI 2.0 の残りと、同じ scope を 2 つの Credential Configuration に付けるのを拒むことは、まだ対応していません。',
+            'komainu には、Credential Issuer とその認可サーバーに関わる HAIP の要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。SD-JWT VC と mdoc は、1 回の認可でどちらも発行できます。komainu が扱うのは発行側だけで、ウォレット、Verifier、OpenID4VP の要件はチェックリストの対象外です。署名付き Credential Issuer Metadata は未対応です。FAPI 2.0 Security Profile の規定は一部だけ満たしています。FAPI 2.0 の残りは、まだ対応していません。',
           ],
         },
         related: ['oid4vci', 'wallet-attestation', 'sd-jwt-vc', 'iso18013-5'],

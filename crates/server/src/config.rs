@@ -2121,6 +2121,18 @@ vct = "https://issuer.example/pid"
     }
 
     #[test]
+    fn credential_issuer_shares_a_scope_between_configurations_of_one_type() {
+        let text = format!(
+            "{SD_JWT_ISSUER}scope = \"read\"\n[[credential_issuer.configurations]]\nid = \"b\"\nformat = \"dc+sd-jwt\"\nvct = \"https://issuer.example/pid\"\nscope = \"read\"\n"
+        );
+        let config = issuer_config(&text).expect("valid");
+        let settings = credential_issuer_settings(&config)
+            .expect("ok")
+            .expect("some");
+        assert_eq!(settings.configurations.len(), 2);
+    }
+
+    #[test]
     fn credential_issuer_issuance_time() {
         use komainu::vci::IssuanceTime;
         use time::Duration;
@@ -2152,7 +2164,7 @@ vct = "https://issuer.example/pid"
 
     #[test]
     fn credential_issuer_rejections() {
-        let cases: [(&str, &str); 32] = [
+        let cases: [(&str, &str); 33] = [
             ("[credential_issuer]\n", "at least one configuration"),
             (
                 "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\nbatch_size = 1\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
@@ -2277,6 +2289,10 @@ vct = "https://issuer.example/pid"
             (
                 "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\nstatus_list_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[credential_issuer.status_list]\nunknown = 1\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\n",
                 "unknown",
+            ),
+            (
+                "[credential_keys]\nsd_jwt_vc_trust_anchors = \"/dev/null\"\n[credential_issuer]\n[[credential_issuer.configurations]]\nid=\"a\"\nformat=\"dc+sd-jwt\"\nvct=\"v\"\nscope=\"read\"\n[[credential_issuer.configurations]]\nid=\"b\"\nformat=\"dc+sd-jwt\"\nvct=\"w\"\nscope=\"read\"\n",
+                "scope read is already used by \"a\"",
             ),
         ];
         for (extra, expected) in cases {

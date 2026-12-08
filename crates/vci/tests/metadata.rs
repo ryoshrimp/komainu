@@ -727,3 +727,103 @@ fn f8_batch_size() {
     assert_eq!(none.batch_size(), None);
     assert!(!json(&none).contains("batch_credential_issuance"));
 }
+
+fn typed(vct: &str, scope: Option<&str>) -> CredentialConfiguration {
+    let c = CredentialConfiguration::sd_jwt_vc(vct);
+    match scope {
+        Some(s) => c.scope(s),
+        None => c,
+    }
+}
+
+fn build_all(
+    configurations: Vec<(&str, CredentialConfiguration)>,
+) -> Result<CredentialIssuerMetadata, MetadataError> {
+    let mut builder = CredentialIssuerMetadata::builder("https://issuer.example");
+    for (id, c) in configurations {
+        builder = builder.credential_configuration(id, c);
+    }
+    builder.build()
+}
+
+fn scope_conflict(first: &str, second: &str) -> MetadataError {
+    MetadataError::ScopeForSeveralCredentialTypes {
+        scope: "s".to_owned(),
+        first: first.to_owned(),
+        second: second.to_owned(),
+    }
+}
+
+const X: &str = "https://a.example/x";
+const Y: &str = "https://a.example/y";
+
+#[test]
+fn scope_shared_by_different_types_is_refused() {
+    let err = build_all(vec![("a", typed(X, Some("s"))), ("b", typed(Y, Some("s")))]).unwrap_err();
+    assert_eq!(err, scope_conflict("a", "b"));
+    assert_eq!(
+        err.to_string(),
+        r#"scope "s" is used by credential configurations "a" and "b", which have different credential types"#
+    );
+}
+
+#[test]
+fn scope_shared_by_different_formats_is_refused() {
+    let err = build_all(vec![
+        ("a", typed("t", Some("s"))),
+        ("b", CredentialConfiguration::mso_mdoc("t").scope("s")),
+    ])
+    .unwrap_err();
+    assert_eq!(err, scope_conflict("a", "b"));
+}
+
+#[test]
+fn scope_shared_by_the_same_type_is_allowed() {
+    let with_binding = typed(X, Some("s")).key_binding(["ES256"]);
+    let m = build_all(vec![("a", with_binding), ("b", typed(X, Some("s")))]).unwrap();
+    let v = serde_json::to_value(&m).unwrap();
+    let configurations = &v["credential_configurations_supported"];
+    assert_eq!(configurations["a"]["scope"], "s");
+    assert_eq!(configurations["b"]["scope"], "s");
+}
+
+#[test]
+fn scope_less_configurations_are_not_compared() {
+    build_all(vec![("a", typed(X, None)), ("b", typed(Y, None))]).unwrap();
+    build_all(vec![("a", typed(X, Some("s"))), ("b", typed(Y, None))]).unwrap();
+    build_all(vec![("a", typed(X, None)), ("b", typed(Y, Some("s")))]).unwrap();
+}
+
+#[test]
+fn scope_conflict_is_checked_after_the_configuration_itself() {
+    let err = build_all(vec![
+        ("a", typed(X, Some("s"))),
+        ("b", typed(Y, Some("s"))),
+        ("c", typed("", None)),
+    ])
+    .unwrap_err();
+    assert_eq!(err, scope_conflict("a", "b"));
+    let err = build_all(vec![
+        ("a", typed(X, Some("s"))),
+        ("b", typed("", Some("s"))),
+    ])
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        MetadataError::InvalidConfiguration {
+            ref id,
+            source: ConfigurationError::InvalidVct
+        } if id == "b"
+    ));
+}
+
+#[test]
+fn scope_conflict_names_the_first_configuration_of_the_other_type() {
+    let err = build_all(vec![
+        ("a", typed(X, Some("s"))),
+        ("b", typed(X, Some("s"))),
+        ("c", typed(Y, Some("s"))),
+    ])
+    .unwrap_err();
+    assert_eq!(err, scope_conflict("a", "c"));
+}

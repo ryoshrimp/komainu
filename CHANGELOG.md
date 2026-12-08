@@ -13,10 +13,8 @@ a breaking change bumps the minor version.
 
 - HAIP 1.0 (issuer side): a checklist of the HAIP 1.0 requirements that concern a Credential Issuer
   and its authorization server, with the status of each row. Signed Credential Issuer Metadata is a
-  gap (#203); the FAPI 2.0 Security Profile provisions and the one-scope-per-Credential-Type rule are
-  partially met: the rest of FAPI 2.0 (#40) and refusing the same `scope` on two Credential
-  Configurations (#204) are not done yet. The checklist is
-  [docs/security/haip.md](docs/security/haip.md).
+  gap (#203); the FAPI 2.0 Security Profile provisions are partially met: the rest of FAPI 2.0 (#40)
+  is not done yet. The checklist is [docs/security/haip.md](docs/security/haip.md).
 - `komainu-vci`: `RequestEncryption::zip_values` and `ResponseEncryption::zip_values`, the
   `zip_values_supported` member of `credential_request_encryption` and
   `credential_response_encryption`, `zip` in the `credential_response_encryption` of a request
@@ -549,6 +547,11 @@ a breaking change bumps the minor version.
   `PushedAuthorizationRequest::used_at`, `retain_until` and `is_used`. Code that builds the records
   or `NewAuthorizationRequest` with a struct literal no longer compiles. The migration `0028` adds `pushed_authorization_requests.used_at` and `retain_until` and
   `authorization_requests.request_uri_hash`.
+- `komainu-vci`: `CredentialIssuerMetadataBuilder::build` refuses two configurations with the same
+  `scope` and different Credential Types (format and `vct` or `doctype`) with the new
+  `MetadataError::ScopeForSeveralCredentialTypes` (HAIP 1.0 section 4.3). `komainu-server` refuses
+  the same in `[[credential_issuer.configurations]]`. Configurations of the same Credential Type
+  may still share a `scope`.
 - `komainu-vci`: the times of a Credential (`iat`, `nbf`, `exp`, and `signed`, `validFrom` and
   `validUntil` of an mdoc) are by default moved back by up to 24 hours, by a different random amount
   for each Credential of a batch. The `expires_at` and `not_before` of `CredentialData` move by the
@@ -743,6 +746,12 @@ a breaking change bumps the minor version.
   still rotated, and reuse of a rotated token still revokes the grant.
 - Breaking (new value; `RefreshTokenEvent` is exhaustive): `komainu_domain::RefreshTokenEvent::Used`.
   New method `RefreshToken::use_in_place`.
+
+### Security
+
+- The workspace now requires `serde_json` 1.0.157 or later, which fixes RUSTSEC-2026-0649
+  (a `RawValue` read from a map skips JSON validation) and RUSTSEC-2026-0650 (parsing a `Value`
+  from untrusted input can overflow the stack).
 
 ## [0.1.0-alpha.4] - 2026-12-01
 
