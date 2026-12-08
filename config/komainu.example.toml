@@ -62,6 +62,7 @@ require_state = false
 # (the issuer keys are sealed with it), [credential_keys] trust anchors for the formats used, and
 # issuer keys made with `komainu credential-key`. Claims are stored per user with
 # `komainu credential-data`. A scope used by a configuration must be listed in [[scopes]].
+# Two configurations may share a scope only if they have the same format and vct or doctype.
 # /credential accepts only DPoP-bound access tokens (create the wallet client with --dpop-bound-access-tokens true).
 # [credential_issuer]
 # nonce_secret = ""                  # 32 bytes or more in standard base64; empty: a key per start (not shared between instances)

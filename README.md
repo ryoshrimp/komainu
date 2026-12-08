@@ -158,8 +158,7 @@ Grants and endpoints:
   (HAIP, issuer side): a checklist of the requirements that concern a Credential Issuer and its
   authorization server, with the status of each. Issuing SD-JWT VC and mdoc from one authorization
   is met. Signed Credential Issuer Metadata is a gap (#203); the FAPI 2.0 Security Profile provisions
-  and the one-scope-per-Credential-Type rule are partially met: the rest of FAPI 2.0 (#40) and
-  refusing the same `scope` on two Credential Configurations (#204) are not done yet. See
+  are partially met: the rest of FAPI 2.0 (#40) is not done yet. See
   [docs/security/haip.md](docs/security/haip.md)
 - JWT bearer authorization grant ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) §2.1,
   [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)): a client exchanges an assertion signed by a

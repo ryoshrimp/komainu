@@ -387,7 +387,7 @@ pub fn credential_issuer_settings(
     };
 
     let mut ids = BTreeSet::new();
-    let mut configurations = Vec::new();
+    let mut configurations: Vec<ConfigurationSettings> = Vec::new();
     for configuration in &section.configurations {
         let settings =
             configuration_settings(configuration, config, key_attestation_trust.is_some())?;
@@ -395,6 +395,17 @@ pub fn credential_issuer_settings(
             return Err(invalid(format!(
                 "credential_issuer.configurations: duplicate id: {}",
                 settings.id
+            )));
+        }
+        if let Some(scope) = &settings.scope
+            && let Some(other) = configurations.iter().find(|c| {
+                c.scope.as_ref() == Some(scope)
+                    && (c.format, &c.type_value) != (settings.format, &settings.type_value)
+            })
+        {
+            return Err(invalid(format!(
+                "credential_issuer.configurations \"{}\": scope {scope} is already used by \"{}\", which has a different credential type",
+                settings.id, other.id
             )));
         }
         configurations.push(settings);
