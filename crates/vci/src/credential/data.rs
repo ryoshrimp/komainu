@@ -1,10 +1,11 @@
 //! The port that supplies the claims of a Credential.
 
-use komainu_resource_server::{BoxFuture, VerifiedToken};
+use komainu_resource_server::VerifiedToken;
 use serde_json::{Map, Value};
 use std::time::Duration;
 use time::OffsetDateTime;
 
+use crate::future::BoxFuture;
 use crate::proof::VerifiedProof;
 
 /// Supplies the claims of a Credential.

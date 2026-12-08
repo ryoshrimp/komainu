@@ -86,6 +86,10 @@ komainu serve          # or: komainu serve --migrate
 curl -i http://127.0.0.1:9090/readyz     # ops listener: 200 when the database is reachable
 ```
 
+`komainu serve` can also use systemd socket activation. Give the service a socket unit with two
+`ListenStream=` sockets, the main listener first and the ops listener second. When systemd passes
+them (`LISTEN_FDS=2`), komainu uses them instead of binding `server.listen` and `ops.listen`.
+
 Dynamic client registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)) is off by
 default. To let clients register themselves, set `[registration] mode = "initial_access_token"`,
 issue a token with `komainu access-token create --label demo` (shown once), and send it to

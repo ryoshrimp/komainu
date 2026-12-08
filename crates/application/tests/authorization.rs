@@ -573,7 +573,7 @@ fn authorization_futures_are_send() {
     assert_send(&fx.authz.logout(&c, &csrf));
 }
 
-fn public_setup(skip_consent: bool) -> (Fixture, ClientId) {
+fn public_client(skip_consent: bool) -> (Fixture, ClientId) {
     let fx = Fixture::with_config(config().with_allow_public_clients(true));
     let mut input = public(&[GrantType::AuthorizationCode]);
     input.skip_consent = skip_consent;
@@ -602,7 +602,7 @@ fn consented_session(fx: &Fixture, client: &ClientId) -> OpaqueToken {
 
 #[test]
 fn public_client_ignores_stored_consent_on_start() {
-    let (fx, client) = public_setup(false);
+    let (fx, client) = public_client(false);
     let session = consented_session(&fx, &client);
     // F-11: the consent is still recorded.
     let state = fx.env.store.state();
@@ -624,7 +624,7 @@ fn public_client_ignores_stored_consent_on_start() {
 
 #[test]
 fn public_client_ignores_stored_consent_on_resume() {
-    let (fx, client) = public_setup(false);
+    let (fx, client) = public_client(false);
     consented_session(&fx, &client);
     let s = start(&fx, params(&client, &[("scope", "read")])).unwrap();
     assert!(matches!(s.outcome, AuthorizeOutcome::LoginRequired { .. }));
@@ -659,7 +659,7 @@ fn confidential_client_still_uses_stored_consent_on_resume() {
 
 #[test]
 fn skip_consent_applies_to_public_clients() {
-    let (fx, client) = public_setup(true);
+    let (fx, client) = public_client(true);
     let s = start(&fx, params(&client, &[("scope", "read")])).unwrap();
     let rid = request_id(&s.outcome);
     let logged = block_on(fx.authz.login(

@@ -2,8 +2,9 @@
 
 use komainu_jose::jws::{self, SignOptions};
 use komainu_jose::{CertificateChain, SigningKey};
-use komainu_resource_server::BoxFuture;
 use time::OffsetDateTime;
+
+use crate::future::BoxFuture;
 
 /// Signs SD-JWT VC issuer-signed JWTs.
 #[cfg_attr(docsrs, doc(cfg(feature = "credential-endpoint")))]

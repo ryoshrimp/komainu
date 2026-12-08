@@ -48,18 +48,19 @@ pub struct ServeProcess {
 }
 
 impl ServeProcess {
-    pub fn spawn(config: &std::path::Path) -> Self {
+    pub fn spawn(config: &std::path::Path, listeners: Listeners) -> Self {
         let log = config.with_file_name("serve.log");
         let file = std::fs::File::create(&log).expect("create log file");
-        let child = std::process::Command::new(env!("CARGO_BIN_EXE_komainu"))
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_komainu"));
+        command
             .env_clear()
             .arg("--config")
             .arg(config)
             .arg("serve")
             .stdout(file.try_clone().expect("clone log file"))
-            .stderr(file)
-            .spawn()
-            .expect("spawn komainu");
+            .stderr(file);
+        hand_over(&mut command, listeners);
+        let child = command.spawn().expect("spawn komainu");
         Self { child, log }
     }
 
@@ -88,13 +89,50 @@ impl Drop for ServeProcess {
     }
 }
 
-/// A free local address. It is released before it is used, so another process could take it
-/// in between; the tests detect an early exit of the server (`assert_running`) and say why.
-pub fn free_addr() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .expect("bind")
-        .local_addr()
-        .expect("addr")
+/// Two listeners bound to free local ports, kept open until they are handed to the server.
+pub struct Listeners {
+    pub main: TcpListener,
+    pub ops: TcpListener,
+}
+
+impl Listeners {
+    pub fn bind() -> Self {
+        Self {
+            main: TcpListener::bind("127.0.0.1:0").expect("bind main"),
+            ops: TcpListener::bind("127.0.0.1:0").expect("bind ops"),
+        }
+    }
+
+    pub fn main_addr(&self) -> SocketAddr {
+        self.main.local_addr().expect("main addr")
+    }
+
+    pub fn ops_addr(&self) -> SocketAddr {
+        self.ops.local_addr().expect("ops addr")
+    }
+}
+
+/// Hands the listeners to `command` as inherited sockets (systemd style): main is fd 3, ops
+/// is fd 4. Call it after `env_clear`. The `Command` owns the parent's copies, so they stay
+/// open until it is dropped, which is after the spawn.
+pub fn hand_over(command: &mut std::process::Command, listeners: Listeners) {
+    use command_fds::{CommandFdExt, FdMapping};
+    use std::os::fd::OwnedFd;
+    let main: OwnedFd = listeners.main.into();
+    let ops: OwnedFd = listeners.ops.into();
+    command
+        .fd_mappings(vec![
+            FdMapping {
+                parent_fd: main,
+                child_fd: 3,
+            },
+            FdMapping {
+                parent_fd: ops,
+                child_fd: 4,
+            },
+        ])
+        .expect("map the listener fds")
+        .env("LISTEN_FDS", "2");
 }
 
 static NEXT: AtomicU32 = AtomicU32::new(0);

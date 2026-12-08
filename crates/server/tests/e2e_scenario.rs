@@ -47,8 +47,9 @@ fn collect(
 }
 
 impl Server {
-    fn start(config: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_komainu"))
+    fn start(config: &Path, listeners: common::Listeners) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_komainu"));
+        command
             .env_clear()
             // Debug level makes the leak check stricter than the default `info`.
             .env("KOMAINU_LOG__FORMAT", "json")
@@ -57,9 +58,9 @@ impl Server {
             .arg(config)
             .arg("serve")
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn komainu");
+            .stderr(Stdio::piped());
+        common::hand_over(&mut command, listeners);
+        let mut child = command.spawn().expect("spawn komainu");
         // tracing-subscriber writes to stdout; stderr is collected too, to be safe.
         let logs = Arc::new(Mutex::new(Vec::new()));
         let readers = vec![
@@ -331,7 +332,8 @@ fn text(value: &serde_json::Value, key: &str) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn e2e_full_scenario_and_no_secrets_in_logs() {
     let db = common::start_db().await;
-    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
     let config_path = common::write_config(&db.url, listen, ops);
 
     // F-11: the CLI prints the credentials once.
@@ -376,7 +378,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
     let output = common::run(&config_path, &["user", "create", "alice"], Some(PASSWORD));
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 
-    let mut server = Server::start(&config_path);
+    let mut server = Server::start(&config_path, listeners);
     let http = Client::builder()
         .cookie_store(true)
         .redirect(Policy::none())

@@ -9,7 +9,8 @@ use komainu_server::{cleanup, config, wiring};
 #[tokio::test(flavor = "multi_thread")]
 async fn cleanup_run_once_deletes_only_tokens_past_the_grace_period() {
     let db = common::start_db().await;
-    let path = common::write_config(&db.url, common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let path = common::write_config(&db.url, listeners.main_addr(), listeners.ops_addr());
     let mut cfg = config::load(Some(&path)).expect("load");
     config::validate(&mut cfg).expect("validate");
     let settings = wiring::Settings::from_config(cfg).expect("settings");

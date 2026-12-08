@@ -11,6 +11,11 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu-server`: `komainu serve` takes its listeners from the parent process when they are
+  handed over as in systemd socket activation (`LISTEN_FDS=2`: file descriptor 3 is the main
+  listener, 4 is the ops listener), and does not bind `server.listen` and `ops.listen` then. Any
+  other layout of inherited sockets is an error (exit code 1). The `komainu started` log now
+  reports the addresses the listeners really use, and has a new `inherited` field.
 - HAIP 1.0 (issuer side): a checklist of the HAIP 1.0 requirements that concern a Credential Issuer
   and its authorization server, with the status of each row. Signed Credential Issuer Metadata is a
   gap (#203); the FAPI 2.0 Security Profile provisions are partially met: the rest of FAPI 2.0 (#40)

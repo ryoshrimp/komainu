@@ -1,6 +1,9 @@
 //! The Credential Issuer on the `serve` router: [`ServerCredentialDatasets`], the notification
 //! handler and the assembly of the library's endpoints from `[credential_issuer]`.
 
+pub(crate) mod data;
+pub(crate) mod issuer_state;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,11 +27,9 @@ use komainu_resource_server::{
 };
 use sqlx::PgPool;
 
+use self::data::{ConfigurationFormat, CredentialDataRepository, DbCredentialDataSource};
+use self::issuer_state::{IssuerStateError, IssuerStateKey};
 use crate::config::{CredentialIssuerSettings, KeyAttestations, StatusListSettings};
-use crate::credential_data::{
-    ConfigurationFormat, CredentialDataRepository, DbCredentialDataSource,
-};
-use crate::issuer_state::{IssuerStateError, IssuerStateKey};
 
 /// How long a fetched Status List Token is reused when checking Key Attestation status.
 const STATUS_LIST_CACHE: std::time::Duration = std::time::Duration::from_secs(300);

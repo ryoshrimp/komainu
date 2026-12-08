@@ -10,7 +10,9 @@ use komainu::domain::{Subject, Username};
 use super::admin_exit;
 use super::output::rfc3339;
 use crate::Exit;
-use crate::credential_data::{ConfigurationFormat, CredentialDataRepository, validate_claims_for};
+use crate::credential_issuer::data::{
+    ConfigurationFormat, CredentialDataRepository, validate_claims_for,
+};
 use crate::wiring::background_context;
 
 #[derive(Debug, Subcommand)]

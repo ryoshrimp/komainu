@@ -16,7 +16,8 @@ struct Env {
 
 async fn env() -> Env {
     let db = common::start_db().await;
-    let config = common::write_config(&db.url, common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let config = common::write_config(&db.url, listeners.main_addr(), listeners.ops_addr());
     common::append_issuer(&config);
     let pool = db.pool.clone();
     let env = Env {
