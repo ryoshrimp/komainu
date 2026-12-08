@@ -60,7 +60,7 @@ one `run.sh all`, so the screen appears only in the first plan of each format. `
 `override` in `conformance/vci/plans/haip.json` replaces the scripted browser per module: it denies
 consent with `bob`, it captures komainu's `request_uri` error page in the modules that expect one,
 and in `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`
-it only opens the login page on the first visit without signing in.
+it only opens the login page on the first visit without signing in, and signs in and consents on the second.
 A module that captured an error page ends with `REVIEW`, which `run-test-plan.py` does not count as
 unexpected.
 
@@ -110,11 +110,8 @@ Set `OFFER_BY_REFERENCE=1` to hand over `credential_offer_uri` offers.
      shows an error page; upload its screenshot from the log screen.
    - `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`:
      clear komainu's cookies first. On the first visit only open the login page and do not sign in;
-     sign in on the second visit. Until [#202](https://github.com/ryoshrimp/komainu/issues/202) is
-     fixed, the second visit shows the error page; upload its screenshot (the suite asks for it: "The
-     login page should be shown, if not upload a screenshot of the error page."). Until then this
-     module does not pass in the public suite either, so it cannot meet the certification condition
-     below.
+     sign in and consent on the second visit. komainu uses up the `request_uri` when the
+     authorization completes, so the second visit shows the login page.
 8. Certification requires that no module ends with result `FAILED` or status `INTERRUPTED` (PASSED,
    REVIEW, WARNING and SKIPPED are accepted). The `REVIEW` of a local run is a page that the script
    captured; for certification, upload the real screens in the public suite.
@@ -125,8 +122,6 @@ Set `OFFER_BY_REFERENCE=1` to hand over `credential_offer_uri` offers.
 plan, `all` by default) and every Monday at 03:00 UTC (all four plans). Each plan runs as its own job
 (`fail-fast: false`). It is not a required check. The results are uploaded as one artifact per plan.
 A job fails only for results that `expected-skips.json` and `expected-failures.json` do not list.
-`fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`
-fails until [#202](https://github.com/ryoshrimp/komainu/issues/202) is fixed, so every job is red.
 
 ## Known failures
 
@@ -150,8 +145,8 @@ fix of [#200](https://github.com/ryoshrimp/komainu/issues/200)), 1 skipped as ex
 - `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`: the
   script signed in on the first visit ("The user was authenticated on the initial visit", `INTERRUPTED`).
 
-After the change (local run of `conformance/vci/run.sh all` on 2026-12-07 UTC, this branch, exit
-status 1):
+After the scripted browser was changed (local run of `conformance/vci/run.sh all` on 2026-12-07
+UTC, exit status 1):
 
 | Plan | PASSED | REVIEW | SKIPPED | FAILED |
 |---|---|---|---|---|
@@ -160,20 +155,28 @@ status 1):
 | `haip-mdoc-wallet` | 58 | 3 | 1 | 1 |
 | `haip-mdoc-issuer` | 58 | 3 | 1 | 1 |
 
-- `fapi2-security-profile-final-user-rejects-authentication` passes (`bob` denies consent for both
-  clients).
+`fapi2-security-profile-final-user-rejects-authentication` passed. The one `FAILED` module (status
+`INTERRUPTED`) was
+`fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`:
+komainu consumed the `request_uri` when `/authorize` loaded it, so the second visit showed the error
+page.
+
+After komainu moved the one-time use of `request_uri` to the completion of the authorization
+([#202](https://github.com/ryoshrimp/komainu/issues/202), FAPI 2.0 Security Profile 5.3.2.2 Note 3;
+local run of `conformance/vci/run.sh all` on 2026-12-08 UTC, exit status 0):
+
+| Plan | PASSED | REVIEW | SKIPPED | FAILED |
+|---|---|---|---|---|
+| `haip-sdjwt-wallet` | 59 | 3 | 1 | 0 |
+| `haip-sdjwt-issuer` | 59 | 3 | 1 | 0 |
+| `haip-mdoc-wallet` | 59 | 3 | 1 | 0 |
+| `haip-mdoc-issuer` | 59 | 3 | 1 | 0 |
+
+- `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`
+  passes: the first visit only opens the login page, and the second visit signs in and approves.
 - `REVIEW` (the script captured komainu's `request_uri` error page):
-  `fapi2-security-profile-final-par-attempt-reuse-request_uri`,
-  `fapi2-security-profile-final-par-attempt-to-use-expired-request_uri`,
+  `fapi2-security-profile-final-par-attempt-reuse-request_uri` (the second visit, after a code was
+  issued), `fapi2-security-profile-final-par-attempt-to-use-expired-request_uri`,
   `fapi2-security-profile-final-par-attempt-to-use-request_uri-for-different-client`.
 - `SKIPPED` as expected: `oid4vci-1_0-issuer-metadata-test-signed`.
-- `FAILED` (status `INTERRUPTED`):
-  `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`.
-  The module opens the authorization URL again after the first visit and expects it to work, but
-  komainu consumes the `request_uri` when `/authorize` loads, so the second visit shows the error
-  page and the script's `Allow` task finds no approve button. FAPI 2.0 Security Profile 5.3.2.2
-  Note 3 recommends that an authorization server that enforces one-time use of `request_uri` values
-  does so at the point of authorization, not when the authorization page loads; komainu deviates,
-  tracked in
-  [#202](https://github.com/ryoshrimp/komainu/issues/202). It is not in `expected-failures.json` on
-  purpose, so it stays visible.
+- No module ends with result `FAILED` or status `INTERRUPTED`.

@@ -1,6 +1,6 @@
 # PAR の request_uri の一回限りの強制を認可の完了時に行う 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-08
 - 関連: [#202](https://github.com/ryoshrimp/komainu/issues/202)、[#197](https://github.com/ryoshrimp/komainu/issues/197)、[changes/rfc9126-par](../rfc9126-par/README.md)、[changes/conformance-browser-modules](../conformance-browser-modules/README.md)、[docs/security/rfc9126.md](../../../security/rfc9126.md)、[docs/conformance/oid4vci.md](../../../conformance/oid4vci.md)、FAPI 2.0 Security Profile（Final）5.3.2.2 Note 3、RFC 9126 §4
 
