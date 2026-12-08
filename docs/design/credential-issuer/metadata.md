@@ -18,7 +18,7 @@ Credential Issuer のメタデータ（OID4VCI §12.2）を、型と builder で
 ### メンバーの出どころ
 
 - `credential_endpoint` は常に載せる（OID4VCI §12.2.4 の必須）。`authorization_servers` は `authorization_server` を呼んだ順に出し、1 回も呼ばなければメンバーを出さない（仕様では Issuer 自身が AS の issuer であることを意味する）。AS の issuer が Issuer の識別子と違うなら、必ず呼ぶ。同じ識別子を 2 回渡すとエラーである。
-- `nonce_endpoint` は、鍵の束縛（`key_binding`）を持つ構成が 1 つでもあれば載せる。`deferred_credential_endpoint` と `notification_endpoint` は、builder で宣言したときだけ載せる。`batch_credential_issuance` は `batch_size`（2 以上）を宣言したときだけ載せ、1 以下は `build()` が拒む。Credential Request・Response の暗号化と Key Attestation のメンバーは → `credential-issuer/` の Credential Request・Response の暗号化、Key Attestation。
+- `nonce_endpoint` は、鍵の束縛（`key_binding`）を持つ構成が 1 つでもあれば載せる。`deferred_credential_endpoint` と `notification_endpoint` は、builder で宣言したときだけ載せる。`batch_credential_issuance` は `batch_size`（2 以上）を宣言したときだけ載せ、1 以下は `build()` が拒む。Credential Request・Response の暗号化のメンバーは [encryption.md](encryption.md)、Key Attestation のメンバーは [key-attestation.md](key-attestation.md#構成とメタデータ) に書く。
 - 実装していない機能をメタデータに載せない。宣言するのは、対応するエンドポイントや port を組み立てるときだけである。
 - メンバーの順は OID4VCI §12.2.4 の表の順に固定する（`credential_issuer`、`authorization_servers`、`credential_endpoint`、`nonce_endpoint`、`deferred_credential_endpoint`、`notification_endpoint`、`batch_credential_issuance`、`display`、`credential_configurations_supported`）。JSON の意味は変えない。構成のマップは追加した順に出す。
 - Issuer と claim の表示の `name` は、仕様では任意だが必須にする。名前のない表示は使い道がないためである。
@@ -27,6 +27,7 @@ Credential Issuer のメタデータ（OID4VCI §12.2）を、型と builder で
 
 - 構成は ID を持つ。ID は空でなく制御文字を含まず、重複しない。構成が 1 つもなければ `build()` が拒む。`dc+sd-jwt` は `vct`、`mso_mdoc` は `doctype` を必須とし、空か制御文字を含むと拒む。
 - `scope` は RFC 6749 の scope-token（空でなく、`%x21 / %x23-5B / %x5D-7E` の文字だけ）に限る。付けなければメンバーを出さない。
+- 同じ `scope` を持つ構成どうしは、Credential Type が同じでなければならない。Credential Type は形式と型の値（`dc+sd-jwt` は `vct`、`mso_mdoc` は `doctype`）の組で、型の値が文字列として一致し、形式も同じときに同じとする（正規化はしない）。違うものに同じ `scope` を付けると、`build()` が `ScopeForSeveralCredentialTypes`（`scope` と先の構成の ID、後の構成の ID を持つ）で拒む。構成を追加した順に、ID、重複、構成自身の検査のあとで、それより前の構成の中で `scope` が等しく型が違う最初のものを探す。`scope` のない構成は比べない（`authorization_details` でしか要求できないため）。Credential Type が同じ構成が `scope` を共有するのは許す（`vct` が同じで `claims` や `key_binding` が違う 2 つの `dc+sd-jwt` など）。検査の有効・無効を選ぶ設定はなく、常に効く。`komainu-server` は設定の読み込みで同じ規則を検査する（[server.md](server.md#検査)）。
 - `credential_signing_alg_values_supported` は、SD-JWT VC では JOSE のアルゴリズム名、mdoc では COSE の整数で宣言する。形式と合わない値、空のリスト、重複、JOSE のアルゴリズム名として不正な名前（空、`none`、MAC の `HS256`・`HS384`・`HS512`、空白・制御文字・ASCII 以外を含むもの）を拒む。MAC を拒むのは、Appendix F.1 が proof に禁じていて、Credential の署名にも使えないためである。比較は大文字小文字を区別する。
 - `key_binding` は、鍵の束縛の方法（SD-JWT VC は `jwk`、mdoc は `cose_key`）と `proof_types_supported` の `jwt`（`proof_signing_alg_values_supported`）を同時に宣言する。渡せるアルゴリズムは komainu が検証できる `ES256` と `RS256` に限り、空のリストと重複も拒む。呼ばなければどちらのメンバーも出ない。
 - 表示（`display`）は、Issuer・構成・claim のそれぞれで次を検査する。名前・説明・代替テキストは空でなく制御文字を含まない。`locale` は `-` で区切った各部分が ASCII 英数字 1〜8 文字で、同じリストの中で重複しない（大文字小文字を区別せずに比べ、locale なし同士も重複とみなす）。ロゴと背景画像の URI は scheme が `https` か `data` に限る（`http` を拒む）。色は空と制御文字だけを拒み、CSS の色として正しいかは確かめない。
@@ -94,3 +95,11 @@ Credential Issuer のメタデータ（OID4VCI §12.2）を、型と builder で
 
 - 決めたこと: `jwt_vc_json`、`jwt_vc_json-ld`、`ldp_vc` の形式は持たない（起票予定: C-credential-issuer-4）。proof の種類 `di_vp` は持たない（起票予定: C-security-1）。binding method の `did:*` も持たない（起票予定: C-security-2）。署名付きのメタデータ（`signed_metadata`、`application/jwt` の応答）は #203 で扱う。
 - 出どころ: #36、PR #170
+
+### 1 つの `scope` を 1 つの Credential Type に限る
+
+- 決めたこと: 同じ `scope` を持つ構成の Credential Type は同じでなければならず、違えば `build()` が常に拒む。`komainu-server` の設定の読み込みも、同じ規則で `[[credential_issuer.configurations]]` を拒む。
+- 理由: HAIP 1.0 §4.3 は `scope` の値が特定の Credential Type に対応することを MUST とする。OID4VCI §12.2.4 は `scope` を複数の構成で同じにしてよいとするので、型の違う共有を拒むのは OID4VCI が許す構成の一部を拒むことになる。komainu は HAIP を目標にしており、型の違う共有は 1 つのトークンで別の型の Credential を取れる構成なので、常に拒む。`komainu-server` が自前で同じ規則を検査するのは、メタデータの組み立ての失敗でも起動は止まるが、ほかの設定の誤りと同じく設定ファイルの項目名つきのメッセージで、設定の読み込みの時点で知らせるためである。
+- 却下した案: 型が同じ構成の共有まで拒む（OID4VCI が許し、HAIP にも反しない）。検査を切り替える設定を持つ。`vct` と `doctype` の正規化（大文字小文字、末尾の `/`、URL）を行う（文字列の完全一致で比べる）。
+- 対応しないもの: `scope` を持つ構成が 1 つもない構成を拒むこと（HAIP 1.0 §4.1 の「すべての構成に `scope`」。運用者に任せ、チェックリストの行は設定したときに満たす扱いのままである）。Credential エンドポイントの `credential_configuration_id` とトークンの `scope` の照合（`insufficient_scope`）、Credential Offer、認可サーバーの `[[scopes]]` の検査は変えない（`[[scopes]]` は Credential Issuer の外の `scope` にも使う）。
+- 出どころ: #204、#39、PR #211

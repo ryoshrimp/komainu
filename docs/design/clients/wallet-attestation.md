@@ -5,7 +5,7 @@
 - 関連 crate: `komainu-application`、`komainu-http`、`komainu-jose`、`komainu-adapter-reqwest`、`komainu-status-list`、`komainu-adapter-postgres`、`komainu-server`、`komainu`
 - 関連する設計書: [clients](README.md)、[keys §4.20 クライアント認証の拡張の口](../keys/README.md#420-クライアント認証の拡張の口)、[metadata §4.6 拡張が足すメンバー](../metadata/README.md#46-拡張が足すメンバー)、[tokens §4.11 DPoP](../tokens/README.md#411-dpoprfc-9449)、[core PAR](../core/par.md)、[credential-formats Token Status List](../credential-formats/status-list.md)
 
-ウォレット（OpenID4VCI の Wallet）が、Wallet Provider の署名した Client Attestation と、その鍵による PoP でクライアント認証する。公開拡張点 `ExtensionClientAuth` に載る公開型 `WalletAttestationAuth` が実装し、トークン・PAR・失効・Introspection の 4 つのエンドポイントで使える。HAIP 準拠のウォレットが PAR とトークンエンドポイントで認証できる発行側であることが目的である。Key Attestation（OpenID4VCI 付録 D）は別の機能である（→ `credential-issuer/` の Key Attestation）。
+ウォレット（OpenID4VCI の Wallet）が、Wallet Provider の署名した Client Attestation と、その鍵による PoP でクライアント認証する。公開拡張点 `ExtensionClientAuth` に載る公開型 `WalletAttestationAuth` が実装し、トークン・PAR・失効・Introspection の 4 つのエンドポイントで使える。HAIP 準拠のウォレットが PAR とトークンエンドポイントで認証できる発行側であることが目的である。Key Attestation（OpenID4VCI 付録 D）は別の機能である（→ [credential-issuer の Key Attestation](../credential-issuer/key-attestation.md)）。
 
 ## 振る舞いの決定
 

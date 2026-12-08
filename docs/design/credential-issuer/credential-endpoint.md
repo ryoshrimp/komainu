@@ -5,13 +5,13 @@
 - 関連 crate: `komainu-vci`、`komainu-vc-http`、`komainu-resource-server`、`komainu-sd-jwt`
 - 関連する設計書: [credential-issuer](README.md)、[nonce-and-proof.md](nonce-and-proof.md)、[authorization-server.md](authorization-server.md)、[deferred-and-notification.md](deferred-and-notification.md)、[credential-formats §SD-JWT VC](../credential-formats/sd-jwt-vc.md)、[credential-formats §mdoc](../credential-formats/mdoc.md#credential-エンドポイントでの発行)、[credential-formats §Token Status List](../credential-formats/status-list.md)、[resource-server §4.12 DPoP](../resource-server/README.md#412-dpop)、[tokens §4.10 authorization_details](../tokens/README.md#410-authorization_detailsrfc-9396)、チェックリスト [OpenID4VCI](../../security/oid4vci.md)
 
-`POST /credential` の中身である。HTTP を持たない `komainu-vci` の `CredentialEndpoint` が、検証済みのアクセストークンと要求（`EndpointRequest`）を受け取り、構成の決定、認可、proof の検証、クレームの取得、Credential の組み立てと署名を行って `EndpointResponse` を返す。axum への結び付け、トークンの検証（`BearerLayer`）、Deferred と Notification への振り分けは `komainu-vc-http` が受け持つ。Credential の中身（SD-JWT VC、mdoc、Status List）は credential-formats に書き、ここは発行の流れと契約を扱う。暗号化した要求と応答、Key Attestation、サーバーへの組み込みは → `credential-issuer/` の該当節。
+`POST /credential` の中身である。HTTP を持たない `komainu-vci` の `CredentialEndpoint` が、検証済みのアクセストークンと要求（`EndpointRequest`）を受け取り、構成の決定、認可、proof の検証、クレームの取得、Credential の組み立てと署名を行って `EndpointResponse` を返す。axum への結び付け、トークンの検証（`BearerLayer`）、Deferred と Notification への振り分けは `komainu-vc-http` が受け持つ。Credential の中身（SD-JWT VC、mdoc、Status List）は credential-formats に書き、ここは発行の流れと契約を扱う。暗号化した要求と応答は [encryption.md](encryption.md)、Key Attestation は [key-attestation.md](key-attestation.md)、サーバーへの組み込みは [server.md](server.md)、`komainu-vci` の HTTP を使わない入口と 2 つのアダプター crate は [crates.md](crates.md) に書く。
 
 ## 振る舞いの決定
 
 ### 入口と責務の分け方
 
-- `komainu-vci` は HTTP のフレームワークを持たない。`CredentialEndpoint::credential` は、検証済みの `AccessToken`（subject、client_id、scope、`authorization_details`）と `EndpointRequest`（`Content-Type` と本文）を受け取り、`EndpointResponse` を返す。応答は次のいずれかである。成功（200）、不正な要求（400、`{"error":"<code>"}`）、`insufficient_scope`（403）、内部のエラー（500、本文なし）。Key Attestation の確認ができないときの 503 は → `credential-issuer/` の Key Attestation。
+- `komainu-vci` は HTTP のフレームワークを持たない。`CredentialEndpoint::credential` は、検証済みの `AccessToken`（subject、client_id、scope、`authorization_details`）と `EndpointRequest`（`Content-Type` と本文）を受け取り、`EndpointResponse` を返す。応答は次のいずれかである。成功（200）、不正な要求（400、`{"error":"<code>"}`）、`insufficient_scope`（403）、内部のエラー（500、本文なし）。Key Attestation の確認ができないときの 503（`ServiceUnavailable`）は [key-attestation.md](key-attestation.md#status-の確認) と [crates.md](crates.md#http-を使わない入口) にある。
 - `komainu-vc-http` の `credential_router` が、Credential、Deferred Credential、Notification のパスを `BearerLayer` の内側に載せる。ほかのメソッドは 405 で、401 以外の応答には `Cache-Control: no-store` を付ける。
 - 500 は本文を持たず、ログには `Display` だけを出す。要求、クレーム、Credential、トークンはログに出さない。
 
@@ -46,7 +46,7 @@
 | 構成に `key_binding` がなく `proofs` がある（`proofs` の形を見る前に判定し、`ProofVerifier` は呼ばない） | `invalid_credential_request` |
 | 構成に `key_binding` があり `proofs` がない | `invalid_proof` |
 | `proofs` がオブジェクトでない、キーがちょうど 1 つでない、値が配列でない、配列が空、要素が文字列でない | `invalid_credential_request` |
-| キーが `jwt` でない（`di_vp` など） | `invalid_credential_request` |
+| キーが `jwt` と `attestation` のどちらでもない（`di_vp` など）、`attestation` が要素 1 つの配列でない、Key Attestation を使わない構成への `attestation` | `invalid_credential_request` |
 | 配列の長さが `batch_size`（未宣言なら 1）を超える | `invalid_credential_request` |
 | 各 proof の検証の最初の失敗 | `ProofError::error_code()`（[nonce-and-proof.md](nonce-and-proof.md#proof-の検証)） |
 | 2 つ以上の proof の鍵の JWK Thumbprint が同じ | `invalid_proof` |
@@ -77,13 +77,13 @@ proof は配列の順に検証し、最初の誤りで止める。proof の検�
 ### 署名と組み立て
 
 - 署名は `CredentialSigner` が行う。メモリ上の鍵なら `KeySigner` を使い、KMS や HSM は trait を実装して差し込む。AS の鍵ストアの鍵で署名する組み立ては facade の `StoreCredentialSigner` が持つ（[library §5](../library/README.md#facade-は再エクスポートと組み立てを持つ)）。署名器の `alg` が構成の `credential_signing_alg_values_supported` と合わなければ、組み立てが失敗する。
-- 鍵ごとに `SdJwtVcBuilder` で組み立てる。`now` は秒に切り捨てて、1 つの要求の中では同じ時刻を使う。Disclosure の salt は Credential ごとに作るので、バッチの Credential は互いに違う。
+- 鍵ごとに `SdJwtVcBuilder` で組み立てる。`now` は秒に切り捨てる。Credential に書く時刻（`iat`、`nbf`、`exp`）は、`now` から Credential ごとにずらす（[issuance-time.md](issuance-time.md)）。Disclosure の salt は Credential ごとに作るので、バッチの Credential は互いに違う。
 - 応答は `{"credentials":[{"credential":"..."}, ...]}` である。SD-JWT VC の `credential` は末尾に `~` を含む compact 形式（KB-JWT なし）、mdoc は IssuerSigned の CBOR の base64url である（[credential-formats §mdoc](../credential-formats/mdoc.md#credential-エンドポイントでの発行)）。
-- バッチは、メタデータの `batch_credential_issuance.batch_size` が上限である。proof ごとに 1 つ発行する。
+- バッチは、メタデータの `batch_credential_issuance.batch_size` が上限である。鍵ごとに 1 つ発行し、`jwt` proof は 1 つにつき鍵 1 つ、Key Attestation があれば `attested_keys` の全部が鍵になる（[key-attestation.md](key-attestation.md#proof-の受け取り)）。
 
 ### Token Status List の発行への組み込み
 
-- `status_list`（`StatusListManager`）を組み立てたエンドポイントは、Credential ごと（バッチなら proof ごと）に Status List の枠を 1 つ割り当て、`status.status_list` に書く。割り当てには `EntryContext`（アクセストークンの `sub`、`client_id`、構成 ID、`credential_identifier`、リクエストの時刻）を渡して記録し、後から `set_status` で失効できるようにする。
+- `status_list`（`StatusListManager`）を組み立てたエンドポイントは、Credential ごと（バッチなら鍵ごと）に Status List の枠を 1 つ割り当て、`status.status_list` に書く。割り当てには `EntryContext`（アクセストークンの `sub`、`client_id`、構成 ID、`credential_identifier`、リクエストの時刻）を渡して記録し、後から `set_status` で失効できるようにする。
 - `EntryContext::subject` にはアクセストークンの `sub` を入れる（Credential の `sub` ではない。理由は [credential-formats §Token Status List](../credential-formats/status-list.md#インデックスの割り当て)）。
 - `CredentialData::status` を返すデータソースと `status_list` の併用は 500 にする（どちらの `status` が正かが決まらない）。割り当ては 1 つもしない。割り当ての失敗も 500 で、それまでに割り当てた記録は VALID のまま残る（使われないだけで害はない）。署名の失敗で残る記録も同じである。
 - Status List 自体の形式と配布は [credential-formats §Token Status List](../credential-formats/status-list.md) が扱う。feature は `status-list` である。
@@ -139,5 +139,5 @@ proof は配列の順に検証し、最初の誤りで止める。proof の検�
 ### 要求の JSON の重複キーを検出しない
 
 - 決めたこと: 要求の JSON の重複したキーは検出せず、`serde_json` の既定（後勝ち）のままにする。
-- 理由: 理由の記録はない。重複キーを拒むかは C-credential-issuer-1 で決める（JOSE の側は [keys §4.16](../keys/README.md#416-鍵の読み込みと-jwk) のとおり重複キーを拒む）。
+- 理由: 理由の記録はない。重複キーを拒むかは決めていない（起票予定: C-credential-issuer-1）（JOSE の側は [keys §4.16](../keys/README.md#416-鍵の読み込みと-jwk) のとおり重複キーを拒む）。
 - 出どころ: #36、PR #180

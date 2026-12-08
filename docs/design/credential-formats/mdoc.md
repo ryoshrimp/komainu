@@ -42,7 +42,7 @@
 
 - `mso_mdoc` の構成の発行は、`komainu-vci` の feature `mdoc` で有効になる。Credential の docType は構成の `doctype`、要素はデータソースが返す名前空間ごとの要素、`deviceKey` は proof の鍵の COSE_Key（`kid` を除く）、バッチ発行では proof ごとに 1 つ発行する。応答の `credential` は IssuerSigned の CBOR の base64url（パディングなし）である。
 - 署名は `MdocSigner` が受け持つ。1 つの Credential の署名ごとに、証明書チェーンと鍵を対で固定する。ES256 だけで、発行者の鍵のストアが署名する経路は [`issuer-keys.md`](issuer-keys.md) が扱う。
-- 有効期間は次のとおり。`signed` は発行時刻、`validFrom` は `not_before` と発行時刻の遅いほう、`validUntil` は `expires_at` か、なければ `validFrom` に `mdoc_validity`（既定 365 日）を足した時刻である。既定のときは DS 証明書の `notAfter` で打ち切る。明示した `expires_at` が `notAfter` を超える、`validUntil <= validFrom`、発行時刻が証明書の有効期間の外、のどれかなら 500 で拒む（バッチ発行の発行時刻のずらし方は → `credential-issuer/` のバッチ発行の発行時刻）。
+- 有効期間は次のとおり。`signed` は発行時刻、`validFrom` は `not_before` と発行時刻の遅いほう、`validUntil` は `expires_at` か、なければ `validFrom` に `mdoc_validity`（既定 365 日）を足した時刻である。既定のときは DS 証明書の `notAfter` で打ち切る。明示した `expires_at` が `notAfter` を超える、`validUntil <= validFrom`、発行時刻が証明書の有効期間の外、のどれかなら 500 で拒む（バッチ発行の発行時刻のずらし方は → [credential-issuer のバッチ発行した Credential の発行時刻](../credential-issuer/issuance-time.md)）。
 - `status_list` を設定したエンドポイントでは、MSO に Token Status List の参照を入れる。SD-JWT VC と同じく Credential ごとに 1 つ割り当てる。割り当ては、署名器の取得と有効期間の確認の後に行い、失敗した発行で Status List の枠を使わない。mdoc の Credential に付けられる `status` は Status List の参照だけで、自前の `status` を CBOR で渡す口は持たない。
 - 500 は本文なしで、ログには `Display` だけを出す。要素の値はログに出さない。
 - 構成の誤りは build で拒む。`mso_mdoc` の構成があるのに署名器がない、鍵の結び付けがない（`cryptographic_binding_methods_supported` が空）、`credential_signing_alg_values_supported` に ES256（-7）も ESP256（-9）もない（`issuerAuth` の `alg` は -7 のまま）、proof の `proof_signing_alg_values_supported` に `ES256` 以外がある、のどれかである。feature `mdoc` がないときは `mso_mdoc` の構成を使えない。

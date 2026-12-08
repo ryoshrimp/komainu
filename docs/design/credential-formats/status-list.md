@@ -5,7 +5,7 @@
 - 関連 crate: `komainu-status-list`、`komainu-vc-http`、`komainu-vc-postgres`、`komainu-vci`、`komainu-adapter-reqwest`、`komainu-jose`、`komainu-cose`
 - 関連する設計書: [credential-formats](README.md)、[mdoc（`mdoc.md`）](mdoc.md)、[SD-JWT VC（`sd-jwt-vc.md`）](sd-jwt-vc.md)、[発行者の鍵と証明書（`issuer-keys.md`）](issuer-keys.md)、[clients Wallet Attestation Status List の確認](../clients/wallet-attestation.md#status-list-の確認)、チェックリスト [Token Status List](../../security/status-list.md)
 
-`komainu-status-list` は、Token Status List（draft-21 に固定）の Status Issuer と Status Provider を担う。Status List の符号化、JWT と CWT の Status List Token、インデックスの割り当て、状態の更新、保存の抽象（メモリ実装つき）、Aggregation のための一覧を持つ。あわせて、Verifier 側のうち「Status List Token を取得して検証し、ある `idx` の状態を読む」確認器（`StatusListChecker`）を持つ。Credential Endpoint が発行する Credential ごとのインデックスの割り当て（→ [credential-issuer の Token Status List の発行への組み込み](../credential-issuer/credential-endpoint.md#token-status-list-の発行への組み込み)）と、状態の更新の CLI（→ `credential-issuer/` のサーバーへの組み込み）は `credential-issuer/` が扱う。HTTP での配布は `komainu-vc-http`、PostgreSQL の保存は `komainu-vc-postgres`、確認器が使う取得の実装は `komainu-adapter-reqwest` にあり、`komainu-status-list` は axum・sqlx・reqwest・tracing に依存しない。ほかの komainu の crate では `komainu-jose` と `komainu-cose` だけに依存する。
+`komainu-status-list` は、Token Status List（draft-21 に固定）の Status Issuer と Status Provider を担う。Status List の符号化、JWT と CWT の Status List Token、インデックスの割り当て、状態の更新、保存の抽象（メモリ実装つき）、Aggregation のための一覧を持つ。あわせて、Verifier 側のうち「Status List Token を取得して検証し、ある `idx` の状態を読む」確認器（`StatusListChecker`）を持つ。Credential Endpoint が発行する Credential ごとのインデックスの割り当て（→ [credential-issuer の Token Status List の発行への組み込み](../credential-issuer/credential-endpoint.md#token-status-list-の発行への組み込み)）と、状態の更新の CLI（→ [credential-issuer の Token Status List の CLI](../credential-issuer/server.md#token-status-list)）は `credential-issuer/` が扱う。HTTP での配布は `komainu-vc-http`、PostgreSQL の保存は `komainu-vc-postgres`、確認器が使う取得の実装は `komainu-adapter-reqwest` にあり、`komainu-status-list` は axum・sqlx・reqwest・tracing に依存しない。ほかの komainu の crate では `komainu-jose` と `komainu-cose` だけに依存する。
 
 ## 振る舞いの決定
 
@@ -78,7 +78,7 @@
 
 - `StatusListChecker` は、Referenced Token の `status` クレーム（`idx` と https の `uri`）を読み、取得して検証し、その `idx` の状態を返す。取得は `StatusListFetcher`（port）に任せ、`Accept: application/statuslist+jwt` で取る JWT 形式だけを扱う（CWT 形式の確認は未対応。起票予定: C-clients-1）。実装は `komainu-adapter-reqwest`（SSRF を防ぐ取得）にある。`status` クレームの形を読む `StatusListRef` は、https でない URI と、壊れた値を拒む。
 - Token の検証は次のとおり。`x5c`（1〜10 枚）のチェーンを、呼び出し側が渡すトラストアンカーに対して基本の検証で確かめる。葉の鍵は ES256 か RS256、ヘッダーの `typ` は `statuslist+jwt` で、署名を検証する。`sub` が取得した URI と一致し、`iat` があり、`exp` があれば過ぎておらず、`ttl` があれば正の整数で、`status_list` の `bits` と `lst` が読めること。失敗の理由は固定の語で返し、Token の中身は返さない。Token の大きさの上限は 16 MiB である。
-- 結果は、状態の値、取得の失敗、Token の拒否、`idx` が範囲外、のどれかである。呼び出し側がこれを自分の拒否の理由に写す（Wallet Attestation は [clients Wallet Attestation Status List の確認](../clients/wallet-attestation.md#status-list-の確認)、Key Attestation は → `credential-issuer/` の Key Attestation）。
+- 結果は、状態の値、取得の失敗、Token の拒否、`idx` が範囲外、のどれかである。呼び出し側がこれを自分の拒否の理由に写す（Wallet Attestation は [clients Wallet Attestation Status List の確認](../clients/wallet-attestation.md#status-list-の確認)、Key Attestation は → [credential-issuer の Key Attestation の status の確認](../credential-issuer/key-attestation.md#status-の確認)）。
 - キャッシュは `(scope, uri)` を鍵に持つ。同じ URI でも、呼び出し側が違う `scope`（たとえばクライアント）で呼べば、別のトラストアンカーで検証し直す。保持する期間は、呼び出し側が渡す上限と、Token の `exp`・`ttl` のうち最も短いものである。最大 1024 件で、溢れたら期限の最も早いものを捨てる。時刻は呼び出し側が渡す。ログは出さない。
 
 ## 設計判断の記録
@@ -119,7 +119,7 @@
 
 - 決めたこと: Postgres の実装、HTTP の配布の axum の `Router` は `komainu-status-list` に置かず、`komainu-vc-postgres` と `komainu-vc-http` に置く。マイグレーションの履歴テーブルは `komainu-adapter-postgres` と別にする。
 - 理由と却下した案: [library §5 VC にもアダプター crate を作る](../library/README.md#vc-にもアダプター-crate-を作る)にある。Postgres の実装を `komainu-status-list` の feature `postgres` にする案と、`komainu-adapter-postgres` に追加する案は、旧 `token-status-list` で見送った（adapter-postgres は domain に依存するが Status List は無関係なので、crate 間の循環が起きるため）。
-- 出どころ: #37、PR #181、#213、PR #215〜#218（→ `credential-issuer/` の crate の境界）
+- 出どころ: #37、PR #181、#213、PR #215〜#218（→ [credential-issuer の VC の crate の役割分担](../credential-issuer/crates.md)）
 
 ### 確認器を `komainu-status-list` に置く
 
@@ -136,7 +136,7 @@
 
 ### 状態を変える HTTP の管理 API を持たない
 
-- 決めたこと: 状態を変える HTTP の管理 API は持たない。更新は Rust の API と CLI（→ `credential-issuer/` の Token Status List）で行う。
+- 決めたこと: 状態を変える HTTP の管理 API は持たない。更新は Rust の API と CLI（→ [credential-issuer の Token Status List の CLI](../credential-issuer/server.md#token-status-list)）で行う。
 - 出どころ: #37、PR #181
 
 ### Status List で持たないもの

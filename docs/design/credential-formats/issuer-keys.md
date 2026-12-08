@@ -45,7 +45,7 @@ mdoc の `issuerAuth`、`x5c` つきの SD-JWT VC、Status List Token は、X.50
 
 ### 発行者の鍵のストア
 
-- 鍵の用途は `mdoc`、`sd-jwt-vc`、`status-list`（証明書を持つ）と `request-encryption`（証明書を持たない）である。`request-encryption` は Credential Request の復号に使い、この文書では扱わない（→ `credential-issuer/` の Credential Request の暗号化）。署名の鍵は ES256 だけである。
+- 鍵の用途は `mdoc`、`sd-jwt-vc`、`status-list`（証明書を持つ）と `request-encryption`（証明書を持たない）である。`request-encryption` は Credential Request の復号に使い、この文書では扱わない（→ [credential-issuer の Credential Request・Response の暗号化](../credential-issuer/encryption.md#発行者鍵ストアの-request-encryption)）。署名の鍵は ES256 だけである。
 - 作成: 主体者名を読めるか確かめ、ES256 の鍵を作る。`kid` は JWK サムプリント（43 文字）である。秘密鍵（PKCS#8 の DER）は、AS の署名鍵と同じ `KeySealer`（`signing.encryption_key`）で封印して保存し、AAD の接頭辞だけを変える。CSR の PEM を返す。用途の信頼アンカーが未設定でも作れる（取り付けのときに要る）。
 - 証明書の取り付け: PEM のチェーンを読み、葉の公開鍵の JWK サムプリントが `kid` と一致すること、用途の信頼アンカーがあること、チェーンの検証（mdoc は Document Signer のプロファイル、それ以外は基本の検証）に通ることを求める。通れば、信頼アンカーと同じ証明書を末尾から除いたチェーンと葉の有効期間を保存する。取り付け済みの鍵に新しい証明書を付け直せる。有効になる前の証明書も取り付けられるよう、検証の時刻は「今」と葉の `notBefore` の遅いほうにする（その時点でチェーン全体が有効であることを求める。IACA と中間 CA の有効期間にも使う）。証明書を持たない用途の鍵には取り付けない。
 - 状態は、証明書がなければ `pending_certificate`、有効期間の前なら `not_yet_valid`、期間内なら `active`、後なら `expired` である。
@@ -57,7 +57,7 @@ mdoc の `issuerAuth`、`x5c` つきの SD-JWT VC、Status List Token は、X.50
 
 - `KomainuBuilder::credential_keys` を呼ぶと、`CredentialKeyService` が有効になる。`key_sealer` が要り、署名（`signing`）の有効・無効とは独立である。
 - ストアの鍵で署名する口は 2 つある。`StoreCredentialSigner` は、用途 `mdoc` で作ると `MdocSigner`、用途 `sd-jwt-vc` で作ると `CredentialSigner`（`x5c` つき、`alg` は ES256）になり、用途と違うトレイトで使うと署名のときに失敗する。`StoreStatusListSigner` は Status List Token の署名で、トークンごとに現役の `status-list` の鍵を取り直すので（`StatusListSigner::for_token`）、新しい証明書は鍵のキャッシュの時間のうちに効き、失効した鍵は再起動なしに使われなくなる。`for_token` を介さずに署名すると失敗する。
-- サーバーの設定は `[credential_keys]` で、用途ごとの信頼アンカーの PEM ファイル（`mdoc_trust_anchors`、`sd_jwt_vc_trust_anchors`、`status_list_trust_anchors`）を指す。空は未設定である。ファイルが読めない、PEM として正しくないときは設定の誤りとして終了コード 2 で終わる。構成の形式ごとに、必要な信頼アンカーが空ならサーバーの設定が拒む（→ `credential-issuer/` のサーバーの設定）。
+- サーバーの設定は `[credential_keys]` で、用途ごとの信頼アンカーの PEM ファイル（`mdoc_trust_anchors`、`sd_jwt_vc_trust_anchors`、`status_list_trust_anchors`）を指す。空は未設定である。ファイルが読めない、PEM として正しくないときは設定の誤りとして終了コード 2 で終わる。構成の形式ごとに、必要な信頼アンカーが空ならサーバーの設定が拒む（→ [credential-issuer のサーバーの設定の検査](../credential-issuer/server.md#検査)）。
 - CLI `komainu credential-key` は `create`（`--usage`、`--subject`。`kid` と CSR の PEM を出す。`--format json` で `{"kid", "csr"}`）、`attach-cert <KID> --chain <FILE>`（`-` は標準入力）、`list`、`revoke <KID>` を持つ。鍵暗号化鍵は `signing.encryption_key` を共用するので、設定すると AS の署名鍵も有効になる。`signing.encryption_key` が空なら、どのサブコマンドも DB に接続する前に終了コード 2 で終わる。
 - 終了コードは、信頼アンカー未設定・主体者名の誤り・証明書が鍵と合わない・証明書の拒否・用途が証明書を持たない場合が 2、`KID` が見つからないときが 3、それ以外が 1 である。
 

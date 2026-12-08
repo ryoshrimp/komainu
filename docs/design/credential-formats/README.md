@@ -25,7 +25,7 @@
 ### やらないこと
 
 - Holder 側と Verifier 側の SD-JWT（Disclosure の選択、KB-JWT の作成、SD-JWT と KB-JWT の検証。→ [sd-jwt.md](sd-jwt.md#設計判断の記録)）。SD-JWT VC の Holder・Verifier 側（→ [sd-jwt-vc.md](sd-jwt-vc.md#設計判断の記録)）
-- mdoc の提示（DeviceResponse、DeviceSigned、DeviceAuth、SessionTranscript）、ISO 18013-7、Verifier 側の信頼の判断（→ [mdoc.md](mdoc.md#設計判断の記録)）。Combined Issuance（同じリクエストで SD-JWT VC と mdoc を出す。→ `credential-issuer/` の Combined Issuance のテストの判断）
+- mdoc の提示（DeviceResponse、DeviceSigned、DeviceAuth、SessionTranscript）、ISO 18013-7、Verifier 側の信頼の判断（→ [mdoc.md](mdoc.md#設計判断の記録)）。Combined Issuance（同じリクエストで SD-JWT VC と mdoc を出す。→ [credential-issuer の Combined Issuance](../credential-issuer/server.md#combined-issuance)）
 - SD-JWT VC の Type Metadata の作成と公開（起票予定: C-credential-formats-1）。`cnf` の `jwk` 以外の形（起票予定: C-credential-formats-2）。→ [sd-jwt-vc.md](sd-jwt-vc.md#設計判断の記録)
 - JWS JSON Serialization（RFC 9901 §8）、`sha-256` 以外の digest、配列の要素へのデコイ（→ [sd-jwt.md](sd-jwt.md#設計判断の記録)）。mdoc の SHA-384・SHA-512 の digest、decoy digest、`expectedUpdate`（→ [mdoc.md](mdoc.md#設計判断の記録)）
 - ES256 以外の COSE のアルゴリズムと、P-256 以外の COSE_Key（起票予定: C-credential-formats-4）。CBOR の浮動小数点数・不定長・`undefined`（`Value` に型を持たない設計。→ [cose.md](cose.md#設計判断の記録)）。COSE_Sign、COSE_Mac、COSE_Encrypt、カウンター署名（→ [cose.md](cose.md#設計判断の記録)）

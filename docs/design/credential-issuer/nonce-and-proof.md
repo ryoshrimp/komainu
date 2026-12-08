@@ -5,7 +5,7 @@
 - 関連 crate: `komainu-vci`、`komainu-vc-http`、`komainu-jose`
 - 関連する設計書: [credential-issuer](README.md)、[metadata.md](metadata.md)、[credential-endpoint.md](credential-endpoint.md)、[keys §4.14 JWS の検証](../keys/README.md#414-jws-の検証)、[keys §4.19 DPoP の Proof の検証](../keys/README.md#419-dpop-の-proof-の検証)、チェックリスト [OpenID4VCI](../../security/oid4vci.md)
 
-ウォレットが鍵の所有を示す proof（`jwt` 形式）の鮮度を、`c_nonce` で確かめる。ナンスは HMAC で守った自己完結の文字列で、保存先を持たない。`ProofVerifier` は proof の JWT を、署名、ヘッダー、クレーム、ナンスの順に検査し、通った公開鍵を Credential の `cnf` に入れる値として返す。Key Attestation と `attestation` の proof の種類は → `credential-issuer/` の Key Attestation。
+ウォレットが鍵の所有を示す proof（`jwt` 形式）の鮮度を、`c_nonce` で確かめる。ナンスは HMAC で守った自己完結の文字列で、保存先を持たない。`ProofVerifier` は proof の JWT を、署名、ヘッダー、クレーム、ナンスの順に検査し、通った公開鍵を Credential の `cnf` に入れる値として返す。Key Attestation と `attestation` の proof の種類は [key-attestation.md](key-attestation.md) に書く。
 
 ## 振る舞いの決定
 
@@ -70,6 +70,6 @@
 
 ### proof の種類を `jwt` だけにする
 
-- 決めたこと: この文書で扱う proof は `jwt` で、`di_vp` は持たない（起票予定: C-security-1）。`x5c`、DID、`trust_chain` の鍵の解決も持たない（起票予定: C-security-2）。
+- 決めたこと: この文書で扱う proof は `jwt` で（`attestation` は [key-attestation.md](key-attestation.md) が扱う）、`di_vp` は持たない（起票予定: C-security-1）。`x5c`、DID、`trust_chain` の鍵の解決も持たない（起票予定: C-security-2）。
 - 理由: HAIP が使うのは `jwt` で、`jwk` ヘッダーの鍵なら外部の解決を持たずに検証できる。
 - 出どころ: #36、#39、PR #174

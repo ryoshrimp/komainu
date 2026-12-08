@@ -296,7 +296,7 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 
 ### 4.21 JWE の暗号化と復号
 
-`komainu-jose::jwe` は JWE の Compact Serialization（RFC 7516）の暗号化と復号、暗号化鍵（公開）と復号鍵（秘密）の型を持つ。鍵の保管、取得、キャッシュはしない。使う箇所は、JWT アクセストークンと JWT 形式の Introspection 応答の暗号化（[tokens](../tokens/encryption.md)）、リソースサーバーの `JwtVerifier` の復号（[resource-server §4.13](../resource-server/README.md#413-暗号化したアクセストークンの復号)）、OpenID4VCI の Credential Request と Credential Response の暗号化である（→ `credential-issuer/` の暗号化）。
+`komainu-jose::jwe` は JWE の Compact Serialization（RFC 7516）の暗号化と復号、暗号化鍵（公開）と復号鍵（秘密）の型を持つ。鍵の保管、取得、キャッシュはしない。使う箇所は、JWT アクセストークンと JWT 形式の Introspection 応答の暗号化（[tokens](../tokens/encryption.md)）、リソースサーバーの `JwtVerifier` の復号（[resource-server §4.13](../resource-server/README.md#413-暗号化したアクセストークンの復号)）、OpenID4VCI の Credential Request と Credential Response の暗号化である（→ [credential-issuer の Credential Request・Response の暗号化](../credential-issuer/encryption.md)）。
 
 #### アルゴリズムと形
 
@@ -333,7 +333,7 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 - `decrypt` と `decrypt_with_any` は `zip` を持つ JWE を `UnsupportedHeader("zip")` で拒否する。`DecryptOptions::allowed_zip` で許した値だけを、`decrypt_with_options` と `decrypt_with_any_options` で読める。
 - 伸長は、タグの検証が通った後にだけ行う。伸長後の平文の上限は `DecryptOptions::max_plaintext_len`（既定は `MAX_JWE_LEN`）で、`zip` がない JWE の復号後の平文にも同じ上限をかける。超えると `Malformed("plaintext too large")` で、伸長は上限を超えた時点で止める。DEFLATE として読めなければ `Malformed("zip")` である。DEFLATE のストリームの終わりより後ろのバイトは、捨てる（後ろのバイトも AES-GCM で認証されている）。
 - 圧縮の前後と伸長の前後の平文は `Zeroizing` に入れ、伸長に失敗したときの途中までの出力も消す。伸長器が内部で伸ばすバッファに残る複製は消せないので、rustdoc に書いてある。
-- 圧縮は暗号化の前に行うので、攻撃者が平文の一部を操れると、圧縮後の長さから中身が漏れうる（RFC 8725 §3.6）。`zip` を使うかどうかは、利用箇所が設定で決める。VCI では `zip_values` を設定したときだけ使う（→ `credential-issuer/` の暗号化）。アクセストークンと Introspection 応答は圧縮せず、`JwtVerifier` は圧縮した JWE を拒否する。
+- 圧縮は暗号化の前に行うので、攻撃者が平文の一部を操れると、圧縮後の長さから中身が漏れうる（RFC 8725 §3.6）。`zip` を使うかどうかは、利用箇所が設定で決める。VCI では `zip_values` を設定したときだけ使う（→ [credential-issuer の Credential Request・Response の暗号化](../credential-issuer/encryption.md)）。アクセストークンと Introspection 応答は圧縮せず、`JwtVerifier` は圧縮した JWE を拒否する。
 
 #### エラー
 
