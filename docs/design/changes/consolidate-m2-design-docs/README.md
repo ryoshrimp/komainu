@@ -292,6 +292,7 @@ M1 と同じ扱いにする。
 | `rfc9449.md` §9 の行、§7.1 の行の「`use_dpop_nonce` is not sent: the resource server has no nonce (§9)」、`### Out of scope` の「A nonce at the resource server」 | `Not implemented`（古い。RS の DPoP-Nonce は PR #190 で実装済み: `komainu-resource-server` の `DpopNonces`、`DpopConfig::with_nonces`、Credential Endpoint が使う） | §9 の行を `Met` にし、Notes に今の振る舞いを書く。§7.1 の行の該当の文を今の振る舞い（nonce を設定したとき `use_dpop_nonce` と `DPoP-Nonce` を返す）に直す。`### Out of scope` の項目を消す。Notes の旧文書へのリンクは T13 で付け替える | T12 | — |
 | `README.md`（`docs/security/`）の索引の OpenID4VCI の行の Open gaps | `#36` | 起票した Issue の番号 | §4.10 | — |
 | `oid4vci.md` 冒頭の「Issue #36 tracks OpenID4VCI as a whole…」の段落（3 文） | #36 が全体を追う説明 | 段落を消す（行ごとに Issue を持つので不要） | T12 | — |
+| `sd-jwt-vc.md` §2.2.1 の行の「`x5c` cannot be used with an external signer yet (#36)」 | 古い（鍵ストアの鍵で署名する `StoreCredentialSigner` は `x5c` を付ける。`UnsignedSdJwtVc::attach` はヘッダーに `x5c` を持つ JWS も受ける。付けられないのは `SigningKeyService::sign_jws` だけ） | 今の振る舞いに合わせて書き直し、`(#36)` を消す | T12 | — |
 | `haip.md` 冒頭の「Issue #39 tracks HAIP.」 | 閉じた #39 | 文を消す | T12 | — |
 | `wallet-attestation.md` 冒頭の「…, and the tracking issue is #39.」 | 閉じた #39 | 「, and the tracking issue is #39」を消す | T12 | — |
 | ルートの `README.md` の cnf の項の「The authorization server does not issue such tokens yet (DPoP, #32)」 | 古い（DPoP は実装済み） | 今の振る舞い（AS は DPoP トークンを発行し、`BearerLayer` の DPoP モードで受ける）に合わせて直す。`#32` を消す | T12 | — |
@@ -448,10 +449,10 @@ graph LR
 ### T12. チェックリストとルートの README
 
 - 依存: T11
-- 対象: `docs/security/README.md`、`docs/security/oid4vci.md`、`docs/security/rfc9449.md`、`docs/security/haip.md`、`docs/security/wallet-attestation.md`、`README.md`、`docs/design/README.md`、`candidates.md`
+- 対象: `docs/security/README.md`、`docs/security/oid4vci.md`、`docs/security/rfc9449.md`、`docs/security/haip.md`、`docs/security/sd-jwt-vc.md`、`docs/security/wallet-attestation.md`、`README.md`、`docs/design/README.md`、`candidates.md`
 - 内容: §4.9 の小節を英語で足す。§4.8 の「直すとき」が T12 の行を直し、候補 C-security-1〜3 を `candidates.md` に書く（Status を変える行は §4.10 で直すので、ここでは変えない）。ルートの `README.md` の `komainu-adapter-reqwest` の行に `StatusListAttestationCheck` を足す（§4.7）。M2 の対応表で、T8 が作った `haip-issuer-checklist/` の行の「新しい節」に `docs/security/README.md` の小節（`../security/README.md#...`）を追記し、§4.6 の #203 の行を足す
 - 完了条件: 既存の索引の表と、チェックリストの §4.8 で T12 が直す箇所以外が変わっていない
-- 検証: `python3 -I scripts/check_md_links.py README.md docs/security/*.md docs/design/README.md` が 0。`git diff --stat HEAD -- docs/security` が `README.md`、`oid4vci.md`、`rfc9449.md`、`haip.md`、`wallet-attestation.md` だけを挙げる。`cd site && npm ci && npm run build && npm run check:links` が 0
+- 検証: `python3 -I scripts/check_md_links.py README.md docs/security/*.md docs/design/README.md` が 0。`git diff --stat HEAD -- docs/security` が `README.md`、`oid4vci.md`、`rfc9449.md`、`haip.md`、`sd-jwt-vc.md`、`wallet-attestation.md` だけを挙げる。`cd site && npm ci && npm run build && npm run check:links` が 0
 
 ### T13. 旧文書の削除とリンクの付け替え
 
