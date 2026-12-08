@@ -77,7 +77,10 @@ impl CredentialConfiguration {
         })
     }
 
-    /// Sets `scope`, replacing an earlier value.
+    /// Sets `scope`, replacing an earlier value. If another configuration has the same value and
+    /// a different Credential Type (format and `vct` or `doctype`),
+    /// [`build`](crate::CredentialIssuerMetadataBuilder::build) returns
+    /// [`MetadataError::ScopeForSeveralCredentialTypes`](crate::MetadataError::ScopeForSeveralCredentialTypes).
     pub fn scope(mut self, scope: impl Into<String>) -> Self {
         self.scope = Some(scope.into());
         self
@@ -155,9 +158,13 @@ impl CredentialConfiguration {
     }
 
     /// The `scope`, if set.
-    #[cfg(feature = "credential-endpoint")]
     pub(crate) fn scope_value(&self) -> Option<&str> {
         self.scope.as_deref()
+    }
+
+    /// Whether both have the same format and the same `vct` or `doctype`.
+    pub(crate) fn same_credential_type(&self, other: &Self) -> bool {
+        self.format == other.format
     }
 
     /// The values of `credential_signing_alg_values_supported`, if set.

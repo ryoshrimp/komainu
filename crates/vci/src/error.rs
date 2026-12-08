@@ -38,6 +38,19 @@ pub enum MetadataError {
         #[source]
         source: ConfigurationError,
     },
+    /// Two credential configurations have the same `scope` but different Credential Types (format
+    /// and `vct` or `doctype`). HAIP 1.0 section 4.3: a scope value maps to one Credential Type.
+    #[error(
+        "scope {scope:?} is used by credential configurations {first:?} and {second:?}, which have different credential types"
+    )]
+    ScopeForSeveralCredentialTypes {
+        /// The shared scope value.
+        scope: String,
+        /// The id of the configuration that was added first.
+        first: String,
+        /// The id of the configuration that was added later.
+        second: String,
+    },
     /// `batch_size` is less than 2.
     #[error("batch_size must be 2 or more")]
     InvalidBatchSize,

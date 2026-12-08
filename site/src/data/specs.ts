@@ -327,14 +327,14 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'A wallet app is installed on millions of phones, so it cannot keep one shared secret. Instead the wallet provider vouches for each installed copy: it signs a short document (the Client Attestation) that holds the public key of that copy. When the wallet calls the authorization server, it sends the attestation and a second JWT signed with the private key of that copy, so the server knows the call comes from a copy that the provider vouches for.',
-            'komainu checks both JWTs for the clients you register, with the wallet provider\'s CA as the trust anchor of each one (attest_jwt_client_auth, and attest_jwt_client_auth_dpop to reuse the DPoP proof). It can hand out challenges, checks the status claim against a Token Status List, and binds refresh tokens to the key of the copy. Key attestation, the other HAIP items and the checks of a resource server are not part of it.',
+            'komainu checks both JWTs for the clients you register, with the wallet provider\'s CA as the trust anchor of each one (attest_jwt_client_auth, and attest_jwt_client_auth_dpop to reuse the DPoP proof). It can hand out challenges, checks the status claim against a Token Status List, and binds refresh tokens to the key of the copy. Key attestation and the checks of a resource server are not part of it, and the other HAIP items are in the HAIP checklist.',
           ],
           ja: [
             'ウォレットアプリは何百万台もの端末にインストールされるため、共有シークレットを 1 つ持たせることはできません。代わりに Wallet Provider がインストールされたコピーごとに保証します。そのコピーの公開鍵を含む短い文書（Client Attestation）に署名します。ウォレットが認可サーバーを呼ぶときは、この attestation と、そのコピーの秘密鍵で署名した 2 つめの JWT を送り、認可サーバーは、Provider が保証したコピーからの呼び出しだと確かめられます。',
-            'komainu は、登録されたクライアントについて 2 つの JWT を検証します。クライアントごとに Wallet Provider の CA をトラストアンカーとして設定します（attest_jwt_client_auth と、DPoP の Proof をそのまま使う attest_jwt_client_auth_dpop）。challenge の発行、status クレームの Token Status List での確認、Refresh Token のコピーの鍵への結び付けもします。Key Attestation、HAIP のほかの項目、リソースサーバー側の確認は対象外です。',
+            'komainu は、登録されたクライアントについて 2 つの JWT を検証します。クライアントごとに Wallet Provider の CA をトラストアンカーとして設定します（attest_jwt_client_auth と、DPoP の Proof をそのまま使う attest_jwt_client_auth_dpop）。challenge の発行、status クレームの Token Status List での確認、Refresh Token のコピーの鍵への結び付けもします。Key Attestation とリソースサーバー側の確認は対象外で、HAIP のほかの項目は HAIP のチェックリストにあります。',
           ],
         },
-        related: ['rfc7523', 'oid4vci', 'status-list'],
+        related: ['rfc7523', 'oid4vci', 'status-list', 'haip'],
         guides: [],
       },
       {
@@ -571,6 +571,28 @@ export const specGroups: SpecGroup[] = [
           ],
         },
         related: ['rfc9728', 'rfc8414', 'iso18013-5', 'wallet-attestation'],
+        guides: [],
+      },
+      {
+        id: 'haip',
+        numbers: ['HAIP 1.0'],
+        urls: ['https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html'],
+        title: { en: 'OpenID4VC High Assurance Interoperability Profile', ja: 'OpenID4VC High Assurance Interoperability Profile' },
+        summary: {
+          en: 'A profile that narrows OpenID4VCI and OpenID4VP to the choices that wallets, issuers and verifiers need for credentials with a high level of security.',
+          ja: '高い安全性が求められる Credential のために、ウォレット、Credential Issuer、Verifier が選ぶ方法を OpenID4VCI と OpenID4VP から絞り込んだプロファイルです。',
+        },
+        plain: {
+          en: [
+            'OpenID4VCI (issuing) and OpenID4VP (presenting) leave many choices open, so two products that both follow them may still not work together. HAIP closes most of them for SD-JWT VC and mdoc credentials: which key proofs, which signature algorithms, how the wallet authenticates, which sender constraint to use. Wallets, issuers and verifiers that follow HAIP can be expected to work together.',
+            'komainu has a checklist of the HAIP requirements that concern a credential issuer and its authorization server, with the status of each. SD-JWT VC and mdoc can both be issued from one authorization. komainu covers the issuing side only: the requirements of wallets, verifiers and OpenID4VP are out of the checklist. Signed Credential Issuer Metadata is a gap. The FAPI 2.0 Security Profile provisions are partially met: the rest of FAPI 2.0 is not done yet.',
+          ],
+          ja: [
+            'OpenID4VCI（発行）と OpenID4VP（提示）は選択の余地が多く残っているため、どちらも仕様に従う製品同士でも、そのままでは連携できないことがあります。HAIP は SD-JWT VC と mdoc の Credential について、その多くを決めます。使える鍵の証明（key proof）、署名アルゴリズム、ウォレットの認証方法、使う送信者制約などです。HAIP に従うウォレット、Credential Issuer、Verifier は、連携できることが期待できます。',
+            'komainu には、Credential Issuer とその認可サーバーに関わる HAIP の要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。SD-JWT VC と mdoc は、1 回の認可でどちらも発行できます。komainu が扱うのは発行側だけで、ウォレット、Verifier、OpenID4VP の要件はチェックリストの対象外です。署名付き Credential Issuer Metadata は未対応です。FAPI 2.0 Security Profile の規定は一部だけ満たしています。FAPI 2.0 の残りは、まだ対応していません。',
+          ],
+        },
+        related: ['oid4vci', 'wallet-attestation', 'sd-jwt-vc', 'iso18013-5'],
         guides: [],
       },
       {

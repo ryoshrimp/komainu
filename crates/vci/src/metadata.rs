@@ -434,8 +434,10 @@ impl CredentialIssuerMetadataBuilder {
 
     /// Checks everything and returns the metadata, or the first error found: the issuer, the
     /// authorization servers in order, the issuer's display, the presence of a configuration, then
-    /// each configuration in order (its id, then its own checks), then the batch size, then the encryption settings (a response encryption needs a
-    /// request encryption; the `enc_values` and `alg_values` are not empty).
+    /// each configuration in order (its id, then its own checks, then its `scope` against the
+    /// earlier configurations: two configurations with the same `scope` must have the same format
+    /// and `vct` or `doctype`), then the batch size, then the encryption settings (a response
+    /// encryption needs a request encryption; the `enc_values` and `alg_values` are not empty).
     ///
     /// # Errors
     ///
@@ -471,6 +473,17 @@ impl CredentialIssuerMetadataBuilder {
                     id: id.clone(),
                     source,
                 })?;
+            if let Some(scope) = configuration.scope_value()
+                && let Some((first, _)) = self.configurations[..i].iter().find(|(_, other)| {
+                    other.scope_value() == Some(scope) && !other.same_credential_type(configuration)
+                })
+            {
+                return Err(MetadataError::ScopeForSeveralCredentialTypes {
+                    scope: scope.to_owned(),
+                    first: first.clone(),
+                    second: id.clone(),
+                });
+            }
         }
         if self.batch_size.is_some_and(|n| n < 2) {
             return Err(MetadataError::InvalidBatchSize);

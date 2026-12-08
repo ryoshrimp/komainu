@@ -291,6 +291,8 @@ mod e2e {
         /// Appended at the end of the file.
         pub extra: String,
         pub key_attestation_anchors: bool,
+        /// The scope of `client` (`read` when `None`).
+        pub client_scope: Option<String>,
     }
 
     impl Issuer {
@@ -362,7 +364,7 @@ mod e2e {
             cli(&config, &["user", "create", "alice"], Some(PASSWORD));
             let base = format!("http://{listen}");
             let audience = format!("{base}/credential");
-            let make_client = |name: &str, bound: &str, extra: &[&str]| {
+            let make_client = |name: &str, scope: &str, bound: &str, extra: &[&str]| {
                 let mut args = vec![
                     "client",
                     "create",
@@ -373,7 +375,7 @@ mod e2e {
                     "--grant-type",
                     "authorization_code",
                     "--scope",
-                    "read",
+                    scope,
                     "--skip-consent",
                     "--access-token-audience",
                     &audience,
@@ -384,14 +386,21 @@ mod e2e {
                 let out = cli(&config, &args, None);
                 (field(&out, "client_id"), field(&out, "client_secret"))
             };
-            let client = make_client("wallet", "true", &["--grant-type", "client_credentials"]);
+            let client = make_client(
+                "wallet",
+                options.client_scope.as_deref().unwrap_or("read"),
+                "true",
+                &["--grant-type", "client_credentials"],
+            );
             let unbound_client = make_client(
                 "wallet-unbound",
+                "read",
                 "false",
                 &["--grant-type", "client_credentials"],
             );
             let details_client = make_client(
                 "wallet-details",
+                "read",
                 "true",
                 &["--authorization-details-types", "openid_credential"],
             );
@@ -495,6 +504,15 @@ mod e2e {
 
         /// A DPoP-bound access token of `alice` from the authorization code flow.
         pub async fn token(&self, details: Option<&str>) -> (String, SigningKey, Value) {
+            self.token_with_scope(details, "read").await
+        }
+
+        /// Like `token`, asking for `scope`.
+        pub async fn token_with_scope(
+            &self,
+            details: Option<&str>,
+            scope: &str,
+        ) -> (String, SigningKey, Value) {
             let (client_id, secret) = if details.is_some() {
                 &self.details_client
             } else {
@@ -505,7 +523,7 @@ mod e2e {
                 ("response_type", "code"),
                 ("client_id", client_id.as_str()),
                 ("redirect_uri", REDIRECT_URI),
-                ("scope", "read"),
+                ("scope", scope),
                 ("state", "xyz"),
                 ("code_challenge", &challenge),
                 ("code_challenge_method", "S256"),
@@ -860,8 +878,13 @@ async fn issues_sd_jwt_vc_and_mdoc_with_dpop_bound_tokens_batch_notification_and
     let issuer = Issuer::start(&Options {
         issuer: "batch_size = 2\ndeferred = true\nnotification = true\n".to_owned(),
         configurations: format!(
-            "{SD_JWT_CONFIGURATION}{MDOC_CONFIGURATION}{LATE_CONFIGURATION}{NODATA_CONFIGURATION}"
+            "{SD_JWT_CONFIGURATION}{}{}{}",
+            MDOC_CONFIGURATION.replace("scope = \"read\"", "scope = \"mdl\""),
+            LATE_CONFIGURATION.replace("scope = \"read\"", "scope = \"late\""),
+            NODATA_CONFIGURATION.replace("scope = \"read\"", "scope = \"nodata\"")
         ),
+        extra: "\n[[scopes]]\nname = \"mdl\"\ndescription = \"mDL\"\n\n[[scopes]]\nname = \"late\"\ndescription = \"Late\"\n\n[[scopes]]\nname = \"nodata\"\ndescription = \"No data\"\n".to_owned(),
+        client_scope: Some("read mdl late nodata".to_owned()),
         ..Options::default()
     })
     .await;
@@ -869,7 +892,7 @@ async fn issues_sd_jwt_vc_and_mdoc_with_dpop_bound_tokens_batch_notification_and
     issuer.set_data("mdl", &Issuer::mdoc_claims(), false);
     issuer.set_data("late", &Issuer::sd_jwt_claims(), true);
     // No row for "nodata": the Credential is refused.
-    let (token, key, _) = issuer.token(None).await;
+    let (token, key, _) = issuer.token_with_scope(None, "read mdl late nodata").await;
     let holder = komainu_jose::SigningKey::generate_es256().unwrap();
 
     // SD-JWT VC, one key.
@@ -1019,6 +1042,94 @@ async fn issues_sd_jwt_vc_and_mdoc_with_dpop_bound_tokens_batch_notification_and
         .await;
     assert_eq!(status, 200, "{body}");
     assert!(body["credentials"][0]["credential"].as_str().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn combined_issuance_issues_sd_jwt_vc_and_mdoc_from_one_authorization() {
+    use e2e::*;
+    use serde_json::json;
+    let issuer = Issuer::start(&Options {
+        configurations: format!(
+            "{}{}",
+            SD_JWT_CONFIGURATION.replace("scope = \"read\"", "scope = \"pid\""),
+            MDOC_CONFIGURATION.replace("scope = \"read\"", "scope = \"mdl\"")
+        ),
+        extra: "\n[[scopes]]\nname = \"pid\"\ndescription = \"PID\"\n\n[[scopes]]\nname = \"mdl\"\ndescription = \"mDL\"\n".to_owned(),
+        client_scope: Some("pid mdl".to_owned()),
+        ..Options::default()
+    })
+    .await;
+    issuer.set_data("pid", &Issuer::sd_jwt_claims(), false);
+    issuer.set_data("mdl", &Issuer::mdoc_claims(), false);
+    let holder = komainu_jose::SigningKey::generate_es256().unwrap();
+
+    // Issues one Credential for `request` and checks it: `sd_jwt` tells the format.
+    let issue = |token: String,
+                 key: komainu_jose::SigningKey,
+                 mut request: serde_json::Value,
+                 sd_jwt: bool| {
+        let (issuer, holder) = (&issuer, &holder);
+        async move {
+            request["proofs"] = json!({ "jwt": [issuer.proof(holder, None).await] });
+            let (status, body) = issuer
+                .post_json("/credential", &token, &key, &request)
+                .await;
+            assert_eq!(status, 200, "{body}");
+            let credential = body["credentials"][0]["credential"].as_str().unwrap();
+            if sd_jwt {
+                assert_eq!(
+                    sd_jwt_payload(credential)["vct"],
+                    "https://issuer.example/pid"
+                );
+            } else {
+                let mdoc = e2e_base64(credential);
+                assert!(mdoc.windows(10).any(|w| w == b"1990-01-31"));
+            }
+        }
+    };
+
+    // Scene 1: one authorization with `scope=pid mdl`, then both Configurations.
+    let (token, key, _) = issuer.token_with_scope(None, "pid mdl").await;
+    issue(
+        token.clone(),
+        key.clone(),
+        json!({ "credential_configuration_id": "pid" }),
+        true,
+    )
+    .await;
+    issue(
+        token,
+        key,
+        json!({ "credential_configuration_id": "mdl" }),
+        false,
+    )
+    .await;
+
+    // Scene 2: one authorization with two `authorization_details`, then each identifier.
+    let details = json!([
+        { "type": "openid_credential", "credential_configuration_id": "pid" },
+        { "type": "openid_credential", "credential_configuration_id": "mdl" },
+    ])
+    .to_string();
+    let (token, key, response) = issuer.token(Some(&details)).await;
+    let granted = response["authorization_details"].as_array().unwrap();
+    assert_eq!(granted.len(), 2, "{response}");
+    for detail in granted {
+        let ids = detail["credential_identifiers"].as_array().unwrap();
+        assert!(!ids.is_empty(), "{detail}");
+        let sd_jwt = match detail["credential_configuration_id"].as_str().unwrap() {
+            "pid" => true,
+            "mdl" => false,
+            other => panic!("unexpected configuration {other}"),
+        };
+        issue(
+            token.clone(),
+            key.clone(),
+            json!({ "credential_identifier": ids[0] }),
+            sd_jwt,
+        )
+        .await;
+    }
 }
 
 fn e2e_base64(text: &str) -> Vec<u8> {
@@ -1374,7 +1485,11 @@ async fn credential_offer_create_prints_by_value_and_by_reference_offers() {
     use e2e::*;
     let issuer = Issuer::start(&Options {
         issuer: format!("issuer_state_secret = \"{ISSUER_STATE_SECRET}\"\n"),
-        configurations: format!("{SD_JWT_CONFIGURATION}{MDOC_CONFIGURATION}"),
+        configurations: format!(
+            "{SD_JWT_CONFIGURATION}{}",
+            MDOC_CONFIGURATION.replace("scope = \"read\"", "scope = \"mdl\"")
+        ),
+        extra: "\n[[scopes]]\nname = \"mdl\"\ndescription = \"mDL\"\n".to_owned(),
         ..Options::default()
     })
     .await;

@@ -8,25 +8,26 @@ the Wallet Attestation items of [HAIP 1.0](https://openid.net/specs/openid4vc-hi
 §4.4.1 that concern an issuer, and says whether komainu meets them. The draft is still in progress, so
 the checklist is for draft-12 only.
 
-- Checked on: 2026-12-06, against the code at the commit that adds this file.
+- Checked on: 2026-12-06, against the code at the commit that adds this file. The rows marked Gap and Partially met, and all links, were re-checked on 2026-12-07.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
 - Design notes: [Wallet Attestation design](../design/changes/wallet-attestation/README.md).
 - See also: the [RFC 9449 checklist](rfc9449.md) (DPoP, used by the combined mode), the
   [Token Status List checklist](status-list.md) (the `status` claim), the [RFC 9126 checklist](rfc9126.md)
-  (PAR), the [OpenID4VCI checklist](oid4vci.md) and the [RFC 7800 checklist](rfc7800.md) (`cnf`).
+  (PAR), the [OpenID4VCI checklist](oid4vci.md), the [RFC 7800 checklist](rfc7800.md) (`cnf`) and the
+  [HAIP 1.0 checklist](haip.md).
 
 `Status` is one of:
 
 - `Met`: komainu does it. `Notes` points to the code or to a design document.
 - `Met when configured`: komainu does it when the operator sets it up. `Notes` says how.
-- `Partially met`: komainu does part of it. `Notes` says which part.
+- `Partially met`: komainu does part of it. `Notes` says which part. For a SHOULD, it ends with `The rest is tracked by #n.`
+- `Gap (#n)`: komainu does not do it. Issue #n tracks it.
 - `Not implemented`: komainu does not do it. The requirement is optional (MAY), or it is outside this
   change (`Notes` says which).
 - `Not applicable`: the requirement is for a client, a Client Attester or an ecosystem.
 
-Out of this checklist: the other items of HAIP,
-the CWT form of a Status List Token, and the checks of a resource server. The tracking issue is #39.
+Out of this checklist: the CWT form of a Status List Token and the checks of a resource server. The other items of HAIP are in the [HAIP 1.0 checklist](haip.md), and the tracking issue is #39.
 
 Wallet Attestation is off until `[wallet_attestation].clients` (or `KomainuBuilder::wallet_attestation`)
 names at least one wallet and its trust anchors. A wallet is registered by the administrator with its
@@ -90,9 +91,9 @@ names at least one wallet and its trust anchors. A wallet is registered by the a
 | §8 | MUST: `dpop_signing_alg_values_supported` when the combined mode is supported | Met when configured | The DPoP feature publishes it (the `[dpop]` section). The combined mode needs a client registered with `_dpop` and DPoP configured |
 | §9 | The client registers `token_endpoint_auth_method` with the two values | Met | The administrator registers the wallet with `komainu client create --type confidential --auth-method attest_jwt_client_auth[_dpop] --client-id <id>`. A wallet that is not registered is not accepted |
 | §10.3 | MUST: a refresh token is bound to the Client Instance Key, and a refresh needs a client authentication with the same key | Met | The thumbprint of the `cnf` key is stored with the token (`refresh_tokens.instance_jkt`). The token is sender-constrained, so it is not rotated. A refresh authenticated with another key is rejected ([refresh_token.rs](../../crates/domain/src/token/refresh_token.rs), [mod.rs](../../crates/application/src/token/mod.rs)). The refresh request authenticates with the attestation like any other |
-| §10.4 | RECOMMENDED: bind other artifacts (the authorization code) to the key | Not implemented | Only the refresh token is bound. The code is bound by PKCE and, when a DPoP key is used, by `dpop_jkt` |
+| §10.4 | RECOMMENDED: bind other artifacts (the authorization code) to the key | Gap (#206) | Only the refresh token is bound. The code is bound by PKCE and, when a DPoP key is used, by `dpop_jkt` |
 | §10.7 | MUST: check `iat` first, then the `jti` | Met | See §7.2 |
-| §10.8 | SHOULD: a way to find the Client Attester's key (`x5c`, `kid` with `jku`, or the client's metadata) | Partially met | `x5c` with the per-client trust anchors. A `kid` with `jku`, or a key in the client metadata, is not supported |
+| §10.8 | SHOULD: a way to find the Client Attester's key (`x5c`, `kid` with `jku`, or the client's metadata) | Partially met | `x5c` with the per-client trust anchors. A `kid` with `jku`, or a key in the client metadata, is not supported. The rest is tracked by #205. |
 | §12.1 | SHOULD: detect a replay | Met | `jti` storage, and the challenge when it is on. A challenge is not single use; the replay protection is the `jti` |
 | §12.1 | SHOULD: a freshness check with `iat` or a challenge | Met | `iat` window, optional challenge, `max_attestation_age_secs` |
 | §12.2 | SHOULD: digital signatures, not MAC | Met | Only `ES256` and `RS256` |
