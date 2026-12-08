@@ -33,12 +33,12 @@
 - `issuance_time` と `issuance_time_secs`（[issuance-time.md](issuance-time.md#サーバーの設定)）。
 - `nonce_secret` と `issuer_state_secret` は、空か、標準の base64 で 32 バイト以上でなければならない。空なら起動のたびに乱数の鍵を作り、警告を出す（複数のインスタンスで共有されない）。有効期間は、`nonce_ttl_secs` が 1〜3600（既定 300）、`issuer_state_ttl_secs` が 1〜2592000（既定 86400）、`offer_ttl_secs` が 1〜86400（既定 600）である。
 - 暗号化の設定（[encryption.md](encryption.md#サーバーの設定)）。`request_encryption.keys` は JWK Set のファイルで、鍵が 1 つ以上、すべてが `kid`（一意）と秘密の成分 `d` を持つ P-256 の EC 鍵で、`alg` は `ECDH-ES`（省略時）、`ECDH-ES+A128KW`、`ECDH-ES+A256KW` のどれかである（公開の成分 `x`・`y` を書くなら `d` と一致する）。`enc_values` が空なら `A128GCM` と `A256GCM` である。`response_encryption.keys` は指定できない。
-- 構成の `claims` の `path` は、空でない文字列の並びで、`dc+sd-jwt` は 1 つ以上、`mso_mdoc` は `[名前空間, 要素]` の 2 つである。配列の添字や `null` は扱わない（起票予定: C-credential-issuer-7）。
+- 構成の `claims` の `path` は、空でない文字列の並びで、`dc+sd-jwt` は 1 つ以上、`mso_mdoc` は `[名前空間, 要素]` の 2 つである。配列の添字や `null` は扱わない（#238）。
 - `[credential_issuer.status_list]` は、`bits` が 1・2・4・8、`list_size` が 8〜16777216 で `list_size × bits` が 8 の倍数、`ttl_secs` が 1 以上、`validity_secs` が `ttl_secs` より大きい。範囲は `komainu-status-list` の検査と同じで、ライブラリより先に起動時に同じ理由で拒む。
 
 ### クレームの保存と `credential-data`
 
-- クレームは、ユーザー（アクセストークンの `sub`）と構成の ID ごとに、JSON のオブジェクト、「発行できる状態か」（`ready`）、更新時刻を 1 行で保存する。ユーザーへの外部キーは張らず、ユーザーを削除しても行は残るので、`credential-data delete` で消す（起票予定: C-credential-issuer-6）。
+- クレームは、ユーザー（アクセストークンの `sub`）と構成の ID ごとに、JSON のオブジェクト、「発行できる状態か」（`ready`）、更新時刻を 1 行で保存する。ユーザーへの外部キーは張らず、ユーザーを削除しても行は残るので、`credential-data delete` で消す（#237）。
 - 発行のとき、データソースは次のように答える。トークンに `sub` がない（クライアントクレデンシャル）、構成が設定にない、行がない、は拒否（400 `credential_request_denied`）である。データベースの失敗と、保存したクレームを Credential にできない失敗は 500 で、クレームの値はログに出さない。`ready` でない行は、Deferred が有効なら保留（5 秒後に再度）、無効なら拒否（障害ではなく、まだ発行できないデータへの要求として警告ログを出す）である。Deferred の要求も同じ手順で、行が `ready` になっていれば発行する。
 - SD-JWT VC のクレームは、トップレベルに `vct`、`vct#integrity`、`iss`、`sub`、`iat`、`nbf`、`exp`、`cnf`、`status` を置けない（Credential の組み立てが付けるため。CLI が拒む）。発行のとき、トップレベルのクレームはすべて選択的開示にする。`sub` は付けない。HAIP の PID は `sub` を持たず、ユーザーの識別子を Credential に漏らさないためである。
 - mdoc のクレームは `{ "<名前空間>": { "<要素>": 値 } }` で、名前空間と要素が 1 つ以上ずつ要る。値は CBOR に写す。文字列、真偽値、`null`、配列、オブジェクト（文字列キーの map）はそのまま、整数は整数、小数は浮動小数点にする。`{"$full_date": "YYYY-MM-DD"}` はタグ 1004 の文字列、`{"$tdate": "<RFC 3339>"}` はタグ 0 の文字列、`{"$bytes": "<base64url>"}` はバイト列にする。`$` で始まるキーを 1 つだけ持つオブジェクトを特別扱いし、知らない `$` のキーは CLI が拒む。
@@ -89,7 +89,7 @@
 
 - 決めたこと: クレームをデータベースの 1 つの表に持ち、CLI で作成、確認、更新する。`sub` は Credential に付けない。
 - 理由: `sub` を付けない理由は、ユーザーの識別子を Credential に漏らさないためである。表の形に関する理由の記録はない。
-- 対応しないもの: ユーザーを消したときに行を連動して消すこと（範囲外。起票予定: C-credential-issuer-6）。
+- 対応しないもの: ユーザーを消したときに行を連動して消すこと（範囲外。#237）。
 - 出どころ: #39、PR #190
 
 ### `issuer_state` を自己完結の値にする

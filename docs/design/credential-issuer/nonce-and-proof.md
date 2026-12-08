@@ -23,7 +23,7 @@
 - `POST {nonce_endpoint}` に 200 と `{"c_nonce":"<76 文字>"}` を返す。`Content-Type: application/json;charset=UTF-8`、`Cache-Control: no-store`、`Access-Control-Allow-Origin: *` を付ける。本文は読まない。`GET` は 405 である。
 - パスは識別子から導いたもの（[metadata.md](metadata.md#識別子と-url)）で、`nonce_router`（`komainu-vc-http`）が配信する。メタデータが `nonce_endpoint` を載せるのは、鍵の束縛を持つ構成があるときだけで、その構成があるときは `nonce_router` も載せる。
 - 乱数の取得に失敗したときは 500 で、本文は空である。
-- 応答に `DPoP-Nonce` は付けない（起票予定: C-security-3）。
+- 応答に `DPoP-Nonce` は付けない（#249）。
 
 ### proof の検証
 
@@ -32,7 +32,7 @@
 1. 要求した構成が存在し、鍵の束縛を持つ。なければ `unknown_credential_configuration`、鍵の束縛がなければ `invalid_credential_request`（`KeyBindingNotSupported`）。
 2. proof が 8192 バイト（`jws::DEFAULT_MAX_TOKEN_LEN`）以下であること。超えれば署名を検証せずに `invalid_proof` である。
 3. `jws::peek_header` でヘッダーを読み、`alg` が構成の `proof_signing_alg_values_supported`（`ES256`、`RS256` のうち宣言したもの）にあること。
-4. `kid` を持たないこと（`kid` の禁止は jose でなく vci が見る。jose は DPoP の Proof で `kid` を許すため）。`jwt` の proof は `jwk` ヘッダーの鍵で署名する。`x5c` や DID の解決は行わない（起票予定: C-security-2）。
+4. `kid` を持たないこと（`kid` の禁止は jose でなく vci が見る。jose は DPoP の Proof で `kid` を許すため）。`jwt` の proof は `jwk` ヘッダーの鍵で署名する。`x5c` や DID の解決は行わない（#248）。
 5. `jws::verify_embedded_jwk` で、`typ` が `openid4vci-proof+jwt` であること（jose が照合する）と、`jwk` ヘッダーの公開鍵で署名が通ること。秘密鍵のパラメーターを含む `jwk` は拒む。jose は `x5c`・`x5u`・`jku` のヘッダーも拒む（鍵の出どころを 1 つにするため）。
 6. クレームを読む。`aud` は文字列で、Issuer の識別子と等しい。配列は受けない（Appendix F.1 は「Credential Issuer の識別子」とだけ書き、RFC 7519 の配列は使わない）。`iat` は整数である。`iss` は任意で、あればアクセストークンの `client_id` と等しい。`nonce` は必須である（仕様は `nonce_endpoint` を任意とするが、鍵の束縛を持つ構成では再送を防ぐため、必ずナンスを求める。ないときは `invalid_proof`）。`iat` は小数を受け付けない。
 7. ナンスを検査する。`iat` は、ナンスの発行時刻から許容幅（leeway）を引いた時刻以上、現在時刻に許容幅を足した時刻以下である。許容幅は既定 60 秒で、0〜300 秒に設定できる。
@@ -70,6 +70,6 @@
 
 ### proof の種類を `jwt` だけにする
 
-- 決めたこと: この文書で扱う proof は `jwt` で（`attestation` は [key-attestation.md](key-attestation.md) が扱う）、`di_vp` は持たない（起票予定: C-security-1）。`x5c`、DID、`trust_chain` の鍵の解決も持たない（起票予定: C-security-2）。
+- 決めたこと: この文書で扱う proof は `jwt` で（`attestation` は [key-attestation.md](key-attestation.md) が扱う）、`di_vp` は持たない（#247）。`x5c`、DID、`trust_chain` の鍵の解決も持たない（#248）。
 - 理由: HAIP が使うのは `jwt` で、`jwk` ヘッダーの鍵なら外部の解決を持たずに検証できる。
 - 出どころ: #36、#39、PR #174

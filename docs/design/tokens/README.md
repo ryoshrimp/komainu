@@ -50,7 +50,7 @@
 - DPoP の Proof の署名アルゴリズムは ES256 と RS256 だけである。`komainu-jose` がほかを扱わない
 - `dpop_bound_access_tokens` のクライアントの Proof を `/par` で必須にしない。強制は `/token` で行う
 - 相互 TLS による結び付け（RFC 8705、`cnf.x5t#S256`）。#40
-- DPoP の Proof の失敗を監査に残さない。メトリクスのエラーコード別の数だけで数える（起票予定: C-tokens-1）
+- DPoP の Proof の失敗を監査に残さない。メトリクスのエラーコード別の数だけで数える（#221）
 
 ## 3. 構成
 
@@ -396,7 +396,7 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 - nonce は `dpop.nonce_secret` を設定したときだけ使う（既定は空で無効）。値は、発行時刻（Unix 秒、8 バイト）と、その時刻と文脈の文字列に対する HMAC-SHA256 の先頭 16 バイトをつなげた base64url で、状態を持たない。タグは定数時間で比べ、時刻は `dpop.nonce_lifetime_secs`（既定 300 秒、10〜3600）前から 5 秒先までを有効とする。秘密値を変えると発行済みの nonce は無効になり、クライアントは `use_dpop_nonce` を受けて再送する。秘密値は 32 バイト以上で、`signing.encryption_key` と同じ形式（標準の base64）なので `komainu key generate-encryption-key` の出力を使える。
 - nonce が有効なとき、Proof に nonce がないか無効なら 400 `use_dpop_nonce` と新しい `DPoP-Nonce` を返す。`jti` を記録する前に確かめるので、nonce を取りに来るだけの最初の要求は `jti` を使わない。Proof のない要求には nonce を求めない（Proof が要るかどうかは `dpop_bound_access_tokens` で決まる）。成功と失敗のどちらの応答にも新しい `DPoP-Nonce` を付ける。
 - ブラウザから使えるように、CORS のプリフライトは `Access-Control-Allow-Headers` に `DPoP` を含め、`/token` の応答は `Access-Control-Expose-Headers: DPoP-Nonce` を付ける。プリフライトは `/token` と `/revoke` で共用なので `/revoke` にも `DPoP` の許可が付くが、害はない。
-- Proof の失敗はメトリクスのエラーコード（`invalid_dpop_proof`、`use_dpop_nonce`）で数え、監査には残さない（起票予定: C-tokens-1）。
+- Proof の失敗はメトリクスのエラーコード（`invalid_dpop_proof`、`use_dpop_nonce`）で数え、監査には残さない（#221）。
 
 #### 発行と結び付け
 
@@ -671,5 +671,5 @@ RS の鍵を DB の登録簿に持つこと、暗号化する RS を含む audie
 | アクセストークンの有効期間をクライアントごとに持たせるかを決める | #144 |
 | ~~JWT アクセストークンと JWT 形式の Introspection 応答の暗号化に対応するかを決める~~ 解決: 対応した（[encryption.md](encryption.md)） | #145 |
 | JWT アクセストークンの `authorization_details` を、トークンの audience に関係する要素だけに絞る（RFC 9396 §9.1 の RECOMMENDED）。`locations` のない要素の扱いも決める | #171 |
-| DPoP の Proof の失敗（`invalid_dpop_proof`、`use_dpop_nonce`）を監査に残すかを決める。今はメトリクスのエラーコード別の数だけを残す。PKCE の失敗（#97）、`/par` の失敗（C-core-1）と合わせて考える（起票予定: C-tokens-1） | C-tokens-1 |
+| DPoP の Proof の失敗（`invalid_dpop_proof`、`use_dpop_nonce`）を監査に残すかを決める。今はメトリクスのエラーコード別の数だけを残す。PKCE の失敗（#97）、`/par` の失敗（#219）と合わせて考える | #221 |
 | 相互 TLS による結び付け（RFC 8705）。`cnf.x5t#S256` は値として読むだけで、証明書との照合はしない | #40 |

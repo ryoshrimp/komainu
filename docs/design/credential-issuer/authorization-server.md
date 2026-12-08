@@ -79,7 +79,7 @@ Credential Issuer と組む認可サーバーに必要な、VC 固有の機能�
 ### 匿名のウォレットを受けない
 
 - 決めたこと: Pre-Authorized Code グラントにも、登録済みのクライアントの認証を求める。コードは発行時にクライアントに束縛してもしなくてもよい。AS メタデータの `pre-authorized_grant_anonymous_access_supported` は `false` である。
-- 理由: 理由の記録はない。匿名を受けるかは決めていない（起票予定: C-credential-issuer-2）。
+- 理由: 理由の記録はない。匿名を受けるかは決めていない（#234）。
 - 出どころ: #36、PR #182
 
 ### pre-authorized_code の再使用でグラントを失効させる

@@ -54,10 +54,10 @@
 - Wallet Attestation の範囲外（[Wallet Attestation](wallet-attestation.md)）
   - 未登録のウォレットの自動受け入れ。製品ごとに `client_id` を事前に登録する
   - `komainu-resource-server` 側の attestation の検証
-  - CWT 形式の Status List Token の取得（起票予定: C-clients-1）と、証明書チェーンの失効の確認（CRL、OCSP。起票予定: C-clients-2）
+  - CWT 形式の Status List Token の取得（#222）と、証明書チェーンの失効の確認（CRL、OCSP。#223）
   - 成功の応答への `OAuth-Client-Attestation-Challenge` ヘッダーの付与（draft の MAY で、必要がない）
   - 失効と Introspection での `DPoP` ヘッダーの受け付け。結合モードはトークンエンドポイントと PAR だけで使える
-  - パスのない URL（`https://wallet.example` など）の `client_id`（起票予定: C-clients-3）
+  - パスのない URL（`https://wallet.example` など）の `client_id`（#224）
   - トラストアンカーの DB への保存と CLI での管理。設定ファイルで持つ
   - Client Attester の鍵を `kid` と `jku`、クライアントのメタデータで見つけること（#205）、認可コードのインスタンス鍵への結び付け（#206）
 
@@ -525,6 +525,6 @@ Wallet Attestation の認証は内蔵の方式にせず、`ExtensionClientAuth` 
 | アサーション認証の複数方式の併用と `client_id` の不一致を `invalid_client` にするかを決める | #136 |
 | Client Attester の鍵を `kid` と `jku`、クライアントのメタデータで解決する（Attestation-Based Client Authentication §10.8） | #205 |
 | 認可コードなどをクライアントインスタンスの鍵に結び付ける（同 §10.4） | #206 |
-| CWT 形式の Status List Token による Wallet Attestation の失効の確認に対応するかを決める。今は JWT 形式だけを取得する（起票予定: C-clients-1） | C-clients-1 |
-| Wallet Attestation の証明書チェーンの失効の確認（CRL、OCSP）に対応するかを決める。今はトラストアンカーへの検証だけで、チェーンの失効は見ない（起票予定: C-clients-2） | C-clients-2 |
-| パスのない URL の `client_id`（`https://wallet.example` など）を管理者の登録で使えるようにするかを決める。今は `ClientId` の規則により、パスが空の https の URL は登録できない（起票予定: C-clients-3） | C-clients-3 |
+| CWT 形式の Status List Token による Wallet Attestation の失効の確認に対応するかを決める。今は JWT 形式だけを取得する | #222 |
+| Wallet Attestation の証明書チェーンの失効の確認（CRL、OCSP）に対応するかを決める。今はトラストアンカーへの検証だけで、チェーンの失効は見ない | #223 |
+| パスのない URL の `client_id`（`https://wallet.example` など）を管理者の登録で使えるようにするかを決める。今は `ClientId` の規則により、パスが空の https の URL は登録できない | #224 |

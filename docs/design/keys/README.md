@@ -457,7 +457,7 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 ### JWE の対応を ECDH-ES・RSA-OAEP-256 と AES-GCM に絞る
 
 - 決めたこと: `alg` は `ECDH-ES`、`ECDH-ES+A128KW`、`ECDH-ES+A256KW`（P-256 だけ）、`RSA-OAEP-256`、`enc` は `A128GCM`、`A256GCM` だけを受け付ける。`A128CBC-HS256` などの CBC-HMAC 系の `enc` は実装しない（RFC 7518 では実装必須だが、見送った）。そのため、RFC 9701 で `enc` を省いた登録（既定値が `A128CBC-HS256`）は拒否する。`crit` は拒否する。JWE JSON Serialization と複数の受信者、P-384・P-521・X25519 の ECDH、`RSA1_5`、`RSA-OAEP`（SHA-1）、`dir`、`A*GCMKW`、`PBES2` は扱わない。
-- 対応するかは、決めていない（起票予定: C-keys-1）。
+- 対応するかは、決めていない（#225）。
 - 理由が記録されている却下した案は、`RSA1_5`（Bleichenbacher 攻撃）。ほかは [JWE を komainu-jose に RustCrypto の部品で自作する](#jwe-を-komainu-jose-に-rustcrypto-の部品で自作する)の却下した案にある。
 - 出どころ: #145、PR #186
 
@@ -485,4 +485,4 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 | ~~`GrantHandler` と `ClientAuthMethod` をライブラリ利用者へ公開するかを決める~~ 解決: 狭い公開 trait で開いた（§4.11、§5） | #151 |
 | JAR / JARM などの署名の利用 | #41 |
 | ~~JWE（暗号化）への対応~~ 解決: `komainu-jose::jwe` で対応した（[§4.21](#421-jwe-の暗号化と復号)） | #145 |
-| JWE の `A128CBC-HS256` などの CBC-HMAC 系の `enc` に対応するかを決める。RFC 7518 では実装必須だが実装しておらず、RFC 9701 で `enc` を省いた Introspection 応答の暗号化の登録は拒否している（§5）（起票予定: C-keys-1） | C-keys-1 |
+| JWE の `A128CBC-HS256` などの CBC-HMAC 系の `enc` に対応するかを決める。RFC 7518 では実装必須だが実装しておらず、RFC 9701 で `enc` を省いた Introspection 応答の暗号化の登録は拒否している（§5） | #225 |

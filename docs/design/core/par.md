@@ -20,7 +20,7 @@
 - **`request_uri`** は `urn:ietf:params:oauth:request_uri:` に、32 バイトの乱数の base64url（43 文字）を続けた値である。DB にはその SHA-256 だけを保存し、ログと監査には出さない。保存したパラメータには `authorization_details` や `state` が入るので、`Debug` は値を出さず名前だけを出す。
 - **成功**は `201`、本文 `{"request_uri":"urn:ietf:params:oauth:request_uri:…","expires_in":60}`、`Cache-Control: no-store`、`Pragma: no-cache` である。失敗の本文とヘッダーは `/token` と同じ形で、`400`（検証）、`401`（クライアント認証）、`503`、`500` を返す。
 - 本文の大きさの上限（既定 16 KiB、超えると `413`）と CORS（公開クライアントの `allowed_origins`、`OPTIONS` の preflight）は `/token` と同じである。
-- 成功は監査 `authorization_request.pushed`（主体はクライアント）に残す（`dpop_jkt` の扱いは [PAR の DPoP Proof](#par-の-dpop-proof)）。失敗は、クライアント認証の失敗と PKCE の challenge の再利用を除いて監査に残さない（起票予定: C-core-1）。メトリクスは `komainu_pushed_authorization_requests_total{result}` で、`success` かエラーコードを数える。
+- 成功は監査 `authorization_request.pushed`（主体はクライアント）に残す（`dpop_jkt` の扱いは [PAR の DPoP Proof](#par-の-dpop-proof)）。失敗は、クライアント認証の失敗と PKCE の challenge の再利用を除いて監査に残さない（#219）。メトリクスは `komainu_pushed_authorization_requests_total{result}` で、`success` かエラーコードを数える。
 - AS メタデータには `pushed_authorization_request_endpoint` と `require_pushed_authorization_requests` を常に出す（[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)）。
 
 ### `/authorize` の `request_uri`
@@ -45,7 +45,7 @@
 
 - クライアントの `require_pushed_authorization_requests` か、サーバー全体の `oauth.require_pushed_authorization_requests` が真のとき、`request_uri` のない `/authorize` は `invalid_request`（`pushed authorization request is required`）でリダイレクトする。DCR・CIMD のクライアントは今までどおり保留の流れを経る。検査は重複パラメータの検査の直後で、`request_uri` つきの `/authorize` と `/par` では行わない。
 - クライアントごとの値は、管理 CLI（`client create --require-pushed-authorization-requests`、`client update --require-pushed-authorization-requests true|false`）、DCR のメタデータ、CIMD の文書で設定する。省略は偽である。真偽値でない値は、DCR では `invalid_client_metadata`、CIMD では文書の拒否になる。`client show` と DCR の応答に出る。
-- 管理者が CLI で DCR・CIMD のクライアントの値を真にしても、クライアント自身の RFC 7592 の更新（省略すると偽）や CIMD の文書の再取得で書き戻される。強制するならサーバー全体の設定を使う（起票予定: C-core-2）。
+- 管理者が CLI で DCR・CIMD のクライアントの値を真にしても、クライアント自身の RFC 7592 の更新（省略すると偽）や CIMD の文書の再取得で書き戻される。強制するならサーバー全体の設定を使う（#220）。
 
 ### PAR の DPoP Proof
 

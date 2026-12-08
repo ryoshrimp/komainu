@@ -76,7 +76,7 @@
 
 ### 確認器（Verifier 側）
 
-- `StatusListChecker` は、Referenced Token の `status` クレーム（`idx` と https の `uri`）を読み、取得して検証し、その `idx` の状態を返す。取得は `StatusListFetcher`（port）に任せ、`Accept: application/statuslist+jwt` で取る JWT 形式だけを扱う（CWT 形式の確認は未対応。起票予定: C-clients-1）。実装は `komainu-adapter-reqwest`（SSRF を防ぐ取得）にある。`status` クレームの形を読む `StatusListRef` は、https でない URI と、壊れた値を拒む。
+- `StatusListChecker` は、Referenced Token の `status` クレーム（`idx` と https の `uri`）を読み、取得して検証し、その `idx` の状態を返す。取得は `StatusListFetcher`（port）に任せ、`Accept: application/statuslist+jwt` で取る JWT 形式だけを扱う（CWT 形式の確認は未対応。#222）。実装は `komainu-adapter-reqwest`（SSRF を防ぐ取得）にある。`status` クレームの形を読む `StatusListRef` は、https でない URI と、壊れた値を拒む。
 - Token の検証は次のとおり。`x5c`（1〜10 枚）のチェーンを、呼び出し側が渡すトラストアンカーに対して基本の検証で確かめる。葉の鍵は ES256 か RS256、ヘッダーの `typ` は `statuslist+jwt` で、署名を検証する。`sub` が取得した URI と一致し、`iat` があり、`exp` があれば過ぎておらず、`ttl` があれば正の整数で、`status_list` の `bits` と `lst` が読めること。失敗の理由は固定の語で返し、Token の中身は返さない。Token の大きさの上限は 16 MiB である。
 - 結果は、状態の値、取得の失敗、Token の拒否、`idx` が範囲外、のどれかである。呼び出し側がこれを自分の拒否の理由に写す（Wallet Attestation は [clients Wallet Attestation Status List の確認](../clients/wallet-attestation.md#status-list-の確認)、Key Attestation は → [credential-issuer の Key Attestation の status の確認](../credential-issuer/key-attestation.md#status-の確認)）。
 - キャッシュは `(scope, uri)` を鍵に持つ。同じ URI でも、呼び出し側が違う `scope`（たとえばクライアント）で呼べば、別のトラストアンカーで検証し直す。保持する期間は、呼び出し側が渡す上限と、Token の `exp`・`ttl` のうち最も短いものである。最大 1024 件で、溢れたら期限の最も早いものを捨てる。時刻は呼び出し側が渡す。ログは出さない。
@@ -140,7 +140,7 @@
 
 ### Status List で持たないもの
 
-- 決めたこと: 過去時点の取得（`time` クエリ、draft-21 §8.4）は持たず、受けたら 501 を返す（起票予定: C-credential-formats-6）。認可サーバーのメタデータ `status_list_aggregation_endpoint` は出さず、Aggregation はリストの `aggregation_uri` からたどる。レスポンスの gzip 圧縮は持たず、`CompressionLayer` を重ねる方法を rustdoc に書く。プロセスをまたいだキャッシュの無効化は持たない（起票予定: C-credential-formats-7）。
+- 決めたこと: 過去時点の取得（`time` クエリ、draft-21 §8.4）は持たず、受けたら 501 を返す（#230）。認可サーバーのメタデータ `status_list_aggregation_endpoint` は出さず、Aggregation はリストの `aggregation_uri` からたどる。レスポンスの gzip 圧縮は持たず、`CompressionLayer` を重ねる方法を rustdoc に書く。プロセスをまたいだキャッシュの無効化は持たない（#231）。
 - 出どころ: #37、PR #181
 
 ### CWT の型をラベル 16 に書く

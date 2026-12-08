@@ -25,7 +25,7 @@ mdoc の `issuerAuth`、`x5c` つきの SD-JWT VC、Status List Token は、X.50
   5. 葉は `cA=TRUE` でなく、`keyUsage` に `digitalSignature` があることを求める。
   6. 知らない critical な拡張があれば拒む。知っている拡張は `basicConstraints`、`keyUsage`、`extKeyUsage`、`subjectKeyIdentifier`、`authorityKeyIdentifier`、`subjectAltName`、`issuerAltName`、`cRLDistributionPoints`、`certificatePolicies`、`nameConstraints` である（`nameConstraints` が critical なら、未対応として拒む）。
 - チェーンの署名は、ECDSA（P-256・P-384・P-521、SHA-256・SHA-384・SHA-512）と、RSA 2048 ビット以上の PKCS#1 v1.5（SHA-256・SHA-384・SHA-512）を受け、それ以外（RSA-PSS、Ed25519 など）は拒む。ECDSA は、証明書の署名アルゴリズムのハッシュで、発行者の鍵の曲線と組み合わせを問わず検証する。
-- 失効（CRL、OCSP）は確かめない。I/O を持たない（起票予定: C-credential-formats-8）。
+- 失効（CRL、OCSP）は確かめない。I/O を持たない（#232）。
 - 検証に通ったチェーンから、葉の `notBefore`・`notAfter`・主体者名・発行者名を取り出せる。
 
 ### mdoc の Document Signer 証明書のプロファイル
@@ -91,7 +91,7 @@ mdoc の `issuerAuth`、`x5c` つきの SD-JWT VC、Status List Token は、X.50
 
 ### 鍵はストアの中で作り、証明書を後から取り付ける
 
-- 決めたこと: 鍵をストアの中で作って CSR を出し、CA の証明書を取り付ける。外で作った秘密鍵の取り込み（PKCS#8）は持たない。署名の鍵は ES256 だけで、P-384 と P-521 は証明書の検証にだけ使う（ES256 以外の発行者の鍵は起票予定: C-credential-formats-4）。
+- 決めたこと: 鍵をストアの中で作って CSR を出し、CA の証明書を取り付ける。外で作った秘密鍵の取り込み（PKCS#8）は持たない。署名の鍵は ES256 だけで、P-384 と P-521 は証明書の検証にだけ使う（ES256 以外の発行者の鍵は#229）。
 - 出どころ: #38、PR #184
 
 ### 取り付けの検証の時刻を、有効になる前の証明書にも合わせる
@@ -107,5 +107,5 @@ mdoc の `issuerAuth`、`x5c` つきの SD-JWT VC、Status List Token は、X.50
 
 ### 発行者の鍵のストアで持たないもの
 
-- 決めたこと: IACA の運用（IACA 証明書や CRL の発行）と、証明書の失効の確認（CRL、OCSP）は、取り付けのときにも署名のときにも持たない（起票予定: C-credential-formats-8）。
+- 決めたこと: IACA の運用（IACA 証明書や CRL の発行）と、証明書の失効の確認（CRL、OCSP）は、取り付けのときにも署名のときにも持たない（#232）。
 - 出どころ: #38、PR #184

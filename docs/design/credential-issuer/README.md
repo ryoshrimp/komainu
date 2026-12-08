@@ -32,18 +32,18 @@ Credential Issuer は OAuth の保護されたリソースにあたる。アク�
 ### やらないこと
 
 - 形式の中身（SD-JWT、SD-JWT VC、mdoc、COSE、Status List の符号化と配布）。→ [credential-formats](../credential-formats/README.md)
-- 匿名のウォレットでの Pre-Authorized Code のトークン要求（AS メタデータは `pre-authorized_grant_anonymous_access_supported: false`）。→ [authorization-server.md](authorization-server.md#設計判断の記録)（起票予定: C-credential-issuer-2）
-- proof の種類 `di_vp`（起票予定: C-security-1）、鍵の取り方の `x5c`・DID・`trust_chain`（起票予定: C-security-2）、Nonce エンドポイントの `DPoP-Nonce`（起票予定: C-security-3）。→ [nonce-and-proof.md](nonce-and-proof.md#設計判断の記録)
-- `jwt_vc_json`、`jwt_vc_json-ld`、`ldp_vc` の形式（起票予定: C-credential-issuer-4）。→ [metadata.md](metadata.md#設計判断の記録)
-- `Accept-Language` による表示の絞り込み、CORS のプリフライト（`OPTIONS`）への応答（起票予定: C-credential-issuer-3）、色の CSS としての検査、`http` のロゴ。→ [metadata.md](metadata.md#設計判断の記録)
+- 匿名のウォレットでの Pre-Authorized Code のトークン要求（AS メタデータは `pre-authorized_grant_anonymous_access_supported: false`）。→ [authorization-server.md](authorization-server.md#設計判断の記録)（#234）
+- proof の種類 `di_vp`（#247）、鍵の取り方の `x5c`・DID・`trust_chain`（#248）、Nonce エンドポイントの `DPoP-Nonce`（#249）。→ [nonce-and-proof.md](nonce-and-proof.md#設計判断の記録)
+- `jwt_vc_json`、`jwt_vc_json-ld`、`ldp_vc` の形式（#236）。→ [metadata.md](metadata.md#設計判断の記録)
+- `Accept-Language` による表示の絞り込み、CORS のプリフライト（`OPTIONS`）への応答（#235）、色の CSS としての検査、`http` のロゴ。→ [metadata.md](metadata.md#設計判断の記録)
 - ナンスの使い捨てと、古い `NonceKey` での検査。→ [nonce-and-proof.md](nonce-and-proof.md#振る舞いの決定)
 - 通知による Status List の自動の失効、待つ間に埋め込む側から発行を押し込む API、`tx_code` の利用者への送達。→ [deferred-and-notification.md](deferred-and-notification.md#設計判断の記録)、[offer.md](offer.md#振る舞いの決定)
-- 署名付きの Credential Issuer メタデータ（#203）、要求の JSON の重複キーの検出（起票予定: C-credential-issuer-1）
-- Key Attestation の、JWT 以外の形式、クライアントごとのトラストアンカー、`key_storage`・`user_authentication` の値の強さの解釈（完全一致だけを見る）、`x5c` のチェーンの失効（CRL、OCSP。起票予定: C-clients-2）、CWT 形式の Status List Token（起票予定: C-clients-1）、`status` を確かめる Status List の署名者を別のアンカーで検証すること（起票予定: C-credential-issuer-8）。→ [key-attestation.md](key-attestation.md#設計判断の記録)
+- 署名付きの Credential Issuer メタデータ（#203）、要求の JSON の重複キーの検出（#233）
+- Key Attestation の、JWT 以外の形式、クライアントごとのトラストアンカー、`key_storage`・`user_authentication` の値の強さの解釈（完全一致だけを見る）、`x5c` のチェーンの失効（CRL、OCSP。#223）、CWT 形式の Status List Token（#222）、`status` を確かめる Status List の署名者を別のアンカーで検証すること（#239）。→ [key-attestation.md](key-attestation.md#設計判断の記録)
 - 発行時刻のずらしで、内部の記録の時刻を変えること、時刻を未来へずらすこと、証明書の `notAfter` で値がそろうことへの対処。→ [issuance-time.md](issuance-time.md#振る舞いの決定)
 - `DEF` 以外の圧縮、既定で `zip` を受け付けること、Notification の暗号化。→ [encryption.md](encryption.md#設計判断の記録)
 - `scope` を持つ構成が 1 つもない構成を拒むこと、型が同じ構成が `scope` を共有するのを拒むこと。→ [metadata.md](metadata.md#設計判断の記録)
-- サーバーの CLI での Pre-Authorized Code の Offer（HAIP が authorization_code に固定しているため。ライブラリでは使える）、Credential 構成のデータベース管理（設定ファイルで定義する）、VCI の復号鍵の自動ローテーション（手で交換する）、ユーザーの削除と連動した保存したクレームの削除（起票予定: C-credential-issuer-6）、構成の `claims` の `path` の配列の添字と `null`（起票予定: C-credential-issuer-7）、サーバーの復号鍵に発行者鍵ストアの `request-encryption` を使うこと（起票予定: C-credential-issuer-9）。→ [server.md](server.md#サーバーで対応しないもの)、[encryption.md](encryption.md#サーバーの設定)
+- サーバーの CLI での Pre-Authorized Code の Offer（HAIP が authorization_code に固定しているため。ライブラリでは使える）、Credential 構成のデータベース管理（設定ファイルで定義する）、VCI の復号鍵の自動ローテーション（手で交換する）、ユーザーの削除と連動した保存したクレームの削除（#237）、構成の `claims` の `path` の配列の添字と `null`（#238）、サーバーの復号鍵に発行者鍵ストアの `request-encryption` を使うこと（#240）。→ [server.md](server.md#サーバーで対応しないもの)、[encryption.md](encryption.md#サーバーの設定)
 - 1 回の Credential Request で複数の形式を返す機能（Combined Issuance は結合テストで示す）。→ [server.md](server.md#combined-issuance)
 
 ## 3. 構成
@@ -114,15 +114,15 @@ graph LR
 | 内容 | Issue |
 |---|---|
 | 署名付き Credential Issuer Metadata（`signed_metadata`、HAIP 1.0 §4.1）に対応する | #203 |
-| Credential Issuer のメタデータ、Nonce、Offer の配信で CORS のプリフライト（`OPTIONS`）に応じるかを決める（Protected Resource Metadata の #154 が関連する） | （起票予定: C-credential-issuer-3） |
-| `jwt_vc_json`、`jwt_vc_json-ld`、`ldp_vc` の形式に対応するかを決める | （起票予定: C-credential-issuer-4） |
-| Credential、Deferred、Notification の要求の JSON の重複キーを検出するかを決める（今は `serde_json` の後勝ち） | （起票予定: C-credential-issuer-1） |
-| Pre-Authorized Code のトークン要求で、`client_id` のない匿名のウォレットを受けるかを決める（OID4VCI §6.1。今は `invalid_client`） | （起票予定: C-credential-issuer-2） |
-| proof の種類 `di_vp` に対応するかを決める | （起票予定: C-security-1） |
-| proof の鍵の取り方 `x5c`、DID、`trust_chain` に対応するかを決める | （起票予定: C-security-2） |
-| Nonce エンドポイントの `DPoP-Nonce` に対応するかを決める | （起票予定: C-security-3） |
-| Key Attestation の `status` を確かめる Status List の署名者を、Key Attestation と別のアンカーで検証できるようにするかを決める | （起票予定: C-credential-issuer-8） |
-| Key Attestation の Status List Token の CWT 形式と、`x5c` のチェーンの失効（CRL、OCSP）に対応するかを決める（Wallet Attestation と共通） | （起票予定: C-clients-1）、（起票予定: C-clients-2） |
-| ユーザーを削除したときに、保存したクレーム（`credential-data`）の行を消すかを決める | （起票予定: C-credential-issuer-6） |
-| 構成の `claims` の `path` で、配列の添字と `null` を扱うかを決める | （起票予定: C-credential-issuer-7） |
-| サーバーの `request_encryption` が、JWK Set のファイルの代わりに発行者鍵ストアの `request-encryption` の鍵を使えるようにするかを決める | （起票予定: C-credential-issuer-9） |
+| Credential Issuer のメタデータ、Nonce、Offer の配信で CORS のプリフライト（`OPTIONS`）に応じるかを決める（Protected Resource Metadata の #154 が関連する） | #235 |
+| `jwt_vc_json`、`jwt_vc_json-ld`、`ldp_vc` の形式に対応するかを決める | #236 |
+| Credential、Deferred、Notification の要求の JSON の重複キーを検出するかを決める（今は `serde_json` の後勝ち） | #233 |
+| Pre-Authorized Code のトークン要求で、`client_id` のない匿名のウォレットを受けるかを決める（OID4VCI §6.1。今は `invalid_client`） | #234 |
+| proof の種類 `di_vp` に対応するかを決める | #247 |
+| proof の鍵の取り方 `x5c`、DID、`trust_chain` に対応するかを決める | #248 |
+| Nonce エンドポイントの `DPoP-Nonce` に対応するかを決める | #249 |
+| Key Attestation の `status` を確かめる Status List の署名者を、Key Attestation と別のアンカーで検証できるようにするかを決める | #239 |
+| Key Attestation の Status List Token の CWT 形式と、`x5c` のチェーンの失効（CRL、OCSP）に対応するかを決める（Wallet Attestation と共通） | （#222）、（#223） |
+| ユーザーを削除したときに、保存したクレーム（`credential-data`）の行を消すかを決める | #237 |
+| 構成の `claims` の `path` で、配列の添字と `null` を扱うかを決める | #238 |
+| サーバーの `request_encryption` が、JWK Set のファイルの代わりに発行者鍵ストアの `request-encryption` の鍵を使えるようにするかを決める | #240 |

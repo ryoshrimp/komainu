@@ -26,11 +26,11 @@
 
 - Holder 側と Verifier 側の SD-JWT（Disclosure の選択、KB-JWT の作成、SD-JWT と KB-JWT の検証。→ [sd-jwt.md](sd-jwt.md#設計判断の記録)）。SD-JWT VC の Holder・Verifier 側（→ [sd-jwt-vc.md](sd-jwt-vc.md#設計判断の記録)）
 - mdoc の提示（DeviceResponse、DeviceSigned、DeviceAuth、SessionTranscript）、ISO 18013-7、Verifier 側の信頼の判断（→ [mdoc.md](mdoc.md#設計判断の記録)）。Combined Issuance（同じリクエストで SD-JWT VC と mdoc を出す。→ [credential-issuer の Combined Issuance](../credential-issuer/server.md#combined-issuance)）
-- SD-JWT VC の Type Metadata の作成と公開（起票予定: C-credential-formats-1）。`cnf` の `jwk` 以外の形（起票予定: C-credential-formats-2）。→ [sd-jwt-vc.md](sd-jwt-vc.md#設計判断の記録)
+- SD-JWT VC の Type Metadata の作成と公開（#226）。`cnf` の `jwk` 以外の形（#227）。→ [sd-jwt-vc.md](sd-jwt-vc.md#設計判断の記録)
 - JWS JSON Serialization（RFC 9901 §8）、`sha-256` 以外の digest、配列の要素へのデコイ（→ [sd-jwt.md](sd-jwt.md#設計判断の記録)）。mdoc の SHA-384・SHA-512 の digest、decoy digest、`expectedUpdate`（→ [mdoc.md](mdoc.md#設計判断の記録)）
-- ES256 以外の COSE のアルゴリズムと、P-256 以外の COSE_Key（起票予定: C-credential-formats-4）。CBOR の浮動小数点数・不定長・`undefined`（`Value` に型を持たない設計。→ [cose.md](cose.md#設計判断の記録)）。COSE_Sign、COSE_Mac、COSE_Encrypt、カウンター署名（→ [cose.md](cose.md#設計判断の記録)）
-- IACA の運用（IACA 証明書や CRL の発行）と、発行者の証明書の失効の確認（CRL、OCSP。起票予定: C-credential-formats-8。→ [issuer-keys.md](issuer-keys.md#設計判断の記録)）。発行者の鍵の取り込み、自動作成、自動ローテーション（→ [issuer-keys.md](issuer-keys.md#設計判断の記録)）
-- Status List の過去時点の取得（起票予定: C-credential-formats-6）、状態を変える HTTP の管理 API、メタデータの `status_list_aggregation_endpoint`、gzip 圧縮、プロセスをまたいだキャッシュの無効化（起票予定: C-credential-formats-7）、CWT 形式の Status List Token の確認（起票予定: C-clients-1）。→ [status-list.md](status-list.md#設計判断の記録)
+- ES256 以外の COSE のアルゴリズムと、P-256 以外の COSE_Key（#229）。CBOR の浮動小数点数・不定長・`undefined`（`Value` に型を持たない設計。→ [cose.md](cose.md#設計判断の記録)）。COSE_Sign、COSE_Mac、COSE_Encrypt、カウンター署名（→ [cose.md](cose.md#設計判断の記録)）
+- IACA の運用（IACA 証明書や CRL の発行）と、発行者の証明書の失効の確認（CRL、OCSP。#232。→ [issuer-keys.md](issuer-keys.md#設計判断の記録)）。発行者の鍵の取り込み、自動作成、自動ローテーション（→ [issuer-keys.md](issuer-keys.md#設計判断の記録)）
+- Status List の過去時点の取得（#230）、状態を変える HTTP の管理 API、メタデータの `status_list_aggregation_endpoint`、gzip 圧縮、プロセスをまたいだキャッシュの無効化（#231）、CWT 形式の Status List Token の確認（#222）。→ [status-list.md](status-list.md#設計判断の記録)
 - OpenID4VCI のエンドポイントとプロトコル（Credential エンドポイント、Credential Offer、メタデータ、Nonce、Deferred、Key Attestation など。→ [credential-issuer](../credential-issuer/README.md)）
 
 ## 3. 構成
@@ -105,12 +105,12 @@ graph LR
 
 | 内容 | Issue |
 |---|---|
-| SD-JWT VC の Type Metadata（§5〜§6）を作って公開するかを決める | （起票予定: C-credential-formats-1） |
-| SD-JWT VC の `cnf` に `jwk` 以外（`kid`、`jkt`、`x5t#S256` など）を使えるようにするかを決める | （起票予定: C-credential-formats-2） |
-| SD-JWT VC と Token Status List が RFC になったら、準拠する版を更新して差分を点検する | （起票予定: C-credential-formats-3） |
-| COSE と発行者の鍵で ES256 以外（ES384、EdDSA など）に対応するかを決める | （起票予定: C-credential-formats-4） |
-| Status List Token の過去時点の取得（`time` クエリ、draft-21 §8.4）に対応するかを決める | （起票予定: C-credential-formats-6） |
-| 別のプロセスでの Status List の状態の更新を、配布しているプロセスのキャッシュにすぐ反映するかを決める | （起票予定: C-credential-formats-7） |
-| Wallet Attestation と Key Attestation の失効の確認で CWT 形式の Status List Token に対応するかを決める | （起票予定: C-clients-1） |
-| Wallet Attestation と Key Attestation の証明書チェーンの失効（CRL、OCSP）を確認するかを決める | （起票予定: C-clients-2） |
-| 発行者の証明書チェーンの失効を、証明書の取り付けのときに確かめるかを決める | （起票予定: C-credential-formats-8） |
+| SD-JWT VC の Type Metadata（§5〜§6）を作って公開するかを決める | #226 |
+| SD-JWT VC の `cnf` に `jwk` 以外（`kid`、`jkt`、`x5t#S256` など）を使えるようにするかを決める | #227 |
+| SD-JWT VC と Token Status List が RFC になったら、準拠する版を更新して差分を点検する | #228 |
+| COSE と発行者の鍵で ES256 以外（ES384、EdDSA など）に対応するかを決める | #229 |
+| Status List Token の過去時点の取得（`time` クエリ、draft-21 §8.4）に対応するかを決める | #230 |
+| 別のプロセスでの Status List の状態の更新を、配布しているプロセスのキャッシュにすぐ反映するかを決める | #231 |
+| Wallet Attestation と Key Attestation の失効の確認で CWT 形式の Status List Token に対応するかを決める | #222 |
+| Wallet Attestation と Key Attestation の証明書チェーンの失効（CRL、OCSP）を確認するかを決める | #223 |
+| 発行者の証明書チェーンの失効を、証明書の取り付けのときに確かめるかを決める | #232 |

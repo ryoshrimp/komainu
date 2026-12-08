@@ -688,5 +688,5 @@ RAR の判断（`type` ごとの検証の port、絞り込みの `contains`、`j
 | 公開クライアントと機密クライアントで別のリフレッシュトークンの方針を持たせるかを決める（RFC 10017 §6.3.2.3 の MAY。ローテーションの有無は送信者制約で分かれたが、TTL と最大寿命は全クライアント共通） | #143 |
 | JAR（RFC 9101 の `request`）に対応する。今は `/par` で拒否し、`/authorize` では無視する（FAPI 2.0 Message Signing の一部） | #41 |
 | `authorization_details` の `type` ごとの中身の検査を、設定で有効にできるようにする。今は共通フィールドだけを検査し、`type` ごとの検査は `AuthorizationDetailsPolicy` の実装だけが行う（RFC 9396 §5） | #172 |
-| `/par` の検証の失敗を監査に残すかを決める。今は成功と、クライアント認証の失敗、PKCE の challenge の再利用だけを残す（起票予定: C-core-1） | C-core-1 |
-| 管理者が CLI で DCR・CIMD のクライアントに設定した `require_pushed_authorization_requests` が、クライアント自身の更新や文書の再取得で書き戻される。管理者の設定を維持するかを決める（起票予定: C-core-2） | C-core-2 |
+| `/par` の検証の失敗を監査に残すかを決める。今は成功と、クライアント認証の失敗、PKCE の challenge の再利用だけを残す | #219 |
+| 管理者が CLI で DCR・CIMD のクライアントに設定した `require_pushed_authorization_requests` が、クライアント自身の更新や文書の再取得で書き戻される。管理者の設定を維持するかを決める | #220 |

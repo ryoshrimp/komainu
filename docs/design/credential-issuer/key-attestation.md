@@ -111,7 +111,7 @@
 
 - 決めたこと: attestation の署名者は `x5c` で示し、`kid`（DID など）や `trust_chain` は受けない。
 - 理由: HAIP が `x5c` を必須にし、既存のチェーンの検証を使える。
-- 却下した案: `kid`、`trust_chain`（C-security-2 で対応するかを決める）。
+- 却下した案: `kid`、`trust_chain`（#248 で対応するかを決める）。
 - 出どころ: #39、PR #189
 
 ### 発行を鍵ごとに 1 本にし、`batch_size` を超えたら拒む
@@ -125,7 +125,7 @@
 
 - 決めたこと: 付録 D の `status` を、Token Status List の確認器で取得して確かめる。署名者は Key Attestation と同じアンカーで検証する。
 - 理由: Wallet Attestation の確認器を共用できる。Status List の発行者は attestation の署名者と同じ提供者とみなす。
-- 却下した案: フックだけを渡す、確かめない、確認器に別のアンカーを渡す（起票予定: C-credential-issuer-8）。
+- 却下した案: フックだけを渡す、確かめない、確認器に別のアンカーを渡す（#239）。
 - 確認器の置き場の判断は [credential-formats §Token Status List](../credential-formats/status-list.md#確認器を-komainu-status-list-に置く) にある。
 - 出どころ: #39、PR #189
 
@@ -138,10 +138,10 @@
 ### Key Attestation で対応しないもの
 
 - 決めたこと: 次は対応しない。
-  - JWT 以外の形式の Key Attestation（付録 D.1 の JWT だけを扱う）。proof の種類 `di_vp`（起票予定: C-security-1）。
-  - attestation の署名者を `kid`（DID など）や `trust_chain` で示すこと、`jwt` proof の `x5c` ヘッダー（attestation の有無によらない。起票予定: C-security-2）。
+  - JWT 以外の形式の Key Attestation（付録 D.1 の JWT だけを扱う）。proof の種類 `di_vp`（#247）。
+  - attestation の署名者を `kid`（DID など）や `trust_chain` で示すこと、`jwt` proof の `x5c` ヘッダー（attestation の有無によらない。#248）。
   - クライアントごとのトラストアンカー（発行者全体で 1 組）。`key_storage` と `user_authentication` の値の強さの順序の解釈（完全一致だけを見る）。
-  - `x5c` のチェーンの失効の確認（CRL、OCSP。起票予定: C-clients-2）。CWT 形式の Status List Token の確認（起票予定: C-clients-1）。
-  - `status` を確かめる Status List の署名者を、Key Attestation と別のアンカーで検証すること（起票予定: C-credential-issuer-8）。
+  - `x5c` のチェーンの失効の確認（CRL、OCSP。#223）。CWT 形式の Status List Token の確認（#222）。
+  - `status` を確かめる Status List の署名者を、Key Attestation と別のアンカーで検証すること（#239）。
 - 理由: 署名者の示し方と信頼の起点は上の判断のとおり。ほかは、HAIP が `x5c` を必須とすること以上の理由の記録はない。
 - 出どころ: #39、PR #189

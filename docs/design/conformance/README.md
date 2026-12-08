@@ -26,8 +26,8 @@
 
 ### やらないこと
 
-- 非 HAIP の発行者プラン（`oid4vci-1_0-issuer-test-plan`、alpha）の実行（起票予定: C-conformance-1）
-- OpenID Foundation への認定の申請（起票予定: C-conformance-2）。手元の実行のブラウザ操作は認定には使えず、公開スイートで手作業の手順が要る（→ [4.5](#45-ブラウザ操作で通らない-5-モジュール)）
+- 非 HAIP の発行者プラン（`oid4vci-1_0-issuer-test-plan`、alpha）の実行（#241）
+- OpenID Foundation への認定の申請（#242）。手元の実行のブラウザ操作は認定には使えず、公開スイートで手作業の手順が要る（→ [4.5](#45-ブラウザ操作で通らない-5-モジュール)）
 - komainu 自身が CRL を作ったり配ったりすること。CRL の署名者は発行用 CA（IACA 相当）で、komainu はその秘密鍵を持たない
 - 失効した Document Signer 証明書を CRL に載せる否定系のテスト。発行用 CA の葉は失効を載せないので、CRL は常に空である
 - TLS 用とウォレット用の CA の CRL 配布点の配信。スイートはこれらの CRL を取りに行かない。配布点は `http://example.com/komainu-conformance.crl` のままにしている
@@ -195,5 +195,5 @@ graph LR
 | 内容 | Issue |
 |---|---|
 | 署名付き Credential Issuer Metadata（`signed_metadata`）に対応し、想定するスキップ（`oid4vci-1_0-issuer-metadata-test-signed`）をなくす | #203 |
-| 非 HAIP の発行者プラン（`oid4vci-1_0-issuer-test-plan`、alpha）を走らせるかを決める | （起票予定: C-conformance-1） |
-| 公開スイートで HAIP 発行者プランの認定を受けるかを決める | （起票予定: C-conformance-2） |
+| 非 HAIP の発行者プラン（`oid4vci-1_0-issuer-test-plan`、alpha）を走らせるかを決める | #241 |
+| 公開スイートで HAIP 発行者プランの認定を受けるかを決める | #242 |

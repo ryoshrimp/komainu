@@ -47,8 +47,8 @@
 ### Status List の確認
 
 - attestation に `status` があれば、`status.status_list` の `idx` と `uri`（`https://` の URL）が指す Status List Token（JWT）を取得して、その状態を確かめる（OpenID4VCI 付録 E）。`status` があるのに形が不正なら `invalid_client`（reason `attestation_status`）である。`status` がない attestation は確認しない。
-- Token の検証は、attestation と同じクライアントのトラストアンカーを使う（`x5c` のチェーン、署名、`typ` が `statuslist+jwt`、`sub` が取得した URI と一致、`iat`、`exp`、`ttl`）。キャッシュはトラストアンカーを含めたキー（`client_id` と URI）で持ち、別のクライアントのアンカーで検証したリストを使い回さない。Token の形式と検証の詳細は別の文書にある（→ [credential-formats Token Status List の確認器](../credential-formats/status-list.md#確認器verifier-側)）。取得するのは JWT 形式の Status List Token だけである（起票予定: C-clients-1）。
-- 証明書チェーンの失効（CRL、OCSP）は確かめない。チェーンはトラストアンカーに対する検証だけである（起票予定: C-clients-2）。
+- Token の検証は、attestation と同じクライアントのトラストアンカーを使う（`x5c` のチェーン、署名、`typ` が `statuslist+jwt`、`sub` が取得した URI と一致、`iat`、`exp`、`ttl`）。キャッシュはトラストアンカーを含めたキー（`client_id` と URI）で持ち、別のクライアントのアンカーで検証したリストを使い回さない。Token の形式と検証の詳細は別の文書にある（→ [credential-formats Token Status List の確認器](../credential-formats/status-list.md#確認器verifier-側)）。取得するのは JWT 形式の Status List Token だけである（#222）。
+- 証明書チェーンの失効（CRL、OCSP）は確かめない。チェーンはトラストアンカーに対する検証だけである（#223）。
 - 結果の写し方は次のとおり。状態が VALID なら通り、VALID 以外は `invalid_client`（`attestation_revoked`）、`idx` が範囲外なら `invalid_client`（`attestation_status`）である。取得の失敗と Token の検証の失敗は、区別せず 503 `temporarily_unavailable`（`status_list_unavailable`）にする（fail closed）。
 - `status` があるのに確認が無効、または確認の実装がないときも 503（`status_unchecked`）にする。失効の確認をしないまま通さない。
 - 確認は application の port（`AttestationStatusCheck`）の後ろに置く。application は `status` クレームの形を読み、結果をクライアント認証の拒否の理由に写すだけで、取得・検証・キャッシュは持たない。実装は `komainu-adapter-reqwest` の `StatusListAttestationCheck` で、`komainu-status-list` の確認器が検証とキャッシュを行い、取得は SSRF を防ぐ `ReqwestStatusListFetcher`（https のみ、グローバルアドレスのみ、リダイレクトなし、既定でタイムアウト 5 秒・本文 1 MiB、上限 16 MiB）が行う。この境界の理由は [library の「application は VC の crate に依存しない」](../library/README.md#application-は-vc-の-crate-に依存しない)にある。
@@ -94,7 +94,7 @@
 - ウォレットは attestation の `sub` を `client_id` にして登録するので、管理者の登録（`RegisterClient`、CLI の `client create --client-id`）は `client_id` を指定できる。省略すると UUIDv7 を振る。すでにある `client_id` は `AdminError::Conflict`（CLI の終了コード 4）になる。
 - `client_id` が URL（https）でもよい。ドメインの不変条件は、URL の `client_id` を持てるのを origin が `MetadataDocument` か `Admin` のときだけにする（`Dynamic` は持てない）。`MetadataDocument` は URL が必須である。
 - 管理者が登録した URL の `client_id` では、Client ID Metadata Document を取得も拒否もしない。CIMD の準備（[clients §4.6](README.md#46-client-id-metadata-document)）は、許可リストなどのポリシーの検査より先に、管理者が登録したクライアントがあれば何もせずに返す。
-- `ClientId` の規則は変えない。URL 形式はパスが空や `/` でない https に限られるので、`https://wallet.example` のようなパスのない `sub` は登録できない（起票予定: C-clients-3）。
+- `ClientId` の規則は変えない。URL 形式はパスが空や `/` でない https に限られるので、`https://wallet.example` のようなパスのない `sub` は登録できない（#224）。
 
 ## 設計判断の記録
 

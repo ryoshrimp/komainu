@@ -87,13 +87,13 @@ Credential Issuer のメタデータ（OID4VCI §12.2）を、型と builder で
 
 ### 配信の範囲を絞る
 
-- 決めたこと: 表示は全ロケールを返し、`Accept-Language` では絞らない。ロゴと背景画像の `http` の URI は拒む。色は CSS として正しいかを確かめない。CORS のプリフライト（`OPTIONS`）には答えない。これは AS メタデータと Protected Resource Metadata と同じ扱いである。応じるかは Credential Issuer の配信について決める（起票予定: C-credential-issuer-3。Protected Resource Metadata については #154 が関連する）。
+- 決めたこと: 表示は全ロケールを返し、`Accept-Language` では絞らない。ロゴと背景画像の `http` の URI は拒む。色は CSS として正しいかを確かめない。CORS のプリフライト（`OPTIONS`）には答えない。これは AS メタデータと Protected Resource Metadata と同じ扱いである。応じるかは Credential Issuer の配信について決める（#235。Protected Resource Metadata については #154 が関連する）。
 - 理由: 全ロケールを返すことは §12.2.2 が許す。`http` の画像を拒むのは、ウォレットが平文で画像を取りに行くのを避けるためである。
 - 出どころ: #36、PR #170
 
 ### メタデータに持たないもの
 
-- 決めたこと: `jwt_vc_json`、`jwt_vc_json-ld`、`ldp_vc` の形式は持たない（起票予定: C-credential-issuer-4）。proof の種類 `di_vp` は持たない（起票予定: C-security-1）。binding method の `did:*` も持たない（起票予定: C-security-2）。署名付きのメタデータ（`signed_metadata`、`application/jwt` の応答）は #203 で扱う。
+- 決めたこと: `jwt_vc_json`、`jwt_vc_json-ld`、`ldp_vc` の形式は持たない（#236）。proof の種類 `di_vp` は持たない（#247）。binding method の `did:*` も持たない（#248）。署名付きのメタデータ（`signed_metadata`、`application/jwt` の応答）は #203 で扱う。
 - 出どころ: #36、PR #170
 
 ### 1 つの `scope` を 1 つの Credential Type に限る

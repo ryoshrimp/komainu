@@ -35,7 +35,7 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document-03) | [client-id-metadata-document.md](client-id-metadata-document.md) | Authorization server | #80, #89, #90, #126, #127, #128, #129 |
 | MCP authorization (version 2026-07-28) | [mcp-authorization.md](mcp-authorization.md) | Authorization server and resource server | #104, #105, #127 |
 | Attestation-Based Client Authentication (draft-ietf-oauth-attestation-based-client-auth-12) and HAIP 1.0 §4.4.1 | [wallet-attestation.md](wallet-attestation.md) | Authorization server | #205, #206 |
-| OpenID for Verifiable Credential Issuance 1.0 | [oid4vci.md](oid4vci.md) | Credential issuer | #36 |
+| OpenID for Verifiable Credential Issuance 1.0 | [oid4vci.md](oid4vci.md) | Credential issuer | #247, #248, #249 |
 | OpenID4VC High Assurance Interoperability Profile 1.0 (HAIP) | [haip.md](haip.md) | Credential issuer and authorization server | #40, #203 |
 | ISO/IEC 18013-5, mdoc (issuer side) | [iso18013-5.md](iso18013-5.md) | Issuer | — |
 

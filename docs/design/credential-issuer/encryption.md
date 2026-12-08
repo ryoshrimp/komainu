@@ -39,7 +39,7 @@ Credential エンドポイントと Deferred Credential エンドポイントで
 
 ### サーバーの設定
 
-`[credential_issuer.request_encryption]` は、`keys`（JWK Set のファイル）、`enc_values`、`zip_values`、`required` である。`[credential_issuer.response_encryption]` は、`enc_values`、`zip_values`、`required` である。応答の鍵はウォレットのものなので、`keys` は指定できない。`zip_values` に `DEF` 以外を書くと設定の誤りである。検査は [server.md](server.md#検査) にある。サーバーは復号鍵を JWK Set のファイルから読み、発行者鍵ストアの `request-encryption` の鍵は使わない（起票予定: C-credential-issuer-9）。
+`[credential_issuer.request_encryption]` は、`keys`（JWK Set のファイル）、`enc_values`、`zip_values`、`required` である。`[credential_issuer.response_encryption]` は、`enc_values`、`zip_values`、`required` である。応答の鍵はウォレットのものなので、`keys` は指定できない。`zip_values` に `DEF` 以外を書くと設定の誤りである。検査は [server.md](server.md#検査) にある。サーバーは復号鍵を JWK Set のファイルから読み、発行者鍵ストアの `request-encryption` の鍵は使わない（#240）。
 
 ### 発行者鍵ストアの `request-encryption`
 

@@ -82,11 +82,11 @@
 
 ### SD-JWT VC で作らないもの
 
-- 決めたこと: Type Metadata（SD-JWT VC §5〜§6）の作成と公開は持たない。`vct#integrity` の値は呼び出し側が計算して渡し、形だけを確かめる（起票予定: C-credential-formats-1）。Token Status List の中身（`status` の値）は呼び出し側が渡す。`cnf` は `jwk` だけにする。SD-JWT VC は `jwk` を RECOMMENDED にし、HAIP も `jwk` を使うので、意図的に `holder_key` だけにする（起票予定: C-credential-formats-2）。Holder の側と Verifier の側（KB-JWT、検証）、証明書チェーンの検証（証明書どうしの署名、有効期間、用途、失効）は持たない。
+- 決めたこと: Type Metadata（SD-JWT VC §5〜§6）の作成と公開は持たない。`vct#integrity` の値は呼び出し側が計算して渡し、形だけを確かめる（#226）。Token Status List の中身（`status` の値）は呼び出し側が渡す。`cnf` は `jwk` だけにする。SD-JWT VC は `jwk` を RECOMMENDED にし、HAIP も `jwk` を使うので、意図的に `holder_key` だけにする（#227）。Holder の側と Verifier の側（KB-JWT、検証）、証明書チェーンの検証（証明書どうしの署名、有効期間、用途、失効）は持たない。
 - 理由: チェーンの中身は Issuer の運用者の責任である。
 - 出どころ: #37、PR #175
 
 ### 準拠する版を draft-28 に固定する
 
-- 決めたこと: 準拠する版は draft-ietf-oauth-sd-jwt-vc-28 に固定し、rustdoc とチェックリストに書く。RFC になったときの差分の点検は別に行う（起票予定: C-credential-formats-3）。
+- 決めたこと: 準拠する版は draft-ietf-oauth-sd-jwt-vc-28 に固定し、rustdoc とチェックリストに書く。RFC になったときの差分の点検は別に行う（#228）。
 - 出どころ: #37、PR #175
