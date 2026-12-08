@@ -5,7 +5,7 @@
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-postgres`、`komainu-server`、`komainu`
 - 関連する設計書: [core](README.md)（認可リクエストの検証は [§4.2](README.md#42-認可リクエストの検証)）、[tokens §4.10](../tokens/README.md#410-authorization_detailsrfc-9396)（JWT アクセストークンと Introspection への反映、`locations` と audience）、[clients §4.3](../clients/README.md#43-クライアントメタデータの検証)（クライアントごとの許可 `type`）、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)（`authorization_details_types_supported`）、[par](par.md)
 
-認可要求とトークン要求で `authorization_details`（RFC 9396）を受け付け、スコープでは表せない細かい許可（「この口座からこの金額を送金」など）を扱う。要素の `type` ごとの検証と包含の判定は application の port `AuthorizationDetailsPolicy` に任せ、サーバーは設定 `[[authorization_details_types]]` で型を定義する既定の実装を使う。付与した内容は同意画面に出し、トークン応答、JWT アクセストークン、Introspection に載せる。VC に固有の `openid_credential` は、この port の上に実装する（→ `credential-issuer/` の認可サーバー側）。
+認可要求とトークン要求で `authorization_details`（RFC 9396）を受け付け、スコープでは表せない細かい許可（「この口座からこの金額を送金」など）を扱う。要素の `type` ごとの検証と包含の判定は application の port `AuthorizationDetailsPolicy` に任せ、サーバーは設定 `[[authorization_details_types]]` で型を定義する既定の実装を使う。付与した内容は同意画面に出し、トークン応答、JWT アクセストークン、Introspection に載せる。VC に固有の `openid_credential` は、この port の上に実装する（→ [credential-issuer の認可サーバー側](../credential-issuer/authorization-server.md)）。
 
 ## 振る舞いの決定
 
@@ -40,7 +40,7 @@
 
 ### port と設定
 
-- `AuthorizationDetailsPolicy` は 4 つを持つ。対応する `type`（`supported_types`。AS メタデータと、要求・登録の `type` の検査に使う）、要素ごとの検証（`validate`。文脈はクライアントと、認可要求かトークン要求かの段階）、包含の判定（`contains`。RFC 9396 §6.1 が `type` ごとの規則を求める）、同意画面の説明（`describe`）である。port は同期にする（既定の実装は I/O を伴わない）。拒否は理由を持たず、クライアントには固定の説明を返す。理由を残したい実装は自分でログに出す。
+- `AuthorizationDetailsPolicy` は 4 つを持つ。対応する `type`（`supported_types`。AS メタデータと、要求・登録の `type` の検査に使う）、要素ごとの検証（`validate`。文脈はクライアントと、認可要求かトークン要求かの段階）、包含の判定（`contains`。RFC 9396 §6.1 が `type` ごとの規則を求める）、同意画面の説明（`describe`）である。port は同期にする（既定の実装は I/O を伴わない。`enrich` だけは非同期）。拒否は理由を持たず、クライアントには固定の説明を返す。理由を残したい実装は自分でログに出す。このほか、トークンを発行するときに要素を補う `enrich`（既定の実装は何もしない）があり、`credential_identifiers` の付与に使う（→ [credential-issuer の `enrich`](../credential-issuer/authorization-server.md#付与を-authorizationdetailspolicyenrich-にする)）。
 - 既定の実装 `ConfiguredAuthorizationDetailsPolicy` は、設定の `[[authorization_details_types]]`（`type` は 1〜255 バイトで重複不可、`description` は 1〜200 文字）を使う。`supported_types` は定義の `type`、`validate` は常に成功、`contains` は 2 つの要素の JSON の一致（キーの順は問わない）、`describe` は定義の説明である。
 - `KomainuBuilder::authorization_details_policy` で渡した実装は、設定の定義より優先する。対応する `type` の正は port の `supported_types()` である。`[registration]` と `[client_metadata_document]` の `allowed_authorization_details_types` が対応する `type` に収まらなければ、`KomainuBuilder::build` が `BuildError::UnsupportedAuthorizationDetailsType` を返し、サーバーは起動に失敗する。
 - クライアントごとの許可 `type` は管理 CLI、DCR、CIMD で設定する（[clients §4.3](../clients/README.md#43-クライアントメタデータの検証)）。空のクライアントは `authorization_details` を使えない。

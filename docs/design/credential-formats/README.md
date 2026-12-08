@@ -3,11 +3,11 @@
 - 最終更新: 2026-12-08
 - 関連仕様: [RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)（SD-JWT）、[draft-ietf-oauth-sd-jwt-vc-28](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-sd-jwt-vc-28)（SD-JWT VC）、[RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)（CBOR）、[RFC 9052](https://www.rfc-editor.org/rfc/rfc9052)・[RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)（COSE）、ISO/IEC 18013-5:2021（mdoc）、[draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21)（Token Status List）、[RFC 5280](https://www.rfc-editor.org/rfc/rfc5280)（X.509）
 - 関連 crate: `komainu-sd-jwt`、`komainu-cose`、`komainu-mdoc`、`komainu-status-list`、`komainu-jose`（`x5c`、`x509`）、`komainu-vci`（JWT VC Issuer Metadata、`MdocSigner`）、`komainu-vc-http`、`komainu-vc-postgres`、`komainu-application`（発行者の鍵のストア）、`komainu-adapter-reqwest`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[keys（`komainu-jose` と JWS）](../keys/README.md)、[clients（Wallet Attestation の Status List の確認）](../clients/wallet-attestation.md)、Credential Issuer の設計（→ `credential-issuer/`）
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[keys（`komainu-jose` と JWS）](../keys/README.md)、[clients（Wallet Attestation の Status List の確認）](../clients/wallet-attestation.md)、Credential Issuer の設計（→ [credential-issuer](../credential-issuer/README.md)）
 
 ## 1. 概要
 
-`credential-formats` は、発行する Credential の形式と、それを支える部品の設計を扱う。SD-JWT（RFC 9901）、SD-JWT VC、CBOR と COSE、mdoc（ISO/IEC 18013-5）の MSO、Token Status List の 5 つの形式と、mdoc・SD-JWT VC・Status List Token の署名に使う X.509 の証明書と発行者の鍵のストアを、それぞれの crate の単位で書く。OpenID4VCI のエンドポイントとプロトコルは `credential-issuer/` が扱い、この領域の crate は Issuer に依存しない（→ `credential-issuer/` の Credential エンドポイント）。
+`credential-formats` は、発行する Credential の形式と、それを支える部品の設計を扱う。SD-JWT（RFC 9901）、SD-JWT VC、CBOR と COSE、mdoc（ISO/IEC 18013-5）の MSO、Token Status List の 5 つの形式と、mdoc・SD-JWT VC・Status List Token の署名に使う X.509 の証明書と発行者の鍵のストアを、それぞれの crate の単位で書く。OpenID4VCI のエンドポイントとプロトコルは `credential-issuer/` が扱い、この領域の crate は Issuer に依存しない（→ [credential-issuer の Credential エンドポイント](../credential-issuer/credential-endpoint.md)）。
 
 利用者は 2 種類を想定している。VC の部品だけをライブラリとして使う開発者は、`komainu-sd-jwt`、`komainu-cose`、`komainu-mdoc`、`komainu-status-list` を単体で使う（HTTP フレームワークや DB は自分で選ぶ）。komainu の Credential Issuer を組み込む開発者と運用者は、これらを `komainu-vci` 経由で使う。
 
@@ -31,7 +31,7 @@
 - ES256 以外の COSE のアルゴリズムと、P-256 以外の COSE_Key（起票予定: C-credential-formats-4）。CBOR の浮動小数点数・不定長・`undefined`（`Value` に型を持たない設計。→ [cose.md](cose.md#設計判断の記録)）。COSE_Sign、COSE_Mac、COSE_Encrypt、カウンター署名（→ [cose.md](cose.md#設計判断の記録)）
 - IACA の運用（IACA 証明書や CRL の発行）と、発行者の証明書の失効の確認（CRL、OCSP。起票予定: C-credential-formats-8。→ [issuer-keys.md](issuer-keys.md#設計判断の記録)）。発行者の鍵の取り込み、自動作成、自動ローテーション（→ [issuer-keys.md](issuer-keys.md#設計判断の記録)）
 - Status List の過去時点の取得（起票予定: C-credential-formats-6）、状態を変える HTTP の管理 API、メタデータの `status_list_aggregation_endpoint`、gzip 圧縮、プロセスをまたいだキャッシュの無効化（起票予定: C-credential-formats-7）、CWT 形式の Status List Token の確認（起票予定: C-clients-1）。→ [status-list.md](status-list.md#設計判断の記録)
-- OpenID4VCI のエンドポイントとプロトコル（Credential エンドポイント、Credential Offer、メタデータ、Nonce、Deferred、Key Attestation など。→ `credential-issuer/`）
+- OpenID4VCI のエンドポイントとプロトコル（Credential エンドポイント、Credential Offer、メタデータ、Nonce、Deferred、Key Attestation など。→ [credential-issuer](../credential-issuer/README.md)）
 
 ## 3. 構成
 
@@ -72,14 +72,14 @@ graph LR
 | `komainu-mdoc` | mdoc の IssuerSigned と MSO | [mdoc.md](mdoc.md) |
 | `komainu-status-list` | Token Status List。HTTP と DB は持たない | [status-list.md](status-list.md) |
 | `komainu-jose` | `x5c` の証明書チェーンと `x509`（CSR、チェーンの検証、Document Signer のプロファイル） | [sd-jwt-vc.md](sd-jwt-vc.md)、[issuer-keys.md](issuer-keys.md) |
-| `komainu-vci` | JWT VC Issuer Metadata の型、`MdocSigner`、`mso_mdoc` の発行（feature `mdoc`）と Status List の割り当て（feature `status-list`） | → `credential-issuer/` |
+| `komainu-vci` | JWT VC Issuer Metadata の型、`MdocSigner`、`mso_mdoc` の発行（feature `mdoc`）と Status List の割り当て（feature `status-list`） | → [credential-issuer](../credential-issuer/README.md) |
 | `komainu-vc-http` | JWT VC Issuer Metadata と Status List の HTTP の入口 | [sd-jwt-vc.md](sd-jwt-vc.md)、[status-list.md](status-list.md) |
 | `komainu-vc-postgres` | `komainu-status-list` の Postgres のストア | [status-list.md](status-list.md) |
 | `komainu-application`、`komainu-domain`、`komainu-adapter-postgres` | 発行者の鍵のストア（`CredentialKeyService`、`credential_signing_keys`） | [issuer-keys.md](issuer-keys.md) |
 | `komainu-adapter-reqwest` | Status List Token の取得（SSRF を防ぐ） | [status-list.md](status-list.md) |
 
 - 形式の crate（`komainu-sd-jwt`、`komainu-cose`、`komainu-mdoc`、`komainu-status-list`）は Issuer の crate（`komainu-vci`）に依存しない。ほかの komainu の crate への依存は `komainu-jose` と `komainu-cose` だけである。`komainu-vci` はこれらを feature で選んで使う（`mdoc` が `komainu-mdoc` と `komainu-cose`、`status-list` が `komainu-status-list`）。
-- 認可サーバー（`komainu-application`、`komainu-http`）から、形式の crate への依存はない。認可サーバー側の機能（`openid_credential` の `authorization_details`、`pre-authorized_code` グラント）は `credential-issuer/` が扱う。発行者の鍵のストアだけは `komainu-application` と `komainu-domain` に置き、`komainu-jose` の `x509` に依存する。
+- 認可サーバー（`komainu-application`、`komainu-http`）から、形式の crate への依存はない。認可サーバー側の機能（`openid_credential` の `authorization_details`、`pre-authorized_code` グラント）は [credential-issuer の認可サーバー側](../credential-issuer/authorization-server.md) が扱う。発行者の鍵のストアだけは `komainu-application` と `komainu-domain` に置き、`komainu-jose` の `x509` に依存する。
 - 公開の順序は `komainu-jose`、`komainu-cose`、`komainu-status-list`、`komainu-mdoc`、`komainu-sd-jwt` の順で、`komainu-vci` はこれらより後である（→ [library §4.6 公開の順序の検証](../library/README.md#46-公開の順序の検証)）。
 - チェックリストは `docs/security/` にあり、RFC 9901、SD-JWT VC、RFC 8949、RFC 9052 と RFC 9053、ISO/IEC 18013-5、Token Status List の各表が、要件ごとの状態を持つ。
 

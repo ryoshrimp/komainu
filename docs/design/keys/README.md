@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-08
 - 関連仕様: [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)（JWS）、[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517)（JWK）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518)（JWA）、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)（JWT）、[RFC 7520](https://www.rfc-editor.org/rfc/rfc7520)（JOSE の例）、[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)（JWK Thumbprint）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP の Proof）、[RFC 9278](https://www.rfc-editor.org/rfc/rfc9278)（JWK Thumbprint URI）、[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725)（JWT BCP）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（`jwks_uri`）
 - 関連 crate: `komainu-jose`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-postgres`、`komainu-http`、`komainu-server`、`komainu`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[resource-server](../resource-server/README.md)
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[credential-issuer](../credential-issuer/README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[resource-server](../resource-server/README.md)
 
 ## 1. 概要
 
@@ -170,7 +170,17 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 - `GrantHandler` と `ClientAuthMethod` は `pub(crate)` のままにする。ライブラリ利用者には、判断だけを返す狭い公開 trait の `ExtensionGrant` と `ExtensionClientAuth` を開く（#151）。トークンの発行と保存、DPoP、リフレッシュトークン、監査は今までどおりサーバーが行う。
 - 登録は `KomainuBuilder::grant_handler` と `client_auth_method` で行う。登録したものは内部のアダプターが `GrantHandler` と `ClientAuthMethod` を実装して、組み込みと同じレジストリに並ぶ。メタデータの一覧、DCR と管理の受け付けは、組み込みか登録済みの拡張名かを見る。
 - 名前が組み込みと衝突する、絶対 URI でない、重複する、資格情報の名前が衝突するときは、`build()` が `BuildError::InvalidExtension` で失敗する。
-- 詳しい契約は [Credential Offer と Pre-Authorized Code の設計](../changes/credential-offer-pre-authorized-code/authorization-server.md) の §2 にある。
+- 契約は次の「拡張の契約」にある。
+
+#### 拡張の契約
+
+- `ExtensionGrant` の `handle` は、認証済みのクライアントのトークン要求を判断し、`GrantDecision`（subject、scope、resources、`authorization_details`、リフレッシュトークンを出すか）か `GrantRejection` を返す。クライアントがそのグラントを許していること、DPoP の検証、`grant_type` の重複がないことは、AS が先に確かめる。入力と結果の型は `#[non_exhaustive]` で、後から足しても利用者を壊さない。
+- AS は `GrantDecision` を検査してからトークンを出す。scope がクライアントの許す範囲を超えれば `invalid_scope`、`resources` がクライアントの `access_token_audiences` の外なら `invalid_target`、`authorization_details` が通常のトークン要求の検査に通らなければ `invalid_authorization_details` である。拡張のグラントは `openid_credential` の要素を発行できない（同意のない経路として拒む）。subject が実在するかは確かめない。
+- `ExtensionClientAuth` は、方式の名前、使う HTTP ヘッダーとフォームのパラメーターの名前（内蔵の `authorization`、`client_secret`、`client_assertion`、`client_assertion_type` は含められない）、AS メタデータに足す署名アルゴリズム、`identify`、`verify` を持つ。内蔵の資格情報と拡張の資格情報が同時に出ていれば `invalid_request` である。
+- AS は登録順に `identify` を呼び、最初に `Some`（主張する `client_id`）を返した方式を使う。どれも `None` なら `invalid_client` である。クライアントが無い、無効、または `token_endpoint_auth_method` がその方式でなければ `invalid_client` で、そうでなければ `verify` を呼ぶ。`verify` は `invalid_client`（短い理由が監査に残る）か 500 を返す。トークン、失効、Introspection、PAR のすべてで同じ方式が使える。
+- 拡張で認証するクライアントは confidential で、クライアントシークレットを持たず、`jwks` と `jwks_uri` を持てる。動的登録と管理 API は登録済みの拡張の名前を受け付け、未登録の名前は今までどおり拒む。
+- 拡張の名前は、登録をやめることでだけ無効にできる。設定の `disabled_grant_types` と `disabled_auth_methods` に書くと、検証が `UnknownGrantType` と `UnknownAuthMethod` で失敗する。組み込みと拡張の間で、クライアントのグラントや認証方式を切り替えることは禁じる。
+- VC 固有の使い方は、Pre-Authorized Code が内蔵のグラント（[credential-issuer 認可サーバー側](../credential-issuer/authorization-server.md#拡張点の公開)）、Wallet Attestation が `ExtensionClientAuth` の公開型（[clients Wallet Attestation](../clients/wallet-attestation.md)）である。
 
 #### 無効にした方式の振る舞い
 

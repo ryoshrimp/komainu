@@ -5,7 +5,7 @@
 - 関連 crate: `komainu-sd-jwt`、`komainu-jose`、`komainu-vci`、`komainu-vc-http`
 - 関連する設計書: [credential-formats](README.md)、[SD-JWT（`sd-jwt.md`）](sd-jwt.md)、[発行者の鍵と証明書（`issuer-keys.md`）](issuer-keys.md)、[keys §4.16 鍵の読み込みと JWK](../keys/README.md#416-鍵の読み込みと-jwk)、チェックリスト [SD-JWT VC](../../security/sd-jwt-vc.md)
 
-`komainu-sd-jwt` の `vc` モジュールが、SD-JWT VC の形式でクレデンシャルを作る。`vct` などの SD-JWT VC のクレームは型付きのセッターで受け取り、選択的開示にしてはいけないクレームを拒み、ヘッダーの `typ` を `dc+sd-jwt` に固定する。Verifier が Issuer の鍵を見つける手段として、JWS ヘッダーの `x5c`（`komainu-jose`）と、JWT VC Issuer Metadata（`/.well-known/jwt-vc-issuer`、`komainu-vci`）を持つ。準拠する版は draft-ietf-oauth-sd-jwt-vc-28 に固定する。Credential エンドポイントでの発行は `credential-issuer/` が扱う（→ `credential-issuer/` の Credential エンドポイント）。
+`komainu-sd-jwt` の `vc` モジュールが、SD-JWT VC の形式でクレデンシャルを作る。`vct` などの SD-JWT VC のクレームは型付きのセッターで受け取り、選択的開示にしてはいけないクレームを拒み、ヘッダーの `typ` を `dc+sd-jwt` に固定する。Verifier が Issuer の鍵を見つける手段として、JWS ヘッダーの `x5c`（`komainu-jose`）と、JWT VC Issuer Metadata（`/.well-known/jwt-vc-issuer`、`komainu-vci`）を持つ。準拠する版は draft-ietf-oauth-sd-jwt-vc-28 に固定する。Credential エンドポイントでの発行は `credential-issuer/` が扱う（→ [credential-issuer の Credential エンドポイント](../credential-issuer/credential-endpoint.md)）。
 
 ## 振る舞いの決定
 
@@ -14,7 +14,7 @@
 - `vct` は必須の引数で、`iss`・`sub`・`iat`・`nbf`・`exp`・`vct#integrity`・`aka_vcts`・`status`・`cnf`（`holder_key`）は型付きのセッターで渡す。同じセッターを 2 回呼ぶと後の値で上書きする（`aka_vcts` も追加ではなく置き換え）。時刻は整数の秒で書き、端数は切り捨てる。呼ばなかったクレームは出さない。時刻を自動で入れることはしない。
 - 渡す claims の最上位にセッターが書くクレームと同じ名前（`vct`、`vct#integrity`、`aka_vcts`、`iss`、`sub`、`iat`、`nbf`、`exp`、`cnf`、`status`）があれば、セッターを呼んだかどうかに関わらず拒む。入れ子の中の同じ名前は対象外である。
 - 値の形を確かめる。`vct`・`iss`・`sub` は空と制御文字を拒む。`aka_vcts` は空の配列、空か制御文字を含む要素、`vct` と同じ値、重複を拒む。`status` は空のオブジェクトを拒む。`vct#integrity` は W3C SRI §3.5 の integrity metadata の形で、ハッシュのアルゴリズムは `sha256`・`sha384`・`sha512` だけを受け、ハッシュの長さは確かめない。
-- `status` は呼び出し側が作ったオブジェクトをそのまま入れる。Credential Endpoint が Token Status List の参照を入れるときの組み込みは `credential-issuer/` が扱う（→ `credential-issuer/` の Token Status List の発行への組み込み）。
+- `status` は呼び出し側が作ったオブジェクトをそのまま入れる。Credential Endpoint が Token Status List の参照を入れるときの組み込みは `credential-issuer/` が扱う（→ [credential-issuer の Token Status List の発行への組み込み](../credential-issuer/credential-endpoint.md#token-status-list-の発行への組み込み)）。
 
 ### 選択的開示
 
@@ -25,7 +25,7 @@
 
 - ヘッダーの `typ` は `dc+sd-jwt` に固定し、`sign` は引数に取らない（SD-JWT VC §2.2.1 の MUST）。旧来の `vc+sd-jwt` は使わない。
 - 外で署名した JWS を付け戻すときは、ペイロードの一致に加えて、ヘッダーの `typ` が `dc+sd-jwt` に合うことを確かめる。比べ方は `komainu-jose` の `jws::verify` の `require_typ` と同じで、`application/` の接頭辞と大文字小文字を無視する。`typ` がないか違えば拒む。
-- Holder の鍵は `cnf` の `jwk` だけで結び付ける。`cnf` を必須にしない（SD-JWT VC では任意）。HAIP として必須にするのは、より上の層の仕事である（→ `credential-issuer/` の Credential エンドポイント）。
+- Holder の鍵は `cnf` の `jwk` だけで結び付ける。`cnf` を必須にしない（SD-JWT VC では任意）。HAIP として必須にするのは、より上の層の仕事である（→ [credential-issuer の Credential エンドポイント](../credential-issuer/credential-endpoint.md)）。
 
 ### `x5c` と証明書チェーン
 

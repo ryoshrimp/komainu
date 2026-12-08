@@ -116,6 +116,8 @@ flowchart TD
 8. `state` がなく `oauth.require_state = true` → `invalid_request`
 9. `scope` の構文の誤り、許可されていないスコープ → `invalid_scope`
 
+`CredentialDatasets` を渡した AS では、`issuer_state`（OID4VCI）の検査がクライアントと `redirect_uri` の確認の後に加わる（→ [credential-issuer の `issuer_state`](../credential-issuer/authorization-server.md#issuer_state)）。
+
 リダイレクトのエラーには `error`、`error_description`（固定の英文）、`state` の順にクエリを付ける。DB の障害（`StoreError`）は、リダイレクトしてよい段階でも `500` のエラー画面にする（→ §6 の #96）。
 
 認可リクエストが見つからない、期限切れ、処理済みのとき、画面は同じ文言（`This authorization request has expired or was already used. Please start again from the application.`）にして、理由を区別しない。CSRF の不一致も `400` のエラー画面である。
@@ -456,7 +458,7 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 
 ### 4.23 Rich Authorization Requests（RFC 9396）
 
-認可要求とトークン要求で `authorization_details` を受け付ける。`type` ごとの検証と包含の判定は port `AuthorizationDetailsPolicy` に任せ、付与した内容を同意画面、トークン応答、JWT アクセストークン、Introspection に載せる。検査の手順、エラー、同意、トークン要求の絞り込みは [rar.md](rar.md#振る舞いの決定) にある。JWT と Introspection への反映は [tokens §4.10](../tokens/README.md#410-authorization_detailsrfc-9396) が書く。
+認可要求とトークン要求で `authorization_details` を受け付ける。`type` ごとの検証と包含の判定は port `AuthorizationDetailsPolicy` に任せ、付与した内容を同意画面、トークン応答、JWT アクセストークン、Introspection に載せる。検査の手順、エラー、同意、トークン要求の絞り込みは [rar.md](rar.md#振る舞いの決定) にある。JWT と Introspection への反映は [tokens §4.10](../tokens/README.md#410-authorization_detailsrfc-9396) が書く。VC の発行で使う `openid_credential` の型は、この port の上に載り、`CredentialDatasets` を渡したときだけ有効になる（→ [credential-issuer の認可サーバー側](../credential-issuer/authorization-server.md#openid_credential-の検査)）。
 
 ### 4.24 ソケットの引き継ぎ
 

@@ -5,7 +5,7 @@
 - 関連 crate: `komainu-mdoc`、`komainu-cose`、`komainu-jose`、`komainu-status-list`、`komainu-vci`
 - 関連する設計書: [credential-formats](README.md)、[CBOR と COSE（`cose.md`）](cose.md)、[発行者の鍵と証明書（`issuer-keys.md`）](issuer-keys.md)、[Token Status List（`status-list.md`）](status-list.md)、チェックリスト [ISO/IEC 18013-5](../../security/iso18013-5.md)
 
-`komainu-mdoc` は、mdoc の発行者側の構造を組み立てる。IssuerSignedItem、MSO（Mobile Security Object）、`issuerAuth`（COSE_Sign1）、IssuerSigned を作り、CBOR に書き出し、外部署名の口を持つ。発行した IssuerSigned を読み戻して署名と digest を検査する関数も持つが、証明書の信頼は判断しない。Credential エンドポイントでの `mso_mdoc` の発行は `komainu-vci` の feature `mdoc` が行う（→ `credential-issuer/` の Credential エンドポイント）。
+`komainu-mdoc` は、mdoc の発行者側の構造を組み立てる。IssuerSignedItem、MSO（Mobile Security Object）、`issuerAuth`（COSE_Sign1）、IssuerSigned を作り、CBOR に書き出し、外部署名の口を持つ。発行した IssuerSigned を読み戻して署名と digest を検査する関数も持つが、証明書の信頼は判断しない。Credential エンドポイントでの `mso_mdoc` の発行は `komainu-vci` の feature `mdoc` が行う（→ [credential-issuer の Credential エンドポイント](../credential-issuer/credential-endpoint.md)）。
 
 ## 振る舞いの決定
 

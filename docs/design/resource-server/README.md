@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-08
 - 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
 - 関連 crate: `komainu-resource-server`、`komainu-http`、`komainu-jose`、`komainu`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)（Proof の検証と `cnf` の値型、JWE の復号）
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[credential-issuer](../credential-issuer/README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)（Proof の検証と `cnf` の値型、JWE の復号）
 
 ## 1. 概要
 
@@ -110,11 +110,13 @@ MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_s
 
 #### VerifiedToken
 
-`#[non_exhaustive]` の構造体で、`client_id`、`subject`（`Option`）、`scopes`（`BTreeSet`）、`audiences`（AS が返した順の `Vec`）、`expires_at`、`confirmation`（`Option<Confirmation>`。`cnf` クレームで、Bearer トークンは `None`。`with_confirmation` で足す）を持つ。`BearerConfig::new` は Resource URI が空だとエラーにする。
+`#[non_exhaustive]` の構造体で、`client_id`、`subject`（`Option`）、`scopes`（`BTreeSet`）、`audiences`（AS が返した順の `Vec`）、`expires_at`、`confirmation`（`Option<Confirmation>`。`cnf` クレームで、Bearer トークンは `None`。`with_confirmation` で足す）と、`authorization_details`（RFC 9396 の要素のオブジェクトを AS が返した順に並べた `Vec`。`with_authorization_details` で足す）を持つ。JWT 検証器は `authorization_details` クレームから、Introspection 検証器は応答のメンバーから読む。ないときは空で、配列でない、オブジェクトでない要素を含むときは、トークンを拒む（要素の中身は確かめない）。Credential Issuer がトークンの `openid_credential` 要素を読むために使う（→ [credential-issuer の Credential エンドポイント](../credential-issuer/credential-endpoint.md#構成の決め方と認可)、要素の形は [tokens §4.10](../tokens/README.md#410-authorization_detailsrfc-9396)）。同じプロセスの AS 向けの `TokenServiceVerifier` も、保存したアクセストークンの `authorization_details` を同じ形で渡す。`BearerConfig::new` は Resource URI が空だとエラーにする。
 
 #### scope の確認
 
 ハンドラーが `require_scopes(&[...])` を呼ぶ。足りないと 403 `insufficient_scope` で、`scope` 属性は要求した scope を順序のまま重複なく並べる。要求が空なら通す。scope-token でない要素（空、空白を含む）は常に不足として扱い、属性には出さない。残りがなければ属性ごと省く。
+
+`require_scopes` で表せない確認（トークンの `authorization_details` が元の要求を今も許しているか、など）のために、`Authenticated::insufficient_scope(&[...])` が同じ 403 `insufficient_scope` の `BearerRejection` を返す（要求した scope を属性に並べ、空なら属性を省く。`require_scopes` もこれを使う）。Credential Issuer の Deferred Credential エンドポイントが認可を再検査するときに使う（→ [credential-issuer の Deferred と Notification](../credential-issuer/deferred-and-notification.md#deferred-credential-エンドポイント)）。
 
 ### 4.3 失敗応答
 
@@ -264,7 +266,7 @@ feature `dpop`（`komainu-jose` に依存する）を有効にし、`BearerConfi
 
 1. `Authorization: DPoP <token>` を読む。トークンの形は Bearer と同じ（b64token）。`Authorization` が 2 個以上なら `invalid_request`。フォーム本文にもトークンがあれば `invalid_request`（複数の方法）。
 2. `DPoP` ヘッダーがちょうど 1 個でなければ 401 `invalid_dpop_proof`。Proof を検証する。`htm` は要求のメソッド、`htu` はオリジンとパス（`OriginalUri` があればそれ）、`ath` はトークンのハッシュである。
-3. nonce を設定している（`DpopConfig::with_nonces`）なら、Proof の `nonce` を確かめる。ないか無効なら 401 `use_dpop_nonce` と新しい `DPoP-Nonce` を返し、検証器は呼ばない。同じプロセスの AS と組み合わせるときは、ファサードの `Komainu::dpop_nonces()` で AS と同じ秘密値の nonce を使える（Credential Issuer の Credential Endpoint が使う。→ `credential-issuer/` の認可サーバーとの組み合わせ）。
+3. nonce を設定している（`DpopConfig::with_nonces`）なら、Proof の `nonce` を確かめる。ないか無効なら 401 `use_dpop_nonce` と新しい `DPoP-Nonce` を返し、検証器は呼ばない。同じプロセスの AS と組み合わせるときは、ファサードの `Komainu::dpop_nonces()` で AS と同じ秘密値の nonce を使える（Credential Issuer の Credential Endpoint が使う。→ [credential-issuer のアクセストークンの検証と AS との組み合わせ](../credential-issuer/credential-endpoint.md#アクセストークンの検証と-as-との組み合わせ)）。
 4. `TokenVerifier` でトークンを検証し、`confirmation` が `Jkt` で Proof のサムプリントと等しいかを確かめる。`cnf` がない、`X5tS256`、`Unsupported` のトークンは 401 `invalid_token` である。
 5. audience を確かめる（Bearer と同じ）。
 6. `DpopReplayCache` に `(サムプリント, jti)` を記録する。記録済みなら 401 `invalid_dpop_proof`。キャッシュが失敗したら 503（本文なし）である。記録する時点で `iat` に許容幅を足した期限が過ぎていれば、Proof を拒む。
