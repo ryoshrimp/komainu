@@ -39,7 +39,8 @@ pub enum CredentialStatusCommand {
     /// Change the status of an entry. An `invalid` entry cannot change any more.
     Set {
         /// ID of the list.
-        #[arg(long, value_name = "LIST_ID")]
+        // A list ID is base64url, so it can start with `-`.
+        #[arg(long, value_name = "LIST_ID", allow_hyphen_values = true)]
         list: String,
         /// Index in the list.
         #[arg(long, value_name = "IDX")]
@@ -100,6 +101,37 @@ pub(crate) async fn run(
                 .set_status(&id, index, status.into())
                 .await
                 .map_err(Exit::runtime)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::CredentialStatusCommand;
+    use crate::cli::{Cli, Command};
+
+    fn set(args: &[&str]) -> (String, u32) {
+        let argv = ["komainu", "credential-status", "set"]
+            .into_iter()
+            .chain(args.iter().copied());
+        match Cli::try_parse_from(argv).unwrap().command {
+            Command::CredentialStatus(CredentialStatusCommand::Set { list, index, .. }) => {
+                (list, index)
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn set_accepts_a_list_id_starting_with_a_hyphen() {
+        let id = "-SsWy-Hkoc4TAZjS5EZ47A";
+        for args in [
+            ["--list", id, "--index", "3", "--status", "invalid"],
+            ["--index", "3", "--status", "invalid", "--list", id],
+        ] {
+            assert_eq!(set(&args), (id.to_owned(), 3));
         }
     }
 }
