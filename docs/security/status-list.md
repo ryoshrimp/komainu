@@ -22,7 +22,7 @@ validate Status List Tokens.
 - Checked on: 2026-12-05, against the code at the commit that adds this file.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
-- Design notes: [Token Status List design](../design/changes/token-status-list/README.md).
+- Design notes: [Token Status List design](../design/credential-formats/status-list.md#振る舞いの決定).
 - See also: the [SD-JWT VC checklist](sd-jwt-vc.md), whose §2.2.2.3 row is about the `status` claim.
 
 `Status` is one of:

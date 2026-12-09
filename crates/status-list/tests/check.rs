@@ -1,4 +1,5 @@
-//! `StatusListChecker` (docs/design/changes/key-attestation/status-checker.md, S-1 to S-4).
+//! `StatusListChecker` (docs/design/credential-formats/status-list.md, the section
+//! "確認器（Verifier 側）").
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

@@ -83,7 +83,8 @@ Grants and endpoints:
   (`Confirmation`), the JWK Thumbprint types and the JWK Thumbprint URI, and
   `komainu-resource-server` reads `cnf` into `VerifiedToken::confirmation`. `BearerLayer` answers
   `401 invalid_token` to a token that has `cnf`, because it does not accept a sender-constrained
-  token as a Bearer token. The authorization server does not issue such tokens yet (DPoP, #32)
+  token as a Bearer token. The authorization server issues DPoP-bound tokens, and `BearerLayer`
+  accepts them in its DPoP mode (`BearerConfig::with_dpop`, feature `dpop`)
 - Credential Issuer metadata and the Credential Endpoint ([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §8, §12.2): the
   `komainu-vci` crate builds and checks the metadata (Credential configurations for `dc+sd-jwt`
   and `mso_mdoc`, their claims and display, `batch_size`); `komainu-vc-http` serves it with an axum `Router`.
@@ -583,7 +584,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-application` | use cases and the ports (traits) they need |
 | `komainu-adapter-postgres` | PostgreSQL implementation of the ports, with migrations |
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
-| `komainu-adapter-reqwest` | `ReqwestJwksFetcher`, `ReqwestMetadataDocumentFetcher` and `ReqwestStatusListFetcher`, which fetch client `jwks_uri`, client ID metadata documents and Status List Tokens |
+| `komainu-adapter-reqwest` | `ReqwestJwksFetcher`, `ReqwestMetadataDocumentFetcher` and `ReqwestStatusListFetcher`, which fetch client `jwks_uri`, client ID metadata documents and Status List Tokens, and `StatusListAttestationCheck`, the `AttestationStatusCheck` that checks the `status` of an attestation against a Status List Token |
 | `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
 | `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder for the metadata served at `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`); the Credential Endpoint (immediate issuance of `dc+sd-jwt`, and `mso_mdoc` with the feature `mdoc`), the Credential Offer endpoint and store; with `qr`, `qr_svg`; with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` and `komainu-sd-jwt` (plus `komainu-mdoc` and `komainu-cose` with the feature `mdoc`, and `komainu-status-list` with the feature `status-list`); no HTTP framework |
 | `komainu-vc-postgres` | PostgreSQL stores (sqlx) with migrations for `komainu-vci` (`PostgresIssuanceStore`, `PostgresCredentialOfferStore`, feature `vci`) and `komainu-status-list` (`PostgresStatusListStore`, feature `status-list`) |

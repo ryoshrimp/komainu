@@ -11,7 +11,7 @@ the checklist is for draft-12 only.
 - Checked on: 2026-12-06, against the code at the commit that adds this file. The rows marked Gap and Partially met, and all links, were re-checked on 2026-12-07.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
-- Design notes: [Wallet Attestation design](../design/changes/wallet-attestation/README.md).
+- Design notes: [Wallet Attestation design](../design/clients/wallet-attestation.md#振る舞いの決定).
 - See also: the [RFC 9449 checklist](rfc9449.md) (DPoP, used by the combined mode), the
   [Token Status List checklist](status-list.md) (the `status` claim), the [RFC 9126 checklist](rfc9126.md)
   (PAR), the [OpenID4VCI checklist](oid4vci.md), the [RFC 7800 checklist](rfc7800.md) (`cnf`) and the
@@ -27,7 +27,7 @@ the checklist is for draft-12 only.
   change (`Notes` says which).
 - `Not applicable`: the requirement is for a client, a Client Attester or an ecosystem.
 
-Out of this checklist: the CWT form of a Status List Token and the checks of a resource server. The other items of HAIP are in the [HAIP 1.0 checklist](haip.md), and the tracking issue is #39.
+Out of this checklist: the CWT form of a Status List Token and the checks of a resource server. The other items of HAIP are in the [HAIP 1.0 checklist](haip.md).
 
 Wallet Attestation is off until `[wallet_attestation].clients` (or `KomainuBuilder::wallet_attestation`)
 names at least one wallet and its trust anchors. A wallet is registered by the administrator with its
@@ -54,7 +54,7 @@ names at least one wallet and its trust anchors. A wallet is registered by the a
 | §6 | Challenges are OPTIONAL | Met when configured | `challenge_secret` turns them on, and `challenge_required` makes them mandatory. A PoP without a challenge is accepted when they are optional |
 | §6.1 | MUST: the server answers a request with a missing, wrong or expired challenge with `use_attestation_challenge` and a fresh challenge in `OAuth-Client-Attestation-Challenge` | Met when configured | HTTP 400 at `/token`, `/par`, `/revoke` and `/introspect` ([oauth_error.rs](../../crates/http/src/oauth_error.rs)). A challenge is an HMAC value that lives for `challenge_lifetime_secs` (10 to 3600) |
 | §6.1 | In the combined mode, the DPoP nonce is used instead of a challenge | Met | The combined mode has no challenge. `use_dpop_nonce` comes from the existing DPoP code |
-| §6.2 | The server MAY send a fresh challenge in any response | Not implemented | Only an error response and `POST /challenge` carry one. Not needed: [the design](../design/changes/wallet-attestation/README.md) lists it as out of scope |
+| §6.2 | The server MAY send a fresh challenge in any response | Not implemented | Only an error response and `POST /challenge` carry one. Not needed: [the design](../design/clients/README.md#2-責務と範囲) lists it as out of scope |
 | §6.3 | MUST: `challenge_endpoint` is in the metadata when there is a challenge endpoint | Met when configured | `https://issuer/challenge` when `challenge_secret` is set |
 | §6.3 | MUST: the challenge endpoint is `POST`, and answers 200 with `attestation_challenge` in a JSON object | Met when configured | [challenge.rs](../../crates/http/src/challenge.rs) |
 | §6.3 | MUST: the response has `Cache-Control: no-store` | Met when configured | `Cache-Control: no-store` (and `Pragma: no-cache`) |

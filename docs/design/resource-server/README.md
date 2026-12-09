@@ -1,9 +1,9 @@
 # リソースサーバーの設計
 
-- 最終更新: 2026-12-02
-- 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP。`jkt` の定義元）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
+- 最終更新: 2026-12-08
+- 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
 - 関連 crate: `komainu-resource-server`、`komainu-http`、`komainu-jose`、`komainu`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[credential-issuer](../credential-issuer/README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)（Proof の検証と `cnf` の値型、JWE の復号）
 
 ## 1. 概要
 
@@ -13,6 +13,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - `BearerLayer`（axum と tower の層）が `Authorization: Bearer` からトークンを取り出し、差し替え可能な `TokenVerifier` で検証し、RFC 6750 §3 の `WWW-Authenticate` つきで拒否する。トークンの `aud` が RS の Resource URI を含むことは、層が常に確かめる。
 - 検証器は 3 つある。AS と同じプロセスで使う `TokenServiceVerifier`（`komainu-http`）、AS に問い合わせる `IntrospectionVerifier`（feature `introspection`）、公開鍵で手元検証する `JwtVerifier`（feature `jwt`）。
 - `ProtectedResourceMetadata` が RFC 9728 のメタデータを組み立て、axum の `Router` として配信する。
+- feature `dpop` を有効にして `BearerConfig::with_dpop` を設定すると、`Authorization: DPoP` と Proof を検証する DPoP モードになる（§4.12）。設定しなければ、`cnf` 付きのトークンは Bearer として受け付けない。
 - MCP サーバーの example、公式 TS SDK を使う結合確認、手引き `docs/mcp.md` を持つ。
 
 ## 2. 責務と範囲
@@ -25,7 +26,9 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - 401 の `WWW-Authenticate` に載せる既定の scope と `resource_metadata`（RFC 9728 §5.1）
 - Protected Resource Metadata の組み立てと配信（path insertion の well-known パス）
 - JWT アクセストークン（RFC 9068 §4）の手元検証と、AS の公開鍵の取得・キャッシュ
+- 暗号化した JWT アクセストークン（RFC 9068 §6）の復号（§4.13）
 - Introspection（RFC 7662）による検証と、AS メタデータからのエンドポイント発見
+- DPoP（RFC 9449）の検証。`Authorization: DPoP` と Proof、トークンの `cnf.jkt` との照合、`jti` の再送防止、任意の `DPoP-Nonce`、`WWW-Authenticate: DPoP`、PRM の DPoP のメンバー（§4.12）
 - MCP サーバーの example、結合確認（`scripts/mcp-e2e`）、CI のジョブ、手引き `docs/mcp.md`
 
 ### やらないこと
@@ -34,16 +37,18 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - Introspection 応答のキャッシュ。キャッシュすると失効の反映が遅れる。
 - JWT 検証での失効の検知。手元の検証では分からない。寿命を短くするか Introspection を使う。
 - JWT 検証での、期限切れ鍵の使い続け、`Cache-Control` の解釈、背景での鍵の取得。期限切れの鍵は取得に失敗しても使わない。取得は検証の要求で遅延して行う。
-- `IntrospectionVerifier` が暗号化した Introspection 応答を求めること。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（[changes/jwe](../changes/jwe/README.md)）。
+- `IntrospectionVerifier` が暗号化した Introspection 応答を求めること。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（§4.13）。
 - 取得先アドレスの制限（SSRF 対策）。URL は RS の運用者が設定する値で、プライベートアドレスの AS も使えるようにする。
 - ファサード crate `komainu` からの JWT・Introspection の検証器の再エクスポート。別プロセスの RS が AS 一式に依存しなくて済むようにする。
 - 認証が任意の（匿名を許す）エンドポイント。
-- PRM の `jwks_uri`、`resource_signing_alg_values_supported`、`tls_client_certificate_bound_access_tokens`、`authorization_details_types_supported`、`dpop_*`。RS は署名せず、mTLS、RAR、DPoP に対応しない。
+- PRM の `jwks_uri`、`resource_signing_alg_values_supported`、`tls_client_certificate_bound_access_tokens`、`authorization_details_types_supported`。RS は署名せず、mTLS と RAR に対応しない。
 - PRM の `signed_metadata` と言語タグ付きメンバー、リソースにパスがあるときのルートの well-known での配信、`Router::nest` のパス書き換え、AS メタデータの `protected_resources`（RFC 9728 §4。単独の AS には RS がない）。
 - MCP クライアント側の要件の確認、OIDC Discovery、CIMD の結合確認（komainu は SSRF 対策でグローバルな https の文書しか取りに行かず、ローカルの文書を取得できない）。
 - Introspection で `iss`・`iat`・`nbf`・`jti`・`username` を検査・読み取りすること、取得に失敗したときに期限切れのメタデータを使い続けること。
 - JWT 検証で `nbf`・`iat`・`jti` を必須にすること、`auth_time` と `acr` を読むこと、RS256 と ES256 以外のアルゴリズム。
-- DPoP（#32）。送信者制約のないトークンだけを扱う。
+- 相互 TLS による結び付け（RFC 8705、`cnf.x5t#S256`）。値は読むが、照合しない。`x5t#S256` のトークンは DPoP モードでも受け付けない（#40）
+- DPoP の Proof の ES256 と RS256 以外の署名アルゴリズム
+- `DpopReplayCache` の共有ストア（Redis など）の同梱。複数台構成の利用者は trait を実装する
 - Introspection の応答を JWT で受けること（RFC 9701）と、`private_key_jwt` での RS のクライアント認証（#152、#153）
 - PRM の配信での CORS プリフライト（OPTIONS）への応答（#154）
 
@@ -60,9 +65,10 @@ komainu が発行したアクセストークンで、リソースサーバー（
 | resource-server | `Clock`、`SystemClock` | 検証器が時刻を読む口 |
 | resource-server（feature `jwt`） | `jwt::JwtVerifier` とそのビルダー、`KeySource` | JWT の手元検証と鍵の取得 |
 | resource-server（feature `introspection`） | `introspection::IntrospectionVerifier` とそのビルダー、`IntrospectionEndpoint`、`ClientCredentials`、`ClientAuthMethod` | Introspection での検証 |
+| resource-server（feature `dpop`） | `DpopMode`、`DpopConfig`、`DpopReplayCache`、`InMemoryDpopReplayCache`、`DpopNonces`、`BearerConfig::with_dpop`、`AuthScheme` | DPoP モードの設定、再送防止、nonce |
 | http | `TokenServiceVerifier` | 同一プロセスの AS に対する検証器 |
-| jose | `komainu-jose` | JWT 検証でヘッダーを読む `jws::peek_header` と署名の検証 |
-| komainu | `komainu::resource_server`、`Komainu::protected_resource_metadata` | `http` feature で再エクスポートされる部品（検証器は含まない）と、PRM の既定値つきの入口 |
+| jose | `komainu-jose` | JWT 検証でヘッダーを読む `jws::peek_header` と署名の検証、暗号化したトークンの復号（`jwe`）、DPoP の Proof の検証（`dpop`） |
+| komainu | `komainu::resource_server`、`Komainu::protected_resource_metadata`、`Komainu::dpop_nonces` | `http` feature で再エクスポートされる部品（検証器は含まない）、PRM の既定値つきの入口、AS の nonce を RS で使うための `DpopNonces` |
 
 `remote`（AS メタデータの発見のキャッシュと HTTP クライアント）、スコープ文字列の解析、サーバー URL の検証は private なモジュールで、公開しない。この非公開は compile_fail の doctest で確かめる。`jwt` と `introspection` は feature で切り、既定では無効である。ファサードは 2 つとも有効にしない。
 
@@ -96,7 +102,7 @@ MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_s
 
 1. トークンを取り出す。なければ 401。
 2. `TokenVerifier::verify` を呼ぶ。`Ok(None)` は 401 `invalid_token`。`Err` は 500（本文なし、challenge なし）で、`tracing::error` に原因を残し、トークンは記録しない。
-3. `VerifiedToken` の `confirmation` が `Some`（`cnf` 付きの送信者制約付きトークン）なら 401 `invalid_token`。値は問わない。proof を確かめる仕組みがまだなく、Bearer として受け付けると盗まれたトークンが使えるからである（RFC 9449 §7）。
+3. `VerifiedToken` の `confirmation` が `Some`（`cnf` 付きの送信者制約付きトークン）なら 401 `invalid_token`。値は問わない。Bearer として受け付けると、盗まれたトークンが鍵なしで使えるからである（RFC 9449 §7）。DPoP のトークンは `Authorization: DPoP` で提示させ、§4.12 の流れで検証する。
 4. `VerifiedToken` の `audiences` が空か、Resource URI を含まなければ 401 `invalid_token`。比較はバイト単位で完全一致である。
 5. `Authenticated` を request の extension に入れる。
 
@@ -104,11 +110,13 @@ MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_s
 
 #### VerifiedToken
 
-`#[non_exhaustive]` の構造体で、`client_id`、`subject`（`Option`）、`scopes`（`BTreeSet`）、`audiences`（AS が返した順の `Vec`）、`expires_at`、`confirmation`（`Option<Confirmation>`。`cnf` クレームで、Bearer トークンは `None`。`with_confirmation` で足す）を持つ。`BearerConfig::new` は Resource URI が空だとエラーにする。
+`#[non_exhaustive]` の構造体で、`client_id`、`subject`（`Option`）、`scopes`（`BTreeSet`）、`audiences`（AS が返した順の `Vec`）、`expires_at`、`confirmation`（`Option<Confirmation>`。`cnf` クレームで、Bearer トークンは `None`。`with_confirmation` で足す）と、`authorization_details`（RFC 9396 の要素のオブジェクトを AS が返した順に並べた `Vec`。`with_authorization_details` で足す）を持つ。JWT 検証器は `authorization_details` クレームから、Introspection 検証器は応答のメンバーから読む。ないときは空で、配列でない、オブジェクトでない要素を含むときは、トークンを拒む（要素の中身は確かめない）。Credential Issuer がトークンの `openid_credential` 要素を読むために使う（→ [credential-issuer の Credential エンドポイント](../credential-issuer/credential-endpoint.md#構成の決め方と認可)、要素の形は [tokens §4.10](../tokens/README.md#410-authorization_detailsrfc-9396)）。同じプロセスの AS 向けの `TokenServiceVerifier` も、保存したアクセストークンの `authorization_details` を同じ形で渡す。`BearerConfig::new` は Resource URI が空だとエラーにする。
 
 #### scope の確認
 
 ハンドラーが `require_scopes(&[...])` を呼ぶ。足りないと 403 `insufficient_scope` で、`scope` 属性は要求した scope を順序のまま重複なく並べる。要求が空なら通す。scope-token でない要素（空、空白を含む）は常に不足として扱い、属性には出さない。残りがなければ属性ごと省く。
+
+`require_scopes` で表せない確認（トークンの `authorization_details` が元の要求を今も許しているか、など）のために、`Authenticated::insufficient_scope(&[...])` が同じ 403 `insufficient_scope` の `BearerRejection` を返す（要求した scope を属性に並べ、空なら属性を省く。`require_scopes` もこれを使う）。Credential Issuer の Deferred Credential エンドポイントが認可を再検査するときに使う（→ [credential-issuer の Deferred と Notification](../credential-issuer/deferred-and-notification.md#deferred-credential-エンドポイント)）。
 
 ### 4.3 失敗応答
 
@@ -207,8 +215,8 @@ RFC 9068 §4 に沿う。トークンの `.` が 4 つ（5 部分）なら JWE �
 
 #### 応答の写し
 
-- `active` が false なら `None`。`active` が欠ける、bool でない、`client_id` と `exp` と `aud` のどれかがない、`token_type` が `Bearer` でない（あるときだけ、大文字小文字を区別しない）、`exp` が leeway（既定 60 秒、最大 3600 秒）を超えて過去、もまた `None`。
-- `cnf` は JWT と同じ規則で読む。ただし `introspection` の feature は `komainu-jose` に依存しないので、`jwk` は `Unsupported` にする。
+- `active` が false なら `None`。`active` が欠ける、bool でない、`client_id` と `exp` と `aud` のどれかがない、`token_type` が `Bearer` でも `DPoP` でもない（あるときだけ、大文字小文字を区別しない）、`token_type` が `DPoP` なのに `cnf.jkt` がない、`exp` が leeway（既定 60 秒、最大 3600 秒）を超えて過去、もまた `None`。
+- `cnf` は JWT と同じ規則で読む。ただし `introspection` の feature は `komainu-jose` に依存しないので、`jwk` は `Unsupported` にする。`token_type: DPoP` の応答は §4.12 の検証に使える。
 - `sub` がないか `client_id` と同じなら `subject` は `None`。scope は JWT 検証と同じ解析を使う。
 - `max_token_len`（既定 16384）を超えるトークンは AS に問い合わせず `None`。
 - 接続、timeout、200 以外（3xx、400、401 を含む）、本文が大きすぎる、JSON のオブジェクトでないときは `IntrospectionError`（`Unavailable`、`Status` など）を `VerifyError` に包み、500 にする。
@@ -239,6 +247,54 @@ RFC 9068 §4 に沿う。トークンの `.` が 4 つ（5 部分）なら JWE �
 ### 4.11 手引き docs/mcp.md
 
 英語の手引きで、章は概要、MCP クライアント向けの komainu の設定（`allow_public`、`[[scopes]]`、CIMD を推奨、DCR、事前登録、`access_token_audiences` に MCP の Resource URI を含める）、MCP サーバーの保護（RS のクライアントを `--introspection-allowed --introspection-resource` で作る、PRM、`BearerLayer`、scope の確認、Resource URI は末尾の `/` なし小文字の endpoint URL、`allowed_hosts`、セッションの束縛）、検証器の選び方、ローカルで試す手順、既知の不足。検証器は、Introspection がすべてのクライアントに使え、JWT は `access_token_format = "jwt"` で登録したクライアント（`[signing]` が必要）だけに使えると書く。
+
+### 4.12 DPoP
+
+feature `dpop`（`komainu-jose` に依存する）を有効にし、`BearerConfig::with_dpop(DpopConfig)` を設定すると、層が `Authorization: DPoP` と `DPoP` ヘッダーの Proof（RFC 9449 §7）を検証する。設定しなければ DPoP のスキームを認識せず、`cnf` 付きのトークンは Bearer として拒む（§4.2）。Proof の検証は AS と同じ `komainu-jose::dpop` である（[keys §4.19](../keys/README.md#419-dpop-の-proof-の検証)）。AS がトークンを結び付ける側は [tokens §4.11](../tokens/README.md#411-dpoprfc-9449) が書く。
+
+#### モード
+
+| モード | `Bearer`（ヘッダー、フォーム） | `DPoP` |
+|---|---|---|
+| `Disabled`（設定しない場合） | 受け付ける（`cnf` 付きは拒否） | スキームを認識しない（トークンなしと同じ） |
+| `Allowed` | 受け付ける（`cnf` 付きは拒否） | 検証する |
+| `Required` | 検証器を呼ばずに 401（`DPoP error="invalid_token"`） | 検証する |
+
+`DpopConfig` は、モード、外から見えるオリジン（`htu` は、オリジンに要求のパスを足したもの）、再送防止の `DpopReplayCache` を持つ。オリジンは https か、ループバックの http で、パスは空か `/` だけ、クエリ、フラグメント、userinfo を持たない。`iat` の許容幅は既定 60 秒で、1〜600 秒にする。
+
+#### 検証の流れ
+
+1. `Authorization: DPoP <token>` を読む。トークンの形は Bearer と同じ（b64token）。`Authorization` が 2 個以上なら `invalid_request`。フォーム本文にもトークンがあれば `invalid_request`（複数の方法）。
+2. `DPoP` ヘッダーがちょうど 1 個でなければ 401 `invalid_dpop_proof`。Proof を検証する。`htm` は要求のメソッド、`htu` はオリジンとパス（`OriginalUri` があればそれ）、`ath` はトークンのハッシュである。
+3. nonce を設定している（`DpopConfig::with_nonces`）なら、Proof の `nonce` を確かめる。ないか無効なら 401 `use_dpop_nonce` と新しい `DPoP-Nonce` を返し、検証器は呼ばない。同じプロセスの AS と組み合わせるときは、ファサードの `Komainu::dpop_nonces()` で AS と同じ秘密値の nonce を使える（Credential Issuer の Credential Endpoint が使う。→ [credential-issuer のアクセストークンの検証と AS との組み合わせ](../credential-issuer/credential-endpoint.md#アクセストークンの検証と-as-との組み合わせ)）。
+4. `TokenVerifier` でトークンを検証し、`confirmation` が `Jkt` で Proof のサムプリントと等しいかを確かめる。`cnf` がない、`X5tS256`、`Unsupported` のトークンは 401 `invalid_token` である。
+5. audience を確かめる（Bearer と同じ）。
+6. `DpopReplayCache` に `(サムプリント, jti)` を記録する。記録済みなら 401 `invalid_dpop_proof`。キャッシュが失敗したら 503（本文なし）である。記録する時点で `iat` に許容幅を足した期限が過ぎていれば、Proof を拒む。
+7. `Authenticated` を extension に入れる（`scheme()` は `Dpop`）。
+
+再送の記録を検証器の後ろに置くのは、有効なトークンを持たない者がキャッシュを埋められないようにするためである。トークンの検証が Proof の有効期間より長くかかったときの、すでに切れた記録も作らない。`InMemoryDpopReplayCache`（上限 100,000 件）は、呼ぶたびに期限切れを掃除し、上限に達して空きがなければ失敗する（503）。古い記録を追い出すと再送防止が弱まるためである。
+
+#### 失敗応答
+
+- `WWW-Authenticate` は、`Disabled` なら `Bearer` だけ、`Allowed` なら `Bearer` と `DPoP algs="ES256 RS256"` の 2 つ、`Required` なら `DPoP` だけを返す。`error` 属性は、エラーが起きたスキームの側にだけ付け、資格情報がない場合はどちらにも付けない。`realm`、`scope`、`resource_metadata` は両方のスキームに付ける。`require_scopes` の 403 は、`Authenticated::scheme()` のスキームの側に `insufficient_scope` を付ける。
+- DPoP のエラーは `invalid_dpop_proof`（401）と `use_dpop_nonce`（401。`DPoP-Nonce` ヘッダー付き）である。`AuthScheme`、`Authenticated::scheme()`、`Challenge::header_values`、これらのエラーは feature によらず公開し、feature なしでは常に Bearer になる。
+
+#### メタデータと Introspection
+
+- 成功した応答には `DPoP-Nonce` を付けない。必要になるまで足さないためである（401 `use_dpop_nonce` にだけ付ける）。
+- PRM は、DPoP が有効なとき `dpop_signing_alg_values_supported`（`["ES256","RS256"]`）を出し、`Required` なら `dpop_bound_access_tokens_required: true` も出す。
+- `IntrospectionVerifier` は `token_type` が `DPoP` の応答を受け付け、`cnf.jkt` を読む。JWT の検証器は `cnf.jkt` か、`cnf.jwk` のサムプリントを使う（§4.5）。
+
+### 4.13 暗号化したアクセストークンの復号
+
+AS は、リソースサーバー（RS）の登録簿に載せた RS 向けの JWT アクセストークンを JWE で暗号化して発行できる（[tokens の暗号化](../tokens/encryption.md)。JWE の形は [keys §4.21](../keys/README.md#421-jwe-の暗号化と復号)）。`jwt` feature の `JwtVerifier` が復号する。
+
+- ビルダーの `decryption_keys` に復号鍵（`DecryptionKey`）の一覧を渡すと、JWE を受け付ける。渡さなければ、JWE（`.` が 4 つのトークン）は無効なトークンとして拒否する。受け付ける `enc` は `decryption_enc` で決め、既定は `A128GCM` と `A256GCM` である。
+- 復号は、ヘッダーに `kid` があればその `kid` の鍵だけ、なければ `alg` が合う鍵を順に試す。中身は `cty` が `JWT`（大文字小文字を区別しない）の署名した JWT でなければならず、復号した JWT を §4.5 の検証にかける。トークンの長さの上限（既定 `DEFAULT_MAX_ACCESS_TOKEN_LEN`、16384 バイト）は JWE の文字列に、解析の前にかける。
+- 別の鍵で暗号化したもの、`cty` がないもの、改ざんしたもの、`zip` を持つものは、無効なトークンである（層の応答は 401 `invalid_token`）。
+- `decryption_keys` を設定していても、暗号化していない JWS も受け付ける。
+- `DecryptionKey`、`KeyManagementAlgorithm`、`ContentEncryptionAlgorithm` は `jwt` feature のときだけ再公開する。`introspection` だけのビルドは `komainu-jose` に依存しない。`dpop` だけのビルドは `komainu-jose` に依存するが、JWE の復号は行わない（行うのは `jwt` feature の `JwtVerifier` だけ）。
+- `IntrospectionVerifier` は、暗号化した Introspection 応答を求めない（§2）。
 
 ## 5. 設計判断の記録
 
@@ -324,11 +380,31 @@ RFC 9068 §4 に沿う。トークンの `.` が 4 つ（5 部分）なら JWE �
 - 却下した案: 手書きの最小 JSON-RPC、`@modelcontextprotocol/client` 2.4.0（利用例が少なく API が動いている）、MCP Inspector（手動操作が要る）、CIMD での結合確認（ローカルの文書を取りに行けない）、事前登録（SDK の登録処理を確かめられない）、Node での起動役（プロセス管理とクライアントが混ざる）、同一プロセスの検証器を使う example（実運用の形から遠い）。
 - 出どころ: #88、#70、#80、#35、PR #106
 
+### DPoP の再送防止を trait にし、メモリ内の実装を同梱する
+
+- 決めたこと: `jti` の再送防止を `DpopReplayCache` trait にし、`InMemoryDpopReplayCache` を同梱する。上限に達したら追い出さずに失敗させ、層は 503 を返す。
+- 理由: RS は DB を持たない。複数台構成では、利用者が共有ストアを実装できる。追い出すと、記録を追い出された Proof を再送できてしまう。
+- 却下した案: Redis などを同梱する（依存が増える）。
+- 出どころ: #32、PR #177
+
+### RS の `Confirmation` を `komainu-jose` の型にしない
+
+- 決めたこと: RS の `Confirmation`（`Jkt`、`X5tS256`、`Unsupported`）は文字列だけを持つ独自の型にする。`cnf` の読み取りは共通の部品で行い、`jwk` のサムプリントを計算するのは feature `jwt`（`komainu-jose` を使う）だけにする。`jwk` が壊れた鍵と、正しいが未対応の鍵（Ed25519 など）は分けず、どちらもトークンを無効にする。
+- 理由: feature `introspection` だけのビルドで、`komainu-jose` に依存させないためである。どちらの失敗も層の応答は同じ 401 なので、分ける利点がない。`jwe`、`jku`、鍵メンバーがない `cnf` は、読めないことを表す `Unsupported` にして、Bearer として拒む。
+- 出どころ: #32、PR #169
+
+### JwtVerifier は復号鍵を設定したときだけ JWE を受け、JWS も受け続ける
+
+- 決めたこと: `decryption_keys` を設定したときだけ JWE を復号する。設定していなければ JWE を拒否する。設定していても、暗号化していない JWS は受け付ける。
+- 理由: RS の移行期間のため。
+- 出どころ: #145、PR #186
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
 |------|-------|
-| DPoP（`dpop_*` の PRM メンバーを含む） | #32 |
+| ~~DPoP（`dpop_*` の PRM メンバーを含む）~~ 解決: 対応した（§4.12） | #32 |
+| 相互 TLS による結び付け（`cnf.x5t#S256` の照合と、PRM の `tls_client_certificate_bound_access_tokens`） | #40 |
 | `resource` の scheme と host の大文字小文字が違う URL を別の Resource として扱う件（audience のバイト比較による。`docs/mcp.md` の既知の不足） | #104 |
 | `mcp-e2e` のジョブに `timeout-minutes` を設定する | #120 |
 | AS が JWT 形式の Introspection 応答を出せる（#29。既定の設定で 500 になる不具合は #118）ので、RS でも受けるかを決める。§5 の判断は、今の JSON だけの受け取りの理由である | #152 |

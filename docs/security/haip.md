@@ -5,12 +5,13 @@
 SD-JWT VC and mdoc, to the features that scenarios with a high level of security need. This page lists
 the requirements that concern a **Credential Issuer** and its **authorization server** and says
 whether komainu meets them. The requirements of OpenID4VP, of a Wallet or a Verifier, and the whole of
-FAPI 2.0 are out of it. Issue #39 tracks HAIP.
+FAPI 2.0 are out of it.
 
 - Checked on: 2026-12-07, against the code at the commit that adds this file.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
-- Design notes: [HAIP issuer checklist design](../design/changes/haip-issuer-checklist/README.md).
+- Design notes: [Combined Issuance design](../design/credential-issuer/server.md#combined-issuance) and
+  [how a compliance table is written](README.md#compliance-tables-for-a-profile).
 - See also: the [Wallet Attestation checklist](wallet-attestation.md), the [OpenID4VCI checklist](oid4vci.md),
   the [RFC 9126 checklist](rfc9126.md), the [RFC 9449 checklist](rfc9449.md), the
   [RFC 7636 checklist](rfc7636.md), the [RFC 9207 checklist](rfc9207.md), the
@@ -50,7 +51,7 @@ FAPI 2.0 are out of it. Issue #39 tracks HAIP.
 | §4.2 | MUST: support Credential Offers for same-device and cross-device flows | Met | See §4.2 (sending the offer) of the [OpenID4VCI checklist](oid4vci.md). The library makes the link (`by_value_uri`, `by_reference_uri`, `with_base` for an `https` universal link) and, with the feature `qr`, the QR code (`qr_svg`). `komainu credential-offer create` prints the link only |
 | §4.3 | MUST (Wallet): authenticate at the PAR endpoint with the rules of §4.4 for the token endpoint | Not applicable | See §2.1 (the PAR endpoint authenticates the client the way the token endpoint does) of the [RFC 9126 checklist](rfc9126.md). The Wallet's job. `/par` and `/token` read the client authentication with the same code, so a Wallet Attestation, `private_key_jwt` or a secret is accepted at both. See also HAIP §4.4.1 of the [Wallet Attestation checklist](wallet-attestation.md) |
 | §4.3 | MUST: the `scope` parameter carries the Credential Type, and a `scope` value maps to one Credential Type | Met | A configuration with a `scope` is requested with that scope, and the Credential Endpoint demands it (`insufficient_scope` otherwise). `CredentialIssuerMetadataBuilder::build` refuses two configurations with the same `scope` and different Credential Types (format and `vct` or `doctype`) with `MetadataError::ScopeForSeveralCredentialTypes` ([metadata.rs](../../crates/vci/src/metadata.rs)), and the settings of `komainu-server` refuse them too ([credential_issuer.rs](../../crates/server/src/config/credential_issuer.rs)). Configurations of the same Credential Type may share a `scope`, as OpenID4VCI 1.0 §12.2.4 allows. See also §8.2 (a configuration needs the token's `scope`) of the [OpenID4VCI checklist](oid4vci.md). |
-| §4.4 | RECOMMENDED: support refresh tokens for the refresh of a Credential | Met | See §6 (the refresh token grant) of the [RFC 6749 checklist](rfc6749.md). A refresh token bound to a DPoP key or to the Client Instance Key is not rotated ([design](../design/changes/refresh-token-rotation/README.md)). The client needs the grant type `refresh_token` |
+| §4.4 | RECOMMENDED: support refresh tokens for the refresh of a Credential | Met | See §6 (the refresh token grant) of the [RFC 6749 checklist](rfc6749.md). A refresh token bound to a DPoP key or to the Client Instance Key is not rotated ([design](../design/core/README.md#47-クライアントクレデンシャルとリフレッシュトークン)). The client needs the grant type `refresh_token` |
 | §4.4 | SHOULD: think about how long a refresh token may be used to refresh a Credential | Met when configured | `oauth.refresh_token_ttl_secs` (default 2592000, 30 days) is the life of a token, and `oauth.refresh_token_max_lifetime_secs` (no limit when omitted) bounds it from the creation of the grant ([config/oauth.rs](../../crates/server/src/config/oauth.rs)). The operator chooses the values |
 | §4.4 | NOT RECOMMENDED: use a refresh token to refresh a Credential more than a year after its original issuance | Met when configured | `oauth.refresh_token_max_lifetime_secs = 31536000` ends a refresh token one year after the grant was made (default: no limit; `oauth.refresh_token_ttl_secs` is the life of one token, 30 days by default) ([config/oauth.rs](../../crates/server/src/config/oauth.rs)) |
 | §4.4.1 | MUST: Issuers require client authentication at the endpoints that support it, such as PAR and the token endpoint | Met when configured | See HAIP §4.4.1 (the issuer requires client authentication at PAR and the token endpoint) of the [Wallet Attestation checklist](wallet-attestation.md). A Wallet is registered with `attest_jwt_client_auth[_dpop]`; whether a public client is registered too is up to the operator |
