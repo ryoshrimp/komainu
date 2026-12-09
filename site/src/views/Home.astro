@@ -19,28 +19,54 @@ const pairMeta = [
   {
     kanji: '阿',
     rows: [
-      { rfc: 'RFC 7636', id: 'rfc7636' },
-      { rfc: 'RFC 8414', id: 'rfc8414' },
-      { rfc: 'RFC 8707', id: 'rfc8707' },
-      { rfc: 'RFC 7591 · 7592', id: 'rfc7591' },
+      { number: 'RFC 7636', id: 'rfc7636' },
+      { number: 'RFC 8414', id: 'rfc8414' },
+      { number: 'RFC 8707', id: 'rfc8707' },
+      { number: 'RFC 7591 · 7592', id: 'rfc7591' },
     ],
   },
   {
     kanji: '吽',
     rows: [
-      { rfc: 'RFC 6750', id: 'rfc6750' },
-      { rfc: 'RFC 9728', id: 'rfc9728' },
-      { rfc: 'RFC 8707', id: 'rfc8707' },
-      { rfc: 'RFC 6750 · 9728', id: 'rfc9728' },
+      { number: 'RFC 6750', id: 'rfc6750' },
+      { number: 'RFC 9728', id: 'rfc9728' },
+      { number: 'RFC 8707', id: 'rfc8707' },
+      { number: 'RFC 6750 · 9728', id: 'rfc9728' },
     ],
   },
 ];
-const pair = pairMeta.map((side, i) => ({
-  kanji: side.kanji,
-  title: t.pair[i]!.title,
-  sub: t.pair[i]!.sub,
-  rows: side.rows.map((row, j) => ({ ...row, text: t.pair[i]!.rows[j]! })),
-}));
+const vcPairMeta = [
+  {
+    kanji: '阿',
+    rows: [
+      { number: 'RFC 9126', id: 'rfc9126' },
+      { number: 'RFC 9449', id: 'rfc9449' },
+      { number: 'Attestation draft-12', id: 'wallet-attestation' },
+      { number: 'RFC 9396', id: 'rfc9396' },
+    ],
+  },
+  {
+    kanji: '吽',
+    rows: [
+      { number: 'OpenID4VCI 1.0', id: 'oid4vci' },
+      { number: 'SD-JWT VC', id: 'sd-jwt-vc' },
+      { number: 'ISO/IEC 18013-5', id: 'iso18013-5' },
+      { number: 'Status List', id: 'status-list' },
+    ],
+  },
+];
+const withText = (meta: typeof pairMeta, texts: typeof t.pair) =>
+  meta.map((side, i) => ({
+    kanji: side.kanji,
+    title: texts[i]!.title,
+    sub: texts[i]!.sub,
+    rows: side.rows.map((row, j) => ({ ...row, text: texts[i]!.rows[j]! })),
+  }));
+// #mcp と #credentials は同じ描き方。
+const pairSections = [
+  { id: 'mcp', eyebrow: t.mcpEyebrow, heading: t.bothSides, text: t.bothSidesText, pair: withText(pairMeta, t.pair) },
+  { id: 'credentials', eyebrow: t.vcEyebrow, heading: t.vcHeading, text: t.vcText, pair: withText(vcPairMeta, t.vcPair) },
+];
 
 const kanjiNums = ['壱', '弐', '参', '肆', '伍', '陸'];
 const features = t.features.map((feature, i) => ({ num: kanjiNums[i]!, ...feature }));
@@ -86,14 +112,15 @@ let komainu = Komainu::builder()
 
   <div class="wrap"><div class="rule" aria-hidden="true"></div></div>
 
-  <section id="mcp" class="wrap block">
+  {pairSections.map((section) => (
+  <section id={section.id} class="wrap block">
     <div class="stack intro">
-      <p class="eyebrow">{t.mcpEyebrow}</p>
-      <h2 class="section-title"><Phrase lang={lang} text={t.bothSides} /></h2>
-      <p class="muted">{t.bothSidesText}</p>
+      <p class="eyebrow">{section.eyebrow}</p>
+      <h2 class="section-title"><Phrase lang={lang} text={section.heading} /></h2>
+      <p class="muted">{section.text}</p>
     </div>
     <div class="pair">
-      {pair.map((side) => (
+      {section.pair.map((side) => (
         <div class="card side">
           <div class="side-head">
             <p class="kanji-num" aria-hidden="true" lang="ja">{side.kanji}</p>
@@ -106,7 +133,7 @@ let komainu = Komainu::builder()
             {side.rows.map((row) => (
               <a class="side-row" href={localePath(lang, specHref(row.id))}>
                 <span><Phrase lang={lang} text={row.text} /></span>
-                <span class="mono muted">{row.rfc}</span>
+                <span class="mono muted">{row.number}</span>
               </a>
             ))}
           </div>
@@ -114,6 +141,7 @@ let komainu = Komainu::builder()
       ))}
     </div>
   </section>
+  ))}
 
   <section id="features" class="seigaiha">
     <div class="wrap block">

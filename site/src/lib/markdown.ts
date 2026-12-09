@@ -23,6 +23,8 @@ export function rewriteLink(href: string, source: string, lang: Lang): string {
       if (target === source) return hash;
     } else if (target === 'docs/getting-started.md') {
       return localePath(lang, '/get-started/');
+    } else if (target === 'docs/credential-issuance.md') {
+      return localePath(lang, '/get-started/issue-a-credential/');
     } else if (target === 'docs/mcp.md') {
       return localePath(lang, '/get-started/protect-an-mcp-server/');
     }

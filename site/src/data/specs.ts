@@ -16,9 +16,11 @@ export interface Spec {
   /** 概要の説明。各言語 2 段落。 */
   plain: Localized<[string, string]>;
   mcp?: boolean;
-  /** 関連仕様の id（1〜4 個）。T4 で表示する。 */
+  /** OpenID4VCI と HAIP での Credential の発行に必要。一覧の絞り込みとバッジ VC に使う。 */
+  vc?: boolean;
+  /** 関連仕様の id（1〜4 個）。 */
   related: string[];
-  /** 「In komainu」に出すガイドの slug（0〜3 個）。'' は Run the server。T4 で表示する。 */
+  /** 「In komainu」に出すガイドの slug（0〜3 個）。'' は Run the server。 */
   guides: string[];
 }
 
@@ -75,6 +77,7 @@ export const specGroups: SpecGroup[] = [
           ],
         },
         mcp: true,
+        vc: true,
         related: ['rfc9700', 'rfc6749'],
         guides: ['authorization-code', 'native-apps', 'browser-based-apps'],
       },
@@ -97,8 +100,61 @@ export const specGroups: SpecGroup[] = [
             'komainu はこれに常時対応しています。リダイレクトでクライアントに返す認可レスポンスにはすべて iss が含まれ、サーバーメタデータでも対応を宣言しています。無効化する設定はありません。',
           ],
         },
+        vc: true,
         related: ['rfc9700', 'rfc8414'],
         guides: [],
+      },
+      {
+        id: 'rfc9126',
+        numbers: ['RFC 9126'],
+        urls: [rfc(9126)],
+        title: {
+          en: 'OAuth 2.0 Pushed Authorization Requests (PAR)',
+          ja: 'OAuth 2.0 Pushed Authorization Requests (PAR)',
+        },
+        summary: {
+          en: 'Lets a client send the authorization request straight to the server, so its parameters never pass through the browser.',
+          ja: 'クライアントが認可リクエストのパラメーターを認可サーバーに直接送れるようにし、ブラウザーを経由させない仕組みです。',
+        },
+        plain: {
+          en: [
+            'Normally a client starts sign-in by sending the user\'s browser to the authorization server with every request parameter in the URL. The URL can be seen in the browser history and in a referrer, and anyone who can read or change it can read or change the request. PAR takes the parameters out of the browser: the client POSTs them to the server directly, the server checks them and answers with a request_uri, and the client puts only that reference on the URL. The client authenticates when it pushes, so the server knows who sent the request.',
+            'komainu has a PAR endpoint at {issuer}/par and lists it in the server metadata. It authenticates the client the way the token endpoint does and checks a pushed request like any authorization request (redirect URI, scope, PKCE). A request_uri must be one that /par issued, is used up when the authorization completes, and lives for 60 seconds by default (600 at most). To make PAR mandatory, set require_pushed_authorization_requests for all clients, or require it for one client.',
+          ],
+          ja: [
+            '通常、クライアントは、すべてのリクエストパラメーターを URL に入れて、ユーザーのブラウザーを認可サーバーに向かわせることでサインインを始めます。URL はブラウザーの履歴や Referer に残り、それを読める、または書き換えられる人がいれば、リクエストを読まれたり書き換えられたりします。PAR は、パラメーターをブラウザーの外に出します。クライアントがパラメーターを認可サーバーに直接 POST し、認可サーバーはそれを検証して request_uri を返し、クライアントは URL にその参照だけを載せます。クライアントは送るときに認証するので、認可サーバーはリクエストの送り主を確かめられます。',
+            'komainu は {issuer}/par に PAR エンドポイントを持ち、サーバーメタデータにも載せています。クライアントの認証はトークンエンドポイントと同じ方法で行い、送られたリクエストは、通常の認可リクエストと同じように（リダイレクト URI、スコープ、PKCE）検証します。request_uri は /par が発行したものに限り、認可が完了すると使用済みになり、有効期間はデフォルトで 60 秒（最大 600 秒）です。PAR を必須にするには、require_pushed_authorization_requests ですべてのクライアントに要求するか、特定のクライアントにだけ要求します。',
+          ],
+        },
+        vc: true,
+        related: ['rfc9449', 'haip', 'rfc6749', 'rfc8414'],
+        guides: ['haip'],
+      },
+      {
+        id: 'rfc9396',
+        numbers: ['RFC 9396'],
+        urls: [rfc(9396)],
+        title: {
+          en: 'OAuth 2.0 Rich Authorization Requests (RAR)',
+          ja: 'OAuth 2.0 Rich Authorization Requests (RAR)',
+        },
+        summary: {
+          en: 'Adds authorization_details, so a client can ask for fine-grained permissions that a scope cannot express.',
+          ja: 'authorization_details を加え、スコープでは表せない細かい権限をクライアントが求められるようにします。',
+        },
+        plain: {
+          en: [
+            'A scope is a short word such as read, so it says what kind of access a client wants but not exactly what. "Transfer this amount from this account" does not fit in one. RAR adds an authorization_details parameter to the authorization request and the token request. It is a JSON array, and each element has a type and the details for that type, such as the amount and the account. The user sees what is asked, and the token response lists what was granted.',
+            'In komainu, the operator defines the types the server supports and gives each client the ones it may use. A client with no registered types cannot use the parameter, and the metadata lists the types in authorization_details_types_supported. komainu is stricter than the RFC: an empty array is refused, the parameter is at most 2048 bytes and 10 elements, every locations value must be one of the client\'s allowed audiences, and a request that has authorization_details always shows the consent screen, unless the client is set to skip consent (skip_consent). Write amounts as strings, because the notation of numbers and the order of keys are not kept. For checks that depend on a type, a library user implements AuthorizationDetailsPolicy.',
+          ],
+          ja: [
+            'スコープは read のような短い語なので、クライアントがどんな種類のアクセスを求めているかは表せても、具体的に何を求めているかは表せません。「この口座からこの金額を送金する」は、スコープには収まりません。RAR は、認可リクエストとトークンリクエストに authorization_details パラメーターを加えます。これは JSON の配列で、各要素に type と、その type ごとの詳細（金額、口座など）を持ちます。ユーザーは何が求められているかを確認でき、トークンのレスポンスには、許可された内容が載ります。',
+            'komainu では、運用者がサーバーの対応する type を定義し、クライアントごとに使ってよい type を割り当てます。type が登録されていないクライアントはこのパラメーターを使えず、メタデータの authorization_details_types_supported に type が載ります。komainu は RFC より厳密です。空の配列は拒否し、パラメーターは 2048 バイトと 10 要素までで、locations の値はすべてクライアントに許可された audience のどれかでなければならず、authorization_details を含むリクエストでは、常に同意画面を表示します（skip_consent を設定したクライアントを除く）。数値の表記とキーの順序は保持されないため、金額は文字列で書いてください。type に応じた検証が必要なときは、ライブラリーの利用者が AuthorizationDetailsPolicy を実装します。',
+          ],
+        },
+        vc: true,
+        related: ['oid4vci', 'rfc8707', 'rfc9068', 'rfc7662'],
+        guides: ['rich-authorization-requests', 'issue-a-credential'],
       },
       {
         id: 'rfc9700',
@@ -195,6 +251,32 @@ export const specGroups: SpecGroup[] = [
         guides: ['token-introspection', 'protect-an-mcp-server'],
       },
       {
+        id: 'rfc9449',
+        numbers: ['RFC 9449'],
+        urls: [rfc(9449)],
+        title: {
+          en: 'OAuth 2.0 Demonstrating Proof of Possession (DPoP)',
+          ja: 'OAuth 2.0 Demonstrating Proof of Possession (DPoP)',
+        },
+        summary: {
+          en: 'Binds a token to a key that the client holds, and has the client prove it on every request, so a stolen token is of no use.',
+          ja: 'トークンをクライアントの持つ鍵に結び付け、リクエストのたびにその鍵を持っていることを証明させる仕組みです。盗まれたトークンは使えなくなります。',
+        },
+        plain: {
+          en: [
+            'A bearer token works for anyone who holds it. DPoP ties the token to a key pair instead. With every request, the client sends a short signed JWT, the proof, in the DPoP header. The proof names the HTTP method and the URL, and when it goes to an API it also carries a hash of the access token. The authorization server issues a token that is bound to the key of the proof, and an API refuses the token unless the request has a proof signed with that key. A stolen token is of no use without the private key.',
+            'komainu supports DPoP at the token endpoint, at /par and in komainu-resource-server (the dpop feature). A client that sends a proof gets a token whose token_type is DPoP and that has cnf.jkt. A client registered with dpop_bound_access_tokens must always send one, while a client without the setting still gets a Bearer token if it sends no proof, so you can roll DPoP out one client at a time. A public client\'s refresh token is bound to the key as well. Only ES256 and RS256 proofs are accepted, and a proof that was used before is refused. Setting [dpop] nonce_secret turns on nonces from the server. Tokens bound by mutual TLS (RFC 8705) are not supported.',
+          ],
+          ja: [
+            'Bearer トークンは、持っていれば誰でも使えます。DPoP は、代わりにトークンを鍵ペアに結び付けます。クライアントは、リクエストのたびに、署名付きの短い JWT である Proof を DPoP ヘッダーに載せて送ります。Proof には HTTP メソッドと URL が入り、API に送るときはアクセストークンのハッシュ値も入ります。認可サーバーは、Proof の鍵に結び付けたトークンを発行し、API は、その鍵で署名した Proof がないリクエストのトークンを拒否します。トークンを盗まれても、秘密鍵がなければ使えません。',
+            'komainu は、トークンエンドポイント、/par、komainu-resource-server（feature dpop）で DPoP に対応しています。Proof を送ったクライアントには、token_type が DPoP で cnf.jkt を持つトークンを発行します。dpop_bound_access_tokens を登録したクライアントは常に Proof を送る必要があり、登録していないクライアントは Proof を送らなければ Bearer トークンを受け取るので、DPoP はクライアントを 1 つずつ有効にして展開できます。パブリッククライアントのリフレッシュトークンも、鍵に結び付けます。対応する Proof は ES256 と RS256 だけで、使用済みの Proof は拒否します。[dpop] の nonce_secret を設定すると、サーバーからの nonce が有効になります。mTLS に結び付けたトークン（RFC 8705）には対応していません。',
+          ],
+        },
+        vc: true,
+        related: ['rfc7800', 'rfc9278', 'haip', 'rfc9126'],
+        guides: ['dpop', 'issue-a-credential'],
+      },
+      {
         id: 'rfc7800',
         numbers: ['RFC 7800'],
         urls: [rfc(7800)],
@@ -209,15 +291,16 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'A bearer token works for anyone who holds it, so a stolen token is as good as the real one. A sender-constrained token is tied to a key instead: the token carries a "cnf" (confirmation) claim that names the key, and the holder has to prove that it owns the key each time it uses the token. This spec defines the claim. It can hold the key itself, or a thumbprint of it.',
-            'In komainu, the komainu-jose crate has types for the cnf claim, and the komainu-resource-server crate reads cnf from JWT access tokens and introspection responses. A resource server that uses BearerLayer answers 401 to a token that has cnf, because it does not check the proof yet. The authorization server does not issue such tokens yet; that comes with DPoP support (issue #32).',
+            'In komainu, the komainu-jose crate has types for the cnf claim, and the komainu-resource-server crate reads cnf from JWT access tokens and introspection responses. The authorization server puts cnf with jkt (the thumbprint of the key) into a DPoP-bound access token and into its introspection response, and issues no other cnf member. A resource server that uses BearerLayer with the DPoP mode checks the proof against cnf.jkt. A token that has cnf is not a Bearer token, so BearerLayer answers 401 when it is sent as one.',
           ],
           ja: [
             'Bearer トークンは、持っていれば誰でも使えるため、盗まれたトークンは本物と同じように使われてしまいます。送信者制約付きトークンは、代わりに鍵に結び付けられます。トークンに鍵を示す cnf（confirmation）クレームを含め、保持者はトークンを使うたびに、その鍵を持っていることを証明します。この仕様は、そのクレームを定義しています。クレームには、鍵そのものか、鍵のサムプリントを入れられます。',
-            'komainu では、komainu-jose クレートが cnf クレームの型を提供し、komainu-resource-server クレートが JWT アクセストークンとイントロスペクションのレスポンスから cnf を読み取ります。BearerLayer を使うリソースサーバーは、証明をまだ検証しないため、cnf を持つトークンに 401 を返します。認可サーバーはまだこのようなトークンを発行せず、発行は DPoP への対応（Issue #32）で行います。',
+            'komainu では、komainu-jose クレートが cnf クレームの型を提供し、komainu-resource-server クレートが JWT アクセストークンとイントロスペクションのレスポンスから cnf を読み取ります。認可サーバーは、DPoP に結び付けたアクセストークンとそのイントロスペクションのレスポンスに、jkt（鍵のサムプリント）を持つ cnf を入れます。ほかの cnf のメンバーは発行しません。BearerLayer の DPoP モードを使うリソースサーバーは、Proof を cnf.jkt と照らして検証します。cnf を持つトークンは Bearer トークンではないため、Bearer として送られると BearerLayer は 401 を返します。',
           ],
         },
+        vc: true,
         related: ['rfc9278', 'rfc9068', 'rfc7662', 'rfc6750'],
-        guides: [],
+        guides: ['dpop'],
       },
       {
         id: 'rfc9068',
@@ -253,11 +336,11 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'A JWK thumbprint is a short fingerprint of a public key: a hash of the key that is the same wherever it is computed. This spec turns it into a URI of the form urn:ietf:params:oauth:jwk-thumbprint:sha-256:<thumbprint>, so that a key can be named in a place that needs a URI, such as the subject of a token or the key that a token is bound to.',
-            'In komainu, the komainu-jose crate can compute a thumbprint, build the URI of a key and read a URI back. Only SHA-256 is supported. komainu does not use the URI in a protocol yet; it is a building block for DPoP support (issue #32).',
+            'In komainu, the komainu-jose crate can compute a thumbprint, build the URI of a key and read a URI back. Only SHA-256 is supported.',
           ],
           ja: [
             'JWK サムプリントは、公開鍵の短い指紋です。鍵をハッシュにしたもので、どこで計算しても同じ値になります。この仕様は、それを urn:ietf:params:oauth:jwk-thumbprint:sha-256:<サムプリント> という形の URI にします。トークンの subject や、トークンを結び付ける鍵のように、URI が必要な場所で鍵を指し示せるようになります。',
-            'komainu では、komainu-jose クレートがサムプリントの計算、鍵の URI の生成、URI の読み取りを行えます。対応するハッシュは SHA-256 だけです。komainu はまだこの URI をプロトコルの中では使っておらず、DPoP への対応（Issue #32）に向けた部品です。',
+            'komainu では、komainu-jose クレートがサムプリントの計算、鍵の URI の生成、URI の読み取りを行えます。対応するハッシュは SHA-256 だけです。',
           ],
         },
         related: ['rfc7800', 'rfc9068'],
@@ -334,8 +417,9 @@ export const specGroups: SpecGroup[] = [
             'komainu は、登録されたクライアントについて 2 つの JWT を検証します。クライアントごとに Wallet Provider の CA をトラストアンカーとして設定します（attest_jwt_client_auth と、DPoP の Proof をそのまま使う attest_jwt_client_auth_dpop）。challenge の発行、status クレームの Token Status List での確認、Refresh Token のコピーの鍵への結び付けもします。Key Attestation とリソースサーバー側の確認は対象外で、HAIP のほかの項目は HAIP のチェックリストにあります。',
           ],
         },
+        vc: true,
         related: ['rfc7523', 'oid4vci', 'status-list', 'haip'],
-        guides: [],
+        guides: ['wallet-attestation', 'haip'],
       },
       {
         id: 'rfc7591',
@@ -474,6 +558,7 @@ export const specGroups: SpecGroup[] = [
           ],
         },
         mcp: true,
+        vc: true,
         related: ['rfc9728', 'rfc7662', 'rfc9207', 'mcp-authorization'],
         guides: ['protect-an-mcp-server', 'operations'],
       },
@@ -563,15 +648,16 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'A verifiable credential is a digital document, such as a driver\'s license or a diploma, that a person keeps in a wallet app. A credential issuer is the service that hands it out. Before the wallet asks for anything, it has to know which credentials the issuer offers, in which formats, and where to ask. This spec has the issuer publish a JSON document for that, then lets the wallet request the credential with an access token from an authorization server.',
-            'komainu has the first part, and most of the second for SD-JWT VC and mdoc. The komainu-vci crate builds that metadata document, checks it against the spec, and serves it at the well-known URL that follows from the issuer identifier (a path in the identifier comes after /.well-known/openid-credential-issuer). It also serves the Nonce endpoint, where a wallet gets a fresh c_nonce, and verifies the jwt key proof that a wallet signs with that nonce, which gives you the key to bind the credential to. It also has the Credential endpoint, which checks the access token, verifies the key proofs and issues SD-JWT VC and mdoc (mso_mdoc) credentials, one or a batch, with the claims coming from your own code, immediately or later: when your code says the claims are not ready, the endpoint answers with a transaction id and the wallet collects the credential at the Deferred Credential endpoint. A Notification endpoint tells your code whether the wallet accepted, failed to store or deleted a credential. For the start of the flow it builds the credential offer (the JSON a wallet scans as a QR code or a link), serves it by reference and draws the QR code, and the authorization server accepts the pre-authorized code grant (with a transaction code the user types) and the issuer_state of an authorization request. Anonymous wallets (a token request without a client_id) are not accepted. It cannot do encryption yet, and komainu-server does not serve these parts: they are libraries. The checklist lists each missing piece.',
+            'komainu has the first part, and most of the second for SD-JWT VC and mdoc. The komainu-vci crate builds that metadata document, checks it against the spec, and serves it at the well-known URL that follows from the issuer identifier (a path in the identifier comes after /.well-known/openid-credential-issuer). It also serves the Nonce endpoint, where a wallet gets a fresh c_nonce, and verifies the jwt key proof that a wallet signs with that nonce, which gives you the key to bind the credential to. It also has the Credential endpoint, which checks the access token, verifies the key proofs and issues SD-JWT VC and mdoc (mso_mdoc) credentials, one or a batch, with the claims coming from your own code, immediately or later: when your code says the claims are not ready, the endpoint answers with a transaction id and the wallet collects the credential at the Deferred Credential endpoint. A Notification endpoint tells your code whether the wallet accepted, failed to store or deleted a credential. For the start of the flow it builds the credential offer (the JSON a wallet scans as a QR code or a link), serves it by reference and draws the QR code, and the authorization server accepts the pre-authorized code grant (with a transaction code the user types) and the issuer_state of an authorization request. Anonymous wallets (a token request without a client_id) are not accepted. The Credential Request and the Credential Response can be encrypted (JWE). These parts are libraries you can embed, and komainu-server serves them as a Credential Issuer when the configuration has a [credential_issuer] section. The checklist lists each missing piece.',
           ],
           ja: [
             'Verifiable Credential は、運転免許証や卒業証書のようなデジタル文書で、利用者がウォレットアプリに保管します。Credential Issuer は、それを発行するサービスです。ウォレットは何かをリクエストする前に、Credential Issuerがどの Credential をどの形式で提供し、どこに依頼すればよいかを知る必要があります。この仕様では、Credential Issuerがそのための JSON ドキュメントを公開し、そのあとウォレットが認可サーバーのアクセストークンで Credential をリクエストします。',
-            'komainu が対応しているのは前半と、SD-JWT VC と mdoc に限った後半の大部分です。komainu-vci クレートがメタデータのドキュメントを組み立てて仕様に沿っているかを検査し、Credential Issuer の識別子から決まる well-known の URL（識別子にパスがあれば、/.well-known/openid-credential-issuer のあとにパスが続きます）で配信します。あわせて、ウォレットが新しい c_nonce を受け取る Nonce エンドポイントを配信し、ウォレットがその nonce を入れて署名した jwt 形式の鍵の証明（key proof）を検証して、Credential を結びつける鍵を取り出します。さらに Credential エンドポイントがあり、アクセストークンを確認し、鍵の証明を検証して、SD-JWT VC と mdoc（mso_mdoc）の Credential を（1 つまたはまとめて）発行します。クレームは利用者側のコードが渡し、その場で発行することも、後で発行することもできます。クレームがまだ用意できないときは、エンドポイントがトランザクション ID を返し、ウォレットは Deferred Credential エンドポイントで Credential を受け取ります。Notification エンドポイントは、ウォレットが Credential を受け取れたか、保存に失敗したか、削除したかを利用者側のコードに知らせます。開始の部分では、Credential Offer（ウォレットが QR コードやリンクで読み取る JSON）を組み立て、参照渡しで配信し、QR コードも描きます。認可サーバーは、Pre-Authorized Code グラント（利用者が入力するトランザクションコードつき）と、認可リクエストの issuer_state を受け付けます。クライアント ID のない匿名のウォレット（トークン要求に client_id がないもの）は受け付けません。暗号化はまだできず、これらは komainu-server では配信しない、ライブラリーとしての提供です。足りない部分はチェックリストに 1 つずつ載せています。',
+            'komainu が対応しているのは前半と、SD-JWT VC と mdoc に限った後半の大部分です。komainu-vci クレートがメタデータのドキュメントを組み立てて仕様に沿っているかを検査し、Credential Issuer の識別子から決まる well-known の URL（識別子にパスがあれば、/.well-known/openid-credential-issuer のあとにパスが続きます）で配信します。あわせて、ウォレットが新しい c_nonce を受け取る Nonce エンドポイントを配信し、ウォレットがその nonce を入れて署名した jwt 形式の鍵の証明（key proof）を検証して、Credential を結びつける鍵を取り出します。さらに Credential エンドポイントがあり、アクセストークンを確認し、鍵の証明を検証して、SD-JWT VC と mdoc（mso_mdoc）の Credential を（1 つまたはまとめて）発行します。クレームは利用者側のコードが渡し、その場で発行することも、後で発行することもできます。クレームがまだ用意できないときは、エンドポイントがトランザクション ID を返し、ウォレットは Deferred Credential エンドポイントで Credential を受け取ります。Notification エンドポイントは、ウォレットが Credential を受け取れたか、保存に失敗したか、削除したかを利用者側のコードに知らせます。開始の部分では、Credential Offer（ウォレットが QR コードやリンクで読み取る JSON）を組み立て、参照渡しで配信し、QR コードも描きます。認可サーバーは、Pre-Authorized Code グラント（利用者が入力するトランザクションコードつき）と、認可リクエストの issuer_state を受け付けます。クライアント ID のない匿名のウォレット（トークン要求に client_id がないもの）は受け付けません。Credential Request と Response は暗号化（JWE）できます。これらは組み込めるライブラリーで、komainu-server も、設定に [credential_issuer] があれば Credential Issuer として配信します。足りない部分はチェックリストに 1 つずつ載せています。',
           ],
         },
+        vc: true,
         related: ['rfc9728', 'rfc8414', 'iso18013-5', 'wallet-attestation'],
-        guides: [],
+        guides: ['issue-a-credential', 'encrypted-credentials', 'credential-issuer-library'],
       },
       {
         id: 'haip',
@@ -592,8 +678,9 @@ export const specGroups: SpecGroup[] = [
             'komainu には、Credential Issuer とその認可サーバーに関わる HAIP の要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。SD-JWT VC と mdoc は、1 回の認可でどちらも発行できます。komainu が扱うのは発行側だけで、ウォレット、Verifier、OpenID4VP の要件はチェックリストの対象外です。署名付き Credential Issuer Metadata は未対応です。FAPI 2.0 Security Profile の規定は一部だけ満たしています。FAPI 2.0 の残りは、まだ対応していません。',
           ],
         },
+        vc: true,
         related: ['oid4vci', 'wallet-attestation', 'sd-jwt-vc', 'iso18013-5'],
-        guides: [],
+        guides: ['haip', 'wallet-attestation'],
       },
       {
         id: 'rfc8949',
@@ -614,8 +701,9 @@ export const specGroups: SpecGroup[] = [
             'komainu は、この機能を komainu-cose crate に持っています。mdoc クレデンシャルの土台で、komainu-mdoc がこれを使っています。決定的エンコーディングで書き出し、読み取りは厳密です。末尾の余分なバイト、不正なテキスト、重複したマップのキー、深すぎる入れ子を拒み、長さの宣言も入力と照らし合わせてから信用します。浮動小数点数と不定長の項目には対応していません。',
           ],
         },
+        vc: true,
         related: ['rfc9052'],
-        guides: [],
+        guides: ['mdoc'],
       },
       {
         id: 'rfc9052',
@@ -636,8 +724,9 @@ export const specGroups: SpecGroup[] = [
             'komainu は、mdoc に必要な部分を komainu-cose crate に持っています。ES256 での COSE_Sign1 の署名と検証（detached payload、外部データ、x5chain ヘッダーに対応）と、P-256 の公開鍵の COSE_Key としての読み書きです。そのほかのメッセージの種類、アルゴリズム、鍵の種類には対応しておらず、証明書チェーン自体の検証もしません。検証に使う鍵は呼び出し側が選びます。鍵は komainu-jose のものを使い、x5chain の証明書チェーンの検証は komainu-jose が行います。',
           ],
         },
+        vc: true,
         related: ['rfc8949', 'rfc9901', 'iso18013-5'],
-        guides: [],
+        guides: ['mdoc'],
       },
       {
         id: 'rfc9901',
@@ -648,21 +737,22 @@ export const specGroups: SpecGroup[] = [
           ja: 'Selective Disclosure for JSON Web Tokens (SD-JWT)',
         },
         summary: {
-          en: 'A JWT whose claims the holder can reveal one by one. komainu issues them (Issuer side) as a library.',
-          ja: 'ホルダーがクレームを 1 つずつ選んで開示できる JWT です。komainu は発行側（Issuer）をライブラリーとして提供しています。',
+          en: 'A JWT whose claims the holder can reveal one by one. komainu issues them (Issuer side) as a library and from komainu-server.',
+          ja: 'ホルダーがクレームを 1 つずつ選んで開示できる JWT です。komainu は発行側（Issuer）をライブラリーと komainu-server で提供しています。',
         },
         plain: {
           en: [
             'A normal signed JWT is all or nothing: whoever holds it can read every claim, so showing your age means showing your name and address too. SD-JWT fixes this. The issuer replaces each claim you may want to hide with a salted hash and gives you the hidden claims separately. You pick which ones to show when you present the credential, and the verifier can still check the issuer\'s signature.',
-            'komainu covers the issuer side only, as the komainu-sd-jwt crate. You give it the claims and say which ones are selectively disclosable, and it makes the disclosures, adds decoy hashes and signs the result with komainu-jose or with a signature made elsewhere. Choosing disclosures and verifying are the holder\'s and the verifier\'s work, so komainu does not do them. The crate is not part of the authorization server yet.',
+            'komainu covers the issuer side only, as the komainu-sd-jwt crate. You give it the claims and say which ones are selectively disclosable, and it makes the disclosures, adds decoy hashes and signs the result with komainu-jose or with a signature made elsewhere. Choosing disclosures and verifying are the holder\'s and the verifier\'s work, so komainu does not do them. komainu-vci uses it to issue SD-JWT VCs, and komainu-server does so when the configuration has a [credential_issuer] section.',
           ],
           ja: [
             '通常の署名付き JWT では、受け取った人がすべてのクレームを読めてしまいます。年齢を示したいだけでも、氏名や住所まで見せることになります。SD-JWT はこれを解決します。発行者は、隠したい可能性のあるクレームをソルト付きのハッシュ値に置き換え、隠したクレーム自体はホルダーに別に渡します。ホルダーは提示するときに見せるクレームを選び、検証者は発行者の署名を確認できます。',
-            'komainu が対応するのは発行者の側だけで、komainu-sd-jwt crate として提供しています。クレームと、選択的に開示できるようにする箇所を渡すと、Disclosure を作り、デコイのハッシュ値を足し、komainu-jose または外部で作った署名で署名します。Disclosure の選択と検証はホルダーと検証者の仕事なので、komainu は行いません。この crate は、まだ認可サーバーには組み込んでいません。',
+            'komainu が対応するのは発行者の側だけで、komainu-sd-jwt crate として提供しています。クレームと、選択的に開示できるようにする箇所を渡すと、Disclosure を作り、デコイのハッシュ値を足し、komainu-jose または外部で作った署名で署名します。Disclosure の選択と検証はホルダーと検証者の仕事なので、komainu は行いません。komainu-vci が SD-JWT VC の発行にこの crate を使い、komainu-server も、設定に [credential_issuer] があれば SD-JWT VC を発行します。',
           ],
         },
+        vc: true,
         related: ['rfc9068', 'rfc7523', 'sd-jwt-vc'],
-        guides: [],
+        guides: ['issue-a-credential'],
       },
       {
         id: 'sd-jwt-vc',
@@ -670,21 +760,22 @@ export const specGroups: SpecGroup[] = [
         urls: ['https://datatracker.ietf.org/doc/html/draft-ietf-oauth-sd-jwt-vc-28'],
         title: { en: 'SD-JWT-based Verifiable Credentials (SD-JWT VC)', ja: 'SD-JWT-based Verifiable Credentials (SD-JWT VC)' },
         summary: {
-          en: 'A credential format built on SD-JWT, with a type (vct) and a way to find the issuer\'s key. komainu issues it, as a library and through the Credential endpoint of komainu-vci. An Internet-Draft.',
-          ja: 'SD-JWT を土台にしたクレデンシャルの形式で、種類（vct）と、発行者の鍵を見つける方法を定めています。komainu は発行側をライブラリーと komainu-vci の Credential エンドポイントで提供しています。現時点では Internet-Draft です。',
+          en: 'A credential format built on SD-JWT, with a type (vct) and a way to find the issuer\'s key. komainu issues it, as a library, through the Credential endpoint of komainu-vci and from komainu-server. An Internet-Draft.',
+          ja: 'SD-JWT を土台にしたクレデンシャルの形式で、種類（vct）と、発行者の鍵を見つける方法を定めています。komainu は発行側をライブラリー、komainu-vci の Credential エンドポイント、komainu-server で提供しています。現時点では Internet-Draft です。',
         },
         plain: {
           en: [
             'SD-JWT says how to hide claims one by one, but not what a credential looks like. SD-JWT VC adds that: a type name (vct) that tells a verifier what kind of credential it holds, a fixed JOSE type (dc+sd-jwt), a list of claims that must never be hidden, and two ways for a verifier to find the issuer\'s key: an x5c certificate chain in the header, or a JWT VC Issuer Metadata document at /.well-known/jwt-vc-issuer.',
-            'komainu covers the issuer side as libraries: komainu-sd-jwt builds and signs the credential and refuses to hide the claims that must stay visible, komainu-jose writes the x5c header, and komainu-vci publishes the issuer metadata and its Credential endpoint issues the credential, immediately or later. These are libraries that you wire in yourself (komainu-server does not serve them), and Type Metadata is not made (status lists are made by komainu-status-list, see the Token Status List checklist). The draft is with the RFC Editor and may still change, so the checklist is for draft-28 only.',
+            'komainu covers the issuer side as libraries: komainu-sd-jwt builds and signs the credential and refuses to hide the claims that must stay visible, komainu-jose writes the x5c header, and komainu-vci publishes the issuer metadata and its Credential endpoint issues the credential, immediately or later. You can wire these libraries into your own app, and komainu-server issues SD-JWT VCs with them when the configuration has a [credential_issuer] section. Type Metadata is not made (status lists are made by komainu-status-list, see the Token Status List checklist). The draft is with the RFC Editor and may still change, so the checklist is for draft-28 only.',
           ],
           ja: [
             'SD-JWT はクレームを 1 つずつ隠す方法を定めていますが、クレデンシャルがどんな形かは定めていません。SD-JWT VC がそれを補います。検証者がクレデンシャルの種類を知るための型名（vct）、固定の JOSE の型（dc+sd-jwt）、隠してはいけないクレームの一覧、そして検証者が発行者の鍵を見つける 2 つの方法（ヘッダーの x5c 証明書チェーン、または /.well-known/jwt-vc-issuer の JWT VC Issuer Metadata）です。',
-            'komainu は発行側をライブラリーとして提供しています。komainu-sd-jwt がクレデンシャルを作って署名し、隠してはいけないクレームを隠そうとすると拒否します。komainu-jose が x5c ヘッダーを書き、komainu-vci が発行者のメタデータを公開し、その Credential エンドポイントがクレデンシャルを発行します。いずれも利用者が自分のアプリに組み込むライブラリーで（komainu-server は配信しません）、Type Metadata は作りません（ステータスリストは komainu-status-list が作ります。Token Status List のチェックリストを見てください）。このドラフトは RFC Editor 待ちの段階で、内容が変わる可能性があるため、チェックリストは draft-28 のみを対象にしています。',
+            'komainu は発行側をライブラリーとして提供しています。komainu-sd-jwt がクレデンシャルを作って署名し、隠してはいけないクレームを隠そうとすると拒否します。komainu-jose が x5c ヘッダーを書き、komainu-vci が発行者のメタデータを公開し、その Credential エンドポイントがクレデンシャルを発行します。これらのライブラリーは自分のアプリに組み込めるほか、komainu-server も、設定に [credential_issuer] があれば、これらを使って SD-JWT VC を発行します。Type Metadata は作りません（ステータスリストは komainu-status-list が作ります。Token Status List のチェックリストを見てください）。このドラフトは RFC Editor 待ちの段階で、内容が変わる可能性があるため、チェックリストは draft-28 のみを対象にしています。',
           ],
         },
+        vc: true,
         related: ['rfc9901', 'oid4vci', 'rfc7800', 'status-list'],
-        guides: [],
+        guides: ['issue-a-credential'],
       },
       {
         id: 'iso18013-5',
@@ -692,8 +783,8 @@ export const specGroups: SpecGroup[] = [
         urls: ['https://www.iso.org/standard/69084.html'],
         title: { en: 'Mobile driving licence (mDL) application: mdoc', ja: 'Mobile driving licence (mDL) application: mdoc' },
         summary: {
-          en: 'The mdoc credential format of a mobile driving licence, signed by the issuer with a certificate. komainu issues it (Issuer side) as a library and through the Credential endpoint of komainu-vci. A paid ISO standard.',
-          ja: 'モバイル運転免許証の mdoc というクレデンシャルの形式で、発行者が証明書つきの鍵で署名します。komainu は発行側をライブラリーと komainu-vci の Credential エンドポイントで提供しています。ISO の有償の規格です。',
+          en: 'The mdoc credential format of a mobile driving licence, signed by the issuer with a certificate. komainu issues it (Issuer side) as a library, through the Credential endpoint of komainu-vci and from komainu-server. A paid ISO standard.',
+          ja: 'モバイル運転免許証の mdoc というクレデンシャルの形式で、発行者が証明書つきの鍵で署名します。komainu は発行側をライブラリー、komainu-vci の Credential エンドポイント、komainu-server で提供しています。ISO の有償の規格です。',
         },
         plain: {
           en: [
@@ -705,8 +796,9 @@ export const specGroups: SpecGroup[] = [
             'komainu が対応するのは発行者の側です。komainu-mdoc crate が要素、MSO、署名つきの IssuerSigned を組み立て、komainu-vci の Credential エンドポイントが mso_mdoc の形式でそれを発行します。MSO には Token Status List の参照も入ります。komainu-jose は、Document Signer の証明書を取り付けるときに Annex B.1.4 のプロファイルを検査し、署名鍵のストアは、鍵を作り、証明書署名要求（CSR）を出し、CA が発行した証明書を取り付けます（komainu credential-key）。デバイス認証、mdoc の提示、証明書の失効の確認は行いません。規格は ISO の有償なので、チェックリストには、使う節と発行者にとって大事な点だけを挙げています。',
           ],
         },
+        vc: true,
         related: ['oid4vci', 'rfc9052', 'status-list', 'sd-jwt-vc'],
-        guides: [],
+        guides: ['mdoc'],
       },
       {
         id: 'status-list',
@@ -727,8 +819,9 @@ export const specGroups: SpecGroup[] = [
             'komainu-status-list は発行側をライブラリーとして提供しています。リストを符号化し、トークンに署名し、再利用しないランダムなインデックスを割り当て、状態をメモリか Postgres に保存します。トークンと Aggregation は komainu-vc-http が axum の Router で配信します。feature status-list を使うと、komainu-vci の Credential エンドポイントが発行するすべてのクレデンシャルに status の参照が入ります（SD-JWT VC は status クレーム、mdoc は MSO の status）。状態を変える HTTP の API はなく、komainu はクレデンシャルの状態の確認（検証者側）をしません。このドラフトはまだ作業中で変わる可能性があるため、チェックリストは draft-21 のみを対象にしています。',
           ],
         },
+        vc: true,
         related: ['sd-jwt-vc', 'iso18013-5', 'oid4vci'],
-        guides: [],
+        guides: ['credential-features'],
       },
     ],
   },

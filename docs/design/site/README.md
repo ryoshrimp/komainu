@@ -1,6 +1,6 @@
 # site の設計
 
-- 最終更新: 2026-12-08
+- 最終更新: 2026-12-09
 - 関連仕様: なし（サイトは仕様を実装せず、リポジトリの文書を公開する）。使う道具は [Astro](https://astro.build/)、[marked](https://marked.js.org/)、[BudouX](https://github.com/google/budoux)
 - 関連 crate: なし（`crates/` のコードは持たない。コードは `site/` にある）
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、チェックリストの書き方は [docs/security/README.md](../../security/README.md)、`main` が本番ブランチであることは [docs/releasing.md](../../releasing.md)
@@ -9,7 +9,7 @@
 
 `site/` は https://komainu.id の静的サイトで、Astro で作る。英語のページと、同じパスの日本語ページ（`/ja/`）がある。内容は、トップ、Get started（サーバーを動かす手順とガイド）、対応する仕様の一覧と、仕様ごとの要件のチェックリストのページである。
 
-本文の元はリポジトリの英語の文書（`README.md`、`docs/getting-started.md`、`docs/mcp.md`、`docs/security/*.md`）で、サイト専用の本文は書かない（手書きの例外は → [5 設計判断の記録](#サイト専用の本文は書かない)）。サイトは、その文書の節を選び、Markdown を HTML にし、リンクをサイトの中か GitHub に向け直す。文書を直せばサイトも変わる。
+本文の元はリポジトリの英語の文書（`README.md`、`docs/getting-started.md`、`docs/credential-issuance.md`、`docs/mcp.md`、`docs/security/*.md`）で、サイト専用の本文は書かない（手書きの例外は → [5 設計判断の記録](#サイト専用の本文は書かない)）。サイトは、その文書の節を選び、Markdown を HTML にし、リンクをサイトの中か GitHub に向け直す。文書を直せばサイトも変わる。
 
 利用者は、komainu を試す開発者（英語、日本語）と、文書を保守するメンテナーである。開発者は、サーバーを動かす手順と、どの仕様にどこまで対応しているかを知りたい。メンテナーは、文書だけを直せばサイトに反映される状態を保ちたい。
 
@@ -21,7 +21,7 @@
 - Get started に、サーバーを動かす手順（手書き）と、文書の節から作るガイドのページを置く
 - 対応する仕様の一覧と、仕様ごとに、やさしい説明、関連ガイド、チェックリストの表、関連仕様を載せたページを作る。表は `docs/security/<id>.md` から読む
 - 文書の中のリンクを、サイトにページがあるものはサイトの中に、ないものは GitHub のファイルに向け直す
-- 文書の形が想定と違うとき（見出しがない、知らない Status、表の列の数が違う）はビルドを止める
+- 文書の形が想定と違うとき（見出しがない、知らない Status、表の列の数が違う）はビルドを止める。サイトの設定が、ないページや仕様を指しているとき（`continuesFrom`、`related`、`guides`）も止める
 - ビルド結果の内部リンクと、英日のページの対応を確かめる（`npm run check:links`）。CI の `site` ジョブが `npm run build` に続けて動かす
 - 日本語の 404 ページを出し、`ja/404.html` に置く
 
@@ -65,9 +65,9 @@ graph LR
 
 ### 4.2 ページ
 
-- **トップ**: 手書き。阿吽の 2 面（認可サーバー側と、リソースサーバー側）で、対応する仕様のページへ案内する。
-- **Get started**: 最初のページ（Run the server）は、サーバーを動かす手順の手書きで、日本語版は手順を訳す（コードは訳さない）。以降が 4.3 のガイド。左の目次は「はじめの一歩」「ガイド」「リファレンス」の 3 つで、リファレンスには仕様の一覧と docs.rs へのリンクも並べる。
-- **仕様の一覧**: 仕様をグループ（Core、Tokens、Clients、Discovery and resources、Verifiable credentials）に分けて並べる。各行は番号、題名、1 行の説明と、チェックリストへのリンク。All と Needed for MCP の 2 つの絞り込みは JavaScript があるときだけ出る（なくても一覧は全部読める）。
+- **トップ**: 手書き。2 つの節で、対応する仕様のページへ案内する。どちらも阿吽の 2 面のカードを並べる。`#mcp` は認可サーバーとリソースサーバー、`#credentials` は認可サーバーと Credential Issuer。
+- **Get started**: 最初のページ（Run the server）は、サーバーを動かす手順の手書きで、日本語版は手順を訳す（コードは訳さない）。以降が 4.3 のガイド。左の目次は「クイックスタート」「ガイド」「Credential の発行」「リファレンス」の 4 つで、リファレンスには仕様の一覧と docs.rs へのリンクも並べる。
+- **仕様の一覧**: 仕様をグループ（Core、Tokens、Clients、Discovery and resources、Verifiable credentials）に分けて並べる。各行は番号、題名、1 行の説明と、チェックリストへのリンク。All、Needed for MCP、Needed for credential issuance の 3 つの絞り込みは JavaScript があるときだけ出る（なくても一覧は全部読める）。
 - **仕様ページ**: 4.4。
 - **404**: 英語と日本語の 1 枚ずつ。
 
@@ -75,16 +75,16 @@ graph LR
 
 ### 4.3 ガイド
 
-ガイドは、元文書（`README.md`、`docs/getting-started.md`、`docs/mcp.md`）の `## ` 見出しの節を、1 ページに割り当てて作る。ページごとに、元文書、取り込む見出し（順に並べる）、題名（英語、日本語）、目次のグループ（はじめの一歩、ガイド、リファレンス）を `guide-sections.ts` で決める。
+ガイドは、元文書（`README.md`、`docs/getting-started.md`、`docs/credential-issuance.md`、`docs/mcp.md`）の `## ` 見出しの節を、1 ページに割り当てて作る。ページごとに、元文書、取り込む見出し（順に並べる）、題名（英語、日本語）、目次のグループ（クイックスタート、ガイド、Credential の発行、リファレンス）と、続きであることの注記を出すときの前のページ（`continuesFrom`）を `guide-sections.ts` で決める。
 
 - 取り込む見出しが 1 つなら、その節の本文だけを出す（見出しそのものは出さず、ページの題名が代わりになる）。2 つ以上なら、各節を見出しつきで順に出す。`docs/mcp.md` は題名より後ろの全部を出す。
 - 見出しが元文書にないときはビルドを止める。文書の見出しを書き換えたら、ガイドの対応も直す。
-- ページの下に、元文書の「Edit this page on GitHub」へのリンクを出す。`docs/getting-started.md` のページには、Run the server からの続きであることを書く。
+- ページの下に、元文書の「Edit this page on GitHub」へのリンクを出す。`continuesFrom` があるページには、ページの上に前のページからの続きであることを書く。`docs/getting-started.md` のページと Issue a Credential は Run the server の続き、`docs/credential-issuance.md` の §9〜§13 のページ（mDL、暗号化、任意の機能、HAIP、組み込み）は Issue a Credential の続き。`continuesFrom` の slug がガイドにないときはビルドを止める。
 - 元文書の見出しのアンカーから、それを載せているページを引ける。`docs/getting-started.md` のアンカーのうち、ガイドのページに見つからないものはすべて、アンカーなしの Run the server のページを返す。見出しを探すときはコードブロックの中を除く。同じ名前の見出しに GitHub が付ける `-1` などの連番は扱わない。
 
 ### 4.4 仕様の一覧と仕様ページ
 
-仕様の一覧は `data/specs.ts` が持つ。1 つの仕様は、`docs/security/<id>.md`（チェックリスト）に対応する id、英日の説明、関連仕様（`related`）、「In komainu」に出すガイド（`guides`）などを持つ。`related` と `guides` の id や slug が実在しないとき、番号と仕様の本文の URL の数が合わないときは、読み込み時にビルドを止める。
+仕様の一覧は `data/specs.ts` が持つ。1 つの仕様は、`docs/security/<id>.md`（チェックリスト）に対応する id、英日の説明、関連仕様（`related`）、「In komainu」に出すガイド（`guides`）、Credential の発行に要る仕様かどうか（`vc`。MCP に要るかを示す `mcp` と並ぶ）などを持つ。`mcp` と `vc` は、一覧の行、仕様ページの 1 行の説明の下の行（`.meta`。バッジのあとに、仕様の本文へのリンクと `Checked on` の日付が並ぶ）、関連仕様のカードにバッジ（MCP、VC の順）として出す。絞り込みの Needed for credential issuance は `vc` の仕様を残す。`related` と `guides` の id や slug が実在しないとき、番号と仕様の本文の URL の数が合わないときは、読み込み時にビルドを止める。`continuesFrom` の slug が実在しないときも、`guide-sections.ts` を読み込むときにビルドを止める。
 
 仕様ページは、上から次の順に並べる。
 
@@ -117,7 +117,7 @@ Markdown は marked（GFM）で HTML にする。見出し（`##`〜`####`）に
 
 1. `https:` などスキーム付きは、そのまま。
 2. `docs/security/<id>.md` で、`<id>` が仕様の一覧にあるものは、仕様ページ（`/specs/<id>/`）に向ける。アンカーは残す。
-3. ガイドの元文書（`docs/getting-started.md`、`docs/mcp.md`、`README.md`）へのリンクは、アンカーがあり、取り込んだ節に見出しがあれば、そのガイドのページに向ける。アンカーがなければ、`docs/getting-started.md` は Run the server、`docs/mcp.md` は Protect an MCP server のページに向ける。同じ文書の中のリンクで、アンカーが取り込んだ節になければ、アンカーだけを残す。
+3. ガイドの元文書（`docs/getting-started.md`、`docs/credential-issuance.md`、`docs/mcp.md`、`README.md`）へのリンクは、アンカーがあり、取り込んだ節に見出しがあれば、そのガイドのページに向ける。アンカーがなければ、`docs/getting-started.md` は Run the server（`/get-started/`）、`docs/credential-issuance.md` は Issue a Credential（`/get-started/issue-a-credential/`）、`docs/mcp.md` は Protect an MCP server（`/get-started/protect-an-mcp-server/`）のページに向ける。同じ文書の中のリンクで、アンカーが取り込んだ節になければ、アンカーだけを残す。
 4. それ以外は、`https://github.com/ryoshrimp/komainu/blob/main/<パス>`（アンカーつき）に向ける。ディレクトリへのリンクも同じ形にする。
 
 日本語ページでは、向け先に `/ja` を付ける。`guide-sections.ts` と `specs.ts` は `markdown.ts` を import しない（循環を作らない）。

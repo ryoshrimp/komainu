@@ -32,6 +32,7 @@ const jose = ['RFC 7515', 'RFC 7517', 'RFC 7518', 'RFC 7519', 'RFC 7638', 'RFC 8
     <div class="filters" role="group" aria-label={t.filterLabel} hidden>
       <button type="button" data-filter="all" aria-pressed="true">{t.all}</button>
       <button type="button" data-filter="mcp" aria-pressed="false">{t.mcp}</button>
+      <button type="button" data-filter="vc" aria-pressed="false">{t.vc}</button>
     </div>
 
     {specGroups.map((group) => (
@@ -39,7 +40,7 @@ const jose = ['RFC 7515', 'RFC 7517', 'RFC 7518', 'RFC 7519', 'RFC 7638', 'RFC 8
         <h2 class="sub-title"><Phrase lang={lang} text={group.title[lang]} /></h2>
         <ul class="card rows">
           {group.specs.map((spec) => (
-            <li id={spec.id} data-mcp={spec.mcp ? '' : undefined}>
+            <li id={spec.id} data-mcp={spec.mcp ? '' : undefined} data-vc={spec.vc ? '' : undefined}>
               <p class="mono numbers">
                 {spec.numbers.map((number, i) => <a href={spec.urls[i]}>{number}</a>)}
               </p>
@@ -49,6 +50,7 @@ const jose = ['RFC 7515', 'RFC 7517', 'RFC 7518', 'RFC 7519', 'RFC 7638', 'RFC 8
               </div>
               <p class="marks">
                 {spec.mcp && <span class="badge-mcp">MCP</span>}
+                {spec.vc && <span class="badge-vc">VC</span>}
                 <a class="small" href={localePath(lang, specHref(spec.id))}><strong><Phrase lang={lang} text={t.checklist} /></strong></a>
               </p>
             </li>
