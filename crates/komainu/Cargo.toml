@@ -78,6 +78,11 @@ required-features = ["http", "std", "vci"]
 name = "mdoc_issuance"
 required-features = ["http", "std", "mdoc", "test-util"]
 
+[[example]]
+name = "wallet_proofs"
+required-features = ["std"]
+test = true
+
 [[test]]
 name = "facade_paths"
 required-features = ["http", "postgres", "std", "reqwest", "vci", "mdoc", "status-list"]

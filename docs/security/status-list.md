@@ -14,8 +14,11 @@ komainu covers the **Status Issuer** and the **Status Provider** as a library: `
 makes the Status List, signs the Status List Token (JWT and CWT), allocates the entries, changes
 statuses, keeps them in memory or in Postgres. `komainu-vc-http` serves the tokens and the
 Aggregation with an axum `Router` (`status_list_router`). `komainu-vci` (feature `status-list`) writes `status.status_list` into every
-`dc+sd-jwt` Credential it issues. None of it is part of the authorization server binary
-(`komainu-server`), and there is no HTTP API to change a status: the application calls
+`dc+sd-jwt` Credential it issues, and a Status List reference into the MSO of every `mso_mdoc`
+Credential. `komainu-server` does all of this when the configuration has
+`[credential_issuer.status_list]`: it serves the lists at `/status-lists/{id}` and changes a status
+with `komainu credential-status set` (see [Issuing Credentials](../credential-issuance.md#11-other-optional-features)).
+There is no HTTP API to change a status: a program that embeds the library calls
 `StatusListManager::set_status`. komainu has no Verifier (Relying Party) side: it does not fetch or
 validate Status List Tokens.
 
