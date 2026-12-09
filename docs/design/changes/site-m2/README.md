@@ -1,6 +1,6 @@
 # サイトを M2 に合わせる 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-09
 - 関連: [#253](https://github.com/ryoshrimp/komainu/issues/253)、[#254](https://github.com/ryoshrimp/komainu/issues/254)（通しのガイド `docs/credential-issuance.md`。実装済み）、[site の設計](../../site/README.md)、[Credential 発行の通しガイドの設計書](../credential-issuance-guide/README.md)、ロードマップ [#35](https://github.com/ryoshrimp/komainu/issues/35)
 
@@ -326,11 +326,13 @@ export interface Spec {
 | # | title（英 / 日） | text（英） | text（日） |
 |---|---|---|---|
 | 壱 | `PKCE for every client` / 既存の日本語 | `RFC 7636, with the S256 method only. There is no switch to turn it off. Native apps get loopback redirects on any port (RFC 8252), browser-based apps CORS per client (RFC 10017).` | 既存の文に「ネイティブアプリには任意のポートのループバックリダイレクト（RFC 8252）を、ブラウザーベースのアプリにはクライアントごとの CORS（RFC 10017）を用意しています。」を足す |
-| 弐 | `Sender-constrained tokens` / `送信者制約つきのトークン` | `DPoP (RFC 9449) binds access and refresh tokens to the client's key at /token and /par, with an optional nonce. komainu-resource-server checks the proof.` | `DPoP（RFC 9449）で、アクセストークンとリフレッシュトークンをクライアントの鍵に結び付けます。/token と /par で使え、nonce も使えます。komainu-resource-server が Proof を検証します。` |
+| 弐 | `Sender-constrained tokens` / `送信者制約つきのトークン` | `DPoP (RFC 9449) binds access tokens, and the refresh tokens of public clients, to the client's key. Proofs are accepted at /token and /par, with an optional nonce. komainu-resource-server checks the proof.` | `DPoP（RFC 9449）で、アクセストークンと公開クライアントのリフレッシュトークンをクライアントの鍵に結び付けます。Proof は /token と /par で受け付け、nonce も使えます。komainu-resource-server が Proof を検証します。` |
 | 参 | 既存の `Refresh token rotation` | 既存のまま | 既存のまま |
 | 肆 | 既存の `Opaque or JWT access tokens` | 既存のまま | 既存のまま |
 | 伍 | 既存の `Clients without shared secrets` | `private_key_jwt and the JWT bearer grant (RFC 7523), with RS256 and ES256, verified against a JWK Set or a jwks_uri. Wallets authenticate with a Wallet Attestation.` | 既存の文に「ウォレットは Wallet Attestation で認証します。」を足す |
 | 陸 | 既存の `No plaintext secrets at rest` | 既存のまま | 既存のまま |
+
+弐の文は、実装中にチェックリスト（`docs/security/rfc9449.md`）に合わせて直した最終の文言である。
 
 `Native and browser-based apps` のカードは外す。各文の事実は、対応するチェックリスト（rfc7636、rfc8252、rfc10017、rfc9449、rfc7523、wallet-attestation）で確かめる。食い違えば、上の表よりチェックリストを優先して直し、直した文を PR の本文に書く（§5.3.1、§5.3.2 の文も同じ）。
 
