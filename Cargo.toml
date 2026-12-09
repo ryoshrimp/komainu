@@ -23,30 +23,30 @@ members = [
 exclude = ["crates/jose/fuzz", "crates/cose/fuzz", "crates/mdoc/fuzz"]
 
 [workspace.package]
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ryoshrimp/komainu"
 
 [workspace.dependencies]
 # Internal crates
-komainu-jose = { path = "crates/jose", version = "0.1.0-alpha.4" }
-komainu-cose = { path = "crates/cose", version = "0.1.0-alpha.4" }
-komainu-mdoc = { path = "crates/mdoc", version = "0.1.0-alpha.4" }
-komainu-status-list = { path = "crates/status-list", version = "0.1.0-alpha.4" }
-komainu-sd-jwt = { path = "crates/sd-jwt", version = "0.1.0-alpha.4" }
-komainu-domain = { path = "crates/domain", version = "0.1.0-alpha.4" }
-komainu-application = { path = "crates/application", version = "0.1.0-alpha.4" }
-komainu-adapter-postgres = { path = "crates/adapter-postgres", version = "0.1.0-alpha.4" }
-komainu-adapter-std = { path = "crates/adapter-std", version = "0.1.0-alpha.4" }
-komainu-adapter-reqwest = { path = "crates/adapter-reqwest", version = "0.1.0-alpha.4" }
-komainu-testkit = { path = "crates/testkit", version = "0.1.0-alpha.4" }
-komainu-http = { path = "crates/http", version = "0.1.0-alpha.4" }
-komainu-resource-server = { path = "crates/resource-server", version = "0.1.0-alpha.4" }
-komainu-vci = { path = "crates/vci", version = "0.1.0-alpha.4" }
-komainu-vc-postgres = { path = "crates/vc-postgres", version = "0.1.0-alpha.4" }
-komainu-vc-http = { path = "crates/vc-http", version = "0.1.0-alpha.4" }
-komainu = { path = "crates/komainu", version = "0.1.0-alpha.4" }
+komainu-jose = { path = "crates/jose", version = "0.1.0-alpha.5" }
+komainu-cose = { path = "crates/cose", version = "0.1.0-alpha.5" }
+komainu-mdoc = { path = "crates/mdoc", version = "0.1.0-alpha.5" }
+komainu-status-list = { path = "crates/status-list", version = "0.1.0-alpha.5" }
+komainu-sd-jwt = { path = "crates/sd-jwt", version = "0.1.0-alpha.5" }
+komainu-domain = { path = "crates/domain", version = "0.1.0-alpha.5" }
+komainu-application = { path = "crates/application", version = "0.1.0-alpha.5" }
+komainu-adapter-postgres = { path = "crates/adapter-postgres", version = "0.1.0-alpha.5" }
+komainu-adapter-std = { path = "crates/adapter-std", version = "0.1.0-alpha.5" }
+komainu-adapter-reqwest = { path = "crates/adapter-reqwest", version = "0.1.0-alpha.5" }
+komainu-testkit = { path = "crates/testkit", version = "0.1.0-alpha.5" }
+komainu-http = { path = "crates/http", version = "0.1.0-alpha.5" }
+komainu-resource-server = { path = "crates/resource-server", version = "0.1.0-alpha.5" }
+komainu-vci = { path = "crates/vci", version = "0.1.0-alpha.5" }
+komainu-vc-postgres = { path = "crates/vc-postgres", version = "0.1.0-alpha.5" }
+komainu-vc-http = { path = "crates/vc-http", version = "0.1.0-alpha.5" }
+komainu = { path = "crates/komainu", version = "0.1.0-alpha.5" }
 
 # DDD building blocks (only komainu-domain and komainu-jose depend on it)
 ddd-toolkit = { version = "0.5", default-features = false }

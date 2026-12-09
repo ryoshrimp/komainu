@@ -76,10 +76,10 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
    with `python3 scripts/release.py --publish` and your local cargo credentials, then set up
    Trusted Publishing.
 
-   As described above, `komainu-sd-jwt`, `komainu-vci`, `komainu-vc-postgres` and `komainu-vc-http` are new
-   crates, so publish them manually with a token at the next release, before you set up Trusted
-   Publishing for them.
-   `komainu-cose` and `komainu-status-list` need the same procedure at the next release.
+   As described above, `komainu-cose`, `komainu-status-list`, `komainu-mdoc`, `komainu-sd-jwt`,
+   `komainu-vci`, `komainu-vc-postgres` and `komainu-vc-http` are new crates in 0.1.0-alpha.5, so
+   publish them manually with a token at that release, before you set up Trusted Publishing for
+   them.
 3. Do not add a `CARGO_REGISTRY_TOKEN` secret; there is intentionally no fallback to a long-lived
    token.
 

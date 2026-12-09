@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-cose"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "komainu-jose",
  "thiserror",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-jose"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "base64",
  "ddd-toolkit",
@@ -398,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-mdoc"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "komainu-cose",
  "komainu-jose",
