@@ -2159,7 +2159,7 @@ dependencies = [
 
 [[package]]
 name = "komainu"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2189,7 +2189,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-adapter-postgres"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "komainu-adapter-std",
  "komainu-application",
@@ -2207,7 +2207,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-adapter-reqwest"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "axum",
  "komainu-application",
@@ -2224,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-adapter-std"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2239,7 +2239,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-application"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "base64 0.23.1",
  "hmac",
@@ -2258,7 +2258,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-cose"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "komainu-jose",
  "proptest",
@@ -2267,7 +2267,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-domain"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "base64 0.23.1",
  "ddd-toolkit",
@@ -2283,7 +2283,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-http"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "askama",
  "axum",
@@ -2312,7 +2312,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-jose"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2339,7 +2339,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-mdoc"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "komainu-cose",
  "komainu-jose",
@@ -2352,7 +2352,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-resource-server"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2374,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-sd-jwt"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "base64 0.23.1",
  "komainu-jose",
@@ -2388,7 +2388,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-server"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -2428,7 +2428,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-status-list"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2445,7 +2445,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-testkit"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "base64 0.23.1",
  "komainu-application",
@@ -2458,7 +2458,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-vc-http"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2482,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-vc-postgres"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "komainu-status-list",
  "komainu-vci",
@@ -2495,7 +2495,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-vci"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "base64 0.23.1",
  "hmac",
