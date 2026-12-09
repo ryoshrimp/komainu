@@ -1,6 +1,6 @@
 # Credential 発行の通しガイド 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-09
 - 関連: [#254](https://github.com/ryoshrimp/komainu/issues/254)、[#253](https://github.com/ryoshrimp/komainu/issues/253)（サイトを M2 に合わせる）、[credential-issuer サーバーへの組み込み](../../credential-issuer/server.md)、[credential-formats 発行者の鍵と証明書](../../credential-formats/issuer-keys.md)、[conformance](../../conformance/README.md)、手本にする文書 [docs/mcp.md](../../../mcp.md)
 
