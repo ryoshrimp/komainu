@@ -673,9 +673,11 @@ a breaking change bumps the minor version.
   `ClientRecord` has `dpop_bound_access_tokens`, `AssertionKind` has the new value `DpopProof`,
   and `AccessToken::issue` and `RefreshToken::issue` take the thumbprint. The conformance suite of
   `komainu-testkit` checks them.
-- `BearerLayer` answers `401 invalid_token` to a token that has a `cnf` claim, whether it
-  is a JWT or comes from an introspection response, because it does not check the proof of possession. A token with a
-  `cnf` that cannot be read is also `401 invalid_token`
+- `BearerLayer` answers `401 invalid_token` to a token that has a `cnf` claim when it is sent
+  with the `Bearer` scheme, whether it is a JWT or comes from an introspection response: a
+  sender-constrained token is not a Bearer token. With the feature `dpop` and a `DpopConfig` in
+  `Allowed` or `Required` mode (`BearerConfig::with_dpop`), a DPoP-bound token is accepted with the
+  `DPoP` scheme. A token with a `cnf` that cannot be read is also `401 invalid_token`
   ([#32](https://github.com/ryoshrimp/komainu/issues/32)).
 - The response of dynamic client registration (and of `GET` and `PUT /register/{client_id}`) always
   has `authorization_details_types`, `[]` when the client has none.
