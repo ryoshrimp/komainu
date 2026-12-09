@@ -10,9 +10,10 @@ the page is to be checked again then.
 
 komainu covers the Issuer side as a library: `komainu_sd_jwt::vc` builds and signs the credential,
 `komainu-jose` writes the `x5c` header, and `komainu-vci` publishes JWT VC Issuer Metadata and
-issues the credential at its Credential Endpoint. None of it is part of the authorization server
-binary. The caller decides the claims, the times, the
-certificate chain and the transport. komainu does not make or serve Type Metadata (§5 and §6); `vct_integrity` takes a value the caller computed.
+issues the credential at its Credential Endpoint. `komainu-server` issues SD-JWT VCs when the
+configuration has a `[credential_issuer]` section (see [Issuing Credentials](../credential-issuance.md)).
+In a library setup, the caller decides the claims, the times, the certificate chain and the
+transport. komainu does not make or serve Type Metadata (§5 and §6); `vct_integrity` takes a value the caller computed.
 
 - Checked on: 2026-12-02, against the code at the commit that adds this file.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
