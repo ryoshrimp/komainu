@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["cbor", "cose", "mdoc", "signature", "verifiable-credentials"]
+keywords = ["cbor", "cose", "mdoc", "signature", "credentials"]
 categories = ["cryptography", "encoding"]
 exclude = ["fuzz/", "tests/fixtures/"]
 
