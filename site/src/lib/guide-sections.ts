@@ -1,4 +1,4 @@
-// 元文書（docs/getting-started.md、docs/mcp.md、README.md）の節を、どのガイドのページに出すかを決める。
+// 元文書（docs/getting-started.md、docs/credential-issuance.md、docs/mcp.md、README.md）の節を、どのガイドのページに出すかを決める。
 import type { Localized } from '../i18n';
 import { readRepoFile } from './repo';
 
@@ -22,7 +22,7 @@ export const guidePages: GuidePage[] = [
   { slug: 'protect-an-mcp-server', title: { en: 'Protect an MCP server', ja: 'MCP サーバーを保護する' }, group: 'guides', source: 'docs/mcp.md', headings: '*' },
   { slug: 'signing-keys', title: { en: 'Signing keys', ja: '署名鍵' }, group: 'guides', source: GS, headings: ['7. Enable signing keys (optional)'] },
   { slug: 'jwt-access-tokens', title: { en: 'JWT access tokens', ja: 'JWT アクセストークン' }, group: 'guides', source: GS, headings: ['JWT access tokens'] },
-  { slug: 'encrypted-credentials', title: { en: 'Encrypted Credential Requests and Responses', ja: 'Credential Request と Response の暗号化' }, group: 'guides', source: GS, headings: ['Encrypted Credential Requests and Responses (optional)'] },
+  { slug: 'encrypted-credentials', title: { en: 'Encrypted Credential Requests and Responses', ja: 'Credential Request と Response の暗号化' }, group: 'guides', source: 'docs/credential-issuance.md', headings: ['10. Encrypt Credential Requests and Responses'] },
   { slug: 'token-introspection', title: { en: 'Token introspection', ja: 'トークンイントロスペクション' }, group: 'guides', source: GS, headings: ['Token introspection'] },
   { slug: 'dynamic-client-registration', title: { en: 'Dynamic client registration', ja: '動的クライアント登録' }, group: 'guides', source: 'README.md', headings: ['Dynamic client registration', 'Client ID metadata documents'] },
   { slug: 'native-apps', title: { en: 'Native apps', ja: 'ネイティブアプリ' }, group: 'guides', source: GS, headings: ['Native apps'] },

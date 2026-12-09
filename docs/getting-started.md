@@ -249,101 +249,12 @@ curl http://localhost:8080/jwks
 names an algorithm that is not in `signing.algorithms`, and when the `KID` is malformed. An unknown
 `KID` exits with code 3.
 
-## Issuer keys for mdoc and SD-JWT VC (optional)
+## Issuing Credentials
 
-A Credential Issuer signs mdoc (`mso_mdoc`) Credentials, and SD-JWT VCs with an `x5c` header, with a
-key that has an X.509 certificate from a CA you trust. komainu keeps these keys in the store: it
-makes the key and gives you a certificate signing request (CSR), you have your CA (for mdoc, the
-IACA of ISO/IEC 18013-5) issue the certificate, and komainu checks the chain and attaches it. The
-keys are sealed with the key encryption key of the previous section, so `signing.encryption_key`
-must be set (this also turns on the authorization server's own signing keys). komainu does not
-check revocation, and it does not rotate these keys.
-
-Name the CA certificates a chain must end in, as PEM files, under `[credential_keys]`:
-
-```toml
-[credential_keys]
-mdoc_trust_anchors = "/etc/komainu/iaca.pem"       # IACA certificates
-sd_jwt_vc_trust_anchors = ""                       # CA certificates for SD-JWT VC; empty: not set
-```
-
-```sh
-komainu credential-key create --usage mdoc --subject "CN=Example Document Signer,O=Example,C=JP"
-# kid: ...  followed by the CSR as PEM. Have the CA issue a certificate from it.
-komainu credential-key attach-cert KID --chain chain.pem   # the leaf first; `-` reads standard input
-komainu credential-key list
-komainu credential-key revoke KID                          # delete a key
-```
-
-`create` and `list` take `--format json`. For `--usage mdoc` the certificate must follow the
-Document Signer profile of ISO/IEC 18013-5 Annex B.1.4, and it must be issued by the IACA directly
-(for example, `countryName` equals the IACA's and the validity is at most 457 days). `attach-cert`
-refuses a certificate that does not hold the key, does not chain to a trust anchor or breaks the
-profile, and the key is used for signing once the certificate is valid. The status of a key is
-`pending_certificate`, `not_yet_valid`, `active` or `expired`, and the key with the latest
-`notBefore` among the active ones signs. `komainu credential-key` exits with code 2 when
-`signing.encryption_key` is empty, the trust anchors of the usage are not set, the subject is
-malformed or the certificate is refused, and with code 3 for an unknown `KID`. `komainu serve` does
-not issue Credentials; see [crates/komainu/examples/mdoc_issuance.rs](../crates/komainu/examples/mdoc_issuance.rs)
-for a library setup.
-
-## Encrypted Credential Requests and Responses (optional)
-
-A Wallet can send the Credential Request as a JWE and ask for the Credential Response as a JWE
-([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §8.2,
-§10). This is for a program that embeds `komainu-vci` or the `komainu` facade with the feature
-`vci`, or for `komainu serve` with `[credential_issuer.request_encryption]` and
-`[credential_issuer.response_encryption]` (including `zip_values`; see
-[config/komainu.example.toml](../config/komainu.example.toml)). In the server, `keys` is a JWK Set
-file (see that file); the steps below are for a library setup. komainu supports:
-
-| Part | Values |
-|---|---|
-| Key of the issuer (`request-encryption`) | P-256, `alg` `ECDH-ES`, `use` `enc` |
-| Response `alg` (the Wallet's key) | `ECDH-ES`, `ECDH-ES+A128KW`, `ECDH-ES+A256KW` (P-256) and `RSA-OAEP-256` |
-| `enc` | `A128GCM` and `A256GCM` |
-| `zip` | `DEF`, only when `zip_values` is set (`RequestEncryption::zip_values`, `ResponseEncryption::zip_values`, or `zip_values` in the server's two sections). Off by default, because compressing before encrypting can leak plaintext (RFC 8725 §3.6) |
-
-Not supported: `A128CBC-HS256` and the other CBC-HMAC `enc` values, `crit` (a JWE that has it is
-refused), `zip` values other than `DEF`, JWE JSON Serialization, other curves (P-384, P-521,
-X25519), `RSA1_5`, `RSA-OAEP` (SHA-1), `dir`, `A*GCMKW` and `PBES2`. The Notification Endpoint is
-not encrypted (the specification does not ask for it). Error responses stay plaintext JSON.
-
-1. Make the issuer's decryption key. It is sealed like the other issuer keys, so
-   `signing.encryption_key` must be set (see [Issuer keys](#issuer-keys-for-mdoc-and-sd-jwt-vc-optional)).
-   It has no certificate and no `--subject`, and it is active at once:
-
-   ```sh
-   komainu credential-key create --usage request-encryption   # kid: ...  ({"kid": ...} with --format json)
-   komainu credential-key list
-   ```
-
-2. Set the encryption on the metadata builder. The endpoints take no encryption setting of their
-   own: `CredentialEndpoint::builder(&metadata, ...)` (and the Deferred Credential Endpoint) copy it
-   from the metadata. The response encryption needs the request encryption:
-
-   ```rust,ignore
-   let keys = std::sync::Arc::new(komainu::StoreRequestDecryptionKeys::new(credential_keys));
-   let metadata = builder
-       .credential_request_encryption(RequestEncryption::new(keys.clone()).required(true))
-       .credential_response_encryption(ResponseEncryption::new())
-       .build()?;
-   ```
-
-   `RequestEncryption::enc_values`, `ResponseEncryption::alg_values` and `enc_values` narrow the
-   advertised values (the defaults are the full lists above). `required(true)` makes
-   `credential_request_encryption.encryption_required` true, and a plaintext request is then
-   `400 invalid_encryption_parameters`. Serve the metadata with `komainu_vc_http::metadata_router`, or build the JSON with `document()` or `document_bytes()` of `CredentialIssuerMetadata`:
-   it lists the public keys in `credential_request_encryption.jwks` (`use: "enc"`, `alg`, `kid`).
-
-3. Rotating the key is by hand, because a Wallet may have cached the metadata (its
-   `Cache-Control` is `max-age=3600`). Create a new key, wait until Wallets have read the new
-   metadata (more than an hour; the server caches the key list for 60 seconds), and then
-   `komainu credential-key revoke OLD_KID`. Every key that is not revoked still decrypts, newest first.
-
-A request that cannot be decrypted, a `kid` that is not in the metadata, an `alg` or `enc` that
-is not allowed, or a missing encryption when it is required is `400 invalid_encryption_parameters`.
-See the [OpenID4VCI checklist](security/oid4vci.md).
+`komainu serve` is also a Credential Issuer (OpenID4VCI 1.0) when the configuration has a
+`[credential_issuer]` section. It issues SD-JWT VC and mdoc Credentials, and it can encrypt the
+Credential Request and Response. [Issuing Credentials with komainu](credential-issuance.md) walks
+through the keys, the configuration, the claims, encryption and a first Credential.
 
 ## JWT access tokens
 
@@ -471,6 +382,9 @@ string, because numbers do not keep their notation. `GET /.well-known/oauth-auth
 lists the types in `authorization_details_types_supported`. See
 [docs/security/rfc9396.md](security/rfc9396.md).
 
+The `openid_credential` type, which a Wallet uses to ask for a Credential, is described in
+[Issuing Credentials](credential-issuance.md#6-register-the-wallet).
+
 ## DPoP (optional)
 
 A client that sends a DPoP proof (RFC 9449) in the `DPoP` header of `POST /token` gets an access
@@ -491,6 +405,9 @@ Make a `nonce_secret` with `komainu key generate-encryption-key` and prefer the 
 variable `KOMAINU_DPOP__NONCE_SECRET` to the file. With a secret, the token endpoint answers a
 proof without a valid nonce with `use_dpop_nonce` and a `DPoP-Nonce` header; `/par` does the same. See
 [docs/security/rfc9449.md](security/rfc9449.md).
+
+A Wallet sends the proof to the Credential Endpoint too; see
+[Issuing Credentials](credential-issuance.md#7-issue-a-credential).
 
 ## Wallet Attestation (optional)
 
@@ -524,6 +441,8 @@ komainu client create --name wallet --type confidential \
 
 Prefer the environment variable `KOMAINU_WALLET_ATTESTATION__CHALLENGE_SECRET` to the file for the
 secret. See [docs/security/wallet-attestation.md](security/wallet-attestation.md).
+
+How a Credential Issuer uses Wallet Attestation is in [Issuing Credentials](credential-issuance.md#12-haip).
 
 ## Token introspection
 

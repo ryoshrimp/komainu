@@ -12,7 +12,7 @@ This page lists the requirements that concern a credential issuer and says wheth
 them. The Credential Endpoint issues `dc+sd-jwt` and, with the feature `mdoc`, `mso_mdoc`
 immediately or, with the Deferred Credential Endpoint, later. The Notification Endpoint takes the
 wallet's report. The Credential Offer (types, URIs, a store and an endpoint for
-`credential_offer_uri`, a QR code) is built. The Credential Request and the Credential Response can be encrypted (JWE); see the §8.2, §8.3, §10 and §12.2.4 rows and [Encrypted Credential Requests and Responses](../getting-started.md#encrypted-credential-requests-and-responses-optional).
+`credential_offer_uri`, a QR code) is built. The Credential Request and the Credential Response can be encrypted (JWE); see the §8.2, §8.3, §10 and §12.2.4 rows and [Encrypt Credential Requests and Responses](../credential-issuance.md#10-encrypt-credential-requests-and-responses).
 
 - Checked on: 2026-12-06, against the code at the commit that adds this file.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
