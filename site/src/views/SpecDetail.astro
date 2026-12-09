@@ -41,6 +41,7 @@ const marks: Record<string, string> = { met: '●', configured: '●', partial: 
       <p class="lead">{spec.summary[lang]}</p>
       <p class="meta small">
         {spec.mcp && <span class="badge-mcp">MCP</span>}
+        {spec.vc && <span class="badge-vc">VC</span>}
         <a href={spec.urls[0]}>{spec.id.startsWith('rfc') ? t.spec.readRfc : t.spec.readSpec}</a>
         {checklist.checkedOn && <span class="muted">{t.spec.checkedOn(checklist.checkedOn)}</span>}
       </p>
@@ -105,7 +106,7 @@ const marks: Record<string, string> = { met: '●', configured: '●', partial: 
           {related.map((other) => (
             <li class="card">
               <a href={localePath(lang, specHref(other.id))}>
-                <span class="mono small">{other.numbers[0]}{other.mcp && <> <span class="badge-mcp">MCP</span></>}</span>
+                <span class="mono small">{other.numbers[0]}{other.mcp && <> <span class="badge-mcp">MCP</span></>}{other.vc && <> <span class="badge-vc">VC</span></>}</span>
                 <strong lang={docLang}>{other.title[lang]}</strong>
                 <span class="small muted">{other.summary[lang]}</span>
               </a>

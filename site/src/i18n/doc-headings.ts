@@ -89,6 +89,15 @@ const ja: Record<string, string> = {
   // docs/security/status-list.md
   'Compressing the response (§8.2)': 'レスポンスの圧縮（§8.2）',
 
+  // docs/security/rfc9126.md、rfc9396.md、rfc9449.md
+  'Where komainu is stricter than the RFC': 'komainu が RFC より厳密な点',
+  'Single use': '1 回限りの使用',
+  'Requiring PAR': 'PAR を必須にする',
+  'Numbers and key order': '数値とキーの順序',
+  'Locations and the audience': 'locations と audience',
+  'Where DPoP applies': 'DPoP が適用される範囲',
+  'Out of scope': '対象外',
+
   // docs/security/rfc7800.md、rfc9278.md
   'What komainu reads': 'komainu が読む内容',
   'Not read: §3.3 and §3.4': '読まない項目: §3.3 と §3.4',

@@ -135,11 +135,12 @@ export const en = {
     filterLabel: 'Filter the list',
     all: 'All',
     mcp: 'Needed for MCP',
+    vc: 'Needed for credential issuance',
     checklist: 'Checklist →',
     jose: 'Under the hood: komainu-jose',
     joseText: "Signing and verifying JWTs is done by komainu's own crate, which follows these:",
     notYet: 'Not yet',
-    notYetText: 'OpenID Connect, DPoP, the rest of OpenID4VCI (encryption and mso_mdoc) and FAPI 2.0 are planned but not here yet.',
+    notYetText: 'OpenID Connect, the rest of FAPI 2.0 (mutual TLS, JAR, JARM and HTTP message signatures), the device authorization grant and token exchange are planned but not here yet.',
     follow: 'Follow the roadmap on GitHub →',
   },
   spec: {
