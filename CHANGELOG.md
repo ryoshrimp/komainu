@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `docs/credential-issuance.md`, a guide that goes from a fresh `komainu serve` to a first SD-JWT VC,
+  then a Credential Offer, an mDL, encrypted Credential Requests and Responses, and HAIP; and the
+  example `wallet_proofs` of `komainu`, which makes the wallet's key, DPoP proofs and Credential
+  proofs for it.
 - `komainu-vc-postgres`: the PostgreSQL stores for the Verifiable Credential crates, with their
   migrations: `PostgresIssuanceStore` and `PostgresCredentialOfferStore` (feature `vci`) for
   `komainu-vci`, and `PostgresStatusListStore` (feature `status-list`) for `komainu-status-list`.
@@ -567,6 +571,11 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- The sections "Issuer keys for mdoc and SD-JWT VC" and "Encrypted Credential Requests and
+  Responses" of `docs/getting-started.md` moved into the new guide `docs/credential-issuance.md`
+  (sections 3 and 10), and getting-started has a short "Issuing Credentials" section instead. The
+  README `Command line` lists the `credential-key`, `credential-data`, `credential-offer` and
+  `credential-status` commands.
 - A `request_uri` from `/par` is now used up when the authorization completes (a code is issued, or
   the user denies), not when `/authorize` loads it (FAPI 2.0 Security Profile 5.3.2.2 Note 3).
   Reloading the authorization page, or a browser prefetch, no longer ends in the error screen: the

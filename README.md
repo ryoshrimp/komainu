@@ -94,7 +94,7 @@ Grants and endpoints:
   "not yet"), signing with a `CredentialSigner`; the Deferred Credential Endpoint and the
   Notification Endpoint, with an `IssuanceStore` (in memory, or Postgres with
   `komainu-vc-postgres`); the Credential Request and the Credential Response can be encrypted (JWE), see
-  [Encrypted Credential Requests and Responses](docs/getting-started.md#encrypted-credential-requests-and-responses-optional).
+  [Encrypt Credential Requests and Responses](docs/credential-issuance.md#10-encrypt-credential-requests-and-responses).
   The authorization server accepts `authorization_details` of type
   `openid_credential` and returns `credential_identifiers` when you give
   `KomainuBuilder::credential_datasets`. `komainu-server` serves a Credential Issuer when the
@@ -106,8 +106,9 @@ Grants and endpoints:
   issues `mso_mdoc` Credentials, immediately or deferred, with a Token Status List reference in
   the MSO. The signing key (Document Signer) lives in the store: `komainu credential-key create` makes it and prints a CSR,
   and `attach-cert` attaches the certificate your IACA issued after checking the chain and the
-  Annex B.1.4 profile (see [Getting started](docs/getting-started.md)). The same keys can sign
-  SD-JWT VCs with `x5c`. A library: `komainu-server` does not serve the endpoint. No device
+  Annex B.1.4 profile (see [Issuer keys and certificates](docs/credential-issuance.md#3-issuer-keys-and-certificates)). The same keys can sign
+  SD-JWT VCs with `x5c`. `komainu-server` issues mdoc Credentials too, when a Credential configuration has the format `mso_mdoc`
+  ([Add an mDL](docs/credential-issuance.md#9-add-an-mdl-mdoc)). No device
   authentication or presentation, no certificate revocation checks
 - The Pre-Authorized Code grant and the Credential Offer (OpenID4VCI 1.0 §3.5, §4, §6.1, checklist
   [docs/security/oid4vci.md](docs/security/oid4vci.md)): `Komainu::pre_authorization()` issues a
@@ -203,7 +204,8 @@ Grants and endpoints:
   It is a library to use on its own, and the building block of `komainu-mdoc`
   ([#38](https://github.com/ryoshrimp/komainu/issues/38))
 - SD-JWT issuance ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)) in the `komainu-sd-jwt` crate.
-  It is a library to use on its own; the authorization server does not use it yet. It has no
+  `komainu-vci` issues SD-JWT VCs with it, and `komainu-server` does so when the configuration has a
+  `[credential_issuer]` section ([docs/credential-issuance.md](docs/credential-issuance.md)). It has no
   Holder or Verifier side
 - SD-JWT VC issuance ([draft-ietf-oauth-sd-jwt-vc-28](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-sd-jwt-vc-28)) in `komainu_sd_jwt::vc`: `vct` and the
   SD-JWT VC claims through typed setters, claims that must not be selectively disclosable
@@ -241,6 +243,7 @@ which requirements komainu meets, and an issue for each one it does not. Start w
 RFC 9700 (OAuth 2.0 Security Best Current Practice).
 
 To protect an MCP server with komainu as its authorization server, see [docs/mcp.md](docs/mcp.md).
+To issue Credentials with `komainu-server`, see [docs/credential-issuance.md](docs/credential-issuance.md).
 
 Not supported (yet): OpenID Connect, the implicit
 and password grants, external identity providers, rate limiting of logins and of `POST /register` (do both in the reverse proxy), TLS termination (use a reverse proxy),
@@ -334,6 +337,7 @@ komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--access-token-format opaque|jwt] [--access-token-audience URI]...
                       [--access-token-signing-alg RS256|ES256]
                       [--authorization-details-types "type1 type2"]
+                      [--dpop-bound-access-tokens true|false]
 komainu client create --name NAME --auth-method private_key_jwt --grant-type client_credentials
                       (--jwks-file PATH | --jwks-uri URL) [--scope "a b"]
 komainu client create --name NAME --auth-method client_secret_basic --grant-type client_credentials
@@ -342,8 +346,15 @@ komainu client create --name NAME --auth-method client_secret_basic --grant-type
 komainu client list | show | update | rotate-secret | disable | enable | delete
 komainu resource-server register --uri URI (--jwks-file PATH | --jwks-uri URL) --alg ALG --enc ENC
 komainu resource-server list | show URI | update URI | remove URI
-komainu credential-key create --usage request-encryption
-komainu credential-key list | revoke KID
+komainu credential-key create --usage USAGE [--subject DN] [--format text|json]
+komainu credential-key attach-cert KID --chain FILE
+komainu credential-key list [--format text|json] | revoke KID
+komainu credential-data set --user NAME --configuration ID [--pending]   # the claims are JSON on standard input
+komainu credential-data show | ready | delete --user NAME --configuration ID
+komainu credential-data list [--user NAME]
+komainu credential-offer create --configuration ID... [--by-reference] [--output uri|json]
+komainu credential-status list --user NAME [--configuration ID]
+komainu credential-status set --list ID --index N --status valid|invalid|suspended
 komainu access-token create --label L [--expires-in-secs N] [--max-uses N] [--output text|json]
 komainu access-token list | revoke
 komainu issuer create --issuer ID --jwks-file PATH [--client CLIENT_ID]... [--software-statements allow|deny]

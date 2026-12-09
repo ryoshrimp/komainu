@@ -11,7 +11,10 @@ const ja: Record<string, string> = {
   'A signed JWT answer': '署名付き JWT のレスポンス',
   'An encrypted JWT answer': '暗号化した JWT のレスポンス',
   'Encrypted access tokens': '暗号化したアクセストークン',
-  'Encrypted Credential Requests and Responses (optional)': 'Credential Request と Response の暗号化（任意）',
+
+  // docs/credential-issuance.md の「10. Encrypt Credential Requests and Responses」の中
+  'On the server': 'サーバーで',
+  'In a library': 'ライブラリーで',
 
   // docs/mcp.md
   '1. Overview': '1. 概要',
