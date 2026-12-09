@@ -25,12 +25,12 @@ export const en = {
     'not-applicable': 'Not applicable',
   } satisfies Record<StatusKind, string>,
   home: {
-    title: 'komainu: an OAuth 2.0 authorization server written in Rust',
+    title: 'komainu: an OAuth 2.0 authorization server and Credential Issuer written in Rust',
     description:
-      'komainu is an OAuth 2.0 authorization server written in Rust. Run it as a standalone binary, or embed its crates in your own axum application.',
+      'komainu is an OAuth 2.0 authorization server written in Rust, and an OpenID4VCI Credential Issuer. Run it as a standalone binary, or embed its crates in your own axum application.',
     version: (version: string) => `${version} · early development`,
     heroTitle: ['Two guardians.', 'One gate.'] as [string, string],
-    lead: 'komainu is an OAuth 2.0 authorization server written in Rust. Run it as a standalone binary, or embed its crates in your own axum application.',
+    lead: 'komainu is an OAuth 2.0 authorization server written in Rust, and an OpenID4VCI Credential Issuer. Run it as a standalone binary, or embed its crates in your own axum application.',
     getStarted: 'Get started',
     viewOnGithub: 'View on GitHub',
     logoAlt: 'komainu logo: a pair of guardian lion-dogs facing a keyhole',
@@ -61,14 +61,40 @@ export const en = {
         ],
       },
     ],
+    vcEyebrow: 'FOR CREDENTIAL ISSUERS',
+    vcHeading: 'Issue credentials to wallets',
+    vcText:
+      'OpenID4VCI 1.0 and HAIP 1.0 ask something of both sides as well: the authorization server that a wallet authenticates to, and the Credential Issuer that signs the credential. komainu serve can be both, or you can embed them as crates.',
+    vcPair: [
+      {
+        title: 'The authorization server',
+        sub: 'Authenticates the wallet and binds its tokens.',
+        rows: [
+          'Pushed authorization requests',
+          "DPoP: tokens bound to the wallet's key",
+          'Wallet Attestation as client authentication',
+          'authorization_details for a credential type',
+        ],
+      },
+      {
+        title: 'The Credential Issuer',
+        sub: 'Issues the credential. komainu serve, or komainu-vci in your app.',
+        rows: [
+          'Offer, nonce, credential and deferred endpoints',
+          'SD-JWT VC with selective disclosure',
+          'mdoc, such as a mobile driving licence',
+          'Revocation with a Token Status List',
+        ],
+      },
+    ],
     secure: 'Secure by default',
     secureSub: 'The safe choice is the one already made for you.',
     features: [
-      { title: 'PKCE for every client', text: 'RFC 7636, with the S256 method only. There is no switch to turn it off.' },
+      { title: 'PKCE for every client', text: 'RFC 7636, with the S256 method only. There is no switch to turn it off. Native apps get loopback redirects on any port (RFC 8252), browser-based apps CORS per client (RFC 10017).' },
+      { title: 'Sender-constrained tokens', text: "DPoP (RFC 9449) binds access tokens, and the refresh tokens of public clients, to the client's key. Proofs are accepted at /token and /par, with an optional nonce. komainu-resource-server checks the proof." },
       { title: 'Refresh token rotation', text: 'Sender-constrained tokens are not rotated, as FAPI 2.0 requires; public clients\' tokens without a binding are. Reuse a rotated token, and the whole token family is revoked. The same goes for a reused authorization code.' },
       { title: 'Opaque or JWT access tokens', text: 'Chosen per client. JWTs follow RFC 9068; introspection (RFC 7662) answers in JSON or as a signed JWT (RFC 9701).' },
-      { title: 'Clients without shared secrets', text: 'private_key_jwt and the JWT bearer grant (RFC 7523), with RS256 and ES256, verified against a JWK Set or a jwks_uri.' },
-      { title: 'Native and browser-based apps', text: 'Loopback redirects on any port (RFC 8252). CORS per client and a maximum refresh token lifetime (RFC 10017).' },
+      { title: 'Clients without shared secrets', text: 'private_key_jwt and the JWT bearer grant (RFC 7523), with RS256 and ES256, verified against a JWK Set or a jwks_uri. Wallets authenticate with a Wallet Attestation.' },
       { title: 'No plaintext secrets at rest', text: 'Tokens, codes and client secrets are stored as SHA-256 hashes, passwords with Argon2id. None of them is logged.' },
     ],
     seeEvery: 'See every supported spec, requirement by requirement →',
@@ -94,7 +120,7 @@ export const en = {
     continuesBefore: 'This guide continues from ',
     continuesAfter: '.',
     editOnGithub: 'Edit this page on GitHub',
-    pageDescription: (title: string) => `${title}: a guide for komainu, an OAuth 2.0 authorization server written in Rust.`,
+    pageDescription: (title: string) => `${title}: a guide for komainu, an OAuth 2.0 authorization server and Credential Issuer written in Rust.`,
     start: {
       title: 'Get started: run the server | komainu',
       description: 'Install komainu, configure it, register a client and get a first access token, in five steps.',

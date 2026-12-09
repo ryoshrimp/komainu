@@ -25,12 +25,12 @@ export const ja: Ui = {
     'not-applicable': '対象外',
   },
   home: {
-    title: 'komainu: Rust 製の OAuth 2.0 認可サーバー',
+    title: 'komainu: Rust 製の OAuth 2.0 認可サーバーと Credential Issuer',
     description:
-      'komainu は Rust 製の OAuth 2.0 認可サーバーです。単体のバイナリとして実行することも、クレートとして既存の axum アプリケーションに組み込むこともできます。',
+      'komainu は Rust 製の OAuth 2.0 認可サーバーで、OpenID4VCI の Credential Issuer にもなります。単体のバイナリとして実行することも、クレートとして既存の axum アプリケーションに組み込むこともできます。',
     version: (version: string) => `${version} · 開発の初期段階`,
     heroTitle: ['阿吽で守る、', '認可の門。'],
-    lead: 'komainu は Rust 製の OAuth 2.0 認可サーバーです。単体のバイナリとして実行することも、クレートとして既存の axum アプリケーションに組み込むこともできます。',
+    lead: 'komainu は Rust 製の OAuth 2.0 認可サーバーで、OpenID4VCI の Credential Issuer にもなります。単体のバイナリとして実行することも、クレートとして既存の axum アプリケーションに組み込むこともできます。',
     getStarted: 'はじめる',
     viewOnGithub: 'GitHub で見る',
     logoAlt: 'komainu のロゴ: 鍵穴に向かい合う一対の狛犬',
@@ -60,14 +60,40 @@ export const ja: Ui = {
         ],
       },
     ],
+    vcEyebrow: 'Credential Issuer 向け',
+    vcHeading: 'ウォレットに Credential を発行',
+    vcText:
+      'OpenID4VCI 1.0 と HAIP 1.0 も、両側に要件があります。ウォレットが認証する認可サーバーと、Credential に署名する Credential Issuer です。komainu serve は両方を兼ねられ、クレートとして組み込むこともできます。',
+    vcPair: [
+      {
+        title: '認可サーバー',
+        sub: 'ウォレットを認証し、トークンを鍵に結び付けます。',
+        rows: [
+          'Pushed Authorization Requests',
+          'DPoP: ウォレットの鍵に結び付いたトークン',
+          'Wallet Attestation によるクライアント認証',
+          'Credential の種類を指定する authorization_details',
+        ],
+      },
+      {
+        title: 'Credential Issuer',
+        sub: 'Credential を発行します。komainu serve か、アプリに組み込んだ komainu-vci です。',
+        rows: [
+          'Offer、Nonce、Credential、Deferred のエンドポイント',
+          '選択的開示つきの SD-JWT VC',
+          'モバイル運転免許証などの mdoc',
+          'Token Status List による失効',
+        ],
+      },
+    ],
     secure: 'セキュア・バイ・デフォルト',
     secureSub: '安全な設定がデフォルトです。',
     features: [
-      { title: 'すべてのクライアントで PKCE 必須', text: 'RFC 7636 の S256 方式のみに対応します。無効化するオプションはありません。' },
+      { title: 'すべてのクライアントで PKCE 必須', text: 'RFC 7636 の S256 方式のみに対応します。無効化するオプションはありません。ネイティブアプリには任意のポートのループバックリダイレクト（RFC 8252）を、ブラウザーベースのアプリにはクライアントごとの CORS（RFC 10017）を用意しています。' },
+      { title: '送信者制約つきのトークン', text: 'DPoP（RFC 9449）で、アクセストークンと公開クライアントのリフレッシュトークンをクライアントの鍵に結び付けます。Proof は /token と /par で受け付け、nonce も使えます。komainu-resource-server が Proof を検証します。' },
       { title: 'リフレッシュトークンのローテーション', text: '送信者制約のあるトークンは FAPI 2.0 に合わせてローテーションしません。結び付けのない公開クライアントのトークンはローテーションし、ローテーション済みのトークンが再利用されると、同じグラントのトークンをすべて失効させます。認可コードの再利用も同様です。' },
       { title: '不透明トークンと JWT アクセストークン', text: 'クライアントごとに選択できます。JWT は RFC 9068 に準拠し、イントロスペクション（RFC 7662）のレスポンスは JSON または署名付き JWT（RFC 9701）で返します。' },
-      { title: '共有シークレット不要のクライアント認証', text: 'private_key_jwt と JWT Bearer グラント（RFC 7523）に対応します。RS256 と ES256 の署名を、JWK Set または jwks_uri で検証します。' },
-      { title: 'ネイティブアプリとブラウザーベースのアプリ', text: '任意のポートのループバックリダイレクト（RFC 8252）、クライアント単位の CORS、リフレッシュトークンの最大有効期間（RFC 10017）に対応します。' },
+      { title: '共有シークレット不要のクライアント認証', text: 'private_key_jwt と JWT Bearer グラント（RFC 7523）に対応します。RS256 と ES256 の署名を、JWK Set または jwks_uri で検証します。ウォレットは Wallet Attestation で認証します。' },
       { title: 'シークレットを平文で保存しない', text: 'トークン、認可コード、クライアントシークレットは SHA-256 のハッシュ値で、パスワードは Argon2id で保存します。いずれもログには出力しません。' },
     ],
     seeEvery: '対応仕様を要件単位で確認する →',
@@ -93,7 +119,7 @@ export const ja: Ui = {
     continuesBefore: 'このガイドは「',
     continuesAfter: '」の続きです。',
     editOnGithub: 'GitHub でこのページを編集',
-    pageDescription: (title: string) => `${title}: Rust 製の OAuth 2.0 認可サーバー komainu のガイドです。`,
+    pageDescription: (title: string) => `${title}: Rust 製の OAuth 2.0 認可サーバーと Credential Issuer、komainu のガイドです。`,
     start: {
       title: 'はじめる: サーバーを起動する | komainu',
       description: 'komainu をインストールして設定し、クライアントを登録して、最初のアクセストークンを取得するまでを 5 つのステップで説明します。',
