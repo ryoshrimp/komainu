@@ -24,7 +24,7 @@ M2 で VC の発行（OpenID4VCI 1.0、HAIP 1.0）が入ったが、https://koma
   - M2 で古くなった `plain`（In plain words）と `summary` を直す（F-6）。
   - `docs/credential-issuance.md` を節ごとに 6 ページのガイドにし、getting-started の RAR、DPoP、Wallet Attestation の節をガイドにする（F-7〜F-10）。
   - 仕様のページの「In komainu」（`guides`）を、足したガイドに結び付ける（F-11）。
-  - ホームに Credential Issuer 向けの節を足し、リード文、meta の説明、機能のカードを直す（F-12〜F-14）。
+  - ホームに Credential Issuer 向けの節を足し、題名、リード文、meta の説明、機能のカードと、ガイドのページの説明（`guide.pageDescription`）を直す（F-12〜F-14）。
   - Get started の入口の「Where to next」のカードを直す（F-15）。
   - 見出しの対訳（`site/src/i18n/doc-headings.ts`）を足す。
   - `docs/design/site/README.md` を実装に合わせる（T4）。
@@ -206,7 +206,7 @@ export interface Spec {
 | `rfc9278` | 「a building block for DPoP support (issue #32)」と日本語の対応する文 | チェックリストに書いてあることだけにする（`docs/security/rfc9278.md` は DPoP に触れていない） |
 | `sd-jwt-vc`、`iso18013-5` の `summary` | 「as a library and through the Credential endpoint of komainu-vci」と日本語の対応する文 | `komainu-server` でも発行できることを足す |
 
-古い記述の見つけ方: `grep -n -i "yet\|まだ\|does not serve\|配信しません\|library\|ライブラリー\|DPoP\|komainu-server\|暗号化\|encrypt" site/src/data/specs.ts` で拾った文を、対応するチェックリストと突き合わせる。拾った文のうち食い違うものは、上の表にないものも全部直し、表にないものは PR の本文に挙げる。
+古い記述の見つけ方: `grep -n -i "yet\|まだ\|does not serve\|配信しません\|library\|ライブラリ\|DPoP\|komainu-server\|暗号化\|encrypt" site/src/data/specs.ts` で拾った文を、対応するチェックリストと突き合わせる。拾った文のうち食い違うものは、上の表にないものも全部直し、表にないものは PR の本文に挙げる。
 
 #### 5.1.6 「In komainu」（`guides`）の結び付け
 
@@ -315,7 +315,7 @@ export interface Spec {
 | | | | `mdoc, such as a mobile driving licence` / `モバイル運転免許証などの mdoc` | `ISO/IEC 18013-5` | `iso18013-5` |
 | | | | `Revocation with a Token Status List` / `Token Status List による失効` | `Status List` | `status-list` |
 
-- 番号の表示は `Home.astro` の meta に書く。既存の `pairMeta` のフィールド `rfc` は、RFC でない値も入るので `number` に改名してよい（両方の節で同じ名前にする）。`Attestation draft-12` は、`specs.ts` の `numbers[0]` より短くした意図どおりの表示である。
+- 番号の表示は `Home.astro` の `pairMeta`（と、それにならう `#credentials` 用の配列）に書く。既存の `pairMeta` のフィールド `rfc` は、RFC でない値も入るので `number` に改名してよい（両方の節で同じ名前にする）。`Attestation draft-12` は、`specs.ts` の `numbers[0]` より短くした意図どおりの表示である。
 - `#mcp` と `#credentials` で同じ描き方を使う。`Home.astro` の中で、カードの組（`pair`）を描く部分を、2 つの節で共有できる形（配列か、同じファイル内の小さな関数）にしてよい。新しいコンポーネントのファイルは作らない。
 - 既存のクラス（`.block`、`.intro`、`.pair`、`.side` など）をそのまま使い、CSS は足さない。
 
