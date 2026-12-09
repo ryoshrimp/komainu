@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["sd-jwt", "jwt", "selective-disclosure", "oauth", "verifiable-credentials"]
+keywords = ["sd-jwt", "jwt", "selective-disclosure", "oauth", "credentials"]
 categories = ["cryptography", "authentication"]
 exclude = ["tests/fixtures/"]
 

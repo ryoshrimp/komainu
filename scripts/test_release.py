@@ -109,6 +109,21 @@ class CheckOrderTests(unittest.TestCase):
                          ["a must come after b in ORDER"])
         self.assertEqual(release.check_order(packages, ("b", "a")), [])
 
+    def test_keywords_follow_the_crates_io_rules(self):
+        self.assertEqual(release.keyword_problems(["oauth2", "authorization-server", "sd-jwt"]), [])
+        self.assertEqual(
+            release.keyword_problems(["verifiable-credentials", "Oauth", "a", "b", "c", "d"]),
+            ["6 keywords (crates.io allows 5)",
+             "keyword 'verifiable-credentials' is longer than 20 characters",
+             "keyword 'Oauth' has a character crates.io refuses"],
+        )
+        packages = {"komainu-jose": {"name": "komainu-jose", "publish": None, "dependencies": [],
+                                     "keywords": ["verifiable-credentials"]}}
+        self.assertEqual(
+            release.check_order(packages, ("komainu-jose",)),
+            ["komainu-jose: keyword 'verifiable-credentials' is longer than 20 characters"],
+        )
+
     def test_multiple_problems_are_all_returned(self):
         packages = workspace(pkg("a", deps=[("b", "^1")]), pkg("b"), pkg("d"), pkg("c"))
         self.assertEqual(release.check_order(packages, ("a", "x", "b")), [

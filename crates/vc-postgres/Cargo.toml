@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["postgres", "postgresql", "sqlx", "verifiable-credentials", "openid4vci"]
+keywords = ["postgres", "postgresql", "sqlx", "credentials", "openid4vci"]
 categories = ["authentication", "database"]
 
 [package.metadata.docs.rs]
@@ -15,18 +15,18 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 # `PostgresIssuanceStore` and `PostgresCredentialOfferStore`.
-vci = ["dep:komainu-vci"]
+vci = ["dep:komainu-vci", "dep:sqlx", "dep:serde_json", "dep:time"]
 # `PostgresStatusListStore`.
-status-list = ["dep:komainu-status-list"]
+status-list = ["dep:komainu-status-list", "dep:sqlx", "dep:time"]
 # Tests against a Postgres in Docker. Also enables `vci` and `status-list`.
 pg-tests = ["vci", "status-list"]
 
 [dependencies]
 komainu-vci = { workspace = true, optional = true }
 komainu-status-list = { workspace = true, optional = true }
-sqlx.workspace = true
-serde_json.workspace = true
-time.workspace = true
+sqlx = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+time = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
