@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use ddd_toolkit::{AggregateRoot, Entity};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -8,8 +9,8 @@ use time::OffsetDateTime;
 use super::event::ClientEvent;
 use crate::error::DomainError;
 use crate::{
-    ClientId, ClientKeys, ClientName, IssuerId, OpaqueToken, Origin, RedirectUri, ResourceUri,
-    ScopeSet, SigningAlgorithm, TokenHash,
+    AuthorizationDetailType, ClientId, ClientKeys, ClientName, IssuerId, JweSettings, OpaqueToken,
+    Origin, RedirectUri, ResourceUri, ScopeSet, SigningAlgorithm, TokenHash,
 };
 
 /// How the token endpoint issues access tokens to a client.
@@ -71,23 +72,71 @@ impl FromStr for ClientType {
     }
 }
 
+/// The name of an extension (a grant type or a client authentication method added through
+/// the public extension traits). 1 to 255 bytes of printable ASCII (U+0021..U+007E).
+///
+/// Whether the name is a registered extension is not decided here; the application layer
+/// checks that.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ExtensionName(Arc<str>);
+
+impl ExtensionName {
+    pub fn new(value: impl Into<String>) -> Result<Self, DomainError> {
+        let value = value.into();
+        if value.is_empty() || value.len() > 255 {
+            return Err(DomainError::invalid(
+                "extension_name",
+                "must be 1 to 255 bytes",
+            ));
+        }
+        if !value.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+            return Err(DomainError::invalid(
+                "extension_name",
+                "must be printable ASCII without spaces",
+            ));
+        }
+        Ok(Self(Arc::from(value)))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// How the client authenticates at the token endpoint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum TokenEndpointAuthMethod {
     ClientSecretBasic,
     ClientSecretPost,
     None,
     /// RFC 7523 §2.2.
     PrivateKeyJwt,
+    /// A method added through `ExtensionClientAuth`.
+    Extension(ExtensionName),
 }
 
 impl TokenEndpointAuthMethod {
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::ClientSecretBasic => "client_secret_basic",
             Self::ClientSecretPost => "client_secret_post",
             Self::None => "none",
             Self::PrivateKeyJwt => "private_key_jwt",
+            Self::Extension(name) => name.as_str(),
+        }
+    }
+}
+
+impl TokenEndpointAuthMethod {
+    /// Parses an untrusted name, accepting only the built-in methods. Extension names are
+    /// rejected as `unknown value` until the application checks them against a registry.
+    pub fn parse_builtin(s: &str) -> Result<Self, DomainError> {
+        match s.parse()? {
+            Self::Extension(_) => Err(DomainError::invalid(
+                "token_endpoint_auth_method",
+                "unknown value",
+            )),
+            method => Ok(method),
         }
     }
 }
@@ -100,31 +149,50 @@ impl FromStr for TokenEndpointAuthMethod {
             "client_secret_post" => Ok(Self::ClientSecretPost),
             "none" => Ok(Self::None),
             "private_key_jwt" => Ok(Self::PrivateKeyJwt),
-            _ => Err(DomainError::invalid(
-                "token_endpoint_auth_method",
-                "unknown value",
-            )),
+            _ => ExtensionName::new(s)
+                .map(Self::Extension)
+                .map_err(|_| DomainError::invalid("token_endpoint_auth_method", "unknown value")),
         }
     }
 }
 
 /// A grant type the client may use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum GrantType {
     AuthorizationCode,
     ClientCredentials,
     RefreshToken,
     /// RFC 7523 §2.1.
     JwtBearer,
+    /// OID4VCI 1.0 §3.5. `urn:ietf:params:oauth:grant-type:pre-authorized_code`.
+    PreAuthorizedCode,
+    /// A grant added through `ExtensionGrant`.
+    Extension(ExtensionName),
 }
 
 impl GrantType {
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::AuthorizationCode => "authorization_code",
             Self::ClientCredentials => "client_credentials",
             Self::RefreshToken => "refresh_token",
             Self::JwtBearer => "urn:ietf:params:oauth:grant-type:jwt-bearer",
+            Self::PreAuthorizedCode => "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+            Self::Extension(name) => name.as_str(),
+        }
+    }
+}
+
+impl GrantType {
+    /// Parses an untrusted name, accepting only the grant types a client can be registered
+    /// with today. Extension names and `pre-authorized_code` are rejected as `unknown value`
+    /// until the application checks them against a registry.
+    pub fn parse_builtin(s: &str) -> Result<Self, DomainError> {
+        match s.parse()? {
+            Self::Extension(_) | Self::PreAuthorizedCode => {
+                Err(DomainError::invalid("grant_type", "unknown value"))
+            }
+            grant => Ok(grant),
         }
     }
 }
@@ -137,7 +205,10 @@ impl FromStr for GrantType {
             "client_credentials" => Ok(Self::ClientCredentials),
             "refresh_token" => Ok(Self::RefreshToken),
             "urn:ietf:params:oauth:grant-type:jwt-bearer" => Ok(Self::JwtBearer),
-            _ => Err(DomainError::invalid("grant_type", "unknown value")),
+            "urn:ietf:params:oauth:grant-type:pre-authorized_code" => Ok(Self::PreAuthorizedCode),
+            _ => ExtensionName::new(s)
+                .map(Self::Extension)
+                .map_err(|_| DomainError::invalid("grant_type", "unknown value")),
         }
     }
 }
@@ -374,10 +445,18 @@ pub struct NewClient {
     pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
+    /// RFC 9396 `type`s the client may request; unique, at most 20.
+    pub authorization_details_types: Vec<AuthorizationDetailType>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    /// Encrypts JWT introspection responses to the client's `keys` (RFC 9701 §5). `Some` needs `keys`.
+    pub introspection_encryption: Option<JweSettings>,
     pub introspection_resources: Vec<ResourceUri>,
+    /// RFC 9449 `dpop_bound_access_tokens`.
+    pub dpop_bound_access_tokens: bool,
+    /// Requests to `/authorize` must use a `request_uri` from `/par` (RFC 9126 §6).
+    pub require_pushed_authorization_requests: bool,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -400,14 +479,24 @@ pub struct ClientUpdate {
     pub access_token_format: Option<AccessTokenFormat>,
     /// `Some` replaces the access token audiences.
     pub access_token_audiences: Option<Vec<ResourceUri>>,
+    /// `Some` replaces the allowed authorization details types.
+    pub authorization_details_types: Option<Vec<AuthorizationDetailType>>,
     /// `Some` replaces the access token signing algorithm.
     pub access_token_signing_alg: Option<SigningAlgorithm>,
     /// `Some` replaces the introspection permission.
     pub introspection_allowed: Option<bool>,
     /// `Some` replaces the introspection response signing algorithm.
     pub introspection_signed_response_alg: Option<SigningAlgorithm>,
+    /// `Some(Some(..))` replaces the introspection response encryption, `Some(None)` removes it.
+    /// Removing it also removes the `keys` of a client whose authentication method has none of
+    /// its own (a secret-authenticated client); `private_key_jwt` and extension clients keep them.
+    pub introspection_encryption: Option<Option<JweSettings>>,
     /// `Some` replaces the resources an introspection client may introspect tokens for.
     pub introspection_resources: Option<Vec<ResourceUri>>,
+    /// `Some` replaces `dpop_bound_access_tokens`.
+    pub dpop_bound_access_tokens: Option<bool>,
+    /// `Some` replaces whether PAR is required.
+    pub require_pushed_authorization_requests: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -441,10 +530,14 @@ pub struct Client {
     frame_ancestors: Vec<Origin>,
     access_token_format: AccessTokenFormat,
     access_token_audiences: Vec<ResourceUri>,
+    authorization_details_types: Vec<AuthorizationDetailType>,
     access_token_signing_alg: SigningAlgorithm,
     introspection_allowed: bool,
     introspection_signed_response_alg: SigningAlgorithm,
+    introspection_encryption: Option<JweSettings>,
     introspection_resources: Vec<ResourceUri>,
+    dpop_bound_access_tokens: bool,
+    require_pushed_authorization_requests: bool,
     status: ClientStatus,
     origin: ClientOrigin,
     registration_metadata: Option<RegistrationMetadata>,
@@ -476,10 +569,18 @@ pub struct ClientRecord {
     pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
+    /// RFC 9396 `type`s the client may request; unique, at most 20.
+    pub authorization_details_types: Vec<AuthorizationDetailType>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    /// Encrypts JWT introspection responses to the client's `keys` (RFC 9701 §5). `Some` needs `keys`.
+    pub introspection_encryption: Option<JweSettings>,
     pub introspection_resources: Vec<ResourceUri>,
+    /// RFC 9449 §5.2: every access token issued to the client is DPoP-bound.
+    pub dpop_bound_access_tokens: bool,
+    /// Requests to `/authorize` must use a `request_uri` from `/par` (RFC 9126 §6).
+    pub require_pushed_authorization_requests: bool,
     pub status: ClientStatus,
     pub origin: ClientOrigin,
     /// `Some` exactly when `origin` is `Dynamic` (enforced by storage, not by `from_record`).
@@ -497,9 +598,22 @@ pub struct ClientRecord {
     pub updated_at: OffsetDateTime,
 }
 
+/// Drops repeated types, keeping the first of each.
+fn dedup_types(types: Vec<AuthorizationDetailType>) -> Vec<AuthorizationDetailType> {
+    let mut out: Vec<AuthorizationDetailType> = Vec::with_capacity(types.len());
+    for t in types {
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
 impl Client {
     /// The largest number of `access_token_audiences` a client can have.
     pub const MAX_ACCESS_TOKEN_AUDIENCES: usize = 10;
+    /// The largest number of `authorization_details_types` a client can have.
+    pub const MAX_AUTHORIZATION_DETAILS_TYPES: usize = 20;
 
     pub fn register(
         new: NewClient,
@@ -563,10 +677,14 @@ impl Client {
             frame_ancestors: new.frame_ancestors,
             access_token_format: new.access_token_format,
             access_token_audiences: new.access_token_audiences,
+            authorization_details_types: dedup_types(new.authorization_details_types),
             access_token_signing_alg: new.access_token_signing_alg,
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
+            introspection_encryption: new.introspection_encryption,
             introspection_resources: new.introspection_resources,
+            dpop_bound_access_tokens: new.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             status: ClientStatus::Active,
             origin,
             registration_metadata,
@@ -607,16 +725,17 @@ impl Client {
         if new.client_type != self.client_type {
             return Err(DomainError::invalid("client_type", "must not change"));
         }
-        let family = |m: TokenEndpointAuthMethod| match m {
+        let family = |m: &TokenEndpointAuthMethod| match m {
             TokenEndpointAuthMethod::ClientSecretBasic
             | TokenEndpointAuthMethod::ClientSecretPost => 0,
             TokenEndpointAuthMethod::None => 1,
             TokenEndpointAuthMethod::PrivateKeyJwt => 2,
+            TokenEndpointAuthMethod::Extension(_) => 3,
         };
-        if family(new.auth_method) != family(self.auth_method) {
+        if family(&new.auth_method) != family(&self.auth_method) {
             return Err(DomainError::invalid(
                 "token_endpoint_auth_method",
-                "cannot change between secret, none and private_key_jwt",
+                "cannot change between secret, none, private_key_jwt and extension methods",
             ));
         }
         let mut next = Client {
@@ -635,10 +754,14 @@ impl Client {
             frame_ancestors: new.frame_ancestors,
             access_token_format: new.access_token_format,
             access_token_audiences: new.access_token_audiences,
+            authorization_details_types: dedup_types(new.authorization_details_types),
             access_token_signing_alg: new.access_token_signing_alg,
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
+            introspection_encryption: new.introspection_encryption,
             introspection_resources: new.introspection_resources,
+            dpop_bound_access_tokens: new.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             status: self.status,
             origin: self.origin,
             registration_metadata: Some(registration.metadata),
@@ -696,10 +819,14 @@ impl Client {
             frame_ancestors: new.frame_ancestors,
             access_token_format: new.access_token_format,
             access_token_audiences: new.access_token_audiences,
+            authorization_details_types: dedup_types(new.authorization_details_types),
             access_token_signing_alg: new.access_token_signing_alg,
             introspection_allowed: new.introspection_allowed,
             introspection_signed_response_alg: new.introspection_signed_response_alg,
+            introspection_encryption: new.introspection_encryption,
             introspection_resources: new.introspection_resources,
+            dpop_bound_access_tokens: new.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             status: self.status,
             origin: self.origin,
             registration_metadata: None,
@@ -724,8 +851,8 @@ impl Client {
             };
             strip(a) != strip(b)
         };
-        let family = |m: TokenEndpointAuthMethod| m == TokenEndpointAuthMethod::PrivateKeyJwt;
-        let auth_family_changed = family(self.auth_method) != family(next.auth_method);
+        let family = |m: &TokenEndpointAuthMethod| *m == TokenEndpointAuthMethod::PrivateKeyJwt;
+        let auth_family_changed = family(&self.auth_method) != family(&next.auth_method);
         if changed {
             next.updated_at = now;
         }
@@ -763,30 +890,63 @@ impl Client {
     pub fn update(&mut self, update: ClientUpdate, now: OffsetDateTime) -> Result<(), DomainError> {
         self.ensure_not_deleted()?;
         self.ensure_metadata_document_immutable()?;
-        if let Some(method) = update.auth_method {
-            use TokenEndpointAuthMethod::{ClientSecretBasic, ClientSecretPost};
+        if let Some(method) = &update.auth_method {
+            use TokenEndpointAuthMethod::{ClientSecretBasic, ClientSecretPost, Extension};
+            if matches!(method, Extension(_)) != matches!(self.auth_method, Extension(_)) {
+                return Err(DomainError::invalid(
+                    "auth_method",
+                    "cannot switch between an extension method and a built-in one",
+                ));
+            }
             let secret_pair = matches!(method, ClientSecretBasic | ClientSecretPost)
                 && matches!(self.auth_method, ClientSecretBasic | ClientSecretPost);
-            let involves_jwt = method == TokenEndpointAuthMethod::PrivateKeyJwt
+            let involves_jwt = *method == TokenEndpointAuthMethod::PrivateKeyJwt
                 || self.auth_method == TokenEndpointAuthMethod::PrivateKeyJwt;
-            if method != self.auth_method && involves_jwt && !secret_pair {
+            if *method != self.auth_method && involves_jwt && !secret_pair {
                 return Err(DomainError::invalid(
                     "auth_method",
                     "cannot switch between secret and private_key_jwt",
                 ));
             }
         }
-        if update.keys.is_some() && self.auth_method != TokenEndpointAuthMethod::PrivateKeyJwt {
+        let encryption = update
+            .introspection_encryption
+            .unwrap_or(self.introspection_encryption);
+        if update.keys.is_some()
+            && encryption.is_none()
+            && !matches!(
+                self.auth_method,
+                TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
+            )
+        {
             return Err(DomainError::invalid(
                 "keys",
-                "only private_key_jwt clients have keys",
+                "only private_key_jwt, extension and introspection-encrypting clients have keys",
             ));
         }
+        if encryption.is_some() && update.keys.is_none() && self.keys.is_none() {
+            return Err(DomainError::invalid(
+                "keys",
+                "introspection encryption requires keys",
+            ));
+        }
+        // Keys that were kept only for the introspection encryption go away with it.
+        let auth_method_has_keys = matches!(
+            update.auth_method.as_ref().unwrap_or(&self.auth_method),
+            TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
+        );
+        let keys_after_update = match update.keys {
+            Some(keys) => Some(keys),
+            None if encryption.is_none() && !auth_method_has_keys => None,
+            None => self.keys.clone(),
+        };
         let mut next = Client {
             id: self.id.clone(),
             name: update.name.unwrap_or_else(|| self.name.clone()),
             client_type: self.client_type,
-            auth_method: update.auth_method.unwrap_or(self.auth_method),
+            auth_method: update
+                .auth_method
+                .unwrap_or_else(|| self.auth_method.clone()),
             secret_hash: self.secret_hash,
             redirect_uris: update
                 .redirect_uris
@@ -801,7 +961,7 @@ impl Client {
                 .default_scopes
                 .unwrap_or_else(|| self.default_scopes.clone()),
             skip_consent: update.skip_consent.unwrap_or(self.skip_consent),
-            keys: update.keys.or_else(|| self.keys.clone()),
+            keys: keys_after_update,
             allowed_origins: update
                 .allowed_origins
                 .unwrap_or_else(|| self.allowed_origins.clone()),
@@ -814,6 +974,9 @@ impl Client {
             access_token_audiences: update
                 .access_token_audiences
                 .unwrap_or_else(|| self.access_token_audiences.clone()),
+            authorization_details_types: update
+                .authorization_details_types
+                .map_or_else(|| self.authorization_details_types.clone(), dedup_types),
             access_token_signing_alg: update
                 .access_token_signing_alg
                 .unwrap_or(self.access_token_signing_alg),
@@ -823,9 +986,18 @@ impl Client {
             introspection_signed_response_alg: update
                 .introspection_signed_response_alg
                 .unwrap_or(self.introspection_signed_response_alg),
+            introspection_encryption: update
+                .introspection_encryption
+                .unwrap_or(self.introspection_encryption),
             introspection_resources: update
                 .introspection_resources
                 .unwrap_or_else(|| self.introspection_resources.clone()),
+            dpop_bound_access_tokens: update
+                .dpop_bound_access_tokens
+                .unwrap_or(self.dpop_bound_access_tokens),
+            require_pushed_authorization_requests: update
+                .require_pushed_authorization_requests
+                .unwrap_or(self.require_pushed_authorization_requests),
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -857,7 +1029,10 @@ impl Client {
         self.ensure_not_deleted()?;
         self.ensure_metadata_document_immutable()?;
         if self.client_type == ClientType::Public
-            || self.auth_method == TokenEndpointAuthMethod::PrivateKeyJwt
+            || matches!(
+                self.auth_method,
+                TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
+            )
         {
             return Err(DomainError::InvalidState("client has no secret"));
         }
@@ -954,7 +1129,7 @@ impl Client {
     }
 
     pub fn auth_method(&self) -> TokenEndpointAuthMethod {
-        self.auth_method
+        self.auth_method.clone()
     }
 
     pub fn keys(&self) -> Option<&ClientKeys> {
@@ -969,8 +1144,8 @@ impl Client {
         self.skip_consent
     }
 
-    pub fn supports_grant(&self, grant: GrantType) -> bool {
-        self.grant_types.contains(&grant)
+    pub fn supports_grant(&self, grant: &GrantType) -> bool {
+        self.grant_types.contains(grant)
     }
 
     pub fn redirect_uris(&self) -> &[RedirectUri] {
@@ -994,6 +1169,11 @@ impl Client {
         &self.access_token_audiences
     }
 
+    /// RFC 9396 `type`s the client may request.
+    pub fn authorization_details_types(&self) -> &[AuthorizationDetailType] {
+        &self.authorization_details_types
+    }
+
     pub fn access_token_signing_alg(&self) -> SigningAlgorithm {
         self.access_token_signing_alg
     }
@@ -1004,6 +1184,19 @@ impl Client {
 
     pub fn introspection_signed_response_alg(&self) -> SigningAlgorithm {
         self.introspection_signed_response_alg
+    }
+
+    /// The `alg` and `enc` that encrypt JWT introspection responses, if any.
+    pub fn introspection_encryption(&self) -> Option<JweSettings> {
+        self.introspection_encryption
+    }
+
+    pub fn dpop_bound_access_tokens(&self) -> bool {
+        self.dpop_bound_access_tokens
+    }
+
+    pub fn require_pushed_authorization_requests(&self) -> bool {
+        self.require_pushed_authorization_requests
     }
 
     pub fn introspection_resources(&self) -> &[ResourceUri] {
@@ -1082,7 +1275,7 @@ impl Client {
             id: self.id.clone(),
             name: self.name.clone(),
             client_type: self.client_type,
-            auth_method: self.auth_method,
+            auth_method: self.auth_method.clone(),
             secret_hash: self.secret_hash,
             redirect_uris: self.redirect_uris.clone(),
             grant_types: self.grant_types.clone(),
@@ -1094,10 +1287,14 @@ impl Client {
             frame_ancestors: self.frame_ancestors.clone(),
             access_token_format: self.access_token_format,
             access_token_audiences: self.access_token_audiences.clone(),
+            authorization_details_types: self.authorization_details_types.clone(),
             access_token_signing_alg: self.access_token_signing_alg,
             introspection_allowed: self.introspection_allowed,
             introspection_signed_response_alg: self.introspection_signed_response_alg,
+            introspection_encryption: self.introspection_encryption,
             introspection_resources: self.introspection_resources.clone(),
+            dpop_bound_access_tokens: self.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: self.require_pushed_authorization_requests,
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1128,10 +1325,14 @@ impl Client {
             frame_ancestors: record.frame_ancestors,
             access_token_format: record.access_token_format,
             access_token_audiences: record.access_token_audiences,
+            authorization_details_types: record.authorization_details_types,
             access_token_signing_alg: record.access_token_signing_alg,
             introspection_allowed: record.introspection_allowed,
             introspection_signed_response_alg: record.introspection_signed_response_alg,
+            introspection_encryption: record.introspection_encryption,
             introspection_resources: record.introspection_resources,
+            dpop_bound_access_tokens: record.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: record.require_pushed_authorization_requests,
             status: record.status,
             origin: record.origin,
             registration_metadata: record.registration_metadata,
@@ -1200,9 +1401,20 @@ impl Client {
 
     fn check_invariants(&self) -> Result<(), DomainError> {
         let violation = DomainError::ClientInvariant;
-        if (self.origin == ClientOrigin::MetadataDocument) != self.id.is_metadata_document_url() {
+        let url_id = self.id.is_metadata_document_url();
+        if (self.origin == ClientOrigin::MetadataDocument) && !url_id {
             return Err(violation(
-                "only metadata document clients have a URL client_id",
+                "a metadata document client needs a URL client_id",
+            ));
+        }
+        if url_id
+            && !matches!(
+                self.origin,
+                ClientOrigin::MetadataDocument | ClientOrigin::Admin
+            )
+        {
+            return Err(violation(
+                "only metadata document and admin clients have a URL client_id",
             ));
         }
         if self.origin == ClientOrigin::MetadataDocument {
@@ -1230,7 +1442,7 @@ impl Client {
                     "metadata document client must not have allowed_origins",
                 ));
             }
-            if self.supports_grant(GrantType::JwtBearer) {
+            if self.supports_grant(&GrantType::JwtBearer) {
                 return Err(violation("metadata document client cannot use jwt-bearer"));
             }
             if self.metadata_document.is_none() {
@@ -1240,14 +1452,17 @@ impl Client {
         if self.grant_types.is_empty() {
             return Err(violation("grant_types must not be empty"));
         }
+        if self.introspection_encryption.is_some() && self.keys.is_none() {
+            return Err(violation("introspection encryption requires keys"));
+        }
         match self.client_type {
-            ClientType::Confidential => match self.auth_method {
+            ClientType::Confidential => match &self.auth_method {
                 TokenEndpointAuthMethod::ClientSecretBasic
                 | TokenEndpointAuthMethod::ClientSecretPost => {
                     if self.secret_hash.is_none() {
                         return Err(violation("confidential client requires a secret"));
                     }
-                    if self.keys.is_some() {
+                    if self.keys.is_some() && self.introspection_encryption.is_none() {
                         return Err(violation("secret authentication must not have keys"));
                     }
                 }
@@ -1257,6 +1472,11 @@ impl Client {
                     }
                     if self.keys.is_none() {
                         return Err(violation("private_key_jwt client requires keys"));
+                    }
+                }
+                TokenEndpointAuthMethod::Extension(_) => {
+                    if self.secret_hash.is_some() {
+                        return Err(violation("extension auth client must not have a secret"));
                     }
                 }
                 TokenEndpointAuthMethod::None => {
@@ -1273,16 +1493,16 @@ impl Client {
                 if self.auth_method != TokenEndpointAuthMethod::None {
                     return Err(violation("public client must use auth method none"));
                 }
-                if self.supports_grant(GrantType::ClientCredentials) {
+                if self.supports_grant(&GrantType::ClientCredentials) {
                     return Err(violation("public client cannot use client_credentials"));
                 }
-                if self.supports_grant(GrantType::JwtBearer) {
+                if self.supports_grant(&GrantType::JwtBearer) {
                     return Err(violation("public client cannot use jwt-bearer"));
                 }
             }
         }
-        if self.supports_grant(GrantType::RefreshToken)
-            && !self.supports_grant(GrantType::AuthorizationCode)
+        if self.supports_grant(&GrantType::RefreshToken)
+            && !self.supports_grant(&GrantType::AuthorizationCode)
         {
             return Err(violation(
                 "refresh_token requires the authorization_code grant",
@@ -1293,7 +1513,7 @@ impl Client {
                 "default_scopes must be a subset of allowed_scopes",
             ));
         }
-        let grant_types: Vec<GrantType> = self.grant_types.iter().copied().collect();
+        let grant_types: Vec<GrantType> = self.grant_types.iter().cloned().collect();
         Self::check_redirect_uris(self.client_type, &grant_types, &self.redirect_uris, true)?;
         if self.client_type == ClientType::Confidential && !self.allowed_origins.is_empty() {
             return Err(violation(
@@ -1339,6 +1559,11 @@ impl Client {
         if unique.len() != self.access_token_audiences.len() {
             return Err(violation(
                 "access_token_audiences must not contain duplicates",
+            ));
+        }
+        if self.authorization_details_types.len() > Self::MAX_AUTHORIZATION_DETAILS_TYPES {
+            return Err(violation(
+                "authorization_details_types must contain at most 20 entries",
             ));
         }
         if self.introspection_allowed && self.client_type == ClientType::Public {
@@ -1415,10 +1640,14 @@ mod tests {
             frame_ancestors: Vec::new(),
             access_token_format: AccessTokenFormat::Opaque,
             access_token_audiences: Vec::new(),
+            authorization_details_types: Vec::new(),
             access_token_signing_alg: SigningAlgorithm::Rs256,
             introspection_allowed: false,
             introspection_signed_response_alg: SigningAlgorithm::Rs256,
+            introspection_encryption: None,
             introspection_resources: Vec::new(),
+            dpop_bound_access_tokens: false,
+            require_pushed_authorization_requests: false,
         }
     }
 
@@ -1839,6 +2068,119 @@ mod tests {
         assert_eq!(confidential().resolve_scope(None), Ok(scopes("read")));
     }
 
+    fn ext_method() -> TokenEndpointAuthMethod {
+        TokenEndpointAuthMethod::Extension(ExtensionName::new("attest_jwt").unwrap())
+    }
+
+    fn ext_new() -> NewClient {
+        let mut new = new_client(ClientType::Confidential);
+        new.auth_method = ext_method();
+        new
+    }
+
+    #[test]
+    fn extension_name_rules() {
+        assert!(ExtensionName::new("a").is_ok());
+        assert!(ExtensionName::new("a".repeat(255)).is_ok());
+        assert!(ExtensionName::new("").is_err());
+        assert!(ExtensionName::new("a".repeat(256)).is_err());
+        assert!(ExtensionName::new("a b").is_err());
+        assert!(ExtensionName::new("a\u{7f}").is_err());
+        assert!(ExtensionName::new("caf\u{e9}").is_err());
+        assert_eq!(ExtensionName::new("x").unwrap().as_str(), "x");
+    }
+
+    #[test]
+    fn unknown_names_fall_back_to_extension_and_invalid_ones_fail() {
+        assert_eq!(
+            "foo".parse::<GrantType>(),
+            Ok(GrantType::Extension(ExtensionName::new("foo").unwrap()))
+        );
+        assert!("".parse::<GrantType>().is_err());
+        assert!("a b".parse::<GrantType>().is_err());
+        assert_eq!(
+            "foo".parse::<TokenEndpointAuthMethod>(),
+            Ok(TokenEndpointAuthMethod::Extension(
+                ExtensionName::new("foo").unwrap()
+            ))
+        );
+        assert!("a b".parse::<TokenEndpointAuthMethod>().is_err());
+    }
+
+    #[test]
+    fn extension_auth_client_invariants() {
+        let hash = Some(secret("x").hash());
+        // No secret, keys optional.
+        assert!(Client::register(ext_new(), None, now()).is_ok());
+        let mut with_keys = ext_new();
+        with_keys.keys = Some(jwks());
+        assert!(Client::register(with_keys, None, now()).is_ok());
+        // A secret is rejected; so is a public client.
+        assert!(Client::register(ext_new(), hash, now()).is_err());
+        let mut public = new_client(ClientType::Public);
+        public.auth_method = ext_method();
+        assert!(Client::register(public, None, now()).is_err());
+    }
+
+    #[test]
+    fn extension_auth_client_updates() {
+        let mut client = Client::register(ext_new(), None, now()).unwrap();
+        // Extension to another extension keeps keys; keys may be replaced.
+        let other = TokenEndpointAuthMethod::Extension(ExtensionName::new("other").unwrap());
+        client
+            .update(
+                ClientUpdate {
+                    auth_method: Some(other.clone()),
+                    keys: Some(jwks()),
+                    ..Default::default()
+                },
+                now(),
+            )
+            .unwrap();
+        assert_eq!(client.auth_method(), other);
+        assert!(client.keys().is_some());
+        // Between extension and built-in methods, in both directions: refused.
+        for to in [
+            TokenEndpointAuthMethod::ClientSecretBasic,
+            TokenEndpointAuthMethod::None,
+            TokenEndpointAuthMethod::PrivateKeyJwt,
+        ] {
+            let up = ClientUpdate {
+                auth_method: Some(to),
+                ..Default::default()
+            };
+            assert!(client.update(up, now()).is_err());
+        }
+        let mut basic = confidential();
+        let up = ClientUpdate {
+            auth_method: Some(ext_method()),
+            ..Default::default()
+        };
+        assert!(basic.update(up, now()).is_err());
+        // No secret to rotate.
+        assert!(client.rotate_secret(secret("n").hash(), now()).is_err());
+    }
+
+    #[test]
+    fn parse_builtin_rejects_extension_names() {
+        assert_eq!(
+            GrantType::parse_builtin("refresh_token"),
+            Ok(GrantType::RefreshToken)
+        );
+        for bad in [
+            "urn:example:grant",
+            "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+            "",
+        ] {
+            assert!(GrantType::parse_builtin(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            TokenEndpointAuthMethod::parse_builtin("private_key_jwt"),
+            Ok(TokenEndpointAuthMethod::PrivateKeyJwt)
+        );
+        assert!(TokenEndpointAuthMethod::parse_builtin("attest_jwt").is_err());
+    }
+
     #[test]
     fn enums_round_trip_and_reject_unknown() {
         for g in [
@@ -1846,6 +2188,8 @@ mod tests {
             GrantType::ClientCredentials,
             GrantType::RefreshToken,
             GrantType::JwtBearer,
+            GrantType::PreAuthorizedCode,
+            GrantType::Extension(ExtensionName::new("urn:example:grant").unwrap()),
         ] {
             assert_eq!(g.as_str().parse::<GrantType>(), Ok(g));
         }
@@ -1854,6 +2198,7 @@ mod tests {
             TokenEndpointAuthMethod::ClientSecretPost,
             TokenEndpointAuthMethod::None,
             TokenEndpointAuthMethod::PrivateKeyJwt,
+            TokenEndpointAuthMethod::Extension(ExtensionName::new("attest_jwt").unwrap()),
         ] {
             assert_eq!(m.as_str().parse::<TokenEndpointAuthMethod>(), Ok(m));
         }
@@ -1993,6 +2338,17 @@ mod tests {
         let client = confidential();
         let restored = Client::from_record(client.to_record());
         assert_eq!(restored.to_record(), client.to_record());
+    }
+
+    #[test]
+    fn dpop_bound_access_tokens_defaults_off_and_round_trips() {
+        let client = confidential();
+        assert!(!client.dpop_bound_access_tokens());
+        let mut record = client.to_record();
+        record.dpop_bound_access_tokens = true;
+        let restored = Client::from_record(record);
+        assert!(restored.dpop_bound_access_tokens());
+        assert!(restored.to_record().dpop_bound_access_tokens);
     }
 
     fn origin(s: &str) -> Origin {
@@ -2230,6 +2586,73 @@ mod tests {
     }
 
     #[test]
+    fn introspection_encryption_needs_keys_and_round_trips() {
+        let settings = JweSettings {
+            alg: crate::JweAlgorithm::EcdhEs,
+            enc: crate::JweEncryption::A256Gcm,
+        };
+        // Without keys it cannot be registered.
+        let mut new = new_client(ClientType::Confidential);
+        new.introspection_encryption = Some(settings);
+        assert!(Client::register(new, Some(secret("s3cret").hash()), now()).is_err());
+
+        // A secret client may hold keys when it encrypts.
+        let mut new = new_client(ClientType::Confidential);
+        new.keys = Some(jwks());
+        new.introspection_encryption = Some(settings);
+        let mut client = Client::register(new, Some(secret("s3cret").hash()), now()).unwrap();
+        assert_eq!(client.introspection_encryption(), Some(settings));
+        let restored = Client::from_record(client.to_record());
+        assert_eq!(restored.introspection_encryption(), Some(settings));
+
+        // Unchanged by a plain update; the keys stay while it is set.
+        client.update(ClientUpdate::default(), now()).unwrap();
+        assert_eq!(client.introspection_encryption(), Some(settings));
+
+        // Some(None) removes it.
+        let remove = ClientUpdate {
+            introspection_encryption: Some(None),
+            ..Default::default()
+        };
+        client.update(remove, now()).unwrap();
+        assert_eq!(client.introspection_encryption(), None);
+
+        // Keys without encryption are rejected for a secret client again.
+        let mut new = new_client(ClientType::Confidential);
+        new.keys = Some(jwks());
+        assert!(Client::register(new, Some(secret("s3cret").hash()), now()).is_err());
+    }
+
+    #[test]
+    fn introspection_encryption_update_requires_keys() {
+        let settings = JweSettings {
+            alg: crate::JweAlgorithm::RsaOaep256,
+            enc: crate::JweEncryption::A128Gcm,
+        };
+        let mut client = Client::register(
+            new_client(ClientType::Confidential),
+            Some(secret("s3cret").hash()),
+            now(),
+        )
+        .unwrap();
+        let enable = ClientUpdate {
+            introspection_encryption: Some(Some(settings)),
+            ..Default::default()
+        };
+        assert!(matches!(
+            client.update(enable, now()),
+            Err(DomainError::InvalidValue { field: "keys", .. })
+        ));
+        let enable_with_keys = ClientUpdate {
+            keys: Some(jwks()),
+            introspection_encryption: Some(Some(settings)),
+            ..Default::default()
+        };
+        client.update(enable_with_keys, now()).unwrap();
+        assert_eq!(client.introspection_encryption(), Some(settings));
+    }
+
+    #[test]
     fn introspection_allowed_rules() {
         let mut new = new_client(ClientType::Confidential);
         new.introspection_allowed = true;
@@ -2420,6 +2843,61 @@ mod tests {
             ..rename
         };
         client.update(with_resources, now()).unwrap();
+    }
+
+    fn detail_types(names: &[&str]) -> Vec<AuthorizationDetailType> {
+        names
+            .iter()
+            .map(|n| AuthorizationDetailType::try_new(*n).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn authorization_details_types_are_deduplicated_and_capped() {
+        let mut new = new_client(ClientType::Public);
+        new.authorization_details_types = detail_types(&["b", "a", "b"]);
+        let mut client = Client::register(new, None, now()).unwrap();
+        assert_eq!(
+            client.authorization_details_types(),
+            detail_types(&["b", "a"])
+        );
+        let restored = Client::from_record(client.to_record());
+        assert_eq!(
+            restored.authorization_details_types(),
+            detail_types(&["b", "a"])
+        );
+
+        let names: Vec<String> = (0..20).map(|i| format!("t{i}")).collect();
+        let twenty: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut new = new_client(ClientType::Public);
+        new.authorization_details_types = detail_types(&twenty);
+        assert!(Client::register(new, None, now()).is_ok());
+
+        let names: Vec<String> = (0..21).map(|i| format!("t{i}")).collect();
+        let twenty_one: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut new = new_client(ClientType::Public);
+        new.authorization_details_types = detail_types(&twenty_one);
+        assert_eq!(
+            Client::register(new, None, now()).unwrap_err(),
+            DomainError::ClientInvariant(
+                "authorization_details_types must contain at most 20 entries"
+            )
+        );
+
+        let update = ClientUpdate {
+            authorization_details_types: Some(detail_types(&["x", "x"])),
+            ..Default::default()
+        };
+        client.update(update, now()).unwrap();
+        assert_eq!(client.authorization_details_types(), detail_types(&["x"]));
+        client.update(ClientUpdate::default(), now()).unwrap();
+        assert_eq!(client.authorization_details_types(), detail_types(&["x"]));
+        let update = ClientUpdate {
+            authorization_details_types: Some(Vec::new()),
+            ..Default::default()
+        };
+        client.update(update, now()).unwrap();
+        assert!(client.authorization_details_types().is_empty());
     }
 
     #[test]
@@ -2791,10 +3269,11 @@ mod tests {
     }
 
     #[test]
-    fn url_ids_only_for_metadata_document_clients() {
+    fn url_ids_are_for_metadata_document_and_admin_clients() {
         let mut admin = new_client(ClientType::Public);
         admin.id = md_id();
-        assert!(Client::register(admin.clone(), None, now()).is_err());
+        // An administrator may register a URL client_id (wallet attestation clients).
+        assert!(Client::register(admin.clone(), None, now()).is_ok());
         assert!(Client::register_dynamic(admin, None, dynamic_registration("x"), now()).is_err());
         assert!(
             Client::register_from_metadata_document(

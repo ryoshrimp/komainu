@@ -31,6 +31,8 @@ fn setup_with(allowed: &[&str]) -> (Fixture, Registered) {
     let client = register(
         &fx,
         RegisterClient {
+            client_id: None,
+            authorization_details_types: Vec::new(),
             access_token_audiences: uris(allowed),
             ..confidential(&ALL_GRANTS)
         },
@@ -203,7 +205,6 @@ fn refresh_can_pick_another_subset_each_time() {
     assert_eq!(second.audiences, uris(&[B]));
     assert_eq!(stored_audiences(&fx, &second), uris(&[B]));
     // The grant keeps both, so both are still reachable.
-    let refresh = second.refresh_token.as_ref().unwrap().expose().to_owned();
     let third = exchange(
         &fx,
         client.basic(),
@@ -311,6 +312,8 @@ fn jwt_bearer_takes_the_audience_from_the_allow_list() {
     let client = register(
         &fx,
         RegisterClient {
+            client_id: None,
+            authorization_details_types: Vec::new(),
             redirect_uris: vec![],
             access_token_audiences: uris(&[A, B]),
             ..confidential(&[GrantType::JwtBearer])

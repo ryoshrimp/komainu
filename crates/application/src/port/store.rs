@@ -28,7 +28,9 @@ pub trait UnitOfWork: Send {
     fn login_sessions(&mut self) -> &mut dyn LoginSessionRepository;
     fn authorization_requests(&mut self) -> &mut dyn AuthorizationRequestRepository;
     fn deferred_authorization_errors(&mut self) -> &mut dyn DeferredAuthorizationErrorRepository;
+    fn pushed_authorization_requests(&mut self) -> &mut dyn PushedAuthorizationRequestRepository;
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository;
+    fn pre_authorized_codes(&mut self) -> &mut dyn PreAuthorizedCodeRepository;
     fn consents(&mut self) -> &mut dyn ConsentRepository;
     fn grants(&mut self) -> &mut dyn GrantRepository;
     fn access_tokens(&mut self) -> &mut dyn AccessTokenRepository;
@@ -38,6 +40,8 @@ pub trait UnitOfWork: Send {
     fn subject_mappings(&mut self) -> &mut dyn SubjectMappingRepository;
     fn used_assertions(&mut self) -> &mut dyn UsedAssertionRepository;
     fn signing_keys(&mut self) -> &mut dyn SigningKeyRepository;
+    fn credential_signing_keys(&mut self) -> &mut dyn CredentialSigningKeyRepository;
+    fn resource_servers(&mut self) -> &mut dyn ResourceServerRepository;
     fn purge(&mut self) -> &mut dyn PurgeRepository;
     fn commit(self: Box<Self>) -> BoxFuture<'static, Result<(), StoreError>>;
 }
@@ -54,7 +58,9 @@ pub struct ListPage<K> {
 pub struct PurgeCounts {
     pub authorization_requests: u64,
     pub deferred_authorization_errors: u64,
+    pub pushed_authorization_requests: u64,
     pub authorization_codes: u64,
+    pub pre_authorized_codes: u64,
     pub access_tokens: u64,
     pub refresh_tokens: u64,
     pub login_sessions: u64,

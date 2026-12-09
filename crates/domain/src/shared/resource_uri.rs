@@ -6,7 +6,7 @@ use crate::error::DomainError;
 ///
 /// Stored exactly as given: resource servers compare `aud` as a string, so the registered
 /// string is the one that appears in the token.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ResourceUri(String);
 
 fn invalid(reason: &'static str) -> DomainError {

@@ -96,6 +96,17 @@ impl SafeHttpClient {
         url: &str,
         check_headers: impl FnOnce(&HeaderMap) -> Result<(), Failure>,
     ) -> Result<Response, Failure> {
+        self.get(url, "application/json", check_headers).await
+    }
+
+    /// GETs `url` with the given `Accept`. Only a 200 response succeeds.
+    /// `check_headers` runs before the body is read.
+    pub(crate) async fn get(
+        &self,
+        url: &str,
+        accept: &str,
+        check_headers: impl FnOnce(&HeaderMap) -> Result<(), Failure>,
+    ) -> Result<Response, Failure> {
         let url = reqwest::Url::parse(url).map_err(|e| Failure::Transport(e.to_string()))?;
         if !self.allow_non_global {
             if url.scheme() != "https" {
@@ -114,7 +125,7 @@ impl SafeHttpClient {
         let mut response = self
             .client
             .get(url)
-            .header(reqwest::header::ACCEPT, "application/json")
+            .header(reqwest::header::ACCEPT, accept)
             .send()
             .await
             .map_err(map_error)?;

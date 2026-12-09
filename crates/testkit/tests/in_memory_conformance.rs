@@ -18,7 +18,7 @@ async fn in_memory_store_passes() {
 }
 
 #[test]
-fn thirty_four_cases_with_the_documented_names() {
+fn forty_six_cases_with_the_documented_names() {
     let names: Vec<_> = store_cases().iter().map(|case| case.name).collect();
     assert_eq!(
         names,
@@ -26,6 +26,7 @@ fn thirty_four_cases_with_the_documented_names() {
             "client_user_session_roundtrip",
             "authorization_flow_records_roundtrip",
             "resource_indicator_records_roundtrip",
+            "authorization_details_roundtrip",
             "grant_revoked_by_client_request_roundtrip",
             "audit_append_commits",
             "dropped_uow_is_rolled_back",
@@ -36,8 +37,11 @@ fn thirty_four_cases_with_the_documented_names() {
             "client_access_token_format_roundtrip",
             "client_introspection_allowed_roundtrip",
             "client_introspection_signed_response_alg_roundtrip",
+            "client_introspection_encryption_roundtrip",
             "client_introspection_resources_roundtrip",
+            "client_require_pushed_authorization_requests_roundtrip",
             "deferred_authorization_error_roundtrip",
+            "pushed_authorization_request_roundtrip",
             "purge_expired_deletes_only_expired_rows",
             "client_dynamic_registration_roundtrip",
             "client_delete_unused_dynamic",
@@ -48,15 +52,23 @@ fn thirty_four_cases_with_the_documented_names() {
             "purge_expired_deletes_deleted_clients_with_related_rows",
             "purge_audit_events_deletes_old_events",
             "concurrent_code_redemption_has_one_winner",
+            "concurrent_mark_used_has_one_winner",
             "private_key_jwt_client_and_jwt_bearer_grant_roundtrip",
             "trusted_issuer_roundtrip",
             "subject_mapping_roundtrip",
+            "resource_server_roundtrip",
             "used_assertion_replay",
+            "dpop_client_and_jkt_updates_roundtrip",
             "signing_key_roundtrip_and_order",
             "signing_key_duplicate_kid_is_conflict",
             "signing_key_update_schedule_and_delete",
             "signing_key_uncommitted_insert_is_invisible",
             "authorization_code_exists_with_challenge",
+            "pre_authorized_code_roundtrip_and_purge",
+            "credential_signing_key_roundtrip_and_order",
+            "credential_signing_key_duplicate_kid_is_conflict",
+            "credential_signing_key_set_certificate_and_delete",
+            "credential_signing_key_request_encryption_roundtrip",
         ]
     );
 }
@@ -124,8 +136,14 @@ impl UnitOfWork for BrokenUow {
     fn deferred_authorization_errors(&mut self) -> &mut dyn DeferredAuthorizationErrorRepository {
         self.inner.deferred_authorization_errors()
     }
+    fn pushed_authorization_requests(&mut self) -> &mut dyn PushedAuthorizationRequestRepository {
+        self.inner.pushed_authorization_requests()
+    }
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository {
         self.inner.authorization_codes()
+    }
+    fn pre_authorized_codes(&mut self) -> &mut dyn PreAuthorizedCodeRepository {
+        self.inner.pre_authorized_codes()
     }
     fn consents(&mut self) -> &mut dyn ConsentRepository {
         self.inner.consents()
@@ -151,11 +169,17 @@ impl UnitOfWork for BrokenUow {
     fn subject_mappings(&mut self) -> &mut dyn SubjectMappingRepository {
         self.inner.subject_mappings()
     }
+    fn resource_servers(&mut self) -> &mut dyn ResourceServerRepository {
+        self.inner.resource_servers()
+    }
     fn used_assertions(&mut self) -> &mut dyn UsedAssertionRepository {
         self.inner.used_assertions()
     }
     fn signing_keys(&mut self) -> &mut dyn SigningKeyRepository {
         self.inner.signing_keys()
+    }
+    fn credential_signing_keys(&mut self) -> &mut dyn CredentialSigningKeyRepository {
+        self.inner.credential_signing_keys()
     }
     fn purge(&mut self) -> &mut dyn PurgeRepository {
         self.inner.purge()

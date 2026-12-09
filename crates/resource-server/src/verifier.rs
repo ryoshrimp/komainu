@@ -2,9 +2,10 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 
+use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
-use crate::BearerToken;
+use crate::{BearerToken, Confirmation};
 
 /// A boxed, sendable future, the return type of [`TokenVerifier::verify`].
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -24,8 +25,9 @@ pub trait TokenVerifier: Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<Option<VerifiedToken>, VerifyError>>;
 }
 
-/// What a valid token stands for. Build it with [`VerifiedToken::new`] and
-/// [`VerifiedToken::with_subject`].
+/// What a valid token stands for. Build it with [`VerifiedToken::new`],
+/// [`VerifiedToken::with_subject`], [`VerifiedToken::with_confirmation`] and
+/// [`VerifiedToken::with_authorization_details`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct VerifiedToken {
@@ -40,6 +42,12 @@ pub struct VerifiedToken {
     /// When the token expires. The layer does not check it; the verifier must return `None`
     /// for an expired token.
     pub expires_at: OffsetDateTime,
+    /// The sender constraint (the `cnf` claim). `None` for a Bearer token.
+    /// [`BearerLayer`](crate::BearerLayer) answers `401 invalid_token` to a token that has one.
+    pub confirmation: Option<Confirmation>,
+    /// The `authorization_details` of the token (RFC 9396), in the order the authorization
+    /// server gave them. Empty when the token has none.
+    pub authorization_details: Vec<Map<String, Value>>,
 }
 
 impl VerifiedToken {
@@ -56,6 +64,8 @@ impl VerifiedToken {
             scopes,
             audiences,
             expires_at,
+            confirmation: None,
+            authorization_details: Vec::new(),
         }
     }
 
@@ -63,6 +73,32 @@ impl VerifiedToken {
     pub fn with_subject(mut self, subject: impl Into<String>) -> Self {
         self.subject = Some(subject.into());
         self
+    }
+
+    /// Sets the sender constraint. Put 43 characters of base64url in `Jkt` and `X5tS256`;
+    /// they are not checked here.
+    pub fn with_confirmation(mut self, confirmation: Confirmation) -> Self {
+        self.confirmation = Some(confirmation);
+        self
+    }
+
+    /// Sets the authorization details.
+    pub fn with_authorization_details(mut self, details: Vec<Map<String, Value>>) -> Self {
+        self.authorization_details = details;
+        self
+    }
+}
+
+/// Reads the `authorization_details` member. Absent is empty; anything but an array of objects
+/// is `None` (the token is then rejected). The contents of the objects are not checked.
+#[cfg(any(feature = "jwt", feature = "introspection"))]
+pub(crate) fn parse_authorization_details(
+    value: Option<&Value>,
+) -> Option<Vec<Map<String, Value>>> {
+    match value {
+        None => Some(Vec::new()),
+        Some(Value::Array(items)) => items.iter().map(|item| item.as_object().cloned()).collect(),
+        Some(_) => None,
     }
 }
 

@@ -13,17 +13,31 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | RFC 7592, Registration Management | [rfc7592.md](rfc7592.md) | Authorization server | #78 |
 | RFC 7636, PKCE | [rfc7636.md](rfc7636.md) | Authorization server | — |
 | RFC 7662, Token Introspection | [rfc7662.md](rfc7662.md) | Authorization server | #67 |
+| RFC 7800, Proof-of-Possession Key Semantics for JWTs | [rfc7800.md](rfc7800.md) | Resource server | — |
 | RFC 8252, OAuth 2.0 for Native Apps | [rfc8252.md](rfc8252.md) | Authorization server | — |
 | RFC 8414, Authorization Server Metadata | [rfc8414.md](rfc8414.md) | Authorization server | — |
 | RFC 8707, Resource Indicators | [rfc8707.md](rfc8707.md) | Authorization server | — |
+| RFC 8949, CBOR | [rfc8949.md](rfc8949.md) | Library (`komainu-cose`) | — |
+| RFC 9052 and RFC 9053, COSE | [rfc9052.md](rfc9052.md) | Library (`komainu-cose`) | — |
 | RFC 9068, JWT Profile for Access Tokens | [rfc9068.md](rfc9068.md) | Authorization server | — |
+| RFC 9126, Pushed Authorization Requests | [rfc9126.md](rfc9126.md) | Authorization server | — |
 | RFC 9207, Issuer Identification | [rfc9207.md](rfc9207.md) | Authorization server | — |
-| RFC 9700, Security Best Current Practice | [rfc9700.md](rfc9700.md) | Authorization server | #2, #32, #40 |
+| RFC 9278, JWK Thumbprint URI | [rfc9278.md](rfc9278.md) | Library (`komainu-jose`) | — |
+| RFC 9396, Rich Authorization Requests | [rfc9396.md](rfc9396.md) | Authorization server | #171, #172 |
+| RFC 9449, DPoP | [rfc9449.md](rfc9449.md) | Authorization server and resource server | — |
+| RFC 9700, Security Best Current Practice | [rfc9700.md](rfc9700.md) | Authorization server | #2, #40 |
 | RFC 9701, JWT Response for Token Introspection | [rfc9701.md](rfc9701.md) | Authorization server | #67 |
-| RFC 9728, Protected Resource Metadata | [rfc9728.md](rfc9728.md) | Resource server | #32 |
+| RFC 9728, Protected Resource Metadata | [rfc9728.md](rfc9728.md) | Resource server | — |
+| RFC 9901, SD-JWT | [rfc9901.md](rfc9901.md) | Issuer | — |
+| SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) | [sd-jwt-vc.md](sd-jwt-vc.md) | Issuer | — |
+| Token Status List (draft-ietf-oauth-status-list-21) | [status-list.md](status-list.md) | Issuer | — |
 | RFC 10017, OAuth 2.0 for Browser-Based Applications | [rfc10017.md](rfc10017.md) | Authorization server | #2 |
 | OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document-03) | [client-id-metadata-document.md](client-id-metadata-document.md) | Authorization server | #80, #89, #90, #126, #127, #128, #129 |
 | MCP authorization (version 2026-07-28) | [mcp-authorization.md](mcp-authorization.md) | Authorization server and resource server | #104, #105, #127 |
+| Attestation-Based Client Authentication (draft-ietf-oauth-attestation-based-client-auth-12) and HAIP 1.0 §4.4.1 | [wallet-attestation.md](wallet-attestation.md) | Authorization server | #205, #206 |
+| OpenID for Verifiable Credential Issuance 1.0 | [oid4vci.md](oid4vci.md) | Credential issuer | #247, #248, #249 |
+| OpenID4VC High Assurance Interoperability Profile 1.0 (HAIP) | [haip.md](haip.md) | Credential issuer and authorization server | #40, #203 |
+| ISO/IEC 18013-5, mdoc (issuer side) | [iso18013-5.md](iso18013-5.md) | Issuer | — |
 
 Not covered: the JOSE specifications (RFC 7515 to RFC 7519) and the JWT BCP (RFC 8725), which
 `komainu-jose` builds on. Issue #137 tracks a checklist for them.
@@ -40,8 +54,8 @@ introduction says it covers both. Other specifications take a descriptive name, 
 1. The heading.
 2. An introduction: a link to the specification with its full name in italics, one sentence on what
    it defines, and a sentence saying that the page lists the requirements that concern an
-   **authorization server** (or a resource server, for a checklist on that side) and whether komainu
-   meets them.
+   **authorization server** (or a resource server, or an **Issuer**, for a checklist on that side)
+   and whether komainu meets them.
 3. A bulleted list: `Checked on` (the date, and "against the code at the commit that adds this
    file"), `Keep it current` (a pull request that adds or changes a security feature updates the
    matching row in the same pull request), `Design notes` (paths such as
@@ -74,11 +88,14 @@ introduction says it covers both. Other specifications take a descriptive name, 
 
 **Which requirements are listed.**
 
-- Every requirement on the side the checklist covers (the authorization server, or the resource
-  server) that uses a BCP 14 keyword (MUST, SHOULD, MAY and their variants).
+- Every requirement on the side the checklist covers (the authorization server, the resource
+  server, or the Issuer) that uses a BCP 14 keyword (MUST, SHOULD, MAY and their variants).
 - A requirement on a side the checklist does not cover (a client, or the other server) is listed as
   `Not applicable` only when komainu enforces it or it bears on komainu's behavior. The others share
   one row at the end of the table: `Client and resource server requirements not listed above`.
+- A checklist for the Issuer side of a specification that has other sides (SD-JWT has a Holder and a
+  Verifier) puts the requirements of the other sides in one row at the end of the table:
+  `Holder and Verifier requirements not listed above`.
 - The requirements of a feature that komainu does not have (the implicit grant, the password
   grant) share one `Not applicable` row for each feature.
 
@@ -91,7 +108,7 @@ introduction says it covers both. Other specifications take a descriptive name, 
 | `Partially met` | komainu does part of it. `Notes` says which part. For a MUST or SHOULD, it ends with `The rest is tracked by #n.` |
 | `Gap (#n)` | komainu does not do it. Issue #n tracks it. |
 | `Not implemented` | komainu does not do it, and no issue tracks it. The requirement is optional (MAY or OPTIONAL). A MUST or SHOULD that komainu leaves out on purpose also has this value, and `Notes` starts with `Not followed on purpose: <reason> (#n, closed).` |
-| `Not applicable` | The requirement is for a client, a resource server or an operator, or for a feature komainu does not have. |
+| `Not applicable` | The requirement is for a client, a resource server, an operator or the application that calls a library crate, or for a feature komainu does not have. |
 
 **Gaps and issues.**
 
@@ -113,6 +130,68 @@ introduction says it covers both. Other specifications take a descriptive name, 
 - Milestones: a gap issue is opened without a milestone, and a maintainer sets one later. A gap
   found in the MCP checklist goes to M1 when it breaks a MUST of MCP or stops an MCP client from
   working, and to M4 otherwise.
+
+### Compliance tables for a profile
+
+A profile that narrows other specifications (HAIP, for example) has a compliance table. It is
+written like any checklist above, with these differences.
+
+- **Overlap.** A row that another checklist already covers starts `Notes` with
+  this sentence: `See <section> of the [<name> checklist](<file>.md).` When that checklist has several rows for
+  the section, the reference adds a short summary of the requirement:
+  `See <section> (<summary>) of the [<name> checklist](<file>.md).` The `Status` follows the
+  keyword of the profile. When the profile uses the same keyword as the other checklist, the row has
+  the same `Status`. When the profile makes the keyword stronger (a MAY that the profile turns into
+  a MUST), the profile's keyword decides, so a row can be `Gap (#n)` here and `Not implemented`
+  there. With several other rows, the row takes the weakest `Status` among them. From strongest to
+  weakest, the order is `Met`, `Met when configured`, `Partially met`, `Gap`. If the other row is
+  `Not implemented` or `Not applicable`, its `Status` is not copied: the row is judged from the
+  keyword and the code.
+- **Section.** The section of the profile. The specification that the profile refers to is named in
+  `Requirement` or `Notes`. The `Requirement` of a scenario without a keyword starts `Scenario (no
+  keyword):`. The requirements of the sides that the table does not cover (in HAIP, OpenID4VP and
+  the Wallet and Verifier requirements) share one row at the end with `—` as the section, and
+  `Notes` names what it leaves out.
+- **Other parties.** A requirement whose subject is a Wallet, a key storage provider, an operator or
+  the ecosystem is kept only when komainu enforces it or it bears on komainu's behavior. Such a row
+  is `Not applicable`, and `Notes` says what komainu does (accepts it or refuses it). This rule comes
+  before the rule that copies the `Status` of another checklist. When komainu does not refuse a
+  requirement that it could refuse, the row stays `Not applicable`, an issue (label `question`)
+  decides whether komainu should refuse it, and `Notes` ends with `Whether komainu should refuse it
+  is tracked by #n.`
+- **Status.** A requirement that the operator can meet with a setting (requiring client
+  authentication, granting a `scope`, requiring PAR) is `Met when configured` when the profile asks
+  the Issuer to require it, even if the row it refers to is `Met`, and `Notes` names the
+  configuration key or the CLI option. A requirement that komainu meets as a library, and that
+  `komainu-server` does not offer, is `Met`, and `Notes` says so. A conditional MUST that komainu
+  has no feature for (signed Credential Issuer Metadata) is `Gap (#n)`, not `Not applicable`,
+  because the ecosystem can satisfy the condition. A row is `Met` only on evidence: a function, a
+  type, a configuration key or a test, or a row of another checklist. What cannot be checked is
+  `Partially met`, and `Notes` says what is not checked. When the row it refers to is `Gap (#n)` and
+  #n is open, the row uses #n. When #n is closed, a new issue is opened, and the other row is not
+  changed.
+- **Notes.** After the table, `## Notes` has a `###` subsection for each thing that does not fit in
+  a cell: the versions of the specifications that the profile pins and the versions komainu follows
+  (with the rows that the difference affects, or a sentence saying that none was found), a scenario
+  that has no normative mechanism (and the test that shows komainu does it), and the parts of
+  another profile that the profile refers to and that this table covers through other checklists.
+  The conformance results are only supporting evidence: the page names the modules that pass and
+  links to the conformance record for the known failures and skips. The record does not say which
+  draft the suite checks against, so it is not evidence that the versions match.
+- **Gaps.** One gap, one issue. The tracking issue of the profile is not the number of a `Gap`; the
+  body of a new issue ends with `- トラッキング: #<tracking issue>`.
+
+**Decisions.**
+
+- A gap is not fixed in the change that writes the table. It gets an issue, as in the
+  [Decisions](#decisions) of the review below.
+- The table does not cover the whole of FAPI 2.0 Security Profile. The parts that HAIP takes from it
+  are rows that point to the checklists for PKCE, PAR, `iss`, DPoP and the others.
+- OpenID4VP, and the requirements of a Wallet and of a Verifier, are one row at the end.
+- komainu follows the newer drafts of SD-JWT VC and Token Status List, not the drafts that HAIP
+  pins. The rows are judged against komainu's versions, and the differences are in `## Notes`.
+- A scenario without a normative mechanism (Combined Issuance) gets no new feature. A test that
+  shows that komainu does it is enough, and one row records it.
 
 ## Reviewing the checklists
 

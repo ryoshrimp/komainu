@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use komainu_application::client_metadata::ClientMetadataDocumentResolver;
 use komainu_application::{
-    ApplicationConfig, AssertionSubjectResolver, BuiltinAuthenticator, Dependencies, JwksFetcher,
+    ApplicationConfig, AssertionSubjectResolver, BuiltinAuthenticator,
+    ConfiguredAuthorizationDetailsPolicy, Dependencies, EncryptionKeyResolver, JwksFetcher,
     JwksResolver, MappingTableSubjectResolver, MetadataDocumentFetcher, SigningConfig,
     SigningKeyService,
 };
@@ -29,6 +30,9 @@ impl TestEnv {
             .assume_utc();
         let clock = FixedClock::new(start);
         let hasher = Arc::new(PlainPasswordHasher);
+        let authorization_details = Arc::new(ConfiguredAuthorizationDetailsPolicy::new(
+            config.authorization_details_types.clone(),
+        ));
         let deps = Dependencies {
             store: Arc::new(store.clone()),
             clock: Arc::new(clock.clone()),
@@ -37,12 +41,17 @@ impl TestEnv {
             authenticator: Arc::new(BuiltinAuthenticator::new(hasher)),
             config: Arc::new(config),
             jwks: Arc::new(JwksResolver::new(None, Arc::new(clock.clone()))),
+            encryption_keys: Arc::new(EncryptionKeyResolver::new(None, Arc::new(clock.clone()))),
             client_metadata_documents: Arc::new(ClientMetadataDocumentResolver::new(
                 None,
                 Arc::new(clock.clone()),
             )),
             subject_resolver: Arc::new(MappingTableSubjectResolver),
+            authorization_details,
             signing_keys: None,
+            extension_grants: Vec::new(),
+            extension_client_auths: Vec::new(),
+            credential_datasets: None,
         };
         Self { deps, store, clock }
     }
@@ -51,6 +60,10 @@ impl TestEnv {
     /// (sharing this env's clock).
     pub fn with_jwks_fetcher(mut self, fetcher: Arc<dyn JwksFetcher>) -> Self {
         self.deps.jwks = Arc::new(JwksResolver::new(
+            Some(fetcher.clone()),
+            Arc::new(self.clock.clone()),
+        ));
+        self.deps.encryption_keys = Arc::new(EncryptionKeyResolver::new(
             Some(fetcher),
             Arc::new(self.clock.clone()),
         ));
@@ -81,6 +94,40 @@ impl TestEnv {
             self.deps.random.clone(),
             config,
         )));
+        self
+    }
+
+    /// Registers an extension grant. Build the services after this call.
+    pub fn with_extension_grant(
+        mut self,
+        grant: Arc<dyn komainu_application::ExtensionGrant>,
+    ) -> Self {
+        self.deps.extension_grants.push(grant);
+        self
+    }
+
+    /// Registers an extension client authentication method. Build the services after this call.
+    pub fn with_extension_client_auth(
+        mut self,
+        method: Arc<dyn komainu_application::ExtensionClientAuth>,
+    ) -> Self {
+        self.deps.extension_client_auths.push(method);
+        self
+    }
+
+    /// Sets `Dependencies::credential_datasets` and adds the `openid_credential` type to the
+    /// `authorization_details` policy, as `KomainuBuilder::credential_datasets` does. Build the
+    /// services after this call.
+    pub fn with_credential_datasets(
+        mut self,
+        datasets: Arc<dyn komainu_application::CredentialDatasets>,
+    ) -> Self {
+        self.deps.authorization_details =
+            Arc::new(komainu_application::CredentialDetailsPolicy::new(
+                self.deps.authorization_details.clone(),
+                datasets.clone(),
+            ));
+        self.deps.credential_datasets = Some(datasets);
         self
     }
 

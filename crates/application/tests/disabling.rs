@@ -8,8 +8,7 @@ use std::sync::Arc;
 use common::*;
 use komainu_application::{
     AdminError, AdminService, ApplicationConfig, ApplicationConfigError, AuditKind,
-    ClientAuthentication, RevocationError, RevocationRequest, ServerCapabilities, TokenError,
-    TokenService,
+    ClientAuthentication, RevocationError, RevocationRequest, TokenError, TokenService,
 };
 use komainu_domain::{GrantType, TokenEndpointAuthMethod};
 use time::Duration;
@@ -33,7 +32,7 @@ fn exchange_with(
 #[test]
 fn disabled_client_credentials() {
     let cfg = config().with_disabled_grant_types(grants(&[GrantType::ClientCredentials]));
-    let caps = ServerCapabilities::from_config(&cfg);
+    let caps = caps_of(&cfg);
     assert_eq!(
         caps.grant_types,
         [
@@ -117,10 +116,8 @@ fn disabled_refresh_token_is_not_issued_and_not_accepted() {
     let err = exchange_with(&token, client.basic(), refresh_request("whatever", None)).unwrap_err();
     assert!(matches!(err, TokenError::UnsupportedGrantType));
     assert_eq!(
-        ServerCapabilities::from_config(
-            &config().with_disabled_grant_types(grants(&[GrantType::RefreshToken]))
-        )
-        .grant_types,
+        caps_of(&config().with_disabled_grant_types(grants(&[GrantType::RefreshToken])))
+            .grant_types,
         [
             GrantType::AuthorizationCode,
             GrantType::ClientCredentials,
@@ -133,7 +130,7 @@ fn disabled_refresh_token_is_not_issued_and_not_accepted() {
 fn disabled_client_secret_post() {
     let cfg =
         config().with_disabled_auth_methods([TokenEndpointAuthMethod::ClientSecretPost].into());
-    let caps = ServerCapabilities::from_config(&cfg);
+    let caps = caps_of(&cfg);
     let expected = [
         TokenEndpointAuthMethod::ClientSecretBasic,
         TokenEndpointAuthMethod::PrivateKeyJwt,
@@ -254,7 +251,7 @@ fn validate_rules() {
         TokenEndpointAuthMethod::ClientSecretPost,
         TokenEndpointAuthMethod::PrivateKeyJwt,
     ];
-    let cfg = config().with_disabled_auth_methods(all.into());
+    let cfg = config().with_disabled_auth_methods(all.clone().into());
     assert_eq!(cfg.validate(), Err(ApplicationConfigError::NoAuthMethod));
     // Another method keeps the server usable.
     assert_eq!(
@@ -269,7 +266,7 @@ fn validate_rules() {
     // The first violation wins.
     let cfg = config()
         .with_disabled_grant_types(grants(&[GrantType::AuthorizationCode]))
-        .with_disabled_auth_methods(all.into());
+        .with_disabled_auth_methods(all.clone().into());
     assert_eq!(
         cfg.validate(),
         Err(ApplicationConfigError::AuthorizationCodeDisabled)
@@ -280,7 +277,7 @@ fn validate_rules() {
 fn admin_reports_the_first_disabled_grant_in_set_order() {
     let fx = Fixture::new();
     let disabled = grants(&[GrantType::ClientCredentials, GrantType::RefreshToken]);
-    let first = *disabled.iter().next().unwrap();
+    let first = disabled.iter().next().unwrap().clone();
     let (_, admin) = with_config(&fx, config().with_disabled_grant_types(disabled));
     let err = block_on(admin.register_client(&ctx(), confidential(&ALL_GRANTS))).unwrap_err();
     assert!(matches!(err, AdminError::GrantTypeDisabled(g) if g == first));

@@ -160,11 +160,13 @@ pub fn ctx() -> RequestContext {
 
 pub fn confidential(grants: &[GrantType]) -> RegisterClient {
     RegisterClient {
+        client_id: None,
+        authorization_details_types: Vec::new(),
         name: ClientName::try_new("Example App".to_owned()).unwrap(),
         client_type: ClientType::Confidential,
         auth_method: TokenEndpointAuthMethod::ClientSecretBasic,
         redirect_uris: vec![RedirectUri::try_new(REDIRECT.to_owned()).unwrap()],
-        grant_types: grants.iter().copied().collect(),
+        grant_types: grants.iter().cloned().collect(),
         allowed_scopes: ScopeSet::parse("read write").unwrap(),
         default_scopes: ScopeSet::parse("read").unwrap(),
         skip_consent: false,
@@ -176,13 +178,18 @@ pub fn confidential(grants: &[GrantType]) -> RegisterClient {
         access_token_signing_alg: SigningAlgorithm::Rs256,
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_encryption: None,
         introspection_resources: Vec::new(),
+        dpop_bound_access_tokens: false,
+        require_pushed_authorization_requests: false,
     }
 }
 
 /// A public client that has `redirect_uri` registered.
 pub fn public(grants: &[GrantType], redirect_uri: &str) -> RegisterClient {
     RegisterClient {
+        client_id: None,
+        authorization_details_types: Vec::new(),
         client_type: ClientType::Public,
         auth_method: TokenEndpointAuthMethod::None,
         redirect_uris: vec![RedirectUri::try_new(redirect_uri.to_owned()).unwrap()],
@@ -270,4 +277,70 @@ pub fn authorize_uri_with_scope(client_id: &str, scope: &str, extra: &str) -> St
     format!(
         "/authorize?response_type=code&client_id={client_id}&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&scope={scope}&state=xyz&code_challenge={CODE_CHALLENGE}&code_challenge_method=S256{extra}"
     )
+}
+
+// ---- DPoP (RFC 9449) ----
+
+/// A DPoP proof key. The jose crate has no public way to sign a proof, so the tests sign with
+/// p256 directly.
+pub struct DpopKey {
+    key: p256::ecdsa::SigningKey,
+    jwk: serde_json::Value,
+    pub jkt: String,
+}
+
+impl DpopKey {
+    pub fn new() -> Self {
+        use p256::pkcs8::DecodePrivateKey;
+        let jose_key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let pem = jose_key.to_pkcs8_pem().unwrap();
+        let key = p256::ecdsa::SigningKey::from_pkcs8_pem(pem.expose_secret_ref()).unwrap();
+        Self {
+            key,
+            jwk: serde_json::from_str(&jose_key.verifying_key().to_jwk()).unwrap(),
+            jkt: jose_key.verifying_key().jwk_thumbprint().to_string(),
+        }
+    }
+
+    /// A proof for `POST {BASE}/token` made now (the test clock).
+    pub fn proof(&self, h: &Harness, jti: &str, nonce: Option<&str>) -> String {
+        self.proof_for(h, "/token", jti, nonce)
+    }
+
+    /// A proof for `POST {BASE}{path}` (`"/token"`, `"/par"`) made now (the test clock).
+    pub fn proof_for(&self, h: &Harness, path: &str, jti: &str, nonce: Option<&str>) -> String {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+        use p256::ecdsa::signature::Signer;
+        let header = serde_json::json!({"typ": "dpop+jwt", "alg": "ES256", "jwk": self.jwk});
+        let mut claims = serde_json::json!({
+            "jti": jti,
+            "htm": "POST",
+            "htu": format!("{BASE}{path}"),
+            "iat": h.env.deps.clock.now().unix_timestamp(),
+        });
+        if let Some(nonce) = nonce {
+            claims["nonce"] = nonce.into();
+        }
+        let input = format!(
+            "{}.{}",
+            B64.encode(header.to_string()),
+            B64.encode(claims.to_string())
+        );
+        let sig: p256::ecdsa::Signature = self.key.sign(input.as_bytes());
+        format!("{input}.{}", B64.encode(sig.to_bytes()))
+    }
+}
+
+/// A harness whose server hands out DPoP nonces.
+pub fn nonce_harness() -> Harness {
+    let policy = komainu_application::DpopPolicy::new()
+        .with_nonce(
+            komainu_application::DpopNonceSecret::new(vec![7; 32]).unwrap(),
+            std::time::Duration::from_secs(300),
+        )
+        .unwrap();
+    let env = TestEnv::new(app_config().with_dpop(policy));
+    let config = HttpConfig::new(BASE).unwrap().with_cookie_secure(false);
+    Harness::from_config(env, config)
 }

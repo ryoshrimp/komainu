@@ -2,6 +2,10 @@
 resolver = "3"
 members = [
     "crates/jose",
+    "crates/cose",
+    "crates/status-list",
+    "crates/mdoc",
+    "crates/sd-jwt",
     "crates/domain",
     "crates/application",
     "crates/adapter-postgres",
@@ -10,29 +14,39 @@ members = [
     "crates/testkit",
     "crates/http",
     "crates/resource-server",
+    "crates/vci",
+    "crates/vc-postgres",
+    "crates/vc-http",
     "crates/komainu",
     "crates/server",
 ]
-exclude = ["crates/jose/fuzz"]
+exclude = ["crates/jose/fuzz", "crates/cose/fuzz", "crates/mdoc/fuzz"]
 
 [workspace.package]
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ryoshrimp/komainu"
 
 [workspace.dependencies]
 # Internal crates
-komainu-jose = { path = "crates/jose", version = "0.1.0-alpha.4" }
-komainu-domain = { path = "crates/domain", version = "0.1.0-alpha.4" }
-komainu-application = { path = "crates/application", version = "0.1.0-alpha.4" }
-komainu-adapter-postgres = { path = "crates/adapter-postgres", version = "0.1.0-alpha.4" }
-komainu-adapter-std = { path = "crates/adapter-std", version = "0.1.0-alpha.4" }
-komainu-adapter-reqwest = { path = "crates/adapter-reqwest", version = "0.1.0-alpha.4" }
-komainu-testkit = { path = "crates/testkit", version = "0.1.0-alpha.4" }
-komainu-http = { path = "crates/http", version = "0.1.0-alpha.4" }
-komainu-resource-server = { path = "crates/resource-server", version = "0.1.0-alpha.4" }
-komainu = { path = "crates/komainu", version = "0.1.0-alpha.4" }
+komainu-jose = { path = "crates/jose", version = "0.1.0-alpha.5" }
+komainu-cose = { path = "crates/cose", version = "0.1.0-alpha.5" }
+komainu-mdoc = { path = "crates/mdoc", version = "0.1.0-alpha.5" }
+komainu-status-list = { path = "crates/status-list", version = "0.1.0-alpha.5" }
+komainu-sd-jwt = { path = "crates/sd-jwt", version = "0.1.0-alpha.5" }
+komainu-domain = { path = "crates/domain", version = "0.1.0-alpha.5" }
+komainu-application = { path = "crates/application", version = "0.1.0-alpha.5" }
+komainu-adapter-postgres = { path = "crates/adapter-postgres", version = "0.1.0-alpha.5" }
+komainu-adapter-std = { path = "crates/adapter-std", version = "0.1.0-alpha.5" }
+komainu-adapter-reqwest = { path = "crates/adapter-reqwest", version = "0.1.0-alpha.5" }
+komainu-testkit = { path = "crates/testkit", version = "0.1.0-alpha.5" }
+komainu-http = { path = "crates/http", version = "0.1.0-alpha.5" }
+komainu-resource-server = { path = "crates/resource-server", version = "0.1.0-alpha.5" }
+komainu-vci = { path = "crates/vci", version = "0.1.0-alpha.5" }
+komainu-vc-postgres = { path = "crates/vc-postgres", version = "0.1.0-alpha.5" }
+komainu-vc-http = { path = "crates/vc-http", version = "0.1.0-alpha.5" }
+komainu = { path = "crates/komainu", version = "0.1.0-alpha.5" }
 
 # DDD building blocks (only komainu-domain and komainu-jose depend on it)
 ddd-toolkit = { version = "0.5", default-features = false }
@@ -50,13 +64,21 @@ sqlx = { version = "0.9", default-features = false, features = ["postgres", "run
 # Crypto and randomness
 argon2 = "0.6"
 sha2 = "0.11"
+hmac = "0.13"
 rand = "0.10"
 subtle = "2"
+listenfd = "1"
+command-fds = "0.3"
 base64 = "0.23"
+miniz_oxide = "0.9.1"
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "getrandom", "pkcs1v15"] }
 p256 = "0.14"
+p384 = "0.14"
+p521 = "0.14"
 pkcs8 = { version = "0.11", features = ["pem", "std"] }
+x509-cert = { version = "0.3", default-features = false, features = ["pem", "std", "builder"] }
 zeroize = "1"
+aes = "0.9"
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 
 # Data types
@@ -64,8 +86,10 @@ time = "0.3"
 uuid = "1"
 url = "2"
 form_urlencoded = "1"
+qrcode = { version = "0.15.0", default-features = false, features = ["std", "svg"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
+bytes = "1"
 
 # Runtime, CLI, configuration
 tokio = "1"
@@ -100,6 +124,10 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = "warn"
+
+# Full debuginfo makes target/ huge; line tables keep backtraces usable.
+[profile.dev]
+debug = "line-tables-only"
 
 # RSA key generation and signing are very slow unoptimized.
 [profile.dev.package.rsa]

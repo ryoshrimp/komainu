@@ -37,7 +37,7 @@ pub(crate) fn public_client_id(authentication: &ClientAuthentication) -> Option<
     }
 }
 
-/// Adds the CORS headers to a `POST /token` or `POST /revoke` response.
+/// Adds the CORS headers to a `POST /token`, `POST /revoke` or `POST /par` response.
 pub(crate) async fn apply(
     token: &TokenService,
     origin: Option<Origin>,
@@ -58,7 +58,7 @@ pub(crate) async fn apply(
     }
 }
 
-/// `OPTIONS /token` and `OPTIONS /revoke`.
+/// `OPTIONS /token`, `OPTIONS /revoke` and `OPTIONS /par`.
 pub(crate) async fn preflight(headers: HeaderMap) -> Response {
     let mut response = StatusCode::NO_CONTENT.into_response();
     if let Some(origin) = request_origin(&headers) {
@@ -67,7 +67,7 @@ pub(crate) async fn preflight(headers: HeaderMap) -> Response {
         let out = response.headers_mut();
         for (name, value) in [
             (header::ACCESS_CONTROL_ALLOW_METHODS, "POST"),
-            (header::ACCESS_CONTROL_ALLOW_HEADERS, "Content-Type"),
+            (header::ACCESS_CONTROL_ALLOW_HEADERS, "Content-Type, DPoP"),
             (header::ACCESS_CONTROL_MAX_AGE, "600"),
         ] {
             out.insert(name, HeaderValue::from_static(value));

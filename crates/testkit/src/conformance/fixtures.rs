@@ -1,5 +1,6 @@
 //! Fixed values written by the cases.
 
+use komainu_domain::AuthorizationDetails;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -44,6 +45,7 @@ pub(super) fn uri(s: &str) -> RedirectUri {
 
 pub(super) fn client_record(id: &str) -> ClientRecord {
     ClientRecord {
+        dpop_bound_access_tokens: false,
         id: cid(id),
         name: ClientName::try_new(format!("Client {id}")).unwrap(),
         client_type: ClientType::Confidential,
@@ -59,10 +61,13 @@ pub(super) fn client_record(id: &str) -> ClientRecord {
         frame_ancestors: Vec::new(),
         access_token_format: AccessTokenFormat::Opaque,
         access_token_audiences: Vec::new(),
+        authorization_details_types: Vec::new(),
         access_token_signing_alg: SigningAlgorithm::Rs256,
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_encryption: None,
         introspection_resources: Vec::new(),
+        require_pushed_authorization_requests: false,
         status: ClientStatus::Active,
         origin: ClientOrigin::Admin,
         registration_metadata: None,
@@ -149,6 +154,8 @@ pub(super) fn grant_record(n: u128, client: &str) -> GrantRecord {
         subject: Some(subject("alice")),
         scope: scope("read"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        issuer_state: None,
         origin: GrantOrigin::AuthorizationCode { code_hash: hash(1) },
         status: GrantStatus::Active,
         created_at: t(0),
@@ -174,6 +181,23 @@ pub(super) fn issuer_record(id: &str, clients: &[&str]) -> TrustedIssuerRecord {
         allowed_clients: clients.iter().map(|c| cid(c)).collect(),
         software_statements_allowed: false,
         status: IssuerStatus::Active,
+        created_at: t(0),
+        updated_at: t(1),
+    }
+}
+
+pub(super) fn resource_uri(s: &str) -> ResourceUri {
+    ResourceUri::try_new(s.to_owned()).unwrap()
+}
+
+pub(super) fn resource_server_record(uri: &str) -> ResourceServerRecord {
+    ResourceServerRecord {
+        uri: resource_uri(uri),
+        keys: ClientKeys::Jwks(jwks_document()),
+        encryption: JweSettings {
+            alg: JweAlgorithm::EcdhEs,
+            enc: JweEncryption::A128Gcm,
+        },
         created_at: t(0),
         updated_at: t(1),
     }
@@ -218,4 +242,42 @@ pub(super) fn signing_key_with(
 
 pub(super) fn signing_key_id(s: &str) -> SigningKeyId {
     SigningKeyId::try_new(s.to_owned()).unwrap()
+}
+
+pub(super) fn credential_certificate(not_before: i64, not_after: i64) -> CredentialCertificate {
+    CredentialCertificate {
+        chain: vec![vec![1, 2, 3], vec![4, 5]],
+        not_before: t(not_before),
+        not_after: t(not_after),
+    }
+}
+
+/// A 43-character kid (the `credential_signing_keys` table requires it) that sorts like `s`.
+pub(super) fn credential_kid(s: &str) -> SigningKeyId {
+    signing_key_id(&format!("{s:A<43}"))
+}
+
+pub(super) fn credential_key(
+    kid: &str,
+    created: i64,
+    certificate: Option<CredentialCertificate>,
+) -> CredentialSigningKey {
+    credential_key_for(kid, CredentialKeyUsage::Mdoc, created, certificate)
+}
+
+pub(super) fn credential_key_for(
+    kid: &str,
+    usage: CredentialKeyUsage,
+    created: i64,
+    certificate: Option<CredentialCertificate>,
+) -> CredentialSigningKey {
+    CredentialSigningKey::from_record(CredentialSigningKeyRecord {
+        kid: credential_kid(kid),
+        usage,
+        algorithm: SigningAlgorithm::Es256,
+        sealed_private_key: SealedPrivateKey::new(vec![1, 2, 3, 4]).unwrap(),
+        public_jwk: PublicJwk::try_new(format!(r#"{{"kid":"{kid}"}}"#)).unwrap(),
+        certificate,
+        created_at: t(created),
+    })
 }

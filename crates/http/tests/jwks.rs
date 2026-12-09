@@ -79,6 +79,13 @@ async fn without_signing_keys_it_is_404_and_the_metadata_has_no_jwks_uri() {
         .send(get("/.well-known/oauth-authorization-server", ""))
         .await;
     assert!(json(&metadata.body).get("jwks_uri").is_none());
+    for member in [
+        "introspection_signing_alg_values_supported",
+        "introspection_encryption_alg_values_supported",
+        "introspection_encryption_enc_values_supported",
+    ] {
+        assert!(json(&metadata.body).get(member).is_none(), "{member}");
+    }
 }
 
 #[tokio::test]
@@ -109,6 +116,28 @@ async fn metadata_lists_introspection_signing_algs_in_config_order() {
     assert_eq!(
         json(&reply.body)["introspection_signing_alg_values_supported"],
         serde_json::json!(["ES256", "RS256"])
+    );
+}
+
+#[tokio::test]
+async fn metadata_lists_introspection_encryption_values_with_signing_keys() {
+    let harness = signing_harness();
+    let reply = harness
+        .send(get("/.well-known/oauth-authorization-server", ""))
+        .await;
+    let metadata = json(&reply.body);
+    assert_eq!(
+        metadata["introspection_encryption_alg_values_supported"],
+        serde_json::json!([
+            "ECDH-ES",
+            "ECDH-ES+A128KW",
+            "ECDH-ES+A256KW",
+            "RSA-OAEP-256"
+        ])
+    );
+    assert_eq!(
+        metadata["introspection_encryption_enc_values_supported"],
+        serde_json::json!(["A128GCM", "A256GCM"])
     );
 }
 

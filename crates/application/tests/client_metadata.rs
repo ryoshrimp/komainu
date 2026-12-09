@@ -16,8 +16,9 @@ use komainu_application::{
     MetadataDocumentFetcher, ScopeDefinition,
 };
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientId, ClientOrigin, GrantId, IssuerId, NewTrustedIssuer,
-    ResourceUri, ScopeSet, ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod, TrustedIssuer,
+    AccessTokenFormat, AuthorizationDetailType, AuthorizationDetails, Client, ClientId,
+    ClientOrigin, GrantId, IssuerId, NewTrustedIssuer, ResourceUri, ScopeSet, ScopeToken,
+    SigningAlgorithm, TokenEndpointAuthMethod, TrustedIssuer,
 };
 use komainu_testkit::{StaticMetadataDocumentFetcher, TestEnv};
 use serde_json::{Value, json};
@@ -136,6 +137,7 @@ impl Setup {
             id(URL),
             ScopeSet::parse("read").unwrap(),
             Vec::new(),
+            AuthorizationDetails::none(),
             self.env.deps.clock.now(),
         );
         block_on(async {
@@ -230,6 +232,34 @@ fn valid_document_registers_the_client_once() {
     s.authorize().unwrap();
     s.prepare(URL, ResolveEndpoint::Token).unwrap();
     assert_eq!(s.calls(), 1);
+}
+
+#[test]
+fn dpop_bound_access_tokens_defaults_off_and_must_be_a_boolean() {
+    let s = setup();
+    s.set(ok(doc(json!({}))));
+    s.authorize().unwrap();
+    assert!(!s.client(URL).unwrap().dpop_bound_access_tokens());
+
+    let s = setup();
+    s.set(ok(doc(json!({"dpop_bound_access_tokens": true}))));
+    s.authorize().unwrap();
+    assert!(s.client(URL).unwrap().dpop_bound_access_tokens());
+
+    for value in [json!("true"), json!(1), json!(null), json!([])] {
+        let s = setup();
+        // `null` removes the member in `doc_for`; build it by hand.
+        let body = if value.is_null() {
+            let mut d: Value = serde_json::from_str(&doc(json!({}))).unwrap();
+            d["dpop_bound_access_tokens"] = Value::Null;
+            d.to_string()
+        } else {
+            doc(json!({"dpop_bound_access_tokens": value}))
+        };
+        s.set(ok(body));
+        assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+        assert!(s.client(URL).is_none());
+    }
 }
 
 #[test]
@@ -375,6 +405,89 @@ fn unknown_members_and_grants_are_ignored() {
     // client_credentials needs private_key_jwt; the client is public.
     assert_eq!(client.grant_types().len(), 1);
     assert_eq!(client.allowed_scopes().iter().count(), 1);
+}
+
+fn detail_config(policy: ClientMetadataDocumentPolicy) -> ApplicationConfig {
+    let definition = |t: &str| komainu_application::AuthorizationDetailTypeDefinition {
+        detail_type: AuthorizationDetailType::try_new(t).unwrap(),
+        description: t.to_owned(),
+    };
+    base_config()
+        .with_authorization_details_types(vec![definition("payment"), definition("account")])
+        .with_client_metadata_document(policy)
+}
+
+fn types_of(client: &Client) -> Vec<&str> {
+    client
+        .authorization_details_types()
+        .iter()
+        .map(AuthorizationDetailType::as_str)
+        .collect()
+}
+
+#[test]
+fn authorization_details_types_are_narrowed_not_rejected() {
+    // No policy restriction: only the types the server supports stay.
+    let s = setup_with(detail_config(ClientMetadataDocumentPolicy::new(true)));
+    s.set(ok(doc(json!({
+        "authorization_details_types": ["payment", "other", "account", "payment"]
+    }))));
+    s.authorize().unwrap();
+    assert_eq!(types_of(&s.client(URL).unwrap()), ["payment", "account"]);
+
+    // The policy narrows further.
+    let kind = |t: &str| AuthorizationDetailType::try_new(t).unwrap();
+    let s = setup_with(detail_config(
+        ClientMetadataDocumentPolicy::new(true)
+            .with_allowed_authorization_details_types(vec![kind("account")]),
+    ));
+    s.set(ok(doc(json!({
+        "authorization_details_types": ["payment", "other", "account"]
+    }))));
+    s.authorize().unwrap();
+    assert_eq!(types_of(&s.client(URL).unwrap()), ["account"]);
+
+    // Nothing allowed, or nothing offered: empty.
+    let s = setup_with(detail_config(
+        ClientMetadataDocumentPolicy::new(true).with_allowed_authorization_details_types(vec![]),
+    ));
+    s.set(ok(doc(
+        json!({ "authorization_details_types": ["payment"] }),
+    )));
+    s.authorize().unwrap();
+    assert!(types_of(&s.client(URL).unwrap()).is_empty());
+    let s = setup_with(detail_config(ClientMetadataDocumentPolicy::new(true)));
+    s.set(ok(doc(json!({}))));
+    s.authorize().unwrap();
+    assert!(types_of(&s.client(URL).unwrap()).is_empty());
+}
+
+#[test]
+fn authorization_details_types_beyond_twenty_are_truncated_not_rejected() {
+    let names: Vec<String> = (0..25).map(|i| format!("t{i:02}")).collect();
+    let definitions = names
+        .iter()
+        .map(|t| komainu_application::AuthorizationDetailTypeDefinition {
+            detail_type: AuthorizationDetailType::try_new(t.clone()).unwrap(),
+            description: t.clone(),
+        })
+        .collect();
+    let config = base_config().with_authorization_details_types(definitions);
+    let s = setup_with(config);
+    s.set(ok(doc(json!({ "authorization_details_types": names }))));
+    s.authorize().unwrap();
+    let client = s.client(URL).unwrap();
+    assert_eq!(types_of(&client), names[..20]);
+}
+
+#[test]
+fn non_array_authorization_details_types_make_an_invalid_document() {
+    for value in [json!("payment"), json!([1]), json!({"a": 1}), json!(1)] {
+        let s = setup_with(detail_config(ClientMetadataDocumentPolicy::new(true)));
+        s.set(ok(doc(json!({ "authorization_details_types": value }))));
+        assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+        assert!(s.client(URL).is_none());
+    }
 }
 
 #[test]
@@ -755,6 +868,18 @@ fn changed_metadata_is_audited_as_updated() {
 }
 
 #[test]
+fn dpop_bound_access_tokens_follows_a_refetched_document() {
+    let s = setup();
+    s.set(ok(doc(json!({"dpop_bound_access_tokens": false}))));
+    s.authorize().unwrap();
+    assert!(!s.client(URL).unwrap().dpop_bound_access_tokens());
+    s.expire();
+    s.set(ok(doc(json!({"dpop_bound_access_tokens": true}))));
+    s.authorize().unwrap();
+    assert!(s.client(URL).unwrap().dpop_bound_access_tokens());
+}
+
+#[test]
 fn disabled_client_stays_disabled_after_refetch() {
     let s = setup();
     s.set(ok(doc(json!({}))));
@@ -1119,4 +1244,64 @@ fn private_use_redirect_uri_document_is_accepted_when_allowed() {
             .collect::<Vec<_>>(),
         ["com.example.app:/cb"]
     );
+}
+
+#[test]
+fn require_pushed_authorization_requests_is_read_from_the_document() {
+    let s = setup();
+    s.set(ok(doc(
+        json!({ "require_pushed_authorization_requests": true }),
+    )));
+    s.authorize().unwrap();
+    assert!(
+        s.client(URL)
+            .unwrap()
+            .require_pushed_authorization_requests()
+    );
+
+    let s = setup();
+    s.set(ok(doc(
+        json!({ "require_pushed_authorization_requests": false }),
+    )));
+    s.authorize().unwrap();
+    assert!(
+        !s.client(URL)
+            .unwrap()
+            .require_pushed_authorization_requests()
+    );
+
+    let s = setup();
+    s.set(ok(doc(json!({}))));
+    s.authorize().unwrap();
+    assert!(
+        !s.client(URL)
+            .unwrap()
+            .require_pushed_authorization_requests()
+    );
+}
+
+#[test]
+fn non_boolean_require_pushed_authorization_requests_makes_an_invalid_document() {
+    for value in [json!("true"), json!(1), json!([true])] {
+        let s = setup();
+        s.set(ok(doc(
+            json!({ "require_pushed_authorization_requests": value }),
+        )));
+        assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+        assert!(s.client(URL).is_none());
+    }
+
+    // `doc()` drops a null member, so a null is written as raw JSON.
+    let s = setup();
+    let raw = json!({
+        "client_id": URL,
+        "client_name": "Example App",
+        "redirect_uris": ["https://app.example.com/cb"],
+    })
+    .to_string()
+    .replacen('}', r#","require_pushed_authorization_requests":null}"#, 1);
+    assert!(raw.contains("null"));
+    s.set(ok(raw));
+    assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+    assert!(s.client(URL).is_none());
 }

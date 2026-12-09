@@ -4,6 +4,7 @@
 pub mod cleanup;
 pub mod cli;
 pub mod config;
+pub(crate) mod credential_issuer;
 pub mod ops;
 pub mod rotation;
 pub mod serve;
@@ -57,6 +58,12 @@ pub fn run() -> i32 {
             return code;
         }
     };
+    // `from_env` removes the `LISTEN_*` variables, which is only sound while no other thread
+    // reads the environment, so it runs before the runtime starts its threads.
+    let inherited = match cli.command {
+        Command::Serve { .. } => Some(listenfd::ListenFd::from_env()),
+        _ => None,
+    };
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -64,7 +71,7 @@ pub fn run() -> i32 {
             return 1;
         }
     };
-    match runtime.block_on(execute(cli)) {
+    match runtime.block_on(execute(cli, inherited)) {
         Ok(()) => 0,
         Err(exit) => {
             eprintln!("error: {}", exit.message);
@@ -73,7 +80,7 @@ pub fn run() -> i32 {
     }
 }
 
-async fn execute(cli: Cli) -> Result<(), Exit> {
+async fn execute(cli: Cli, inherited: Option<listenfd::ListenFd>) -> Result<(), Exit> {
     let Cli { config, command } = cli;
     if matches!(command, Command::Key(KeyCommand::GenerateEncryptionKey)) {
         let key = AesGcmKeySealer::generate_key_base64(&OsSecureRandom);
@@ -95,12 +102,16 @@ async fn execute(cli: Cli) -> Result<(), Exit> {
     match command {
         Command::Serve { migrate } => {
             let metrics = metrics.expect("serve initializes telemetry");
-            serve::run_serve(settings, migrate, metrics).await
+            let inherited = inherited.expect("serve takes the inherited sockets");
+            serve::run_serve(settings, migrate, metrics, inherited).await
         }
         Command::Migrate => serve::run_migrate(settings).await,
         Command::Client(command) => admin(settings, AdminCommand::Client(command)).await,
         Command::User(command) => admin(settings, AdminCommand::User(command)).await,
         Command::Issuer(command) => admin(settings, AdminCommand::Issuer(command)).await,
+        Command::ResourceServer(command) => {
+            admin(settings, AdminCommand::ResourceServer(command)).await
+        }
         Command::AccessToken(command) => admin(settings, AdminCommand::AccessToken(command)).await,
         Command::Key(command) => {
             if settings.key_sealer.is_none() {
@@ -108,30 +119,111 @@ async fn execute(cli: Cli) -> Result<(), Exit> {
                     "signing is disabled: set signing.encryption_key",
                 ));
             }
-            let services = connect_services(settings).await?;
+            let services = connect_services(settings, None).await?;
             let service = services
                 .komainu
                 .signing_keys()
                 .expect("signing is enabled when a key sealer is set");
             cli::key::run(service, command).await
         }
+        Command::CredentialKey(command) => {
+            if settings.key_sealer.is_none() {
+                return Err(Exit::usage("credential keys need signing.encryption_key"));
+            }
+            let config = settings.credential_keys.load().map_err(Exit::usage)?;
+            let services = connect_services(settings, Some(config)).await?;
+            let service = services
+                .komainu
+                .credential_keys()
+                .expect("credential keys are enabled");
+            cli::credential_key::run(service, command).await
+        }
+        Command::CredentialData(command) => {
+            let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
+            let repository = credential_issuer::data::CredentialDataRepository::new(pool.clone());
+            let formats = credential_issuer::data::formats(settings.credential_issuer.as_ref());
+            let credential_keys = if settings.credential_issuer.is_some() {
+                Some(settings.credential_keys.load().map_err(Exit::usage)?)
+            } else {
+                None
+            };
+            let services = services_on(settings, pool, credential_keys)?;
+            cli::credential_data::run(services.komainu.admin(), &repository, formats, command).await
+        }
+        Command::CredentialStatus(command) => {
+            let Some((issuer, status)) = settings.credential_issuer.as_ref().and_then(|issuer| {
+                issuer
+                    .status_list
+                    .clone()
+                    .map(|status| (issuer.issuer.clone(), status))
+            }) else {
+                return Err(Exit::usage(
+                    "credential-status needs [credential_issuer.status_list] in the configuration",
+                ));
+            };
+            let config = settings.credential_keys.load().map_err(Exit::usage)?;
+            let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
+            let services = services_on(settings, pool.clone(), Some(config))?;
+            let keys = services
+                .komainu
+                .credential_keys()
+                .expect("credential keys are enabled");
+            let manager = credential_issuer::status_list_manager(&issuer, &status, &pool, keys)
+                .map_err(Exit::runtime)?;
+            cli::credential_status::run(services.komainu.admin(), &manager, command).await
+        }
+        Command::CredentialOffer(command) => {
+            let pg = settings.pg;
+            cli::credential_offer::run(
+                settings.credential_issuer.as_ref(),
+                async || connect(&pg).await.map_err(Exit::runtime),
+                command,
+            )
+            .await
+        }
     }
 }
 
-async fn connect_services(settings: Settings) -> Result<wiring::Services, Exit> {
+async fn connect_services(
+    settings: Settings,
+    credential_keys: Option<komainu::CredentialKeyConfig>,
+) -> Result<wiring::Services, Exit> {
     let pool = connect(&settings.pg).await.map_err(Exit::runtime)?;
-    wiring::services(
+    services_on(settings, pool, credential_keys)
+}
+
+fn services_on(
+    settings: Settings,
+    pool: sqlx::PgPool,
+    credential_keys: Option<komainu::CredentialKeyConfig>,
+) -> Result<wiring::Services, Exit> {
+    // The CLI knows the `openid_credential` authorization details type like `serve` does.
+    let datasets = settings
+        .credential_issuer
+        .as_ref()
+        .map(|issuer| {
+            credential_issuer::ServerCredentialDatasets::new(issuer).map(|datasets| {
+                std::sync::Arc::new(datasets)
+                    as std::sync::Arc<dyn komainu::application::port::CredentialDatasets>
+            })
+        })
+        .transpose()
+        .map_err(Exit::runtime)?;
+    wiring::services_with_datasets(
         PgUnitOfWorkFactory::new(pool),
         settings.application,
         settings.http,
         settings.key_sealer,
         settings.metadata_document_fetcher,
         settings.metadata,
+        credential_keys,
+        settings.wallet_attestation,
+        datasets,
     )
     .map_err(Exit::runtime)
 }
 
 async fn admin(settings: Settings, command: AdminCommand) -> Result<(), Exit> {
-    let services = connect_services(settings).await?;
+    let services = connect_services(settings, None).await?;
     cli::run_admin(services.komainu.admin(), command).await
 }

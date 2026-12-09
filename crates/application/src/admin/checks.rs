@@ -3,31 +3,61 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    ClientKeys, ClientType, GrantType, JwksDocument, ScopeSet, TokenEndpointAuthMethod,
+    AuthorizationDetailType, ClientKeys, ClientType, GrantType, JweSettings, JwksDocument,
+    ScopeSet, TokenEndpointAuthMethod,
 };
 use komainu_jose::JwkSet;
 
 use super::AdminError;
 use crate::deps::Dependencies;
+use crate::encryption::select_key;
+
+/// The `unknown value` error of a name that is neither built in nor registered. `None` when
+/// the name is built in (the caller then has nothing to refuse).
+fn unregistered<T>(parsed: Result<T, komainu_domain::DomainError>) -> Option<AdminError> {
+    parsed.err().map(AdminError::Invalid)
+}
 
 /// The auth method and grant types must not be in `disabled_auth_methods` / `disabled_grant_types`.
 pub(crate) fn check_enabled(
     deps: &Dependencies,
-    auth_method: Option<TokenEndpointAuthMethod>,
+    auth_method: Option<&TokenEndpointAuthMethod>,
     grant_types: Option<&BTreeSet<GrantType>>,
 ) -> Result<(), AdminError> {
     let config = &deps.config;
-    if let Some(method) = auth_method
-        && config.disabled_auth_methods.contains(&method)
+    if let Some(method @ TokenEndpointAuthMethod::Extension(name)) = auth_method
+        && !deps.extension_client_auths.iter().any(|e| {
+            e.method() == name.as_str() || e.additional_methods().iter().any(|m| m == name.as_str())
+        })
+        && let Some(e) = unregistered(TokenEndpointAuthMethod::parse_builtin(method.as_str()))
     {
-        return Err(AdminError::AuthMethodDisabled(method));
+        return Err(e);
+    }
+    for grant in grant_types.into_iter().flatten() {
+        let registered = match grant {
+            // The grant exists only with `CredentialDatasets`.
+            GrantType::PreAuthorizedCode => deps.credential_datasets.is_some(),
+            GrantType::Extension(name) => deps
+                .extension_grants
+                .iter()
+                .any(|e| e.grant_type() == name.as_str()),
+            _ => true,
+        };
+        if !registered && let Some(e) = unregistered(GrantType::parse_builtin(grant.as_str())) {
+            return Err(e);
+        }
+    }
+    if let Some(method) = auth_method
+        && config.disabled_auth_methods.contains(method)
+    {
+        return Err(AdminError::AuthMethodDisabled(method.clone()));
     }
     if let Some(grant) = grant_types
         .into_iter()
         .flatten()
         .find(|g| config.disabled_grant_types.contains(g))
     {
-        return Err(AdminError::GrantTypeDisabled(*grant));
+        return Err(AdminError::GrantTypeDisabled(grant.clone()));
     }
     Ok(())
 }
@@ -42,17 +72,55 @@ pub(crate) fn check_scopes(deps: &Dependencies, scopes: &ScopeSet) -> Result<(),
     Ok(())
 }
 
+/// Every `authorization_details` type must be one the server supports.
+pub(crate) fn check_authorization_details_types(
+    deps: &Dependencies,
+    types: &[AuthorizationDetailType],
+) -> Result<(), AdminError> {
+    let supported = deps.authorization_details.supported_types();
+    match types.iter().find(|t| !supported.contains(t)) {
+        Some(t) => Err(AdminError::UnsupportedAuthorizationDetailsType(
+            t.as_str().to_owned(),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// A `jwks` document must hold 1 to 10 usable public keys. `jwks_uri` is not fetched here.
-pub(crate) fn check_keys(deps: &Dependencies, keys: Option<&ClientKeys>) -> Result<(), AdminError> {
-    match keys {
-        Some(ClientKeys::Jwks(doc)) => check_jwks(doc)?,
-        // Without a fetcher such a client could never authenticate.
-        Some(ClientKeys::JwksUri(_)) if !deps.jwks.has_fetcher() => {
-            return Err(AdminError::InvalidJwks(
-                "jwks_uri needs a JWKS fetcher, and none is configured".to_owned(),
-            ));
+/// A `jwks_uri` needs a fetcher; without one the client could never use it.
+pub(crate) fn check_fetcher(
+    deps: &Dependencies,
+    keys: Option<&ClientKeys>,
+) -> Result<(), AdminError> {
+    if matches!(keys, Some(ClientKeys::JwksUri(_))) && !deps.jwks.has_fetcher() {
+        return Err(AdminError::InvalidJwks(
+            "jwks_uri needs a JWKS fetcher, and none is configured".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Checks the keys of a client. A `jwks` must hold usable signature keys when the client
+/// authenticates with them, and a key for the introspection encryption `alg` when it has one.
+pub(crate) fn check_keys(
+    deps: &Dependencies,
+    auth_method: &TokenEndpointAuthMethod,
+    keys: Option<&ClientKeys>,
+    introspection_encryption: Option<JweSettings>,
+) -> Result<(), AdminError> {
+    check_fetcher(deps, keys)?;
+    if let Some(ClientKeys::Jwks(doc)) = keys {
+        let signs = matches!(
+            auth_method,
+            TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
+        );
+        if signs || introspection_encryption.is_none() {
+            check_jwks(doc)?;
         }
-        _ => {}
+        if let Some(settings) = introspection_encryption {
+            select_key(doc.as_str(), settings.alg)
+                .map_err(|e| AdminError::InvalidJwks(e.to_string()))?;
+        }
     }
     Ok(())
 }

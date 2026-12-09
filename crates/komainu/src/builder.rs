@@ -3,12 +3,17 @@
 use std::sync::Arc;
 
 use komainu_application::client_metadata::ClientMetadataDocumentResolver;
+use komainu_application::port::{CredentialDatasets, CredentialDetailsPolicy};
 use komainu_application::{
     AdminService, ApplicationConfig, ApplicationConfigError, AssertionSubjectResolver,
-    AuthorizationService, BuiltinAuthenticator, Clock, Dependencies, JwksFetcher, JwksResolver,
-    KeySealer, MaintenanceService, MappingTableSubjectResolver, MetadataDocumentFetcher,
-    PasswordHasher, RegistrationService, ResourceOwnerAuthenticator, SecureRandom,
-    SigningKeyService, TokenService, UnitOfWorkFactory,
+    AttestationStatusCheck, AuthorizationDetailsPolicy, AuthorizationService, BuiltinAuthenticator,
+    Clock, ConfiguredAuthorizationDetailsPolicy, CredentialKeyConfig, CredentialKeyService,
+    Dependencies, EncryptionKeyResolver, ExtensionClientAuth, ExtensionGrant, JwksFetcher,
+    JwksResolver, KeySealer, MaintenanceService, MappingTableSubjectResolver,
+    MetadataDocumentFetcher, PasswordHasher, PreAuthorizationService, RegistrationService,
+    ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService, UnitOfWorkFactory,
+    WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
+    validate_extensions,
 };
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
@@ -23,9 +28,28 @@ pub struct Komainu {
     admin: AdminService,
     maintenance: MaintenanceService,
     registration: RegistrationService,
+    pre_authorization: PreAuthorizationService,
     signing_keys: Option<Arc<SigningKeyService>>,
+    credential_keys: Option<CredentialKeyService>,
+    #[cfg(feature = "http")]
+    dpop_nonces: Option<Arc<dyn komainu_resource_server::DpopNonces>>,
     #[cfg(feature = "http")]
     state: AppState,
+}
+
+/// Lets a resource server on the same secret accept the nonces of the token endpoint.
+#[cfg(feature = "http")]
+struct ApplicationDpopNonces(komainu_application::DpopNonceConfig);
+
+#[cfg(feature = "http")]
+impl komainu_resource_server::DpopNonces for ApplicationDpopNonces {
+    fn issue(&self, now: time::OffsetDateTime) -> String {
+        self.0.issue(now)
+    }
+
+    fn verify(&self, value: &str, now: time::OffsetDateTime) -> bool {
+        self.0.verify(value, now)
+    }
 }
 
 impl Komainu {
@@ -49,6 +73,12 @@ impl Komainu {
         &self.admin
     }
 
+    /// Issues pre-authorized codes (OID4VCI 1.0 §3.5). It fails with `NotEnabled` unless
+    /// `credential_datasets` was given and the grant type is not disabled.
+    pub fn pre_authorization(&self) -> &PreAuthorizationService {
+        &self.pre_authorization
+    }
+
     /// Dynamic client registration (RFC 7591 / 7592). It does nothing unless
     /// `ApplicationConfig::registration` enables a mode.
     pub fn registration(&self) -> &RegistrationService {
@@ -64,6 +94,21 @@ impl Komainu {
     /// `rotate_due` at startup and periodically to create and retire keys.
     pub fn signing_keys(&self) -> Option<&Arc<SigningKeyService>> {
         self.signing_keys.as_ref()
+    }
+
+    /// The issuer key store, when `KomainuBuilder::credential_keys` was called. It holds the
+    /// keys and X.509 certificates for mdoc and SD-JWT VC issuance; see
+    /// [`StoreCredentialSigner`](crate::StoreCredentialSigner).
+    pub fn credential_keys(&self) -> Option<&CredentialKeyService> {
+        self.credential_keys.as_ref()
+    }
+
+    /// The DPoP nonces of `ApplicationConfig::dpop`, for
+    /// `komainu_resource_server::DpopConfig::with_nonces`: a nonce from the token endpoint is
+    /// accepted by a resource server too. `None` when the nonce is not enabled.
+    #[cfg(feature = "http")]
+    pub fn dpop_nonces(&self) -> Option<Arc<dyn komainu_resource_server::DpopNonces>> {
+        self.dpop_nonces.clone()
     }
 
     /// The router with the authorization server endpoints. Every call returns a new router
@@ -137,7 +182,14 @@ pub struct KomainuBuilder {
     jwks_fetcher: Option<Arc<dyn JwksFetcher>>,
     metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
     subject_resolver: Option<Arc<dyn AssertionSubjectResolver>>,
+    authorization_details: Option<Arc<dyn AuthorizationDetailsPolicy>>,
+    credential_datasets: Option<Arc<dyn CredentialDatasets>>,
     key_sealer: Option<Arc<dyn KeySealer>>,
+    credential_keys: Option<CredentialKeyConfig>,
+    extension_grants: Vec<Arc<dyn ExtensionGrant>>,
+    extension_client_auths: Vec<Arc<dyn ExtensionClientAuth>>,
+    wallet_attestation: Option<WalletAttestationConfig>,
+    attestation_status_check: Option<Arc<dyn AttestationStatusCheck>>,
     #[cfg(feature = "http")]
     http_config: Option<HttpConfig>,
     #[cfg(feature = "http")]
@@ -212,6 +264,41 @@ impl KomainuBuilder {
         self
     }
 
+    /// Adds a grant type (RFC 6749 §4.5). Repeatable. [`Self::build`] fails with
+    /// [`BuildError::InvalidExtension`] if its name is not an absolute URI, is a built-in grant
+    /// type, or is registered twice.
+    pub fn grant_handler(mut self, grant: Arc<dyn ExtensionGrant>) -> Self {
+        self.extension_grants.push(grant);
+        self
+    }
+
+    /// Adds a client authentication method. Repeatable. [`Self::build`] fails with
+    /// [`BuildError::InvalidExtension`] if its name is a built-in method or registered twice, or
+    /// if its credential names collide with a built-in method or another extension.
+    pub fn client_auth_method(mut self, method: Arc<dyn ExtensionClientAuth>) -> Self {
+        self.extension_client_auths.push(method);
+        self
+    }
+
+    /// Turns on Attestation-Based Client Authentication (`attest_jwt_client_auth` and
+    /// `attest_jwt_client_auth_dpop`). [`Self::build`] makes a `WalletAttestationAuth` with the
+    /// builder's clock and registers it like [`Self::client_auth_method`]. With challenges in
+    /// `config`, `POST /challenge` is served. With the `reqwest` feature and no
+    /// [`Self::attestation_status_check`], status checks use `StatusListAttestationCheck` over
+    /// `ReqwestStatusListFetcher` with its defaults.
+    pub fn wallet_attestation(mut self, config: WalletAttestationConfig) -> Self {
+        self.wallet_attestation = Some(config);
+        self
+    }
+
+    /// The status check of Wallet Attestations. Without it, and with the `reqwest` feature,
+    /// `build` uses `StatusListAttestationCheck` over `ReqwestStatusListFetcher` with its
+    /// default configuration and the `status_max_cache` of the configuration.
+    pub fn attestation_status_check(mut self, check: Arc<dyn AttestationStatusCheck>) -> Self {
+        self.attestation_status_check = Some(check);
+        self
+    }
+
     /// Maps the `sub` of a jwt-bearer assertion to a user. Default:
     /// `MappingTableSubjectResolver`.
     pub fn subject_resolver(mut self, resolver: Arc<dyn AssertionSubjectResolver>) -> Self {
@@ -219,10 +306,58 @@ impl KomainuBuilder {
         self
     }
 
+    /// Validates and describes `authorization_details` elements (RFC 9396) per `type`. Default:
+    /// `ConfiguredAuthorizationDetailsPolicy` built from
+    /// `ApplicationConfig::authorization_details_types`, which is ignored when this is called.
+    ///
+    /// Its `supported_types()` must contain every type of the `allowed_authorization_details_types`
+    /// of the registration and client metadata document policies (otherwise
+    /// [`BuildError::UnsupportedAuthorizationDetailsType`]).
+    pub fn authorization_details_policy(
+        mut self,
+        policy: Arc<dyn AuthorizationDetailsPolicy>,
+    ) -> Self {
+        self.authorization_details = Some(policy);
+        self
+    }
+
+    /// Enables the `openid_credential` authorization details type (OID4VCI 1.0 section 5.1.1)
+    /// and puts `credential_identifiers` from `datasets` into token responses, JWT access
+    /// tokens and introspection responses.
+    ///
+    /// The policy in use (the one from [`authorization_details_policy`](Self::authorization_details_policy)
+    /// or the default) is wrapped, so it must not support `openid_credential` itself
+    /// ([`BuildError::AuthorizationDetailsTypeConflict`]). `openid_credential` appears in
+    /// `authorization_details_types_supported`. Elements are accepted in authorization requests
+    /// only, not in `client_credentials` or jwt-bearer token requests.
+    ///
+    /// A wallet client must be registered with `openid_credential` among its allowed
+    /// authorization details types and, when it sends `locations`, with the Credential Issuer
+    /// identifier in `access_token_audiences`.
+    ///
+    /// `credential_identifiers` make the access token larger: with up to 10 elements of 10
+    /// identifiers of 64 bytes each, a JWT access token can reach about 9 KB. The default token
+    /// length limit of the `komainu-resource-server` JWT and introspection verifiers is 16384
+    /// bytes, and the server refuses to issue an access token longer than 15360 bytes (a
+    /// `server_error`), so keep the elements and identifiers within that.
+    pub fn credential_datasets(mut self, datasets: Arc<dyn CredentialDatasets>) -> Self {
+        self.credential_datasets = Some(datasets);
+        self
+    }
+
     /// Encrypts the signing keys at rest. Required when `ApplicationConfig::signing` is set;
     /// ignored otherwise.
     pub fn key_sealer(mut self, sealer: Arc<dyn KeySealer>) -> Self {
         self.key_sealer = Some(sealer);
+        self
+    }
+
+    /// Enables the issuer key store: keys with X.509 certificates for mdoc and SD-JWT VC
+    /// issuance, available from [`Komainu::credential_keys`]. Needs
+    /// [`key_sealer`](Self::key_sealer), whether or not `signing` is set
+    /// ([`BuildError::MissingKeySealer`]).
+    pub fn credential_keys(mut self, config: CredentialKeyConfig) -> Self {
+        self.credential_keys = Some(config);
         self
     }
 
@@ -318,6 +453,101 @@ impl KomainuBuilder {
             return Err(BuildError::SignedMetadataRequiresSigning);
         }
 
+        let authorization_details = self.authorization_details.unwrap_or_else(|| {
+            Arc::new(ConfiguredAuthorizationDetailsPolicy::new(
+                application_config.authorization_details_types.clone(),
+            ))
+        });
+        let authorization_details: Arc<dyn AuthorizationDetailsPolicy> =
+            match &self.credential_datasets {
+                None => authorization_details,
+                Some(datasets) => {
+                    let own = CredentialDetailsPolicy::OPENID_CREDENTIAL;
+                    if authorization_details
+                        .supported_types()
+                        .iter()
+                        .any(|t| t.as_str() == own)
+                    {
+                        return Err(BuildError::AuthorizationDetailsTypeConflict(own.to_owned()));
+                    }
+                    Arc::new(CredentialDetailsPolicy::new(
+                        authorization_details,
+                        datasets.clone(),
+                    ))
+                }
+            };
+        let mut extension_client_auths = self.extension_client_auths;
+        #[cfg(feature = "http")]
+        let mut attestation_challenges = None;
+        if let Some(config) = self.wallet_attestation {
+            #[cfg(feature = "reqwest")]
+            let status_max_cache = config.status_max_cache();
+            let mut auth = WalletAttestationAuth::new(config, clock.clone())
+                .map_err(BuildError::WalletAttestation)?;
+            if auth.status_checking_enabled() {
+                let check = self.attestation_status_check;
+                #[cfg(feature = "reqwest")]
+                let check = match (check, status_max_cache) {
+                    (Some(check), _) => Some(check),
+                    (None, Some(max_cache)) => Some(Arc::new(
+                        komainu_adapter_reqwest::StatusListAttestationCheck::new(
+                            Arc::new(
+                                komainu_adapter_reqwest::ReqwestStatusListFetcher::new(
+                                    komainu_adapter_reqwest::StatusListFetcherConfig::default(),
+                                )
+                                .map_err(BuildError::AttestationStatusCheck)?,
+                            ),
+                            max_cache,
+                        ),
+                    )
+                        as Arc<dyn AttestationStatusCheck>),
+                    (None, None) => None,
+                };
+                auth =
+                    auth.with_status_check(check.ok_or(BuildError::MissingAttestationStatusCheck)?);
+            }
+            if let Some(challenges) = auth.challenges() {
+                let combined = auth
+                    .advertised_methods()
+                    .iter()
+                    .any(|m| m == komainu_application::ATTEST_JWT_CLIENT_AUTH_DPOP);
+                if challenges.is_required() && combined && application_config.dpop.nonce().is_none()
+                {
+                    return Err(BuildError::AttestationChallengeWithoutDpopNonce);
+                }
+                #[cfg(feature = "http")]
+                {
+                    attestation_challenges = Some(challenges);
+                }
+            }
+            extension_client_auths.push(Arc::new(auth));
+        }
+        validate_extensions(&self.extension_grants, &extension_client_auths).map_err(|e| {
+            BuildError::InvalidExtension {
+                name: e.name,
+                reason: e.reason,
+            }
+        })?;
+        let supported_types = authorization_details.supported_types();
+        let allowed_types = [
+            &application_config
+                .registration
+                .allowed_authorization_details_types,
+            &application_config
+                .client_metadata_document
+                .allowed_authorization_details_types,
+        ];
+        if let Some(unsupported) = allowed_types
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find(|allowed| !supported_types.contains(allowed))
+        {
+            return Err(BuildError::UnsupportedAuthorizationDetailsType(
+                unsupported.as_str().to_owned(),
+            ));
+        }
+
         let jwks_fetcher = self.jwks_fetcher;
         #[cfg(feature = "reqwest")]
         let jwks_fetcher = match jwks_fetcher {
@@ -344,11 +574,34 @@ impl KomainuBuilder {
             other => other,
         };
 
+        #[cfg(feature = "http")]
+        let dpop_nonces = application_config.dpop.nonce().map(|nonce| {
+            Arc::new(ApplicationDpopNonces(nonce.clone()))
+                as Arc<dyn komainu_resource_server::DpopNonces>
+        });
+
         if application_config.client_metadata_document.enabled
             && metadata_document_fetcher.is_none()
         {
             return Err(BuildError::MissingMetadataDocumentFetcher);
         }
+
+        let credential_keys = match self.credential_keys {
+            Some(config) => {
+                let sealer = self
+                    .key_sealer
+                    .clone()
+                    .ok_or(BuildError::MissingKeySealer)?;
+                Some(CredentialKeyService::new(
+                    store.clone(),
+                    sealer,
+                    clock.clone(),
+                    random.clone(),
+                    config,
+                ))
+            }
+            None => None,
+        };
 
         let signing_keys = match &application_config.signing {
             Some(signing) => {
@@ -366,6 +619,10 @@ impl KomainuBuilder {
 
         let deps = Dependencies {
             store,
+            encryption_keys: Arc::new(EncryptionKeyResolver::new(
+                jwks_fetcher.clone(),
+                clock.clone(),
+            )),
             jwks: Arc::new(JwksResolver::new(jwks_fetcher, clock.clone())),
             client_metadata_documents: Arc::new(ClientMetadataDocumentResolver::new(
                 metadata_document_fetcher,
@@ -374,10 +631,14 @@ impl KomainuBuilder {
             subject_resolver: self
                 .subject_resolver
                 .unwrap_or_else(|| Arc::new(MappingTableSubjectResolver)),
+            authorization_details,
             clock,
             random,
             password_hasher,
             signing_keys: signing_keys.clone(),
+            extension_grants: self.extension_grants,
+            extension_client_auths,
+            credential_datasets: self.credential_datasets,
             authenticator,
             config: Arc::new(application_config),
         };
@@ -385,6 +646,7 @@ impl KomainuBuilder {
         let token = TokenService::new(deps.clone());
 
         let registration = RegistrationService::new(deps.clone());
+        let pre_authorization = PreAuthorizationService::new(deps.clone());
 
         #[cfg(feature = "http")]
         let state = {
@@ -395,6 +657,10 @@ impl KomainuBuilder {
                 .with_metadata_config(metadata_config);
             let state = match &signing_keys {
                 Some(service) => state.with_signing_keys(service.clone()),
+                None => state,
+            };
+            let state = match attestation_challenges {
+                Some(challenges) => state.with_attestation_challenges(challenges),
                 None => state,
             };
             match self.screens {
@@ -409,7 +675,11 @@ impl KomainuBuilder {
             admin: AdminService::new(deps.clone()),
             maintenance: MaintenanceService::new(deps),
             registration,
+            pre_authorization,
             signing_keys,
+            credential_keys,
+            #[cfg(feature = "http")]
+            dpop_nonces,
             #[cfg(feature = "http")]
             state,
         })
@@ -420,6 +690,13 @@ impl KomainuBuilder {
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum BuildError {
+    /// An extension grant or client authentication method cannot be registered.
+    #[error("invalid extension {name}: {reason}")]
+    InvalidExtension {
+        /// The `grant_type` or `token_endpoint_auth_method` value.
+        name: String,
+        reason: &'static str,
+    },
     /// No store was given.
     #[error("a store is required; call KomainuBuilder::store")]
     MissingStore,
@@ -433,8 +710,12 @@ pub enum BuildError {
     /// with it, the default is `ApplicationConfig::new(http_config.public_base_url())`.
     #[error("an application configuration is required; call KomainuBuilder::application_config")]
     MissingApplicationConfig,
-    /// `ApplicationConfig::signing` is set but no key sealer was given.
-    #[error("a key sealer is required when signing is enabled; call KomainuBuilder::key_sealer")]
+    /// `ApplicationConfig::signing` is set or `KomainuBuilder::credential_keys` was called, but
+    /// no key sealer was given.
+    #[error(
+        "a key sealer is required when signing or credential keys are enabled; \
+         call KomainuBuilder::key_sealer"
+    )]
     MissingKeySealer,
     /// `ApplicationConfig::client_metadata_document` is enabled but there is no fetcher: the
     /// `reqwest` feature is off and [`KomainuBuilder::with_metadata_document_fetcher`] was not
@@ -444,9 +725,40 @@ pub enum BuildError {
          enable the `reqwest` feature or call KomainuBuilder::with_metadata_document_fetcher"
     )]
     MissingMetadataDocumentFetcher,
+    /// The configuration of [`KomainuBuilder::wallet_attestation`] is invalid.
+    #[error("invalid wallet attestation configuration: {0}")]
+    WalletAttestation(#[source] WalletAttestationConfigError),
+    /// Status checking of Wallet Attestations is on, the `reqwest` feature is off and
+    /// [`KomainuBuilder::attestation_status_check`] was not called.
+    #[error(
+        "status checking of Wallet Attestations is on but there is no status check: \
+         enable the `reqwest` feature or call KomainuBuilder::attestation_status_check"
+    )]
+    MissingAttestationStatusCheck,
+    /// The default fetcher could not be built.
+    #[cfg(feature = "reqwest")]
+    #[error("the default status list fetcher could not be built")]
+    AttestationStatusCheck(#[source] komainu_adapter_reqwest::BuildError),
+    /// Attestation challenges are required and combined mode is on, but DPoP nonces are off.
+    /// A combined request would then pass without any proof of freshness.
+    #[error(
+        "required attestation challenges with combined mode need DPoP nonces; \
+         enable them with DpopPolicy::with_nonce or turn off combined mode"
+    )]
+    AttestationChallengeWithoutDpopNonce,
     /// `ApplicationConfig::validate` failed.
     #[error("invalid application configuration: {0}")]
     InvalidConfig(#[source] ApplicationConfigError),
+    /// `registration.allowed_authorization_details_types` or
+    /// `client_metadata_document.allowed_authorization_details_types` names a `type` that the
+    /// `AuthorizationDetailsPolicy` does not support. Holds the `type`.
+    #[error("allowed_authorization_details_types names an unsupported type: {0}")]
+    UnsupportedAuthorizationDetailsType(String),
+    /// `credential_datasets` was given, and the authorization details policy (or
+    /// `authorization_details_types` in the configuration) also supports the
+    /// `openid_credential` type. Holds the type.
+    #[error("authorization details type {0} is defined twice")]
+    AuthorizationDetailsTypeConflict(String),
     /// `MetadataConfig::signed_metadata` is on but `ApplicationConfig::signing` is `None`.
     #[cfg(feature = "http")]
     #[error("signed metadata requires signing; set ApplicationConfig::signing")]

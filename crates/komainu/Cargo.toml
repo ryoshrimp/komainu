@@ -11,21 +11,52 @@ categories = ["authentication", "web-programming::http-server"]
 
 [features]
 default = ["http", "postgres", "std", "reqwest"]
-http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server"]
-postgres = ["dep:komainu-adapter-postgres"]
+http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server", "komainu-resource-server/dpop"]
+postgres = ["dep:komainu-adapter-postgres", "dep:komainu-vc-postgres"]
 std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]
+vci = [
+    "dep:komainu-vci",
+    "komainu-vci/qr",
+    "dep:komainu-vc-http",
+    "dep:komainu-sd-jwt",
+    "dep:komainu-resource-server",
+    "komainu-vc-postgres?/vci",
+]
+mdoc = ["vci", "komainu-vci/mdoc", "dep:komainu-mdoc", "dep:komainu-cose"]
+status-list = [
+    "vci",
+    "komainu-vci/status-list",
+    "komainu-vc-http/status-list",
+    "dep:komainu-status-list",
+    "komainu-vc-postgres?/status-list",
+]
+# `komainu::jose::x509::test_util` (a throwaway CA) for tests and examples.
+test-util = ["komainu-jose/test-util"]
 
 [dependencies]
 komainu-domain.workspace = true
 komainu-application.workspace = true
+komainu-jose.workspace = true
+time.workspace = true
 komainu-http = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 komainu-resource-server = { workspace = true, optional = true }
 komainu-adapter-postgres = { workspace = true, optional = true }
 komainu-adapter-std = { workspace = true, optional = true }
 komainu-adapter-reqwest = { workspace = true, optional = true }
+komainu-vci = { workspace = true, optional = true }
+komainu-vc-postgres = { workspace = true, optional = true }
+komainu-vc-http = { workspace = true, optional = true }
+komainu-status-list = { workspace = true, optional = true }
+komainu-sd-jwt = { workspace = true, optional = true }
+komainu-mdoc = { workspace = true, optional = true }
+komainu-cose = { workspace = true, optional = true }
 thiserror.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [[example]]
 name = "minimal"
@@ -39,16 +70,62 @@ required-features = ["http", "std"]
 name = "resource_server"
 required-features = ["http", "std"]
 
+[[example]]
+name = "pre_authorized_offer"
+required-features = ["http", "std", "vci"]
+
+[[example]]
+name = "mdoc_issuance"
+required-features = ["http", "std", "mdoc", "test-util"]
+
+[[example]]
+name = "wallet_proofs"
+required-features = ["std"]
+test = true
+
+[[test]]
+name = "facade_paths"
+required-features = ["http", "postgres", "std", "reqwest", "vci", "mdoc", "status-list"]
+
+[[test]]
+name = "vci_minimal"
+required-features = ["vci"]
+
+[[test]]
+name = "credential_keys"
+required-features = ["http", "std", "mdoc", "test-util"]
+
+[[test]]
+name = "status_list_signer"
+required-features = ["http", "std", "status-list", "test-util"]
+
+[[test]]
+name = "pre_authorized_flow"
+required-features = ["http", "std", "vci"]
+
+[[test]]
+name = "wallet_attestation"
+required-features = ["http", "std", "test-util"]
+
 [[test]]
 name = "resource_server"
 required-features = ["http", "std"]
 
+[[test]]
+name = "encrypted_access_token"
+required-features = ["http", "std"]
+
+[[test]]
+name = "credential_datasets"
+required-features = ["http", "std"]
+
 [dev-dependencies]
 komainu-testkit.workspace = true
+komainu-resource-server = { workspace = true, features = ["jwt"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 tower.workspace = true
 http-body-util.workspace = true
-time.workspace = true
+base64.workspace = true
 serde_json.workspace = true
 
 [lints]

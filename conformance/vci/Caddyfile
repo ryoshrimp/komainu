@@ -1,0 +1,19 @@
+# TLS for https://komainu.test with the test CA (conformance/vci/.work/pki/tls).
+{
+	auto_https off
+}
+
+https://komainu.test {
+	tls /pki/tls/komainu.test.crt /pki/tls/komainu.test.key
+	reverse_proxy komainu:8080
+}
+
+# The issuer CA's CRL, named by the CRL distribution point of the issuer certificates (lib/pki.sh ISSUER_CRL_URL).
+http://komainu.test {
+	handle /crl/iaca.crl {
+		root * /pki
+		header Content-Type application/pkix-crl
+		file_server
+	}
+	respond 404
+}

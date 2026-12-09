@@ -15,7 +15,9 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use komainu_domain::{Client, ClientId, IssuerId, MetadataDocumentState, RevocationReason};
+use komainu_domain::{
+    Client, ClientId, ClientOrigin, IssuerId, MetadataDocumentState, RevocationReason,
+};
 use time::OffsetDateTime;
 
 use crate::audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
@@ -36,7 +38,8 @@ pub(crate) const DEFAULT_TTL: Duration = Duration::from_secs(60 * 60);
 /// How long a failed fetch of a URL is remembered; requests in between get the same failure.
 pub(crate) const FAILURE_BACKOFF: Duration = Duration::from_secs(10);
 
-/// The endpoint that asks for the client; the token endpoint never registers a new client.
+/// The endpoint that asks for the client. `/authorize` and `/par` register a new client;
+/// `/token`, `/revoke` and `/introspect` never do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveEndpoint {
     Authorize,
@@ -191,6 +194,13 @@ impl ClientMetadataDocumentResolver {
             }
             uow.clients().find(client_id).await?
         };
+        // An administrator registered this URL client_id: nothing to fetch or refuse.
+        if existing
+            .as_ref()
+            .is_some_and(|c| c.origin() == ClientOrigin::Admin)
+        {
+            return Ok(());
+        }
         if not_allowed {
             return self
                 .reject(deps, ctx, client_id, TerminalReason::NotAllowed)
@@ -266,11 +276,16 @@ impl ClientMetadataDocumentResolver {
                     .await;
             }
         };
-        let (new, metadata) =
-            match document::interpret(client_id, &fetched.body, policy, &deps.config) {
-                Ok(parsed) => parsed,
-                Err(reason) => return self.reject(deps, ctx, client_id, reason).await,
-            };
+        let (new, metadata) = match document::interpret(
+            client_id,
+            &fetched.body,
+            policy,
+            &deps.config,
+            &deps.authorization_details.supported_types(),
+        ) {
+            Ok(parsed) => parsed,
+            Err(reason) => return self.reject(deps, ctx, client_id, reason).await,
+        };
         let ttl = fetched
             .max_age
             .unwrap_or(DEFAULT_TTL)
@@ -309,7 +324,8 @@ impl ClientMetadataDocumentResolver {
                 let newer = client
                     .metadata_document()
                     .is_none_or(|current| current.fetched_at < fetched_at);
-                if client.is_deleted() || !newer {
+                // An administrator may have registered this URL while the document was fetched.
+                if client.origin() == ClientOrigin::Admin || client.is_deleted() || !newer {
                     return Ok(());
                 }
                 let Ok(refresh) = client.refresh_metadata_document(new, state, fetched_at) else {

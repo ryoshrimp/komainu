@@ -47,6 +47,8 @@ fn resource(value: &str) -> ResourceUri {
 
 fn jwt_client(audiences: &[&str], alg: SigningAlgorithm) -> RegisterClient {
     RegisterClient {
+        client_id: None,
+        authorization_details_types: Vec::new(),
         access_token_format: AccessTokenFormat::Jwt,
         access_token_audiences: audiences.iter().map(|a| resource(a)).collect(),
         access_token_signing_alg: alg,
@@ -221,6 +223,8 @@ fn jwt_bearer_subject_is_the_mapped_user() {
     let client = register(
         &fx,
         RegisterClient {
+            client_id: None,
+            authorization_details_types: Vec::new(),
             redirect_uris: vec![],
             ..jwt_client(&[API], SigningAlgorithm::Rs256)
         }
@@ -492,7 +496,7 @@ fn without_an_active_key_a_jwt_client_gets_a_server_error_and_nothing_is_stored(
 }
 
 #[test]
-fn the_documented_maximal_configuration_fits_in_8192_bytes() {
+fn the_documented_maximal_configuration_fits_in_15360_bytes() {
     let fx = rs_fixture();
     let audiences: Vec<String> = (0..10)
         .map(|i| {
@@ -510,13 +514,66 @@ fn the_documented_maximal_configuration_fits_in_8192_bytes() {
     )
     .unwrap();
     let len = access_of(&tokens).len();
-    assert!(len <= 8192, "{len}");
+    assert!(len <= 15360, "{len}");
     assert!(alive(&fx, &access_of(&tokens)));
 }
 
+/// N-4: 10 audiences of 255 bytes and a 2048-byte `authorization_details` still fit.
 #[test]
-fn a_jwt_over_8192_bytes_is_a_server_error_and_nothing_is_stored() {
-    let names: Vec<String> = (0..220)
+fn the_maximal_configuration_with_authorization_details_fits_in_15360_bytes() {
+    let fx = signing_env(
+        config().with_authorization_details_types(vec![
+            komainu_application::AuthorizationDetailTypeDefinition {
+                detail_type: komainu_domain::AuthorizationDetailType::try_new("payment").unwrap(),
+                description: "Make a payment".to_owned(),
+            },
+        ]),
+        &[SigningAlgorithm::Rs256],
+    );
+    rotate(&fx);
+    let audiences: Vec<String> = (0..10)
+        .map(|i| {
+            let prefix = format!("https://api.example/{i}/");
+            format!("{prefix}{}", "a".repeat(255 - prefix.len()))
+        })
+        .collect();
+    let refs: Vec<&str> = audiences.iter().map(String::as_str).collect();
+    let client = register(&fx, jwt_client(&refs, SigningAlgorithm::Rs256));
+    block_on(fx.admin.update_client(
+        &ctx(),
+        &client.id,
+        komainu_domain::ClientUpdate {
+            authorization_details_types: Some(vec![
+                komainu_domain::AuthorizationDetailType::try_new("payment").unwrap(),
+            ]),
+            ..komainu_domain::ClientUpdate::default()
+        },
+    ))
+    .unwrap();
+    let head = r#"[{"type":"payment","x":""#;
+    let tail = r#""}]"#;
+    let details = format!("{head}{}{tail}", "x".repeat(2048 - head.len() - tail.len()));
+    assert_eq!(details.len(), 2048);
+    let tokens = exchange(
+        &fx,
+        client.basic(),
+        TokenRequest {
+            authorization_details: Some(details),
+            ..with_resources(grant_request("client_credentials", Some("read")), &refs)
+        },
+    )
+    .unwrap();
+    let token = access_of(&tokens);
+    let len = token.len();
+    assert!(len <= 15360, "{len}");
+    assert!(alive(&fx, &token));
+    let decoded = verify(&fx, &token, refs[0]);
+    assert!(decoded.claims.custom["authorization_details"].is_array());
+}
+
+#[test]
+fn a_jwt_over_15360_bytes_is_a_server_error_and_nothing_is_stored() {
+    let names: Vec<String> = (0..420)
         .map(|i| format!("s{i:03}{}", "x".repeat(32)))
         .collect();
     let definitions = names
@@ -544,7 +601,7 @@ fn a_jwt_over_8192_bytes_is_a_server_error_and_nothing_is_stored() {
     .unwrap_err();
     assert!(matches!(err, TokenError::Server(_)), "{err:?}");
     assert!(
-        format!("{err:?}").contains("length must be 1 to 8192 bytes"),
+        format!("{err:?}").contains("access token exceeds 15360 bytes"),
         "{err:?}"
     );
     let state = fx.env.store.state();
@@ -568,4 +625,91 @@ fn access_token_ttl_that_overflows_does_not_panic_for_jwt() {
         grant_request("client_credentials", None),
     )
     .unwrap();
+}
+
+#[test]
+fn a_dpop_bound_jwt_has_cnf_jkt() {
+    let fx = rs_fixture();
+    let client = register(&fx, jwt_client(&[API], SigningAlgorithm::Rs256));
+    let key = DpopKey::new();
+    let proof = key.proof("j1", fx.env.clock.now().unix_timestamp(), None);
+    let tokens = exchange(
+        &fx,
+        client.basic(),
+        with_dpop(grant_request("client_credentials", Some("read")), proof),
+    )
+    .unwrap();
+    assert_eq!(tokens.token_type, "DPoP");
+    let decoded = verify(&fx, &access_of(&tokens), API);
+    assert_eq!(decoded.claims.custom["cnf"]["jkt"], key.jkt);
+    // A Bearer token has no cnf.
+    let tokens = exchange(
+        &fx,
+        client.basic(),
+        grant_request("client_credentials", Some("read")),
+    )
+    .unwrap();
+    let decoded = verify(&fx, &access_of(&tokens), API);
+    assert!(decoded.claims.custom.get("cnf").is_none());
+}
+
+// ---- access token encryption (T6) ----
+
+/// A JWT-bearer client for the encrypting resource server, and the assertion it redeems.
+fn jwt_bearer_for_encrypting_rs(
+    keys: komainu_domain::ClientKeys,
+) -> (Fixture, Registered, TokenRequest) {
+    const IDP: &str = "https://idp.example.com";
+    const GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+    let fx = rs_fixture();
+    register_encrypting_rs(&fx, keys);
+    let client = register(
+        &fx,
+        RegisterClient {
+            authorization_details_types: Vec::new(),
+            redirect_uris: vec![],
+            ..jwt_client(&[ENCRYPTING_RS], SigningAlgorithm::Rs256)
+        }
+        .with_grants(&[GrantType::JwtBearer]),
+    );
+    let key = key_with_kid("idp-1");
+    block_on(fx.admin.register_issuer(
+        &ctx(),
+        RegisterIssuer {
+            id: IssuerId::try_new(IDP.to_owned()).unwrap(),
+            jwks: komainu_domain::JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
+            allowed_clients: [client.id.clone()].into(),
+            software_statements_allowed: false,
+        },
+    ))
+    .unwrap();
+    create_user(&fx, "alice");
+    block_on(fx.admin.map_subject(
+        &ctx(),
+        &IssuerId::try_new(IDP.to_owned()).unwrap(),
+        ExternalSubject::try_new("u-1".to_owned()).unwrap(),
+        &Username::try_new("alice".to_owned()).unwrap(),
+    ))
+    .unwrap();
+    let request = TokenRequest {
+        assertion: Some(assertion_with(&fx, &key, IDP, "u-1", "j-1", ISSUER, 60)),
+        ..grant_request(GRANT, None)
+    };
+    (fx, client, request)
+}
+
+#[test]
+fn jwt_bearer_issues_an_encrypted_access_token() {
+    let (key, keys) = ecdh_rs_keys();
+    let (fx, client, request) = jwt_bearer_for_encrypting_rs(keys);
+    let tokens = exchange(&fx, client.basic(), request).unwrap();
+    assert_encrypted_for(tokens.access_token.expose(), &key);
+}
+
+#[test]
+fn a_failed_encryption_refuses_jwt_bearer() {
+    let (fx, client, request) = jwt_bearer_for_encrypting_rs(unreachable_rs_keys());
+    let err = exchange(&fx, client.basic(), request).unwrap_err();
+    assert!(matches!(err, TokenError::Server(_)), "{err:?}");
+    assert_encryption_refused(&fx, "urn:ietf:params:oauth:grant-type:jwt-bearer");
 }

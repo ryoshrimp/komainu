@@ -4,10 +4,11 @@
 
 use komainu_domain::{
     AccessToken, AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, Client, ClientId,
-    CodeChallenge, Consent, DeferredAuthorizationError, ExternalSubject, Grant, GrantId,
-    InitialAccessToken, InitialAccessTokenId, IssuerId, LoginSession, RefreshToken,
-    ServerSigningKey, SigningKeyId, Subject, SubjectMapping, TokenHash, TrustedIssuer, User,
-    UserId, Username,
+    CodeChallenge, Consent, CredentialCertificate, CredentialSigningKey,
+    DeferredAuthorizationError, ExternalSubject, Grant, GrantId, InitialAccessToken,
+    InitialAccessTokenId, IssuerId, LoginSession, PreAuthorizedCode, PushedAuthorizationRequest,
+    RefreshToken, ResourceServer, ResourceUri, ServerSigningKey, SigningKeyId, Subject,
+    SubjectMapping, TokenHash, TrustedIssuer, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -127,6 +128,28 @@ pub trait DeferredAuthorizationErrorRepository: Send {
     fn delete(&mut self, id: AuthorizationRequestId) -> BoxFuture<'_, Result<bool, StoreError>>;
 }
 
+/// Authorization requests pushed to `/par` (RFC 9126).
+pub trait PushedAuthorizationRequestRepository: Send {
+    /// A duplicate `request_uri_hash` is `Conflict`.
+    fn insert(
+        &mut self,
+        request: &PushedAuthorizationRequest,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// Reads the row, expired or used or not, without a lock. `None` when there is no row.
+    fn find(
+        &mut self,
+        request_uri_hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<PushedAuthorizationRequest>, StoreError>>;
+    /// Sets `used_at` to `now` when the row exists and `used_at` is not set, and returns whether
+    /// it did. Does not look at `expires_at`. Of two concurrent calls for the same hash, at most
+    /// one returns `true`; the other waits until the unit of work of the first ends.
+    fn mark_used(
+        &mut self,
+        request_uri_hash: &TokenHash,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+}
+
 pub trait AuthorizationCodeRepository: Send {
     fn find_for_update(
         &mut self,
@@ -141,6 +164,19 @@ pub trait AuthorizationCodeRepository: Send {
         client_id: &ClientId,
         challenge: &CodeChallenge,
     ) -> BoxFuture<'_, Result<bool, StoreError>>;
+}
+
+pub trait PreAuthorizedCodeRepository: Send {
+    /// Returns `StoreError::Conflict` when the ID is taken.
+    fn insert(&mut self, code: &PreAuthorizedCode) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// Reads the code and takes a row lock until the unit of work ends.
+    fn find_for_update(
+        &mut self,
+        id: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<PreAuthorizedCode>, StoreError>>;
+    /// Writes the failure count and the status. A `Redeemed` status refers to a grant that must
+    /// be stored already; otherwise this is a `StoreError`.
+    fn update(&mut self, code: &PreAuthorizedCode) -> BoxFuture<'_, Result<(), StoreError>>;
 }
 
 pub trait ConsentRepository: Send {
@@ -249,9 +285,14 @@ pub trait SubjectMappingRepository: Send {
 
 /// Where an assertion was presented. Part of the replay key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum AssertionKind {
     ClientAuthentication,
     AuthorizationGrant,
+    /// A DPoP proof's `jti` (RFC 9449), keyed by the proof key's thumbprint.
+    DpopProof,
+    /// A `jti` an `ExtensionClientAuth` asked the server to record, keyed by the `client_id`.
+    ExtensionClientAuthentication,
 }
 
 impl AssertionKind {
@@ -260,6 +301,8 @@ impl AssertionKind {
         match self {
             Self::ClientAuthentication => "client_authentication",
             Self::AuthorizationGrant => "authorization_grant",
+            Self::DpopProof => "dpop_proof",
+            Self::ExtensionClientAuthentication => "extension_client_authentication",
         }
     }
 }
@@ -269,7 +312,7 @@ impl AssertionKind {
 pub struct UsedAssertion {
     pub kind: AssertionKind,
     /// The client ID for `ClientAuthentication`, the assertion's `iss` for
-    /// `AuthorizationGrant`.
+    /// `AuthorizationGrant`, the `jkt` of the proof key for `DpopProof`.
     pub issuer: String,
     /// The assertion's `jti` (1 to 255 bytes).
     pub jti: String,
@@ -293,6 +336,26 @@ pub trait UsedAssertionRepository: Send {
     ) -> BoxFuture<'_, Result<RecordOutcome, StoreError>>;
 }
 
+/// Issuer keys with certificates.
+pub trait CredentialSigningKeyRepository: Send {
+    /// In ascending `created_at`, `kid` order.
+    fn list(&mut self) -> BoxFuture<'_, Result<Vec<CredentialSigningKey>, StoreError>>;
+    fn get(
+        &mut self,
+        kid: &SigningKeyId,
+    ) -> BoxFuture<'_, Result<Option<CredentialSigningKey>, StoreError>>;
+    /// A duplicate `kid` is `Conflict`.
+    fn insert(&mut self, key: &CredentialSigningKey) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// Replaces only the certificate. `false` if there is no such row.
+    fn set_certificate(
+        &mut self,
+        kid: &SigningKeyId,
+        certificate: &CredentialCertificate,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+    /// `false` if there is no such row.
+    fn delete(&mut self, kid: &SigningKeyId) -> BoxFuture<'_, Result<bool, StoreError>>;
+}
+
 pub trait SigningKeyRepository: Send {
     /// Takes the exclusive rotation lock, held until the unit of work ends (commit or
     /// drop). Waits until it is available; there is no timeout (the database's
@@ -306,4 +369,32 @@ pub trait SigningKeyRepository: Send {
     fn update_schedule(&mut self, key: &ServerSigningKey) -> BoxFuture<'_, Result<(), StoreError>>;
     /// `true` when a row was deleted, `false` when there was none.
     fn delete(&mut self, kid: &SigningKeyId) -> BoxFuture<'_, Result<bool, StoreError>>;
+}
+
+pub trait ResourceServerRepository: Send {
+    fn find(
+        &mut self,
+        uri: &ResourceUri,
+    ) -> BoxFuture<'_, Result<Option<ResourceServer>, StoreError>>;
+    /// Takes a row lock. Use it before `update` and `delete`.
+    fn find_for_update(
+        &mut self,
+        uri: &ResourceUri,
+    ) -> BoxFuture<'_, Result<Option<ResourceServer>, StoreError>>;
+    /// The registered ones among `uris`, in ascending URI order. Empty when `uris` is empty.
+    fn find_many(
+        &mut self,
+        uris: &[ResourceUri],
+    ) -> BoxFuture<'_, Result<Vec<ResourceServer>, StoreError>>;
+    /// A duplicate URI is `Conflict`.
+    fn insert(&mut self, rs: &ResourceServer) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// A missing row is `Other`.
+    fn update(&mut self, rs: &ResourceServer) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// `true` when a row was deleted, `false` when there was none.
+    fn delete(&mut self, uri: &ResourceUri) -> BoxFuture<'_, Result<bool, StoreError>>;
+    /// In ascending URI order.
+    fn list(
+        &mut self,
+        page: &ListPage<ResourceUri>,
+    ) -> BoxFuture<'_, Result<Vec<ResourceServer>, StoreError>>;
 }

@@ -1,9 +1,9 @@
 # クライアント登録と認証の設計
 
-- 最終更新: 2026-12-01
-- 関連仕様: [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)（動的クライアント登録）、[RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)（登録の管理）、[draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/03/)、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.11.2、[RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)・[RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)（JWT アサーション）
-- 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-reqwest`、`komainu-adapter-postgres`、`komainu-server`、`komainu`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)
+- 最終更新: 2026-12-08
+- 関連仕様: [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)（動的クライアント登録）、[RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)（登録の管理）、[draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/03/)、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.11.2、[RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)・[RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)（JWT アサーション）、[draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/draft-ietf-oauth-attestation-based-client-auth/12/)（Wallet Attestation）、[OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html) §4.4.1
+- 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-jose`、`komainu-adapter-reqwest`、`komainu-status-list`、`komainu-adapter-postgres`、`komainu-server`、`komainu`
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[Wallet Attestation](wallet-attestation.md)、[keys](../keys/README.md)、[metadata](../metadata/README.md)、[tokens](../tokens/README.md)
 
 ## 1. 概要
 
@@ -14,7 +14,7 @@
 
 どちらのクライアントも、メタデータを自己申告している。そのため、画面に「未確認のアプリ」と出し、リダイレクト先のホストを並べて見せ、リダイレクトできる認可エラーはログインや確認を経てからしか返さない。ポリシーの `access_token_audiences` は起動時に検査する。
 
-どちらも既定では無効である。クライアントの認証には、`client_secret_*` のほかに JWT アサーションの `private_key_jwt` がある。また、信頼する外部の発行者のアサーションでアクセストークンを得る `jwt-bearer` グラント（RFC 7523）を持つ。どちらも [§4.11](#411-jwt-アサーション) が扱う。管理者が登録したクライアントの扱い（クライアントの登録内容、`client_secret_*` の認証、同意）は [core](../core/README.md) が扱う。
+どちらも既定では無効である。クライアントの認証には、`client_secret_*` のほかに JWT アサーションの `private_key_jwt` がある。また、信頼する外部の発行者のアサーションでアクセストークンを得る `jwt-bearer` グラント（RFC 7523）を持つ。どちらも [§4.11](#411-jwt-アサーション) が扱う。ウォレットは、Wallet Provider が署名した Client Attestation とその鍵による PoP でも認証できる（Attestation-Based Client Authentication、[Wallet Attestation](wallet-attestation.md)）。管理者が登録したクライアントの扱い（クライアントの登録内容、`client_secret_*` の認証、同意）は [core](../core/README.md) が扱う。
 
 ## 2. 責務と範囲
 
@@ -34,12 +34,12 @@
 - `private_key_jwt` によるクライアント認証（トークン・失効・Introspection）と、`jwks_uri` の鍵のキャッシュ（RFC 7521 / 7523）
 - `jwt-bearer` グラントと、信頼する発行者・外部の `sub` の対応づけの管理（管理 CLI の `issuer`）
 - アサーションのリプレイの防止（`used_assertions`）
+- Wallet Attestation によるクライアント認証（`attest_jwt_client_auth`、`attest_jwt_client_auth_dpop`）、`POST /challenge`、attestation の `status` の失効の確認、インスタンス鍵への Refresh Token の結び付け、管理者による `client_id` の指定（[Wallet Attestation](wallet-attestation.md)）
 
 ### やらないこと
 
 - 登録エンドポイントへのレート制限。リバースプロキシに任せる。`open` モードで作られたクライアントは、未使用の自動削除で溜まり続けない
 - クライアントによる `client_id` の指定、`client_secret` の有効期限（`client_secret_expires_at` は常に `0`）
-- PAR（RFC 9126）。komainu にないので、CIMD のドラフトの PAR の規定は該当しない
 - 動的登録での `jwt-bearer` グラント。信頼する発行者との紐付けは管理者の仕事である
 - 自己発行アサーションのグラント（`iss` がクライアント自身）、JAR（request オブジェクト）
 - SAML アサーション（RFC 7522）、`client_secret_jwt`（アサーションの署名は `RS256` と `ES256` だけ）、`jwt-bearer` でのリフレッシュトークン、公開クライアントの `jwt-bearer`、信頼する発行者の `jwks_uri`（#51）
@@ -51,6 +51,15 @@
 - RFC 7591 §5 の SHOULD の一部。`client_uri` などのドメインとリダイレクト URI の整合の確認（#131）、メタデータの URI が有効なページかの確認（#133）、同じ `software_id` と `software_version` で違うリダイレクト URI の登録を疑うこと（#132）、`client_uri` などを画面に出すこと（#130）。ネイティブアプリでは `client_uri` とリダイレクト URI のホストが合わないため、整合の確認は今のところ行わない
 - CIMD の SHOULD の一部。クエリを含む URL の拒否（#126）、`no-store` と 5 分未満の `max-age` の文書をキャッシュしないこと（#127）、外向き通信を制限する手引き（#128）、Client Identifier URL の事前登録（#129）
 - 別のクライアント宛ての登録アクセストークンの失効（#78）。使えなくなるだけで、失効の処理は持たない
+- Wallet Attestation の範囲外（[Wallet Attestation](wallet-attestation.md)）
+  - 未登録のウォレットの自動受け入れ。製品ごとに `client_id` を事前に登録する
+  - `komainu-resource-server` 側の attestation の検証
+  - CWT 形式の Status List Token の取得（#222）と、証明書チェーンの失効の確認（CRL、OCSP。#223）
+  - 成功の応答への `OAuth-Client-Attestation-Challenge` ヘッダーの付与（draft の MAY で、必要がない）
+  - 失効と Introspection での `DPoP` ヘッダーの受け付け。結合モードはトークンエンドポイントと PAR だけで使える
+  - パスのない URL（`https://wallet.example` など）の `client_id`（#224）
+  - トラストアンカーの DB への保存と CLI での管理。設定ファイルで持つ
+  - Client Attester の鍵を `kid` と `jku`、クライアントのメタデータで見つけること（#205）、認可コードのインスタンス鍵への結び付け（#206）
 
 ## 3. 構成
 
@@ -121,7 +130,10 @@ flowchart LR
 - `contacts`: 0〜10 件で、各 1〜320 文字。`software_id`、`software_version`: 1〜255 文字。
 - 言語タグ付きのメンバー（`client_name#ja` など）: `client_name`、`client_uri`、`logo_uri`、`tos_uri`、`policy_uri` で受け、タグは BCP 47 として小文字にそろえる。大文字小文字だけが違う重複は不正。
 - サーバーが決めるメンバー（`client_id`、`client_secret`、`registration_access_token`、`registration_client_uri`、`client_id_issued_at`、`client_secret_expires_at`）は登録時に無視する。`skip_consent`、`introspection_allowed`、`allowed_origins` のような komainu 独自の項目も無視し、偽・空に固定する。
+- `require_pushed_authorization_requests`: 真偽値で、省略時は偽。ほかの型は `invalid_client_metadata`、CIMD では文書を拒否する。詳細は [core の PAR](../core/par.md#par-の必須化)。
+- `dpop_bound_access_tokens`（RFC 9449 §5.2）: 真偽値で、省略時は偽。ほかの型は `invalid_client_metadata`、CIMD では文書を拒否する。応答には常に含め、RFC 7592 の更新でも同じ。真のクライアントは、`/token` で DPoP の Proof を必須にする（[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。管理 CLI は `client create` / `client update` の `--dpop-bound-access-tokens true|false` で設定し、`client show` に出る。
 - アクセストークンの形式、audience、署名アルゴリズム: `[registration]` の `access_token_format`、`access_token_audiences`、`access_token_signing_alg` を全クライアントに適用する。クライアントは選べない。
+- `authorization_details_types`（RFC 9396）: 文字列の配列で、各値は `AuthorizationDetailType` として正しく、20 件以下。サーバーが対応していない値と、`[registration]` の `allowed_authorization_details_types`（省略時は対応するすべて）にない値は `invalid_client_metadata`。応答には常に含め、省略時は `[]`。CIMD では同じメンバーを、対応していて許可された値に絞り（先頭 20 件で打ち切り）、文書は拒否しない。管理 CLI は `client create` / `client update` の `--authorization-details-types "a b"`（update で `""` なら空にし、省略すれば現状維持）。管理 API で対応していない値を渡すと `AdminError::UnsupportedAuthorizationDetailsType` で、CLI は使い方の誤り（終了コード 2）として報告する。`authorization_details` の検査と使われ方は [core の RAR](../core/rar.md#振る舞いの決定) が書く。
 
 ### 4.4 更新と削除
 
@@ -264,7 +276,7 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
 #### クライアント認証（private_key_jwt）
 
 - アサーションのクレームは `iss` と `sub` がともに `client_id`、`aud`、`exp`、`jti` である。署名の algorithm は `RS256` と `ES256` だけで、`none` と HMAC は拒否する。`typ` ヘッダーは見ない（#89）。
-- `aud` は、発行者の識別子か、エンドポイントの URL である。URL を受け付けるエンドポイントは、トークンが `{issuer}/token`、失効が `{issuer}/token` と `{issuer}/revoke`、Introspection が `{issuer}/token` と `{issuer}/introspect` である。発行者の末尾の `/` は取り除いて比べる。
+- `aud` は、発行者の識別子か、エンドポイントの URL である。URL を受け付けるエンドポイントは、トークンが `{issuer}/token`、失効が `{issuer}/token` と `{issuer}/revoke`、Introspection が `{issuer}/token` と `{issuer}/introspect`、PAR が `{issuer}/token` と `{issuer}/par` である。発行者の末尾の `/` は取り除いて比べる。
 - 時刻と大きさ: `exp` と `nbf` には 60 秒の leeway を許す。`exp` が現在から 300 秒より先なら拒否する（ちょうど 300 秒は通す）。`jti` は必須で、空と 255 バイト超を拒否する。アサーション全体は 8192 バイト以下である。
 - リクエストの形は、`komainu-http` の `client_auth.rs` が次の順で決める。
   1. `client_assertion_type` も `client_assertion` もなければ、ほかの方式の処理へ進む。
@@ -331,6 +343,10 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
 #### 秘密とログ
 
 - アサーションと鍵の内容、シークレットはログに出さない。`jwks_uri` の SSRF 対策は [§4.7](#47-取得の安全性) と同じである。
+
+### 4.12 Wallet Attestation
+
+Attestation-Based Client Authentication（draft-12、HAIP 1.0 §4.4.1）で、ウォレットが Wallet Provider の Client Attestation と PoP（または DPoP の Proof）でクライアント認証する。公開拡張点 `ExtensionClientAuth` を実装する `WalletAttestationAuth` が、トークン・PAR・失効・Introspection で検証する。トラストアンカーはクライアントごとの設定ファイルで持ち、`status` の失効は Status List で確かめる。詳しくは [Wallet Attestation](wallet-attestation.md) が扱う（拡張点の口は [keys §4.20](../keys/README.md#420-クライアント認証の拡張の口)、メタデータのメンバーは [metadata §4.6](../metadata/README.md#46-拡張が足すメンバー)）。
 
 ## 5. 設計判断の記録
 
@@ -482,6 +498,10 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
 - 出どころ: #115、PR #123
 - 補足: 既存の `first_used_at` を埋めるマイグレーションは持たない。
 
+### Wallet Attestation を拡張点の公開型にする
+
+Wallet Attestation の認証は内蔵の方式にせず、`ExtensionClientAuth` を実装する公開型にして、拡張点の口を広げる。信頼はクライアントごとのトラストアンカー、鮮度は `iat` の窓・`jti`・challenge・結合モード、失効は Status List で確かめる。個々の判断（却下した案を含む）は [Wallet Attestation の設計判断の記録](wallet-attestation.md#設計判断の記録)にある。出どころ: #39、PR #185
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
@@ -503,3 +523,8 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
 | クライアントアサーションの `typ` ヘッダーを確かめるかを決める | #89 |
 | `jwt-bearer` のアクセストークンの有効期間をアサーションに合わせるかを決める | #135 |
 | アサーション認証の複数方式の併用と `client_id` の不一致を `invalid_client` にするかを決める | #136 |
+| Client Attester の鍵を `kid` と `jku`、クライアントのメタデータで解決する（Attestation-Based Client Authentication §10.8） | #205 |
+| 認可コードなどをクライアントインスタンスの鍵に結び付ける（同 §10.4） | #206 |
+| CWT 形式の Status List Token による Wallet Attestation の失効の確認に対応するかを決める。今は JWT 形式だけを取得する | #222 |
+| Wallet Attestation の証明書チェーンの失効の確認（CRL、OCSP）に対応するかを決める。今はトラストアンカーへの検証だけで、チェーンの失効は見ない | #223 |
+| パスのない URL の `client_id`（`https://wallet.example` など）を管理者の登録で使えるようにするかを決める。今は `ClientId` の規則により、パスが空の https の URL は登録できない | #224 |

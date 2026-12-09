@@ -154,3 +154,73 @@ async fn token_for_another_resource_is_rejected() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(challenge.unwrap().contains("error=\"invalid_token\""));
 }
+
+/// The verifier hands the token's `authorization_details` to the resource server (credential
+/// endpoint design 3.5); a token without them gives an empty list.
+#[tokio::test]
+async fn verifier_carries_the_authorization_details() {
+    use komainu_application::AuthorizationDetailTypeDefinition;
+    use komainu_domain::{AuthorizationDetailType, ClientId, ClientUpdate};
+    use komainu_resource_server::{BearerToken, TokenVerifier};
+
+    let kind = AuthorizationDetailType::try_new("payment").unwrap();
+    let env = TestEnv::new(app_config().with_authorization_details_types(vec![
+        AuthorizationDetailTypeDefinition {
+            detail_type: kind.clone(),
+            description: "Make a payment".to_owned(),
+        },
+    ]));
+    let h = Harness::from_config(env, HttpConfig::new(BASE).unwrap());
+    let client = h
+        .register(client_for(RESOURCE, AccessTokenFormat::Opaque))
+        .await;
+    h.admin
+        .update_client(
+            &ctx(),
+            &ClientId::try_new(client.id()).unwrap(),
+            ClientUpdate {
+                authorization_details_types: Some(vec![kind]),
+                ..ClientUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
+    let router = with_api(&h);
+    let details = r#"[{"type":"payment","amount":"10"}]"#;
+    let encoded: String = details
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    let (status, _, body) = call(
+        &router,
+        form(
+            "/token",
+            &basic(&client),
+            &format!("grant_type=client_credentials&authorization_details={encoded}"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: Value = serde_json::from_str(&body).unwrap();
+    let token = json["access_token"].as_str().unwrap();
+    let verifier = TokenServiceVerifier::new(TokenService::new(h.env.deps.clone()));
+    let verified = verifier
+        .verify(&BearerToken::new(token).unwrap())
+        .await
+        .unwrap()
+        .expect("active");
+    assert_eq!(verified.authorization_details.len(), 1);
+    assert_eq!(verified.authorization_details[0]["type"], "payment");
+    assert_eq!(verified.authorization_details[0]["amount"], "10");
+
+    let plain = issue(&router, &client).await;
+    let verified = verifier
+        .verify(&BearerToken::new(plain).unwrap())
+        .await
+        .unwrap()
+        .expect("active");
+    assert!(verified.authorization_details.is_empty());
+}

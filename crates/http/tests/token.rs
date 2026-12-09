@@ -137,8 +137,13 @@ async fn non_form_content_type_is_invalid_request() {
 /// Runs authorize -> login -> decision and returns the issued authorization code.
 /// Creates user alice; call once per Harness.
 async fn obtain_code(h: &Harness, c: &Registered) -> String {
+    obtain_code_with(h, c, "").await
+}
+
+/// `obtain_code` with extra authorization request parameters (`&name=value`).
+async fn obtain_code_with(h: &Harness, c: &Registered, extra: &str) -> String {
     h.create_user("alice").await;
-    let started = h.send(get(&authorize_uri(&c.id(), ""), "")).await;
+    let started = h.send(get(&authorize_uri(&c.id(), extra), "")).await;
     let rid = query_param(started.location(), "request_id").unwrap();
     let csrf = started.cookie_value("komainu_csrf").unwrap();
     let csrf_cookie = format!("komainu_csrf={csrf}");
@@ -180,6 +185,28 @@ async fn reused_authorization_code_is_invalid_grant() {
     let second = h.send(token_request(Some(&auth), &body)).await;
     assert_eq!(second.status, StatusCode::BAD_REQUEST);
     assert!(second.body.contains("\"error\":\"invalid_grant\""));
+}
+
+#[tokio::test]
+async fn missing_code_verifier_is_400_invalid_grant() {
+    let h = Harness::new();
+    let c = h
+        .register(confidential(&[GrantType::AuthorizationCode]))
+        .await;
+    let code = obtain_code(&h, &c).await;
+    let auth = basic(&c.id(), &c.secret());
+    let full = code_exchange_body(&code);
+    let without = full.split("&code_verifier=").next().unwrap().to_owned();
+    for body in [without.clone(), format!("{without}&code_verifier=")] {
+        let reply = h.send(token_request(Some(&auth), &body)).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+        let json: serde_json::Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(json["error"], "invalid_grant");
+        assert_eq!(
+            json["error_description"],
+            "The grant is invalid, expired or already used."
+        );
+    }
 }
 
 /// Mirrors `is_b64token` in `crates/application/src/ids.rs`; keep the two in sync.
@@ -345,4 +372,230 @@ async fn repeated_resource_parameters_are_accepted() {
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert!(!reply.body.contains("audience"));
+}
+
+// ---- authorization_details (RFC 9396) ----
+
+/// A harness whose server supports `payment`, and a client that may use it with `https://a.example`.
+async fn details_client() -> (Harness, Registered) {
+    use komainu_application::AuthorizationDetailTypeDefinition;
+    use komainu_domain::{AuthorizationDetailType, ClientUpdate, ResourceUri};
+
+    let env = komainu_testkit::TestEnv::new(app_config().with_authorization_details_types(vec![
+        AuthorizationDetailTypeDefinition {
+            detail_type: AuthorizationDetailType::try_new("payment").unwrap(),
+            description: "Make a payment".to_owned(),
+        },
+    ]));
+    let config = komainu_http::HttpConfig::new(BASE).unwrap();
+    let h = Harness::from_config(env, config);
+    let mut input = confidential(&[GrantType::ClientCredentials]);
+    input.redirect_uris.clear();
+    input.access_token_audiences = vec![ResourceUri::try_new("https://a.example").unwrap()];
+    let c = h.register(input).await;
+    h.admin
+        .update_client(
+            &ctx(),
+            &komainu_domain::ClientId::try_new(c.id()).unwrap(),
+            ClientUpdate {
+                authorization_details_types: Some(vec![
+                    AuthorizationDetailType::try_new("payment").unwrap(),
+                ]),
+                ..ClientUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
+    (h, c)
+}
+
+fn encoded(value: &str) -> String {
+    form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+#[tokio::test]
+async fn the_response_has_authorization_details() {
+    let (h, c) = details_client().await;
+    let details =
+        r#"[{"type":"payment","actions":["initiate"],"locations":["https://a.example"]}]"#;
+    let reply = h
+        .send(token_request(
+            Some(&basic(&c.id(), &c.secret())),
+            &format!(
+                "grant_type=client_credentials&scope=read&authorization_details={}",
+                encoded(details)
+            ),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let json: serde_json::Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(
+        json["authorization_details"],
+        serde_json::from_str::<serde_json::Value>(details).unwrap()
+    );
+    // Without the parameter the member is absent (N-3).
+    let reply = h
+        .send(token_request(
+            Some(&basic(&c.id(), &c.secret())),
+            "grant_type=client_credentials&scope=read&resource=https%3A%2F%2Fa.example",
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert!(!reply.body.contains("authorization_details"));
+}
+
+#[tokio::test]
+async fn invalid_authorization_details_is_a_400_with_a_fixed_description() {
+    let (h, c) = details_client().await;
+    let reply = h
+        .send(token_request(
+            Some(&basic(&c.id(), &c.secret())),
+            &format!(
+                "grant_type=client_credentials&authorization_details={}",
+                encoded(r#"[{"type":"unknown","secret-marker":"x"}]"#)
+            ),
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(
+        reply
+            .body
+            .contains("\"error\":\"invalid_authorization_details\""),
+        "{}",
+        reply.body
+    );
+    assert!(!reply.body.contains("secret-marker"));
+    // A duplicated parameter is an invalid_request.
+    let reply = h
+        .send(token_request(
+            Some(&basic(&c.id(), &c.secret())),
+            "grant_type=client_credentials&authorization_details=%5B%5D&authorization_details=%5B%5D",
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"error\":\"invalid_request\""));
+}
+
+// ---- DPoP (RFC 9449; design F-1, F-6, F-8) ----
+
+fn dpop_request(auth: &str, proofs: &[String], body: &str) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri("/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::AUTHORIZATION, auth);
+    for proof in proofs {
+        builder = builder.header("dpop", proof);
+    }
+    builder.body(Body::from(body.to_owned())).unwrap()
+}
+
+#[tokio::test]
+async fn dpop_header_makes_a_dpop_token() {
+    let h = Harness::new();
+    let c = cc_client(&h).await;
+    let key = DpopKey::new();
+    let reply = h
+        .send(dpop_request(
+            &basic(&c.id(), &c.secret()),
+            &[key.proof(&h, "j1", None)],
+            "grant_type=client_credentials",
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains("\"token_type\":\"DPoP\""));
+    // Nonces are off, so no DPoP-Nonce header.
+    assert_eq!(reply.header("dpop-nonce"), None);
+}
+
+#[tokio::test]
+async fn invalid_or_repeated_dpop_header_is_invalid_dpop_proof() {
+    let h = Harness::new();
+    let c = cc_client(&h).await;
+    let key = DpopKey::new();
+    let auth = basic(&c.id(), &c.secret());
+    let body = "grant_type=client_credentials";
+    let proof = key.proof(&h, "j1", None);
+    for proofs in [
+        vec!["garbage".to_owned()],
+        vec![proof.clone(), key.proof(&h, "j2", None)],
+    ] {
+        let reply = h.send(dpop_request(&auth, &proofs, body)).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+        assert!(reply.body.contains("\"error\":\"invalid_dpop_proof\""));
+    }
+    // The rejected double header did not use up the jti.
+    let reply = h
+        .send(dpop_request(&auth, std::slice::from_ref(&proof), body))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    // A replay is rejected.
+    let reply = h.send(dpop_request(&auth, &[proof], body)).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"error\":\"invalid_dpop_proof\""));
+}
+
+#[tokio::test]
+async fn use_dpop_nonce_carries_a_nonce_that_works_on_retry() {
+    let h = nonce_harness();
+    let c = cc_client(&h).await;
+    let key = DpopKey::new();
+    let auth = basic(&c.id(), &c.secret());
+    let body = "grant_type=client_credentials";
+    let reply = h
+        .send(dpop_request(&auth, &[key.proof(&h, "j1", None)], body))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"error\":\"use_dpop_nonce\""));
+    assert_eq!(
+        reply.header("access-control-expose-headers"),
+        Some("DPoP-Nonce")
+    );
+    let nonce = reply.header("dpop-nonce").expect("DPoP-Nonce").to_owned();
+    let reply = h
+        .send(dpop_request(
+            &auth,
+            &[key.proof(&h, "j1", Some(&nonce))],
+            body,
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains("\"token_type\":\"DPoP\""));
+    assert!(reply.header("dpop-nonce").is_some());
+    // Other errors carry a fresh nonce too, and so do requests without a proof.
+    let reply = h.send(token_request(Some(&auth), "grant_type=bogus")).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.header("dpop-nonce").is_some());
+}
+
+// ---- DPoP authorization code binding (design F-7) ----
+
+async fn dpop_code_client(h: &Harness) -> Registered {
+    h.register(confidential(&[GrantType::AuthorizationCode]))
+        .await
+}
+
+#[tokio::test]
+async fn dpop_jkt_binds_the_code_to_the_key() {
+    let h = Harness::new();
+    let c = dpop_code_client(&h).await;
+    let key = DpopKey::new();
+    let code = obtain_code_with(&h, &c, &format!("&dpop_jkt={}", key.jkt)).await;
+    let auth = basic(&c.id(), &c.secret());
+    let body = code_exchange_body(&code);
+    // No proof, and another key's proof: invalid_grant, and the code is not consumed.
+    let reply = h.send(token_request(Some(&auth), &body)).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"error\":\"invalid_grant\""));
+    let other = DpopKey::new();
+    let reply = h
+        .send(dpop_request(&auth, &[other.proof(&h, "j1", None)], &body))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert!(reply.body.contains("\"error\":\"invalid_grant\""));
+    let reply = h
+        .send(dpop_request(&auth, &[key.proof(&h, "j2", None)], &body))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(reply.body.contains("\"token_type\":\"DPoP\""));
 }

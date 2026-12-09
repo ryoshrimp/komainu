@@ -10,14 +10,21 @@ pub mod assertion;
 pub mod audit;
 pub mod authentication;
 pub mod authorization;
+mod authorization_details;
 pub mod capabilities;
+pub mod client_attestation;
 pub mod client_metadata;
 pub mod config;
 pub mod context;
+pub mod credential_key;
 pub mod deps;
+mod dpop;
+mod encryption;
+mod hmac_token;
 pub mod ids;
 pub mod maintenance;
 pub mod port;
+pub mod pre_authorization;
 pub mod registration;
 pub mod signing;
 mod support;
@@ -25,8 +32,8 @@ pub mod token;
 
 pub use admin::{
     AdminError, AdminService, ClientView, InitialAccessTokenView, IssueInitialAccessToken,
-    IssuedInitialAccessToken, IssuerView, RegisterClient, RegisterIssuer, RegisteredClient,
-    SubjectMappingView, UserView,
+    IssuedInitialAccessToken, IssuerView, RegisterClient, RegisterIssuer, RegisterResourceServer,
+    RegisteredClient, ResourceServerView, SubjectMappingView, UpdateResourceServer, UserView,
 };
 pub use assertion::{
     ASSERTION_LEEWAY, ASSERTION_MAX_LEN, ASSERTION_MAX_LIFETIME, CLIENT_ASSERTION_TYPE_JWT_BEARER,
@@ -35,20 +42,38 @@ pub use assertion::{
 pub use audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 pub use authentication::BuiltinAuthenticator;
 pub use authorization::{
-    AuthorizationService, AuthorizeError, AuthorizeErrorCode, AuthorizeOutcome, AuthorizeParams,
-    ConsentPrompt, ErrorRedirectPrompt, LoggedIn, LoginError, LoginFormView, NonRedirectableError,
-    ScopeView, StartResult,
+    AuthorizationDetailView, AuthorizationService, AuthorizeError, AuthorizeErrorCode,
+    AuthorizeOutcome, AuthorizeParams, ConsentPrompt, ErrorRedirectPrompt, LoggedIn, LoginError,
+    LoginFormView, NonRedirectableError, PushedAuthorizationError, PushedAuthorizationResponse,
+    PushedAuthorizationService, ScopeView, StartResult,
 };
-pub use capabilities::{ResponseMode, ResponseType, ServerCapabilities};
+pub use authorization_details::InvalidDetailsReason;
+pub use capabilities::{RESERVED_METADATA_MEMBERS, ResponseMode, ResponseType, ServerCapabilities};
+pub use client_attestation::{
+    ATTEST_JWT_CLIENT_AUTH, ATTEST_JWT_CLIENT_AUTH_DPOP, AttestationChallengeConfig,
+    AttestationChallenges, CLIENT_ATTESTATION_CHALLENGE_HEADER, CLIENT_ATTESTATION_HEADER,
+    CLIENT_ATTESTATION_POP_HEADER, ChallengeConfigError, ChallengeSecret, InvalidChallengeSecret,
+    WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
+};
 pub use config::{
-    ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, HostPattern,
+    ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, DpopNonceConfig,
+    DpopNonceSecret, DpopPolicy, DpopPolicyError, HostPattern, InvalidNonceSecret,
     RegistrationMode, RegistrationPolicy, ScopeDefinition,
 };
 pub use context::RequestContext;
+pub use credential_key::{
+    CreatedCredentialKey, CredentialKeyConfig, CredentialKeyError, CredentialKeyService,
+    CredentialKeySummary, CurrentCredentialKey,
+};
 pub use deps::Dependencies;
+pub use encryption::EncryptionKeyResolver;
 pub use ids::{new_opaque_token, new_uuid_v7};
 pub use maintenance::{MaintenanceService, PurgeReport};
 pub use port::*;
+pub use pre_authorization::{
+    PreAuthorizationError, PreAuthorizationService, PreAuthorizedCodeIssued,
+    PreAuthorizedCodeRequest, TxCodeSpec,
+};
 pub use registration::{
     ClientInformation, RegistrationError, RegistrationErrorCode, RegistrationRequest,
     RegistrationService,
@@ -58,8 +83,11 @@ pub use signing::{
     SigningKeyError, SigningKeyService, SigningKeySummary,
 };
 pub use token::{
-    AccessTokenInfo, ClientAuthentication, IntrospectedToken, Introspection, IntrospectionError,
-    IntrospectionRequest, InvalidTargetReason, RevocationError, RevocationRequest,
-    SignedIntrospection, TOKEN_INTROSPECTION_JWT_TYP, TokenError, TokenRequest, TokenResponse,
-    TokenService, TokenTypeHint,
+    AccessTokenInfo, ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest,
+    ClientAuthVerified, ClientAuthentication, CredentialNames, ExtensionClientAuth, ExtensionGrant,
+    ExtensionGrantRequest, GrantDecision, GrantRejection, IntrospectedToken, Introspection,
+    IntrospectionError, IntrospectionRequest, InvalidExtension, InvalidTargetReason,
+    PresentedClientCredentials, RevocationError, RevocationRequest, SignedIntrospection,
+    TOKEN_INTROSPECTION_JWT_TYP, TokenError, TokenRequest, TokenResponse, TokenService,
+    TokenTypeHint, validate_extensions,
 };

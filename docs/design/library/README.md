@@ -1,17 +1,17 @@
 # ライブラリ facade の設計
 
-- 最終更新: 2026-12-01
+- 最終更新: 2026-12-08
 - 関連仕様: [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）
-- 関連 crate: `komainu`、`komainu-http`、`komainu-application`、`komainu-testkit`、`komainu-adapter-std`、`komainu-adapter-postgres`、`komainu-adapter-reqwest`、`komainu-server`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)、[resource-server](../resource-server/README.md)
+- 関連 crate: `komainu`、`komainu-http`、`komainu-application`、`komainu-testkit`、`komainu-adapter-std`、`komainu-adapter-postgres`、`komainu-adapter-reqwest`、`komainu-vc-postgres`、`komainu-vc-http`、`komainu-vci`、`komainu-status-list`、`komainu-resource-server`、`komainu-server`
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)、[resource-server](../resource-server/README.md)、[credential-issuer](../credential-issuer/README.md)、[credential-formats](../credential-formats/README.md)
 
 ## 1. 概要
 
-komainu を crates.io に公開し、利用者が自分のバイナリ crate で組み立てられるようにする。入口は facade crate `komainu` である。各 crate を feature ごとに再エクスポートし、`KomainuBuilder` に部品（永続化、時計、乱数、パスワードハッシュ、認証、画面、設定）を渡すと、axum の `Router` とユースケースのサービスをまとめた `Komainu` が得られる。
+komainu を crates.io に公開し、利用者が自分のバイナリ crate で組み立てられるようにする。入口は facade crate `komainu` である。公開する crate（全部で 18）のうち、facade の feature が有効にする crate を直下に再エクスポートし、`KomainuBuilder` に部品（永続化、時計、乱数、パスワードハッシュ、認証、画面、設定）を渡すと、axum の `Router` とユースケースのサービスをまとめた `Komainu` が得られる。
 
 ブラウザの画面（ログイン、同意、エラー、ログアウト完了、エラーリダイレクトの確認）は `ScreenRenderer` trait を渡して差し替えられる。CSRF、Cookie、リダイレクト、状態コード、セキュリティヘッダーは komainu が持つので、差し替えても守りは崩れない。
 
-`komainu-server` は同じ builder を通って組み立てる参考実装であり、バイナリ `komainu` としても使える。テスト用の部品と store の適合性テストは公開 crate `komainu-testkit` が提供する。
+`komainu-server` は同じ builder を通って組み立てる参考実装であり、バイナリ `komainu` としても使える。テスト用の部品と store の適合性テストは公開 crate `komainu-testkit` が提供する。Verifiable Credential の crate（`komainu-vci` など）も facade の feature（`vci`、`mdoc`、`status-list`）で引き込め、再エクスポートされる。
 
 この文書は、ライブラリ利用者から見た API の面と、crate・feature の構成、公開の手順を扱う。画面の中身とセキュリティヘッダーは [core §4.12](../core/README.md#412-画面とセキュリティヘッダー)、永続化の port は core が主題である。
 
@@ -19,7 +19,7 @@ komainu を crates.io に公開し、利用者が自分のバイナリ crate で
 
 ### やっていること
 
-- facade crate `komainu` が、`domain`、`application`（常に）と、`adapter_std`（feature `std`）、`adapter_postgres`（`postgres`）、`adapter_reqwest`（`reqwest`）、`http` と `resource_server`（`http`）を再エクスポートする
+- facade crate `komainu` が、feature で引き込む公開 crate をすべて、`komainu-` を除き `-` を `_` にした名前で直下に再エクスポートする。`domain`、`application`、`jose`（常に）、`adapter_std`（feature `std`）、`adapter_postgres`（`postgres`）、`adapter_reqwest`（`reqwest`）、`http`（`http`）、`resource_server`（`http` か `vci`）、`vci`、`vc_http`、`sd_jwt`（`vci`）、`vc_postgres`（`postgres` と `vci` の両方）、`mdoc`、`cose`（`mdoc`）、`status_list`（`status-list`）である。例外は `vc_postgres` だけで、`postgres` か `vci` の片方では型を持たないので、両方が有効なときだけ再エクスポートする
 - `KomainuBuilder` で部品を一か所に集め、既定の部品（システム時計、OS の乱数、Argon2id、内蔵の認証、既定の画面、reqwest の取得器）を補う。`komainu-server` も同じ経路で組み立てる
 - 画面を `ScreenRenderer` で差し替えられる。HTML 文字列だけを返させ、フォームの宛先・隠しフィールド・CSRF トークンは komainu が決めて渡す
 - `ContentSecurityPolicy` で HTML 応答の CSP を設定できる。`frame-ancestors 'none'` は必ず付く
@@ -39,6 +39,13 @@ komainu を crates.io に公開し、利用者が自分のバイナリ crate で
 - `axum` の再エクスポート。利用者が自分で axum の版を選ぶので、komainu が再エクスポートすると版が衝突する。komainu は axum 0.8 を前提とする
 - 取得の crate（`komainu-adapter-reqwest`）を `komainu-adapter-std` へ統合することと、リソースサーバー向けの crate の取得処理と共通にすること。
 - 画面の差し替えにおける CSRF・Cookie・状態コードの上書き。差し替えの範囲は HTML 文字列だけである
+- 共通の型だけを置く crate（`komainu-core` など）を作ること。理由の記録はない
+- `komainu-vci` をさらに分けること（メタデータと発行を別の crate にするなど）。理由の記録はない
+- `Clock` trait の統合。`komainu-application`、`komainu-resource-server`、`komainu-status-list`、`komainu-vci` は別々の `Clock` を持つ。扱う時刻の意味と、依存させたくない向きが crate ごとに違うためである（→ [credential-issuer の「時刻の源を `komainu-vci` 自前の `Clock` にする」](../credential-issuer/crates.md#時刻の源を-komainu-vci-自前の-clock-にする)）
+- `pg-tests` feature の廃止。公開する crate にも残す。CI と開発の手順がこの名前を使っているためである
+- 互換のための別名（旧 feature 名、旧 crate のパスの再エクスポート）。0.1.0-alpha のため設けない
+- AS 側のアダプター crate の改名。名前は [adapter の feature 名と crate 名は実装の技術名にする](#adapter-の-feature-名と-crate-名は実装の技術名にする)の規則による
+- マイグレーションの履歴の表の名前と SQL を変えること（→ [credential-issuer の「マイグレーションの履歴を変えない」](../credential-issuer/crates.md#マイグレーションの履歴を変えない)）
 
 ## 3. 構成
 
@@ -60,19 +67,43 @@ komainu を crates.io に公開し、利用者が自分のバイナリ crate で
 | testkit | `conformance::run_store_conformance`、`conformance::store_cases`、`StoreCase`、`CaseFailure` | store 実装の適合性テスト |
 
 crate の依存は、`komainu-jose`（JOSE）と domain が土台で、application は domain と `komainu-jose` に依存する。adapter と `komainu-resource-server`（JWT の検証には `komainu-jose` を使う）がその上にあり、`komainu-http` は application と `komainu-resource-server` に依存する。facade `komainu` と `komainu-server` が最上位で、どの crate からも依存されない。`komainu-testkit` は application に依存する。
+VC 側の仕様のライブラリ（`komainu-cose`、`komainu-sd-jwt`、`komainu-mdoc`、`komainu-status-list`）は `komainu-jose` の上にある。VC の部品の中心 `komainu-vci` はそれらに依存し、アダプター `komainu-vc-postgres`・`komainu-vc-http` は `komainu-vci` と `komainu-status-list` に依存する（`komainu-vc-http` は `komainu-resource-server` にも依存する）。application は VC の crate に依存しない。
+
+feature で有効になる依存がある。`komainu-vci` は `mdoc` で `komainu-mdoc`・`komainu-cose` に、`status-list` で `komainu-status-list` に依存する。`komainu-vc-postgres` は `vci` で `komainu-vci` に、`status-list` で `komainu-status-list` に依存する。`komainu-vc-http` は `status-list` で `komainu-status-list` に依存する。facade `komainu` は feature で `komainu-vc-http` と `komainu-vc-postgres` などを引き込む（下の feature の表）。
+
+#### 置き場所の原則
+
+| 層 | 原則 | 当てはまる crate |
+|---|---|---|
+| 仕様のライブラリ | 1 つの仕様（群）の型と処理。I/O をしない（取得は trait で受ける）。どの crate からも依存してよい | `komainu-jose`、`komainu-cose`、`komainu-sd-jwt`、`komainu-mdoc`、`komainu-status-list` |
+| 部品の中心 | プロトコルの処理を、HTTP と永続化から切り離して持つ。外部とのやりとりは trait（port） | AS: `komainu-domain`、`komainu-application`。VC: `komainu-vci`。`komainu-status-list` の `StatusListManager` もここに当たる |
+| アダプター | port の実装（DB、HTTP の取得）と、HTTP の入口（axum の `Router`）。実装の技術名を crate 名の末尾に付ける | AS: `komainu-adapter-postgres`、`komainu-adapter-std`、`komainu-adapter-reqwest`、`komainu-http`。VC: `komainu-vc-postgres`、`komainu-vc-http`。`komainu-resource-server` は保護リソースの入口で、AS にも VC にも属さない |
+| 組み立て | 再エクスポートと、部品をつなぐコード（builder、AS の鍵を VC の署名に使う配線）。ほかの crate から依存されない | `komainu`、`komainu-server` |
+
+- AS の crate（`komainu-domain`、`komainu-application`、AS のアダプター）は VC の部品の中心・VC のアダプターに依存しない。例外は `komainu-adapter-reqwest` → `komainu-status-list`（仕様のライブラリへの依存なので原則どおり）。
+- VC の crate は AS の crate に依存しない。`komainu-vc-http` → `komainu-resource-server` は保護リソースの入口への依存で、AS の crate ではない。
+- 1 つのアダプター crate が複数の部品の実装を持つときは、部品ごとの feature で切る（`komainu-vc-postgres` の `vci`、`status-list`）。
+
+#### feature
 
 feature は次のとおりである。既定ではすべてが有効である。
 
 | feature | 有効にするもの | 無効にすると |
 |---|---|---|
 | `std` | `komainu-adapter-std`（システム時計、OS の乱数、Argon2id） | 時計・乱数・パスワードハッシュを builder に必ず渡す |
-| `postgres` | `komainu-adapter-postgres` | PostgreSQL の store が付かない。store は自前で渡す |
+| `postgres` | `komainu-adapter-postgres`、`komainu-vc-postgres` | PostgreSQL の store が付かない。store は自前で渡す |
 | `reqwest` | `komainu-adapter-reqwest`（SSRF を防ぐ JWKS と Client ID Metadata Document の取得器） | 取得器を渡さない限り、Client ID Metadata Document は有効にできない |
-| `http` | `komainu-http`、`axum`、`komainu-resource-server` | `Router` と画面が付かない。応用設定を必ず渡す |
+| `http` | `komainu-http`、`axum`、`komainu-resource-server`（`dpop`） | `Router` と画面が付かない。応用設定を必ず渡す |
+| `vci` | `komainu-vci`（`qr`）、`komainu-vc-http`、`komainu-sd-jwt`、`komainu-resource-server`。`postgres` も有効なら `komainu-vc-postgres` の `vci` | Credential Issuer の部品が付かない |
+| `mdoc` | `vci`、`komainu-mdoc`、`komainu-cose`（`mso_mdoc` の発行） | `mso_mdoc` の Credential を発行できない |
+| `status-list` | `vci`、`komainu-status-list`（`komainu-vci`、`komainu-vc-http`、`komainu-vc-postgres` の `status-list` も） | Token Status List が付かない |
+| `test-util` | `komainu-jose/test-util`（テスト用の CA） | テスト用の CA が付かない |
 
-`default-features = false` にすると、sqlx、axum、askama を引かない構成になる。
+`vci`、`mdoc`、`status-list`、`test-util` は既定では無効である。`default-features = false` にすると、sqlx、axum、askama を引かない構成になる。`--no-default-features --features vci` では、`komainu::resource_server::BearerLayer` を組み立てて `komainu::vc_http::credential_router` に渡せる。
 
-crate の名前は、実装の技術名（`adapter-postgres`、`adapter-std`、`adapter-reqwest`）で揃える。feature の名前は、対応する adapter の技術名と同じである。
+crate の名前は、実装の技術名（`adapter-postgres`、`adapter-std`、`adapter-reqwest`、`vc-postgres`、`vc-http`）で揃える。adapter を引き込む feature の名前は、対応する adapter の技術名と同じである。adapter でない crate を引き込む feature の名前は、その crate 名から `komainu-` を除いたものである（`mdoc`、`status-list`）。
+
+`postgres` は `vci` が無効でも `komainu-vc-postgres` を引き込む（`vci` も `status-list` もない `komainu-vc-postgres` は型を持たない）。cargo の feature は「両方が有効なとき」という条件を書けないためで、`sqlx` は `komainu-adapter-postgres` がすでに引くので依存は増えない。
 
 ## 4. 振る舞いの決定
 
@@ -171,7 +202,7 @@ crate の名前は、実装の技術名（`adapter-postgres`、`adapter-std`、`
 
 ### 4.6 公開の順序の検証
 
-- `scripts/release.py` は、公開の順序 `ORDER`（`komainu-jose`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-reqwest`、`komainu-testkit`、`komainu-adapter-postgres`、`komainu-resource-server`、`komainu-http`、`komainu`、`komainu-server`）を持つ。
+- `scripts/release.py` は、公開の順序 `ORDER`（`komainu-jose`、`komainu-cose`、`komainu-status-list`、`komainu-mdoc`、`komainu-sd-jwt`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-reqwest`、`komainu-testkit`、`komainu-adapter-postgres`、`komainu-resource-server`、`komainu-vci`、`komainu-vc-postgres`、`komainu-vc-http`、`komainu-http`、`komainu`、`komainu-server`）を持つ。
 - `komainu-testkit` を `komainu-adapter-postgres`、`komainu-http`、`komainu`、`komainu-server` より前に置く。この 4 つは `komainu-testkit` をバージョンつきの dev-dependency に持ち、`cargo publish -p` はそれをレジストリから解決するためである（`docs/releasing.md`）。
 - `komainu-application` は `komainu-testkit` を、バージョンを書かないパスだけの dev-dependency として持つ。testkit が application に依存していて循環するためである。この依存は順序の検査の対象にしない。
 - `check_order` は `cargo metadata --no-deps --format-version 1 --locked`（`load_packages`）の結果と `ORDER` を、cargo や crates.io を呼ぶ前に照合する。見つける問題は、`ORDER` にない crate、未知の crate、重複、公開しない crate が `ORDER` にあること、依存する crate より前に置かれていること、の 5 種類である。
@@ -179,14 +210,68 @@ crate の名前は、実装の技術名（`adapter-postgres`、`adapter-std`、`
 - 問題があると `release()` が `ORDER does not match the workspace:` に続けて一覧を `RuntimeError` で出し、計画の表示も subprocess の実行もしない。
 - テストは、ワークスペースの実体に対する `check_order` が空であることも確かめる。
 
+### 4.7 CI の依存の検査
+
+`.github/workflows/ci.yml` の `lint` ジョブが、各 crate の通常の依存を最小に保つため、`cargo tree -e normal` で依存を検査する。次の表にない komainu の crate と、「禁止」の外部 crate が出たら落ちる。正は `ci.yml` である。
+
+| 対象 | 許す komainu の crate | 禁止 |
+|---|---|---|
+| `komainu-vci`（feature なし） | `komainu-jose`、`komainu-sd-jwt` | `axum`、`sqlx`、`reqwest`、`qrcode` |
+| `komainu-vci`（`qr`、`mdoc`、`status-list`） | 上に `komainu-mdoc`、`komainu-cose`、`komainu-status-list` | `axum`、`sqlx`、`reqwest` |
+| `komainu-status-list`（全 feature） | `komainu-jose`、`komainu-cose` | `axum`、`sqlx`、`reqwest` |
+| `komainu-vc-postgres`（全 feature） | `komainu-vci`、`komainu-status-list`、`komainu-jose`、`komainu-sd-jwt`、`komainu-cose` | `axum`、`reqwest` |
+| `komainu-vc-http`（全 feature） | `komainu-vci`、`komainu-resource-server`、`komainu-status-list`、`komainu-jose`、`komainu-sd-jwt`、`komainu-cose` | `sqlx`、`reqwest` |
+| `komainu-application` | `komainu-domain`、`komainu-jose` | なし |
+
+### 4.8 crate の境界での型の写し替え
+
+crate をまたぐ型の写し替えは次の箇所にある。
+
+- `komainu-vc-http` が、リソースサーバーの検証済みトークンを `komainu-vci` のアクセストークンに写し、`komainu-vci` の scope 不足の応答を `BearerLayer` と同じ 403 に写す（`Cache-Control: no-store` つき）。詳細は [credential-issuer の「型の写し替えを `komainu-vc-http` に置く」](../credential-issuer/crates.md#型の写し替えを-komainu-vc-http-に置く)にある。
+- `komainu-adapter-reqwest` が、`komainu-status-list` の確認の失敗を application の `AttestationStatusError` に写す。`komainu-application` は、その `AttestationStatusError` をクライアント認証の拒否の理由に写す。理由の文字列は clients にある（→ [clients の Status List の確認](../clients/wallet-attestation.md#status-list-の確認)）。
+
+### 4.9 失効確認の crate の分担
+
+- Wallet Attestation の失効確認は、`komainu-application` が port（`AttestationStatusCheck`）を定義し、`komainu-adapter-reqwest` の `StatusListAttestationCheck` が実装する。詳細は [clients の Status List の確認](../clients/wallet-attestation.md#status-list-の確認)にある。
+- `StatusListAttestationCheck` は `komainu-status-list` の確認器の結果を、有効、有効でない、index が範囲外、確認できない、の 4 つに写す。取得器 `ReqwestStatusListFetcher` は `komainu-status-list` の `StatusListFetcher` を直接実装する。`komainu-application` は `StatusListFetcher` を持たない。
+- facade の `KomainuBuilder` は `attestation_status_check` で実装を差し替えられる。渡さず `reqwest` が有効なら、`StatusListAttestationCheck` を `ReqwestStatusListFetcher` の既定値で作る。Wallet Attestation の失効確認が有効で、どちらもなければ `build` が `BuildError::MissingAttestationStatusCheck` で失敗する（→ [clients の Wallet Attestation](../clients/wallet-attestation.md)）。
+
 ## 5. 設計判断の記録
 
-### facade crate は再エクスポートだけの crate にする
+### facade crate は各 crate を再エクスポートする
 
 - 決めたこと: `komainu` は各 crate を `pub use komainu_x as x` の形のモジュールとして再エクスポートする。各 crate も個別に公開する。アダプター作者は `komainu-application` だけに依存できる。
 - 理由: crate の境界（domain ← application ← adapter と http）を保ったまま、組み込み利用者には入口を 1 つにできる。
 - 却下した案: 全部を 1 つの crate にまとめる（境界が弱くなる）。facade を持たない（組み立てのコードが利用者ごとに散る）。`*` での一括再エクスポート（名前が衝突し、どの crate の型か利用者に分からなくなる）。`pub use komainu_http::axum` で axum を再エクスポートする（利用者が axum の版を選ぶときに衝突する。利用者は axum 0.8 を自分で依存に入れる）。
 - 出どころ: PR #6
+
+### VC にもアダプター crate を作る
+
+- 決めたこと: Verifiable Credential の store の Postgres 実装は `komainu-vc-postgres`、HTTP（axum の `Router`）の入口は `komainu-vc-http` に置く。部品の中心（`komainu-vci`）と `komainu-status-list` は HTTP も DB も持たない。
+- 理由: AS 側（ヘキサゴナル構成でアダプターを crate に分ける）と形がそろい、VC の部品だけを使う利用者が axum・sqlx を引かない。
+- 却下した案: VC のアダプターを feature のまま crate の中に持つ（境界が AS とそろわない）。AS 側も feature に寄せる（破壊的変更が大きい）。1 つの Postgres の crate を部品ごとに 2 つに分ける、`komainu-adapter-postgres` に合流させる（VC だけの利用者に domain と application の依存が付く）。
+- 出どころ: #213
+
+### application は VC の crate に依存しない
+
+- 決めたこと: `komainu-application` が依存する komainu の crate は `komainu-domain` と `komainu-jose` だけにする。Wallet Attestation の失効確認は application が port（`AttestationStatusCheck`）を定義し、実装は `komainu-adapter-reqwest` が持つ。VC の crate も AS の crate に依存しない。
+- 理由: AS の中心が VC の仕様のライブラリに依存すると、AS だけを使う利用者にも VC の依存が付く。依存の向きを置き場所の原則（§3）に合わせる。失効確認の port は、ヘキサゴナル構成どおり application が定義する。取得と検証の実装は `komainu-adapter-reqwest` と `komainu-status-list` にある。
+- 却下した案: `komainu-status-list` を仕様のライブラリとして application から使い続ける。検証側を別 crate に分ける。
+- 出どころ: #213、#170
+
+### facade は再エクスポートと組み立てを持つ
+
+- 決めたこと: `komainu` は、feature で引き込む公開 crate の再エクスポートと、部品をつなぐ組み立て（`KomainuBuilder`、AS の鍵を VC の署名に使う `StoreCredentialSigner` など）を持つ。ほかの crate の再エクスポートを別の crate の中に置かない（`komainu-vci` の中の `mdoc` と `status_list` をやめ、`komainu::mdoc` と `komainu::status_list` にした）。
+- 理由: 型の場所が、facade では常に `komainu::<crate 名>` で予想でき、単体で使うときは依存に crate を入れるだけで済む。「再エクスポートだけ」のままだと、AS の鍵を VC の署名に使う配線の置き場所がない。
+- 却下した案: `komainu-vci` が `komainu-mdoc` などを再エクスポートし続ける（facade 経由と単体で道が二つになる）。旧パスの別名を残す（公開前なので不要）。
+- 出どころ: #213
+
+### 任意の crate の feature 名は crate 名から取る
+
+- 決めたこと: adapter でない crate を引き込む feature の名前は、その crate 名から `komainu-` を除いたものにする（`mdoc`、`status-list`）。`mso-mdoc` はどの crate にもない名前なので `mdoc` に改めた。
+- 理由: feature 名から引き込まれる crate が分かり、「adapter の feature 名と crate 名は実装の技術名にする」の規則と合わせて、feature 名が crate 名から決まる。
+- 却下した案: 仕様の用語で名前を付ける（`mso-mdoc`。crate 名と対応しない）。
+- 出どころ: #213
 
 ### 組み立ては KomainuBuilder に集める
 
@@ -235,6 +320,27 @@ crate の名前は、実装の技術名（`adapter-postgres`、`adapter-std`、`
 - 理由: 順序の間違いが公開の途中で初めて見つかると、一部の crate だけが公開された状態になる。
 - 却下した案: 欠落だけを検査する（順序の誤りは公開の途中でわかる）。
 - 出どころ: #87、#35、PR #124
+
+### VC の Postgres の crate は 1 つにする
+
+- 決めたこと: `komainu-vc-postgres` が、`vci` と `status-list` の 2 つの部品の store を feature で切って持つ。
+- 理由: 増える crate と公開順が 1 つで済む。sqlx を使う利用者は両方を同じ DB に置くことが多い。
+- 却下した案: [VC にもアダプター crate を作る](#vc-にもアダプター-crate-を作る)の、部品ごとに 2 つの crate にする案と `komainu-adapter-postgres` に合流させる案。
+- 出どころ: #213、PR #215〜#218
+
+### VC のアダプター crate の名前は `komainu-vc-<技術名>` にする
+
+- 決めたこと: `komainu-vc-postgres`、`komainu-vc-http`。
+- 理由: `vc-` で VC 側の crate と分かり、末尾が実装の技術名で、adapter の命名の規則（[adapter の feature 名と crate 名は実装の技術名にする](#adapter-の-feature-名と-crate-名は実装の技術名にする)）と合う。
+- 却下した案: `komainu-vc-adapter-postgres`（長い）。`komainu-vci-*`（`komainu-status-list` の実装も含むので、内容とずれる）。
+- 出どころ: #213、PR #215〜#218
+
+### `BoxFuture` は crate ごとに持つ
+
+- 決めたこと: `BoxFuture` を使う crate が、同じ定義の型エイリアスを自前で持つ。ほかの crate から借りない（`komainu-vci` は `komainu-resource-server` の `BoxFuture` を借りない）。
+- 理由: エイリアスなので型は同一で、crate 同士で相互に使える。共通の crate を作らずに済む。
+- 却下した案: 共通の小さな crate を作る。`komainu-jose` に置く（責務がにじむ）。
+- 出どころ: #213、PR #216
 
 ## 6. 未対応と今後
 

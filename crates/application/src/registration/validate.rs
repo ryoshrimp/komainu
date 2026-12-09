@@ -2,17 +2,16 @@
 //! (design §5.3 and §5.4).
 
 use std::collections::BTreeSet;
-use std::str::FromStr;
 
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientId, ClientKeys, ClientName, ClientType, DomainError,
-    GrantType, HttpsUrl, JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata,
-    ScopeSet, ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
+    ClientType, DomainError, GrantType, HttpsUrl, JwksDocument, JwksUri, NewClient, RedirectUri,
+    RegistrationMetadata, ScopeSet, ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::Value;
 
 use super::error::RegistrationError;
-use super::metadata::{Members, localized, string, string_array};
+use super::metadata::{Members, boolean, localized, string, string_array};
 use crate::deps::Dependencies;
 
 /// Maps a `DomainError` that is not a redirect URI problem.
@@ -30,7 +29,12 @@ pub(super) fn validate(
 
     let auth_method = match string(members, "token_endpoint_auth_method")? {
         None => TokenEndpointAuthMethod::ClientSecretBasic,
-        Some(s) => TokenEndpointAuthMethod::from_str(&s).map_err(domain_error)?,
+        Some(s) => TokenEndpointAuthMethod::parse_builtin(&s)
+            .or_else(|e| match s.parse() {
+                Ok(method @ TokenEndpointAuthMethod::Extension(_)) => Ok(method),
+                _ => Err(e),
+            })
+            .map_err(domain_error)?,
     };
     let client_type = if auth_method == TokenEndpointAuthMethod::None {
         ClientType::Public
@@ -43,7 +47,14 @@ pub(super) fn validate(
         Some(items) => {
             let mut set = BTreeSet::new();
             for item in items {
-                let grant = GrantType::from_str(&item).map_err(domain_error)?;
+                let grant = GrantType::parse_builtin(&item)
+                    .or_else(|e| match item.parse() {
+                        Ok(grant @ (GrantType::Extension(_) | GrantType::PreAuthorizedCode)) => {
+                            Ok(grant)
+                        }
+                        _ => Err(e),
+                    })
+                    .map_err(domain_error)?;
                 if grant == GrantType::JwtBearer {
                     return Err(RegistrationError::metadata(format!(
                         "grant type is not supported: {item}"
@@ -63,7 +74,7 @@ pub(super) fn validate(
             &[]
         };
         let types: BTreeSet<&str> = types.iter().map(String::as_str).collect();
-        if types != expected.iter().copied().collect() {
+        if types != expected.iter().cloned().collect() {
             return Err(RegistrationError::metadata(
                 "response_types must be [\"code\"] with authorization_code and empty otherwise",
             ));
@@ -77,7 +88,7 @@ pub(super) fn validate(
             RedirectUri::try_new(uri).map_err(|e| RegistrationError::redirect_uri(e.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let grant_list: Vec<GrantType> = grant_types.iter().copied().collect();
+    let grant_list: Vec<GrantType> = grant_types.iter().cloned().collect();
     Client::check_redirect_uris(
         client_type,
         &grant_list,
@@ -103,6 +114,39 @@ pub(super) fn validate(
             requested
         }
     };
+
+    let authorization_details_types = string_array(
+        members,
+        "authorization_details_types",
+        RegistrationError::metadata,
+    )?
+    .unwrap_or_default()
+    .into_iter()
+    .map(|t| {
+        AuthorizationDetailType::try_new(t)
+            .map_err(|e| RegistrationError::metadata(format!("authorization_details_types: {e}")))
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+    if authorization_details_types.len() > Client::MAX_AUTHORIZATION_DETAILS_TYPES {
+        return Err(RegistrationError::metadata(
+            "authorization_details_types must contain at most 20 entries",
+        ));
+    }
+    let supported = deps.authorization_details.supported_types();
+    if authorization_details_types.iter().any(|t| {
+        !supported.contains(t)
+            || policy
+                .allowed_authorization_details_types
+                .as_ref()
+                .is_some_and(|allowed| !allowed.contains(t))
+    }) {
+        return Err(RegistrationError::metadata(
+            "authorization_details_types contains a type that is not allowed",
+        ));
+    }
+
+    let require_pushed_authorization_requests =
+        boolean(members, "require_pushed_authorization_requests")?.unwrap_or(false);
 
     let jwks = members.get("jwks");
     let jwks_uri = string(members, "jwks_uri")?;
@@ -146,13 +190,17 @@ pub(super) fn validate(
         frame_ancestors: Vec::new(),
         access_token_format: policy.access_token_format,
         access_token_audiences: policy.access_token_audiences.clone(),
+        authorization_details_types,
         access_token_signing_alg: match policy.access_token_format {
             AccessTokenFormat::Jwt => policy.access_token_signing_alg,
             AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
         },
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_encryption: None,
         introspection_resources: Vec::new(),
+        dpop_bound_access_tokens: boolean(members, "dpop_bound_access_tokens")?.unwrap_or(false),
+        require_pushed_authorization_requests,
     };
     Ok((new, metadata))
 }

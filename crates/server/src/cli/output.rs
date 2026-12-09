@@ -2,8 +2,8 @@
 
 use clap::ValueEnum;
 use komainu::application::{
-    ClientView, InitialAccessTokenView, IssuedInitialAccessToken, IssuerView, SubjectMappingView,
-    UserView,
+    ClientView, InitialAccessTokenView, IssuedInitialAccessToken, IssuerView, ResourceServerView,
+    SubjectMappingView, UserView,
 };
 use komainu::domain::{ClientKeys, JwksDocument, OpaqueToken};
 use serde::Serialize;
@@ -87,20 +87,25 @@ struct ClientJson<'a> {
     client_secret: Option<&'a str>,
     name: &'a str,
     client_type: &'static str,
-    auth_method: &'static str,
+    auth_method: String,
     redirect_uris: Vec<&'a str>,
     allowed_origins: Vec<&'a str>,
     frame_ancestors: Vec<&'a str>,
     access_token_format: &'static str,
     access_token_audiences: Vec<&'a str>,
+    authorization_details_types: Vec<&'a str>,
     access_token_signing_alg: &'static str,
-    grant_types: Vec<&'static str>,
+    grant_types: Vec<String>,
     allowed_scopes: Vec<&'a str>,
     default_scopes: Vec<&'a str>,
     skip_consent: bool,
     introspection_allowed: bool,
     introspection_signed_response_alg: &'static str,
+    introspection_encrypted_response_alg: Option<&'static str>,
+    introspection_encrypted_response_enc: Option<&'static str>,
     introspection_resources: Vec<&'a str>,
+    dpop_bound_access_tokens: bool,
+    require_pushed_authorization_requests: bool,
     keys: Option<KeysJson>,
     active: bool,
     origin: &'static str,
@@ -116,7 +121,7 @@ impl<'a> ClientJson<'a> {
             client_secret: secret.map(OpaqueToken::expose),
             name: view.name.as_inner(),
             client_type: view.client_type.as_str(),
-            auth_method: view.auth_method.as_str(),
+            auth_method: view.auth_method.as_str().to_owned(),
             redirect_uris: view.redirect_uris.iter().map(|u| u.as_str()).collect(),
             allowed_origins: view.allowed_origins.iter().map(|o| o.as_str()).collect(),
             frame_ancestors: view.frame_ancestors.iter().map(|o| o.as_str()).collect(),
@@ -126,18 +131,35 @@ impl<'a> ClientJson<'a> {
                 .iter()
                 .map(|u| u.as_str())
                 .collect(),
+            authorization_details_types: view
+                .authorization_details_types
+                .iter()
+                .map(|t| t.as_str())
+                .collect(),
             access_token_signing_alg: view.access_token_signing_alg.as_str(),
-            grant_types: view.grant_types.iter().map(|g| g.as_str()).collect(),
+            grant_types: view
+                .grant_types
+                .iter()
+                .map(|g| g.as_str().to_owned())
+                .collect(),
             allowed_scopes: view.allowed_scopes.iter().map(|s| s.as_str()).collect(),
             default_scopes: view.default_scopes.iter().map(|s| s.as_str()).collect(),
             skip_consent: view.skip_consent,
             introspection_allowed: view.introspection_allowed,
             introspection_signed_response_alg: view.introspection_signed_response_alg.as_str(),
+            introspection_encrypted_response_alg: view
+                .introspection_encryption
+                .map(|e| e.alg.as_str()),
+            introspection_encrypted_response_enc: view
+                .introspection_encryption
+                .map(|e| e.enc.as_str()),
             introspection_resources: view
                 .introspection_resources
                 .iter()
                 .map(|u| u.as_str())
                 .collect(),
+            dpop_bound_access_tokens: view.dpop_bound_access_tokens,
+            require_pushed_authorization_requests: view.require_pushed_authorization_requests,
             keys: view.keys.as_ref().map(KeysJson::new),
             active: view.active,
             origin: view.origin.as_str(),
@@ -217,6 +239,79 @@ impl<'a> SubjectMappingJson<'a> {
     }
 }
 
+#[derive(Serialize)]
+struct ResourceServerJson<'a> {
+    uri: &'a str,
+    alg: &'static str,
+    enc: &'static str,
+    jwks: Option<serde_json::Value>,
+    jwks_uri: Option<&'a str>,
+    created_at: String,
+    updated_at: String,
+}
+
+impl<'a> ResourceServerJson<'a> {
+    fn new(view: &'a ResourceServerView) -> Self {
+        let (jwks, jwks_uri) = match &view.keys {
+            ClientKeys::Jwks(doc) => (Some(jwks_value(doc)), None),
+            ClientKeys::JwksUri(uri) => (None, Some(uri.as_str())),
+        };
+        Self {
+            uri: view.uri.as_str(),
+            alg: view.encryption.alg.as_str(),
+            enc: view.encryption.enc.as_str(),
+            jwks,
+            jwks_uri,
+            created_at: rfc3339(view.created_at),
+            updated_at: rfc3339(view.updated_at),
+        }
+    }
+}
+
+/// Prints one resource server (`register`, `update` and `show`).
+pub fn print_resource_server(format: OutputFormat, view: &ResourceServerView) -> Result<(), Exit> {
+    match format {
+        OutputFormat::Json => println!("{}", to_json(&ResourceServerJson::new(view))?),
+        OutputFormat::Text => {
+            println!("uri: {}", view.uri.as_str());
+            println!("alg: {}", view.encryption.alg.as_str());
+            println!("enc: {}", view.encryption.enc.as_str());
+            println!("{}", keys_line(&view.keys));
+            println!("created_at: {}", rfc3339(view.created_at));
+            println!("updated_at: {}", rfc3339(view.updated_at));
+        }
+    }
+    Ok(())
+}
+
+/// Prints a list of resource servers: a JSON array, or one tab-separated line each.
+pub fn print_resource_server_list(
+    format: OutputFormat,
+    views: &[ResourceServerView],
+) -> Result<(), Exit> {
+    match format {
+        OutputFormat::Json => {
+            let items: Vec<_> = views.iter().map(ResourceServerJson::new).collect();
+            println!("{}", to_json(&items)?);
+        }
+        OutputFormat::Text => {
+            for view in views {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    view.uri.as_str(),
+                    view.encryption.alg.as_str(),
+                    view.encryption.enc.as_str(),
+                    match view.keys {
+                        ClientKeys::Jwks(_) => "jwks",
+                        ClientKeys::JwksUri(_) => "jwks_uri",
+                    }
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn to_json<T: Serialize>(value: &T) -> Result<String, Exit> {
     serde_json::to_string(value).map_err(Exit::runtime)
 }
@@ -286,6 +381,15 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
                 )
             );
             println!(
+                "authorization_details_types: {}",
+                join(
+                    view.authorization_details_types
+                        .iter()
+                        .map(|t| t.as_str())
+                        .collect()
+                )
+            );
+            println!(
                 "access_token_signing_alg: {}",
                 view.access_token_signing_alg.as_str()
             );
@@ -301,6 +405,16 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
                 "introspection_signed_response_alg: {}",
                 view.introspection_signed_response_alg.as_str()
             );
+            if let Some(encryption) = view.introspection_encryption {
+                println!(
+                    "introspection_encrypted_response_alg: {}",
+                    encryption.alg.as_str()
+                );
+                println!(
+                    "introspection_encrypted_response_enc: {}",
+                    encryption.enc.as_str()
+                );
+            }
             println!(
                 "introspection_resources: {}",
                 join(
@@ -309,6 +423,14 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
                         .map(|u| u.as_str())
                         .collect()
                 )
+            );
+            println!(
+                "dpop_bound_access_tokens: {}",
+                view.dpop_bound_access_tokens
+            );
+            println!(
+                "require_pushed_authorization_requests: {}",
+                view.require_pushed_authorization_requests
             );
             if let Some(keys) = &view.keys {
                 println!("{}", keys_line(keys));

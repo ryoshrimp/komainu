@@ -135,23 +135,18 @@ fn a_wrong_or_unknown_hint_does_not_matter() {
 
 #[test]
 fn a_rotated_refresh_token_still_revokes_without_replay_detection() {
-    let (fx, client, tokens) = setup();
-    let rotated = exchange(
-        &fx,
-        client.basic(),
-        refresh_request(&refresh_of(&tokens), None),
-    )
-    .unwrap();
-    revoke(&fx, client.basic(), request(&refresh_of(&tokens), None)).unwrap();
+    // Only a public client's token without a binding is rotated.
+    let (fx, id, code) = public_client_flow(config(), "read");
+    let auth = || ClientAuthentication::PublicId {
+        client_id: id.clone(),
+    };
+    let tokens = exchange(&fx, auth(), code_request(&code)).unwrap();
+    let rotated = exchange(&fx, auth(), refresh_request(&refresh_of(&tokens), None)).unwrap();
+    revoke(&fx, auth(), request(&refresh_of(&tokens), None)).unwrap();
     assert!(!alive(&fx, &access_of(&rotated)));
     assert!(kinds(&fx, AuditKind::RefreshTokenReplayDetected).is_empty());
     // The newest refresh token is dead too.
-    let err = exchange(
-        &fx,
-        client.basic(),
-        refresh_request(&refresh_of(&rotated), None),
-    )
-    .unwrap_err();
+    let err = exchange(&fx, auth(), refresh_request(&refresh_of(&rotated), None)).unwrap_err();
     assert_eq!(err.code(), "invalid_grant");
     let events = kinds(&fx, AuditKind::GrantRevoked);
     assert_eq!(events.len(), 1);

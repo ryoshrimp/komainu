@@ -4,3 +4,4 @@
 /site/dist/
 /site/.astro/
 scripts/mcp-e2e/node_modules
+/conformance/vci/.work/

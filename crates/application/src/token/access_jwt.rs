@@ -17,6 +17,22 @@ pub(crate) struct AccessTokenClaims {
     /// Space-separated, in `ScopeSet` order. Omitted when the scope is empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
+    /// RFC 9396 §9. Omitted when there is no element.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorization_details: Option<serde_json::Value>,
+    /// RFC 9449 §6.1: `{"jkt": ...}` for a DPoP-bound token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cnf: Option<serde_json::Value>,
+}
+
+/// The longest access token the server issues, in bytes (encrypted or not). 1024 bytes below
+/// the longest token `OpaqueToken` accepts, so that the form body `token=<token>&...` of a
+/// Revocation or Introspection request fits in the form body limit (16384).
+pub(crate) const MAX_ISSUED_ACCESS_TOKEN_LEN: usize = 15360;
+
+/// Whether an access token of `len` bytes may be issued.
+pub(crate) fn within_issue_limit(len: usize) -> bool {
+    len <= MAX_ISSUED_ACCESS_TOKEN_LEN
 }
 
 /// The `typ` header value (RFC 9068 §2.1).
@@ -67,8 +83,16 @@ impl AccessTokenSigners {
 /// When and with which keys `issue_tokens` issues.
 #[derive(Clone, Copy)]
 pub(crate) struct IssueAt<'a> {
+    /// The grant type of the request (what `token.issued` records).
+    pub grant_type: &'a komainu_domain::GrantType,
     pub now: OffsetDateTime,
     pub signers: &'a AccessTokenSigners,
+    /// The key the access token is bound to (DPoP).
+    pub access_jkt: Option<&'a komainu_domain::Jkt>,
+    /// The key the refresh token is bound to (DPoP, public clients only).
+    pub refresh_jkt: Option<&'a komainu_domain::Jkt>,
+    /// The client instance key the refresh token is bound to (extension client authentication).
+    pub instance_jkt: Option<&'a komainu_domain::Jkt>,
 }
 
 #[cfg(test)]
@@ -76,10 +100,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_issue_limit_is_15360_bytes() {
+        assert!(within_issue_limit(15360));
+        assert!(!within_issue_limit(15361));
+    }
+
+    #[test]
     fn an_empty_scope_is_omitted() {
         let claims = |scope| AccessTokenClaims {
             client_id: "c".to_owned(),
             scope,
+            authorization_details: None,
+            cnf: None,
         };
         let json = |c: &AccessTokenClaims| serde_json::to_string(c).unwrap();
         assert_eq!(json(&claims(None)), r#"{"client_id":"c"}"#);

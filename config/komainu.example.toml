@@ -1,6 +1,6 @@
 # komainu example configuration. Every item is shown with its default value.
 # Environment variables override this file: KOMAINU_<SECTION>__<KEY>, for example
-# KOMAINU_DATABASE__URL. [[scopes]] cannot be set through the environment.
+# KOMAINU_DATABASE__URL. [[scopes]] and [[authorization_details_types]] cannot be set through the environment.
 # Duration settings (*_secs, *_days) are at most 100 years (3153600000 seconds, 36500 days).
 
 [server]
@@ -28,6 +28,10 @@ access_token_ttl_secs = 3600
 refresh_token_ttl_secs = 2592000
 # refresh_token_max_lifetime_secs = 7776000    # cap on refresh token life from grant creation; omit for no cap
 authorization_request_ttl_secs = 600
+# Lifetime of a request_uri issued by /par (RFC 9126). 1 to 600.
+# pushed_authorization_request_ttl_secs = 60
+# Require every client to use /par.
+# require_pushed_authorization_requests = false
 require_state = false
 # disabled_grant_types = []    # "client_credentials", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"
 # disabled_auth_methods = []   # "client_secret_basic", "client_secret_post", "private_key_jwt", "none"
@@ -45,6 +49,70 @@ require_state = false
 # retire_overlap_days = 7       # at least oauth.access_token_ttl_secs
 # rotation_interval_secs = 3600
 
+# Keys and certificates that sign Credentials (`komainu credential-key ...`). The keys are sealed
+# with signing.encryption_key, so that must be set too.
+[credential_keys]
+# PEM files with the CA certificates an attached chain must end in. Empty: not set.
+# mdoc_trust_anchors = ""       # IACA certificates
+# sd_jwt_vc_trust_anchors = ""
+# status_list_trust_anchors = ""  # CA certificates for `status-list` keys; required by [credential_issuer.status_list]
+
+# OpenID4VCI Credential Issuer. Off unless this section is present; then the server also serves
+# /.well-known/openid-credential-issuer, /nonce, /credential and /credential-offer/{id}. It needs signing.encryption_key
+# (the issuer keys are sealed with it), [credential_keys] trust anchors for the formats used, and
+# issuer keys made with `komainu credential-key`. Claims are stored per user with
+# `komainu credential-data`. A scope used by a configuration must be listed in [[scopes]].
+# Two configurations may share a scope only if they have the same format and vct or doctype.
+# /credential accepts only DPoP-bound access tokens (create the wallet client with --dpop-bound-access-tokens true).
+# [credential_issuer]
+# nonce_secret = ""                  # 32 bytes or more in standard base64; empty: a key per start (not shared between instances)
+#                                    # (prefer KOMAINU_CREDENTIAL_ISSUER__NONCE_SECRET)
+# nonce_ttl_secs = 300               # 1 to 3600
+# issuer_state_secret = ""           # 32 bytes or more in standard base64; signs the issuer_state of Credential Offers.
+#                                    # `komainu credential-offer create` needs it (empty: a key per start, not shared with the CLI)
+#                                    # (prefer KOMAINU_CREDENTIAL_ISSUER__ISSUER_STATE_SECRET)
+# issuer_state_ttl_secs = 86400      # 1 to 2592000: how long an issuer_state of a new offer is accepted
+# offer_ttl_secs = 600               # 1 to 86400: how long `credential-offer create --by-reference` keeps the offer
+# batch_size = 0                     # 0: no batch issuance; 2 to 100
+# issuance_time = "randomized"       # "randomized", "rounded" or "exact": how iat (and nbf, exp, mdoc validity) are moved back (OpenID4VCI 1.0 section 15.4.1)
+# issuance_time_secs = 86400         # 1 to 604800: the window of "randomized" or the unit of "rounded"
+# deferred = false                   # true: a row stored with `credential-data set --pending` is issued after `credential-data ready`
+# notification = false               # true: serve the Notification Endpoint
+# key_attestation_trust_anchors = "" # PEM file; empty: Key Attestations are not accepted
+# key_attestation_status_check = false # true: fetch and check the Status List of a Key Attestation that has `status` (needs the anchors above)
+# display_name = "Example Issuer"
+# display_locale = "en"
+# [credential_issuer.status_list]           # Token Status List: Credentials carry `status`, lists are served at /status-lists/{id}
+# bits = 1                           # bits per status: 1, 2, 4 or 8
+# list_size = 1024                   # statuses per list: 8 to 16777216, list_size * bits a multiple of 8
+# ttl_secs = 300                     # `ttl` of Status List Tokens (also how long they are cached)
+# validity_secs = 86400              # `exp - iat` of Status List Tokens; more than ttl_secs
+# Needs a `status-list` key: `komainu credential-key create --usage status-list --subject ...`.
+# Revoke with `komainu credential-status set --list <id> --index <idx> --status invalid`.
+# [credential_issuer.request_encryption]    # Credential Request encryption (JWE)
+# keys = "/etc/komainu/credential-request-keys.jwks"   # JWK Set with P-256 private keys, alg ECDH-ES, unique kid
+# enc_values = ["A128GCM", "A256GCM"]
+# zip_values = []                    # ["DEF"]: accept requests compressed with DEF (compression before encryption can leak plaintext, RFC 8725 section 3.6)
+# required = false
+# [credential_issuer.response_encryption]   # Credential Response encryption (the keys are the wallet's)
+# enc_values = ["A128GCM", "A256GCM"]
+# zip_values = []                    # ["DEF"]: compress the response when the wallet asks (see the RFC 8725 note above)
+# required = false
+# [[credential_issuer.configurations]]
+# id = "pid"                         # credential_configuration_id
+# format = "dc+sd-jwt"               # "dc+sd-jwt" (set vct) or "mso_mdoc" (set doctype)
+# vct = "https://issuer.example/pid"
+# scope = "read"
+# proof_signing_algs = ["ES256"]     # empty: no key binding
+# key_attestations = ""              # "", "optional" or "required"; needs key_attestation_trust_anchors
+# key_storage = []                   # with key_attestations = "required"
+# user_authentication = []           # with key_attestations = "required"
+# display_name = "Personal ID"
+# [[credential_issuer.configurations.claims]]
+# path = ["family_name"]             # mso_mdoc: [namespace, element]
+# display_name = "Family name"
+# mandatory = true
+
 [clients]
 allow_public = false
 allow_private_use_redirect_schemes = false   # true accepts native-app schemes such as com.example.app:/cb (RFC 8252); MCP allows only https and localhost
@@ -53,6 +121,7 @@ allow_private_use_redirect_schemes = false   # true accepts native-app schemes s
 # [registration]
 # mode = "disabled"               # "disabled" | "initial_access_token" | "open"
 # allowed_scopes = ["read"]       # omit to allow every scope defined below
+# allowed_authorization_details_types = ["payment_initiation"]  # RFC 9396 types a dynamic client may register; omit to allow every supported type, [] allows none
 # access_token_audiences = []     # resource URIs given to every dynamic client; at most 10, no duplicates
 # access_token_format = "opaque"      # "opaque" | "jwt": format of their access tokens; "jwt" needs access_token_audiences and [signing]
 # access_token_signing_alg = "ES256"  # "ES256" | "RS256": used only when access_token_format is "jwt"; must be in signing.algorithms
@@ -65,11 +134,37 @@ allow_private_use_redirect_schemes = false   # true accepts native-app schemes s
 # enabled = false
 # allowed_hosts = []              # "app.example.com" or "*.example.com"; empty allows every host
 # allowed_scopes = []             # empty allows every scope defined below
+# allowed_authorization_details_types = ["payment_initiation"]  # RFC 9396 types such a client may register; omit to allow every supported type, [] allows none
 # access_token_audiences = []     # resource URIs given to every such client; at most 10, no duplicates
 # access_token_format = "opaque"      # "opaque" | "jwt": format of their access tokens; "jwt" needs access_token_audiences and [signing]
 # access_token_signing_alg = "ES256"  # "ES256" | "RS256": used only when access_token_format is "jwt"; must be in signing.algorithms
 # max_document_bytes = 5120       # 1 to 65536
 # unused_client_ttl_secs = 86400  # delete never-used clients after this; 0 turns it off, else 3600 to 3153600000
+
+# DPoP (RFC 9449). Proofs are always accepted; these tune the checks.
+# nonce_secret also applies to /credential when [credential_issuer] is on.
+# [dpop]
+# iat_leeway_secs = 60          # 1 to 600: how far a proof's iat may be from the server clock
+# nonce_secret = ""             # 32 bytes or more in standard base64; empty turns server-provided nonces off
+#                               # (`komainu key generate-encryption-key` makes one; prefer KOMAINU_DPOP__NONCE_SECRET)
+# nonce_lifetime_secs = 300     # 10 to 3600
+
+# Attestation-Based Client Authentication (draft-ietf-oauth-attestation-based-client-auth).
+# Turned on when `clients` has an entry. Register each wallet with
+# `komainu client create --type confidential --auth-method attest_jwt_client_auth --client-id <id>`.
+# [wallet_attestation]
+# pop_iat_window_secs = 60          # 1 to 600
+# max_attestation_age_secs = 0      # 0: only the attestation's exp limits it
+# combined_mode = true              # also accept attest_jwt_client_auth_dpop
+# advertise_pop_methods = false     # add the PoP methods to the metadata
+# status_check = true               # false: an attestation with a status claim fails with 503
+# status_max_cache_secs = 300       # 1 to 3600
+# challenge_secret = ""             # 32 bytes or more in standard base64; empty: no POST /challenge
+#                                   # (prefer KOMAINU_WALLET_ATTESTATION__CHALLENGE_SECRET)
+# challenge_lifetime_secs = 300     # 10 to 3600
+# challenge_required = false        # needs challenge_secret, and dpop.nonce_secret with combined_mode
+# [wallet_attestation.clients]
+# "https://wallet.example/product" = "/etc/komainu/wallet-trust-anchors.pem"  # client_id = PEM of trust anchors
 
 # Optional members of the authorization server metadata (RFC 8414).
 # [metadata]
@@ -87,6 +182,11 @@ description = "Read your data"
 [[scopes]]
 name = "write"
 description = "Modify your data"
+
+# RFC 9396 authorization_details types this server supports (type: 1 to 255 bytes, description: 1 to 200 characters).
+# [[authorization_details_types]]
+# type = "payment_initiation"
+# description = "Initiate a payment"
 
 [cleanup]
 enabled = true

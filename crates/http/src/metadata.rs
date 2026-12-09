@@ -13,8 +13,8 @@ use crate::state::{AppState, HttpConfig};
 
 /// RFC 8414 authorization server metadata, serialized as the response body.
 ///
-/// Field names are the RFC 8414 / RFC 7009 / RFC 7636 / RFC 7662 / RFC 9701 member names. It
-/// implements [`IntoResponse`], so an embedder can return it from its own route (for example when
+/// Field names are the RFC 8414 / RFC 7009 / RFC 7636 / RFC 7662 / RFC 9396 / RFC 9449 / RFC 9701
+/// member names. It implements [`IntoResponse`], so an embedder can return it from its own route (for example when
 /// the issuer has a path, see `komainu::Komainu::metadata`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
@@ -31,30 +31,54 @@ pub struct AuthorizationServerMetadata {
     pub token_endpoint: String,
     pub revocation_endpoint: String,
     pub introspection_endpoint: String,
+    /// RFC 9126 §5. Always set.
+    pub pushed_authorization_request_endpoint: String,
+    /// RFC 9126 §5: `ApplicationConfig::require_pushed_authorization_requests`.
+    pub require_pushed_authorization_requests: bool,
     pub response_types_supported: Vec<&'static str>,
     pub response_modes_supported: Vec<&'static str>,
-    pub grant_types_supported: Vec<&'static str>,
-    pub token_endpoint_auth_methods_supported: Vec<&'static str>,
-    pub revocation_endpoint_auth_methods_supported: Vec<&'static str>,
+    pub grant_types_supported: Vec<String>,
+    pub token_endpoint_auth_methods_supported: Vec<String>,
+    pub revocation_endpoint_auth_methods_supported: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub token_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
+    pub token_endpoint_auth_signing_alg_values_supported: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub revocation_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
-    pub introspection_endpoint_auth_methods_supported: Vec<&'static str>,
+    pub revocation_endpoint_auth_signing_alg_values_supported: Vec<String>,
+    pub introspection_endpoint_auth_methods_supported: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub introspection_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
+    pub introspection_endpoint_auth_signing_alg_values_supported: Vec<String>,
     /// RFC 9701 §7. The `[signing]` algorithms; empty (and omitted) when signing is off.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub introspection_signing_alg_values_supported: Vec<&'static str>,
+    /// RFC 9701 §7. The `alg` values of an encrypted introspection response; present with the
+    /// signing algorithms.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub introspection_encryption_alg_values_supported: Vec<&'static str>,
+    /// RFC 9701 §7. The `enc` values of an encrypted introspection response.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub introspection_encryption_enc_values_supported: Vec<&'static str>,
     pub code_challenge_methods_supported: Vec<&'static str>,
     /// Always `true` (RFC 9207). Serialized after `code_challenge_methods_supported`.
     pub authorization_response_iss_parameter_supported: bool,
+    /// RFC 9449 §5.1. The algorithms of a DPoP proof; always present.
+    pub dpop_signing_alg_values_supported: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scopes_supported: Vec<String>,
+    /// RFC 9396 §10. The types the `AuthorizationDetailsPolicy` supports; omitted when it
+    /// supports none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub authorization_details_types_supported: Vec<String>,
     /// draft-ietf-oauth-client-id-metadata-document-03 §5. `true` when client ID metadata
     /// documents are enabled (see `AppState::with_client_metadata_document`); omitted otherwise.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub client_id_metadata_document_supported: bool,
+    /// OID4VCI 1.0 §12.3. `false` when the Pre-Authorized Code grant is in
+    /// `grant_types_supported` (anonymous access is never allowed); omitted otherwise.
+    #[serde(
+        rename = "pre-authorized_grant_anonymous_access_supported",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pre_authorized_grant_anonymous_access_supported: Option<bool>,
     /// RFC 8414 §2. From `MetadataConfig::service_documentation`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service_documentation: Option<String>,
@@ -67,11 +91,14 @@ pub struct AuthorizationServerMetadata {
     /// RFC 8414 §2. From `MetadataConfig::op_tos_uri`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub op_tos_uri: Option<String>,
+    /// The members the registered `ExtensionClientAuth`s add (`TokenService::extension_metadata`).
+    #[serde(flatten)]
+    pub extensions: serde_json::Map<String, serde_json::Value>,
 }
 
 impl AuthorizationServerMetadata {
     /// Builds the metadata. The issuer is `config.public_base_url()` and the endpoints are
-    /// that URL followed by `/authorize`, `/token`, `/revoke` and `/introspect`.
+    /// that URL followed by `/authorize`, `/token`, `/revoke`, `/introspect` and `/par`.
     pub fn new(config: &HttpConfig, capabilities: &ServerCapabilities) -> Self {
         let issuer = config.public_base_url().to_owned();
         Self {
@@ -79,6 +106,9 @@ impl AuthorizationServerMetadata {
             token_endpoint: format!("{issuer}/token"),
             revocation_endpoint: format!("{issuer}/revoke"),
             introspection_endpoint: format!("{issuer}/introspect"),
+            pushed_authorization_request_endpoint: format!("{issuer}/par"),
+            require_pushed_authorization_requests: capabilities
+                .require_pushed_authorization_requests,
             issuer,
             jwks_uri: None,
             registration_endpoint: None,
@@ -95,55 +125,71 @@ impl AuthorizationServerMetadata {
             grant_types_supported: capabilities
                 .grant_types
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             token_endpoint_auth_methods_supported: capabilities
                 .token_endpoint_auth_methods
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             revocation_endpoint_auth_methods_supported: capabilities
                 .revocation_endpoint_auth_methods
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             token_endpoint_auth_signing_alg_values_supported: capabilities
                 .token_endpoint_auth_signing_algs
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
+                .chain(capabilities.extension_auth_signing_algs.iter().cloned())
                 .collect(),
             revocation_endpoint_auth_signing_alg_values_supported: capabilities
                 .revocation_endpoint_auth_signing_algs
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
+                .chain(capabilities.extension_auth_signing_algs.iter().cloned())
                 .collect(),
             introspection_endpoint_auth_methods_supported: capabilities
                 .introspection_endpoint_auth_methods
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
                 .collect(),
             introspection_endpoint_auth_signing_alg_values_supported: capabilities
                 .introspection_endpoint_auth_signing_algs
                 .iter()
-                .map(|v| v.as_str())
+                .map(|v| v.as_str().to_owned())
+                .chain(capabilities.extension_auth_signing_algs.iter().cloned())
                 .collect(),
             introspection_signing_alg_values_supported: Vec::new(),
+            introspection_encryption_alg_values_supported: Vec::new(),
+            introspection_encryption_enc_values_supported: Vec::new(),
             code_challenge_methods_supported: capabilities
                 .code_challenge_methods
                 .iter()
                 .map(|v| v.as_str())
                 .collect(),
             authorization_response_iss_parameter_supported: true,
+            dpop_signing_alg_values_supported: capabilities
+                .dpop_signing_algs
+                .iter()
+                .map(|v| v.as_str())
+                .collect(),
             scopes_supported: capabilities
                 .scopes
                 .iter()
                 .map(|v| v.as_str().to_owned())
                 .collect(),
+            authorization_details_types_supported: capabilities.authorization_details_types.clone(),
             client_id_metadata_document_supported: false,
+            pre_authorized_grant_anonymous_access_supported: capabilities
+                .grant_types
+                .contains(&komainu_domain::GrantType::PreAuthorizedCode)
+                .then_some(false),
             service_documentation: None,
             ui_locales_supported: Vec::new(),
             op_policy_uri: None,
             op_tos_uri: None,
+            extensions: serde_json::Map::new(),
         }
     }
 }
@@ -392,4 +438,59 @@ pub enum MetadataConfigError {
     /// A `ui_locales_supported` tag repeats an earlier one (ignoring ASCII case).
     #[error("duplicate language tag: {0:?}")]
     DuplicateUiLocale(String),
+}
+
+#[cfg(test)]
+mod reserved_members {
+    use komainu_application::{
+        ApplicationConfig, ConfiguredAuthorizationDetailsPolicy, RESERVED_METADATA_MEMBERS,
+        ServerCapabilities,
+    };
+
+    use super::*;
+
+    /// Every member a fully populated `AuthorizationServerMetadata` serializes (other than the
+    /// extensions') is reserved against `ExtensionClientAuth::metadata`.
+    #[test]
+    fn every_serialized_member_is_reserved() {
+        let app = ApplicationConfig::new("https://auth.example.com");
+        let caps = ServerCapabilities::new(
+            &app,
+            &ConfiguredAuthorizationDetailsPolicy::new(app.authorization_details_types.clone()),
+        );
+        let config = HttpConfig::new("https://auth.example.com").unwrap();
+        let mut m = AuthorizationServerMetadata::new(&config, &caps);
+        let text = || "x".to_owned();
+        m.client_id_metadata_document_supported = true;
+        m.jwks_uri = Some(text());
+        m.registration_endpoint = Some(text());
+        m.pre_authorized_grant_anonymous_access_supported = Some(true);
+        m.service_documentation = Some(text());
+        m.op_policy_uri = Some(text());
+        m.op_tos_uri = Some(text());
+        m.response_types_supported = vec!["x"];
+        m.response_modes_supported = vec!["x"];
+        m.grant_types_supported = vec![text()];
+        m.token_endpoint_auth_methods_supported = vec![text()];
+        m.revocation_endpoint_auth_methods_supported = vec![text()];
+        m.introspection_endpoint_auth_methods_supported = vec![text()];
+        m.token_endpoint_auth_signing_alg_values_supported = vec![text()];
+        m.revocation_endpoint_auth_signing_alg_values_supported = vec![text()];
+        m.introspection_endpoint_auth_signing_alg_values_supported = vec![text()];
+        m.introspection_signing_alg_values_supported = vec!["x"];
+        m.code_challenge_methods_supported = vec!["x"];
+        m.dpop_signing_alg_values_supported = vec!["x"];
+        m.scopes_supported = vec![text()];
+        m.authorization_details_types_supported = vec![text()];
+        m.ui_locales_supported = vec![text()];
+        let value = serde_json::to_value(&m).unwrap();
+        let members = value.as_object().unwrap();
+        assert!(members.len() > 25);
+        for name in members.keys() {
+            assert!(
+                RESERVED_METADATA_MEMBERS.contains(&name.as_str()),
+                "{name} is not in RESERVED_METADATA_MEMBERS"
+            );
+        }
+    }
 }

@@ -14,6 +14,7 @@ const t = ui(lang).guide;
 const groups = [
   { label: t.firstSteps, pages: [{ slug: '', title: t.runServer }, ...guidePages.filter((p) => p.group === 'first').map((p) => ({ slug: p.slug, title: p.title[lang] }))] },
   { label: t.guides, pages: guidePages.filter((p) => p.group === 'guides').map((p) => ({ slug: p.slug, title: p.title[lang] })) },
+  { label: t.credentials, pages: guidePages.filter((p) => p.group === 'credentials').map((p) => ({ slug: p.slug, title: p.title[lang] })) },
 ];
 const referencePages = guidePages.filter((p) => p.group === 'reference');
 ---

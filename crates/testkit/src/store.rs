@@ -16,7 +16,9 @@ pub struct InMemoryState {
     pub authorization_requests: BTreeMap<AuthorizationRequestId, AuthorizationRequestRecord>,
     pub deferred_authorization_errors:
         BTreeMap<AuthorizationRequestId, DeferredAuthorizationErrorRecord>,
+    pub pushed_authorization_requests: BTreeMap<TokenHash, PushedAuthorizationRequestRecord>,
     pub authorization_codes: BTreeMap<TokenHash, AuthorizationCodeRecord>,
+    pub pre_authorized_codes: BTreeMap<TokenHash, PreAuthorizedCodeRecord>,
     pub consents: BTreeMap<ConsentId, ConsentRecord>,
     pub grants: BTreeMap<GrantId, GrantRecord>,
     pub access_tokens: BTreeMap<TokenHash, AccessTokenRecord>,
@@ -24,10 +26,13 @@ pub struct InMemoryState {
     pub initial_access_tokens: BTreeMap<InitialAccessTokenId, InitialAccessTokenRecord>,
     pub trusted_issuers: BTreeMap<IssuerId, TrustedIssuerRecord>,
     pub subject_mappings: BTreeMap<(IssuerId, ExternalSubject), SubjectMapping>,
+    pub resource_servers: BTreeMap<ResourceUri, ResourceServerRecord>,
     /// Keyed by `(kind, issuer, jti)`; the value is `expires_at`.
     pub used_assertions: BTreeMap<(AssertionKind, String, String), OffsetDateTime>,
     /// Keyed by `kid`.
     pub signing_keys: BTreeMap<String, ServerSigningKey>,
+    /// Keyed by `kid`.
+    pub credential_signing_keys: BTreeMap<String, CredentialSigningKey>,
     pub audit_events: Vec<AuditEvent>,
 }
 
@@ -52,6 +57,12 @@ impl InMemoryUnitOfWorkFactory {
     /// Committed state, for assertions.
     pub fn state(&self) -> InMemoryState {
         self.committed.lock().unwrap().clone()
+    }
+
+    /// Edits the committed state directly, to set up rows that no operation creates (for
+    /// example a record stored before a migration).
+    pub fn modify_state(&self, f: impl FnOnce(&mut InMemoryState)) {
+        f(&mut self.committed.lock().unwrap());
     }
 
     /// How many times `begin()` has been called (`ping()` does not count).
@@ -145,6 +156,12 @@ impl UnitOfWork for InMemoryUnitOfWork {
     fn deferred_authorization_errors(&mut self) -> &mut dyn DeferredAuthorizationErrorRepository {
         self
     }
+    fn pushed_authorization_requests(&mut self) -> &mut dyn PushedAuthorizationRequestRepository {
+        self
+    }
+    fn pre_authorized_codes(&mut self) -> &mut dyn PreAuthorizedCodeRepository {
+        self
+    }
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository {
         self
     }
@@ -172,10 +189,16 @@ impl UnitOfWork for InMemoryUnitOfWork {
     fn subject_mappings(&mut self) -> &mut dyn SubjectMappingRepository {
         self
     }
+    fn resource_servers(&mut self) -> &mut dyn ResourceServerRepository {
+        self
+    }
     fn used_assertions(&mut self) -> &mut dyn UsedAssertionRepository {
         self
     }
     fn signing_keys(&mut self) -> &mut dyn SigningKeyRepository {
+        self
+    }
+    fn credential_signing_keys(&mut self) -> &mut dyn CredentialSigningKeyRepository {
         self
     }
     fn purge(&mut self) -> &mut dyn PurgeRepository {
@@ -322,11 +345,23 @@ impl ClientRepository for InMemoryUnitOfWork {
         }
         s.authorization_codes
             .retain(|_, r| !gone.contains(&r.client_id));
+        let gone_grants: BTreeSet<GrantId> = s
+            .grants
+            .values()
+            .filter(|r| gone.contains(&r.client_id))
+            .map(|r| r.id)
+            .collect();
+        s.pre_authorized_codes.retain(|_, r| {
+            !r.client_id.as_ref().is_some_and(|c| gone.contains(c))
+                && !matches!(r.status, PreAuthorizedCodeStatus::Redeemed { grant_id } if gone_grants.contains(&grant_id))
+        });
         s.access_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.refresh_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.authorization_requests
             .retain(|_, r| !gone.contains(&r.client_id));
         s.deferred_authorization_errors
+            .retain(|_, r| !gone.contains(&r.client_id));
+        s.pushed_authorization_requests
             .retain(|_, r| !gone.contains(&r.client_id));
         s.consents.retain(|_, r| !gone.contains(&r.id.client_id));
         s.grants.retain(|_, r| !gone.contains(&r.client_id));
@@ -596,6 +631,52 @@ impl DeferredAuthorizationErrorRepository for InMemoryUnitOfWork {
     }
 }
 
+impl PushedAuthorizationRequestRepository for InMemoryUnitOfWork {
+    fn insert(
+        &mut self,
+        request: &PushedAuthorizationRequest,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = request.to_record();
+        ready(insert_unique(
+            &mut self.working.pushed_authorization_requests,
+            record.request_uri_hash,
+            record,
+        ))
+    }
+
+    fn find(
+        &mut self,
+        request_uri_hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<PushedAuthorizationRequest>, StoreError>> {
+        let found = self
+            .working
+            .pushed_authorization_requests
+            .get(request_uri_hash)
+            .cloned()
+            .map(PushedAuthorizationRequest::from_record);
+        ready(Ok(found))
+    }
+
+    fn mark_used(
+        &mut self,
+        request_uri_hash: &TokenHash,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let marked = match self
+            .working
+            .pushed_authorization_requests
+            .get_mut(request_uri_hash)
+        {
+            Some(record) if record.used_at.is_none() => {
+                record.used_at = Some(now);
+                true
+            }
+            _ => false,
+        };
+        ready(Ok(marked))
+    }
+}
+
 impl AuthorizationCodeRepository for InMemoryUnitOfWork {
     fn find_for_update(
         &mut self,
@@ -640,6 +721,46 @@ impl AuthorizationCodeRepository for InMemoryUnitOfWork {
             .values()
             .any(|r| r.client_id == *client_id && r.pkce.challenge() == challenge);
         ready(Ok(found))
+    }
+}
+
+impl PreAuthorizedCodeRepository for InMemoryUnitOfWork {
+    fn insert(&mut self, code: &PreAuthorizedCode) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = code.to_record();
+        ready(insert_unique(
+            &mut self.working.pre_authorized_codes,
+            record.id,
+            record,
+        ))
+    }
+
+    fn find_for_update(
+        &mut self,
+        id: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<PreAuthorizedCode>, StoreError>> {
+        let found = self
+            .working
+            .pre_authorized_codes
+            .get(id)
+            .cloned()
+            .map(PreAuthorizedCode::from_record);
+        ready(Ok(found))
+    }
+
+    /// Like the foreign key of PostgreSQL, `Redeemed` needs the grant to exist.
+    fn update(&mut self, code: &PreAuthorizedCode) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = code.to_record();
+        if let PreAuthorizedCodeStatus::Redeemed { grant_id } = record.status
+            && !self.working.grants.contains_key(&grant_id)
+        {
+            return ready(Err(StoreError::Other("grant not found".to_owned())));
+        }
+        ready(replace_existing(
+            &mut self.working.pre_authorized_codes,
+            record.id,
+            record,
+            "pre-authorized code",
+        ))
     }
 }
 
@@ -841,6 +962,80 @@ impl TrustedIssuerRepository for InMemoryUnitOfWork {
     }
 }
 
+impl ResourceServerRepository for InMemoryUnitOfWork {
+    fn find(
+        &mut self,
+        uri: &ResourceUri,
+    ) -> BoxFuture<'_, Result<Option<ResourceServer>, StoreError>> {
+        let found = self
+            .working
+            .resource_servers
+            .get(uri)
+            .cloned()
+            .map(ResourceServer::from_record);
+        ready(Ok(found))
+    }
+
+    fn find_for_update(
+        &mut self,
+        uri: &ResourceUri,
+    ) -> BoxFuture<'_, Result<Option<ResourceServer>, StoreError>> {
+        ResourceServerRepository::find(self, uri)
+    }
+
+    fn find_many(
+        &mut self,
+        uris: &[ResourceUri],
+    ) -> BoxFuture<'_, Result<Vec<ResourceServer>, StoreError>> {
+        let found = self
+            .working
+            .resource_servers
+            .iter()
+            .filter(|(uri, _)| uris.contains(uri))
+            .map(|(_, r)| ResourceServer::from_record(r.clone()))
+            .collect();
+        ready(Ok(found))
+    }
+
+    fn insert(&mut self, rs: &ResourceServer) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = rs.to_record();
+        ready(insert_unique(
+            &mut self.working.resource_servers,
+            record.uri.clone(),
+            record,
+        ))
+    }
+
+    fn update(&mut self, rs: &ResourceServer) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = rs.to_record();
+        ready(replace_existing(
+            &mut self.working.resource_servers,
+            record.uri.clone(),
+            record,
+            "resource server",
+        ))
+    }
+
+    fn delete(&mut self, uri: &ResourceUri) -> BoxFuture<'_, Result<bool, StoreError>> {
+        ready(Ok(self.working.resource_servers.remove(uri).is_some()))
+    }
+
+    fn list(
+        &mut self,
+        page: &ListPage<ResourceUri>,
+    ) -> BoxFuture<'_, Result<Vec<ResourceServer>, StoreError>> {
+        let items = self
+            .working
+            .resource_servers
+            .iter()
+            .filter(|(uri, _)| page.after.as_ref().is_none_or(|after| *uri > after))
+            .take(page.limit as usize)
+            .map(|(_, r)| ResourceServer::from_record(r.clone()))
+            .collect();
+        ready(Ok(items))
+    }
+}
+
 impl SubjectMappingRepository for InMemoryUnitOfWork {
     fn find(
         &mut self,
@@ -952,6 +1147,65 @@ impl SigningKeyRepository for InMemoryUnitOfWork {
     }
 }
 
+impl CredentialSigningKeyRepository for InMemoryUnitOfWork {
+    fn list(&mut self) -> BoxFuture<'_, Result<Vec<CredentialSigningKey>, StoreError>> {
+        let mut keys: Vec<_> = self
+            .working
+            .credential_signing_keys
+            .values()
+            .cloned()
+            .collect();
+        keys.sort_by(|a, b| {
+            (a.created_at(), a.kid().as_inner()).cmp(&(b.created_at(), b.kid().as_inner()))
+        });
+        ready(Ok(keys))
+    }
+
+    fn get(
+        &mut self,
+        kid: &SigningKeyId,
+    ) -> BoxFuture<'_, Result<Option<CredentialSigningKey>, StoreError>> {
+        ready(Ok(self
+            .working
+            .credential_signing_keys
+            .get(kid.as_inner())
+            .cloned()))
+    }
+
+    fn insert(&mut self, key: &CredentialSigningKey) -> BoxFuture<'_, Result<(), StoreError>> {
+        ready(insert_unique(
+            &mut self.working.credential_signing_keys,
+            key.kid().as_inner().clone(),
+            key.clone(),
+        ))
+    }
+
+    fn set_certificate(
+        &mut self,
+        kid: &SigningKeyId,
+        certificate: &CredentialCertificate,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let found = match self.working.credential_signing_keys.get_mut(kid.as_inner()) {
+            Some(stored) => {
+                let mut record = stored.to_record();
+                record.certificate = Some(certificate.clone());
+                *stored = CredentialSigningKey::from_record(record);
+                true
+            }
+            None => false,
+        };
+        ready(Ok(found))
+    }
+
+    fn delete(&mut self, kid: &SigningKeyId) -> BoxFuture<'_, Result<bool, StoreError>> {
+        ready(Ok(self
+            .working
+            .credential_signing_keys
+            .remove(kid.as_inner())
+            .is_some()))
+    }
+}
+
 impl PurgeRepository for InMemoryUnitOfWork {
     fn purge_expired(
         &mut self,
@@ -960,6 +1214,8 @@ impl PurgeRepository for InMemoryUnitOfWork {
         let s = &mut self.working;
         let authorization_codes =
             delete_where(&mut s.authorization_codes, |r| r.expires_at <= cutoff);
+        let pre_authorized_codes =
+            delete_where(&mut s.pre_authorized_codes, |r| r.expires_at <= cutoff);
         let access_tokens = delete_where(&mut s.access_tokens, |r| r.expires_at <= cutoff);
         let refresh_tokens = delete_where(&mut s.refresh_tokens, |r| r.expires_at <= cutoff);
         let authorization_requests =
@@ -967,6 +1223,10 @@ impl PurgeRepository for InMemoryUnitOfWork {
         let deferred_authorization_errors =
             delete_where(&mut s.deferred_authorization_errors, |r| {
                 r.expires_at <= cutoff
+            });
+        let pushed_authorization_requests =
+            delete_where(&mut s.pushed_authorization_requests, |r| {
+                r.retain_until <= cutoff
             });
         let login_sessions = delete_where(&mut s.login_sessions, |r| r.expires_at <= cutoff);
 
@@ -979,6 +1239,14 @@ impl PurgeRepository for InMemoryUnitOfWork {
                 .filter_map(|r| match r.status {
                     AuthorizationCodeStatus::Redeemed { grant_id, .. } => Some(grant_id),
                     AuthorizationCodeStatus::Issued => None,
+                }),
+        );
+        referenced.extend(
+            s.pre_authorized_codes
+                .values()
+                .filter_map(|r| match r.status {
+                    PreAuthorizedCodeStatus::Redeemed { grant_id } => Some(grant_id),
+                    _ => None,
                 }),
         );
         let grants = delete_where(&mut s.grants, |r| {
@@ -1004,11 +1272,23 @@ impl PurgeRepository for InMemoryUnitOfWork {
         }
         s.authorization_codes
             .retain(|_, r| !gone.contains(&r.client_id));
+        let gone_grants: BTreeSet<GrantId> = s
+            .grants
+            .values()
+            .filter(|r| gone.contains(&r.client_id))
+            .map(|r| r.id)
+            .collect();
+        s.pre_authorized_codes.retain(|_, r| {
+            !r.client_id.as_ref().is_some_and(|c| gone.contains(c))
+                && !matches!(r.status, PreAuthorizedCodeStatus::Redeemed { grant_id } if gone_grants.contains(&grant_id))
+        });
         s.access_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.refresh_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.authorization_requests
             .retain(|_, r| !gone.contains(&r.client_id));
         s.deferred_authorization_errors
+            .retain(|_, r| !gone.contains(&r.client_id));
+        s.pushed_authorization_requests
             .retain(|_, r| !gone.contains(&r.client_id));
         s.consents.retain(|_, r| !gone.contains(&r.id.client_id));
         s.grants.retain(|_, r| !gone.contains(&r.client_id));
@@ -1017,7 +1297,9 @@ impl PurgeRepository for InMemoryUnitOfWork {
         ready(Ok(PurgeCounts {
             authorization_requests,
             deferred_authorization_errors,
+            pushed_authorization_requests,
             authorization_codes,
+            pre_authorized_codes,
             access_tokens,
             refresh_tokens,
             login_sessions,
@@ -1039,6 +1321,7 @@ impl PurgeRepository for InMemoryUnitOfWork {
 
 #[cfg(test)]
 mod tests {
+    use komainu_domain::AuthorizationDetails;
     use time::Duration;
 
     use super::*;
@@ -1076,10 +1359,14 @@ mod tests {
                 frame_ancestors: Vec::new(),
                 access_token_format: AccessTokenFormat::Opaque,
                 access_token_audiences: Vec::new(),
+                authorization_details_types: Vec::new(),
                 access_token_signing_alg: SigningAlgorithm::Rs256,
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
+                introspection_encryption: None,
                 introspection_resources: Vec::new(),
+                dpop_bound_access_tokens: false,
+                require_pushed_authorization_requests: false,
             },
             None,
             t0(),
@@ -1261,10 +1548,17 @@ mod tests {
                 cid.clone(),
                 ScopeSet::empty(),
                 Vec::new(),
+                AuthorizationDetails::none(),
                 long_ago,
             );
-            let gone =
-                Grant::for_client_credentials(gid(2), cid, ScopeSet::empty(), Vec::new(), long_ago);
+            let gone = Grant::for_client_credentials(
+                gid(2),
+                cid,
+                ScopeSet::empty(),
+                Vec::new(),
+                AuthorizationDetails::none(),
+                long_ago,
+            );
             uow.grants().insert(&kept).await.unwrap();
             uow.grants().insert(&gone).await.unwrap();
             let token = AccessToken::issue(
@@ -1272,6 +1566,8 @@ mod tests {
                 &kept,
                 ScopeSet::empty(),
                 Vec::new(),
+                AuthorizationDetails::none(),
+                None,
                 cutoff + Duration::days(1),
                 Duration::hours(1),
             )

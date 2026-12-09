@@ -18,7 +18,12 @@ pub async fn run_once(service: &MaintenanceService) -> Result<PurgeReport, Store
                     "deferred_authorization_errors",
                     counts.deferred_authorization_errors,
                 ),
+                (
+                    "pushed_authorization_requests",
+                    counts.pushed_authorization_requests,
+                ),
                 ("authorization_codes", counts.authorization_codes),
+                ("pre_authorized_codes", counts.pre_authorized_codes),
                 ("access_tokens", counts.access_tokens),
                 ("refresh_tokens", counts.refresh_tokens),
                 ("login_sessions", counts.login_sessions),
@@ -38,7 +43,9 @@ pub async fn run_once(service: &MaintenanceService) -> Result<PurgeReport, Store
             tracing::info!(
                 authorization_requests = counts.authorization_requests,
                 deferred_authorization_errors = counts.deferred_authorization_errors,
+                pushed_authorization_requests = counts.pushed_authorization_requests,
                 authorization_codes = counts.authorization_codes,
+                pre_authorized_codes = counts.pre_authorized_codes,
                 access_tokens = counts.access_tokens,
                 refresh_tokens = counts.refresh_tokens,
                 login_sessions = counts.login_sessions,

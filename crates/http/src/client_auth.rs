@@ -2,7 +2,10 @@ use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use komainu_application::{CLIENT_ASSERTION_TYPE_JWT_BEARER, ClientAuthentication, TokenError};
+use komainu_application::{
+    CLIENT_ASSERTION_TYPE_JWT_BEARER, ClientAuthentication, CredentialNames,
+    PresentedClientCredentials, TokenError,
+};
 use komainu_domain::Secret;
 
 /// Decodes `application/x-www-form-urlencoded` text strictly: a malformed `%` escape or
@@ -115,6 +118,48 @@ pub(crate) fn client_authentication(
             (None, None) => Ok(ClientAuthentication::None),
         },
     }
+}
+
+/// Like `client_authentication`, but first looks for the credentials of the registered
+/// extension methods (`names`): in `headers` and in the form parameters `rest`.
+///
+/// When any of them is present the request is an extension authentication; presenting a
+/// built-in credential (Basic, `client_secret`, `client_assertion`) as well is
+/// `invalid_request`.
+pub(crate) fn client_authentication_with_extensions(
+    headers: &HeaderMap,
+    body: BodyCredentials,
+    rest: &[(String, String)],
+    names: &CredentialNames,
+) -> Result<ClientAuthentication, TokenError> {
+    let mut present_headers = Vec::new();
+    for name in &names.headers {
+        // A credential header that appears twice is ambiguous: reject it outright.
+        if headers.get_all(name.as_str()).iter().nth(1).is_some() {
+            return Err(TokenError::InvalidRequest);
+        }
+        if let Some(value) = headers.get(name.as_str()).and_then(|v| v.to_str().ok()) {
+            present_headers.push((name.to_ascii_lowercase(), value.to_owned()));
+        }
+    }
+    let present_parameters: Vec<(String, String)> = rest
+        .iter()
+        .filter(|(name, _)| names.parameters.contains(name))
+        .cloned()
+        .collect();
+    if present_headers.is_empty() && present_parameters.is_empty() {
+        return client_authentication(headers, body);
+    }
+    if basic_value(headers).is_some()
+        || body.client_secret.is_some()
+        || body.client_assertion.is_some()
+        || body.client_assertion_type.is_some()
+    {
+        return Err(TokenError::InvalidRequest);
+    }
+    Ok(ClientAuthentication::Extension(
+        PresentedClientCredentials::new(body.client_id, present_headers, present_parameters),
+    ))
 }
 
 #[cfg(test)]

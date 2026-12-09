@@ -12,8 +12,10 @@ use komainu_resource_server::introspection::{
     ClientAuthMethod, ClientCredentials, IntrospectionEndpoint, IntrospectionError,
     IntrospectionVerifier, IntrospectionVerifierBuilder,
 };
-use komainu_resource_server::{TokenVerifier, VerifiedToken};
+use komainu_resource_server::{Confirmation, TokenVerifier, VerifiedToken};
 use serde_json::{Value, json};
+
+const THUMBPRINT: &str = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs";
 
 fn builder(a: &FakeAs, clock: &Arc<TestClock>) -> IntrospectionVerifierBuilder {
     IntrospectionVerifier::builder(
@@ -112,6 +114,22 @@ async fn optional_members() {
     assert!(verify(&v).await.is_some());
 }
 
+#[tokio::test]
+async fn dpop_token_type_needs_a_jkt() {
+    for token_type in ["DPoP", "dpop"] {
+        let (_a, v, _) = setup(with(|v| {
+            v["token_type"] = json!(token_type);
+            v["cnf"] = json!({"jkt": THUMBPRINT});
+        }))
+        .await;
+        let token = verify(&v).await.unwrap();
+        assert_eq!(
+            token.confirmation,
+            Some(Confirmation::Jkt(THUMBPRINT.to_owned()))
+        );
+    }
+}
+
 // ---- F-2 ----
 
 #[tokio::test]
@@ -142,7 +160,17 @@ async fn unusable_answers_are_none() {
         with(|v| v["scope"] = json!(1)),
         with(|v| v["sub"] = json!("")),
         with(|v| v["sub"] = json!(null)),
+        // A DPoP answer needs a `cnf.jkt`.
         with(|v| v["token_type"] = json!("DPoP")),
+        with(|v| {
+            v["token_type"] = json!("DPoP");
+            v["cnf"] = json!({"x5t#S256": THUMBPRINT});
+        }),
+        with(|v| {
+            v["token_type"] = json!("DPoP");
+            v["cnf"] = json!({"jkt": "short"});
+        }),
+        with(|v| v["token_type"] = json!("MAC")),
         with(|v| v["token_type"] = json!(1)),
         with(|v| v["token_type"] = json!(null)),
     ]);
@@ -186,6 +214,26 @@ async fn long_token_is_not_sent() {
     assert!(v.verify(&bearer("a".repeat(11))).await.unwrap().is_none());
     assert_eq!(a.hits(), 0);
     assert!(v.verify(&bearer("a".repeat(10))).await.unwrap().is_some());
+    assert_eq!(a.hits(), 1);
+}
+
+#[tokio::test]
+async fn default_token_limit_is_16384() {
+    let a = FakeAs::start(Reply::json(&active())).await;
+    let v = builder(&a, &TestClock::new(NOW)).build().unwrap();
+    assert!(
+        v.verify(&bearer("a".repeat(16385)))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(a.hits(), 0);
+    assert!(
+        v.verify(&bearer("a".repeat(16384)))
+            .await
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(a.hits(), 1);
 }
 
@@ -416,4 +464,85 @@ async fn answers_are_not_cached() {
     a.set(Reply::json(&json!({"active": false})));
     assert!(verify(&v).await.is_none());
     assert_eq!(a.hits(), 3);
+}
+
+// ---- cnf ----
+
+#[tokio::test]
+async fn cnf_is_read() {
+    let (_a, v, _) = setup(active()).await;
+    assert_eq!(verify(&v).await.unwrap().confirmation, None);
+    let cases = [
+        (
+            json!({"jkt": THUMBPRINT}),
+            Confirmation::Jkt(THUMBPRINT.into()),
+        ),
+        (
+            json!({"x5t#S256": THUMBPRINT}),
+            Confirmation::X5tS256(THUMBPRINT.into()),
+        ),
+        (
+            json!({"jwk": {"kty": "EC", "crv": "P-256", "x": "a", "y": "b"}}),
+            Confirmation::Unsupported,
+        ),
+        (json!({"jwk": "x"}), Confirmation::Unsupported),
+    ];
+    for (cnf, want) in cases {
+        let (_a, v, _) = setup(with(|v| v["cnf"] = cnf.clone())).await;
+        assert_eq!(verify(&v).await.unwrap().confirmation, Some(want), "{cnf}");
+    }
+}
+
+#[tokio::test]
+async fn bad_cnf_makes_the_token_invalid() {
+    for cnf in [
+        json!({"x5t#S256": "bad"}),
+        json!(null),
+        json!("x"),
+        json!({"jkt": THUMBPRINT, "x5t#S256": THUMBPRINT}),
+    ] {
+        let (_a, v, _) = setup(with(|v| v["cnf"] = cnf.clone())).await;
+        assert!(verify(&v).await.is_none(), "{cnf}");
+    }
+}
+
+// ---- authorization_details ----
+
+#[tokio::test]
+async fn authorization_details_are_read_in_order() {
+    let (_a, v, _) = setup(with(|v| {
+        v["authorization_details"] = json!([{"type": "b"}, {"type": "a", "x": 1}]);
+    }))
+    .await;
+    let token = verify(&v).await.unwrap();
+    let types: Vec<_> = token
+        .authorization_details
+        .iter()
+        .map(|d| &d["type"])
+        .collect();
+    assert_eq!(types, [&json!("b"), &json!("a")]);
+    let (_a, v, _) = setup(with(|v| v["authorization_details"] = json!([]))).await;
+    assert!(verify(&v).await.unwrap().authorization_details.is_empty());
+}
+
+#[tokio::test]
+async fn absent_authorization_details_are_empty() {
+    let (_a, v, _) = setup(active()).await;
+    assert!(verify(&v).await.unwrap().authorization_details.is_empty());
+}
+
+#[tokio::test]
+async fn authorization_details_that_are_not_an_array_make_the_token_invalid() {
+    for value in [json!(null), json!("x"), json!({"type": "a"}), json!(1)] {
+        let (_a, v, _) = setup(with(|v| v["authorization_details"] = value.clone())).await;
+        assert!(verify(&v).await.is_none(), "{value}");
+    }
+}
+
+#[tokio::test]
+async fn a_non_object_authorization_detail_makes_the_token_invalid() {
+    for value in [json!([{"type": "a"}, "x"]), json!([null]), json!([[]])] {
+        let (_a, v, _) = setup(with(|v| v["authorization_details"] = value.clone())).await;
+        assert!(verify(&v).await.is_none(), "{value}");
+    }
 }

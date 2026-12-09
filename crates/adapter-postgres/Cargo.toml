@@ -24,6 +24,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 komainu-adapter-std.workspace = true
+komainu-jose = { workspace = true, features = ["test-util"] }
 komainu-testkit.workspace = true
 testcontainers-modules.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

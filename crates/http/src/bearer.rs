@@ -1,7 +1,9 @@
 //! Bearer token verification inside the authorization server's process.
 
 use komainu_application::TokenService;
-use komainu_resource_server::{BearerToken, BoxFuture, TokenVerifier, VerifiedToken, VerifyError};
+use komainu_resource_server::{
+    BearerToken, BoxFuture, Confirmation, TokenVerifier, VerifiedToken, VerifyError,
+};
 
 /// [`TokenVerifier`] that calls `TokenService::verify_access_token` in this process.
 ///
@@ -40,8 +42,24 @@ impl TokenVerifier for TokenServiceVerifier {
                         .collect(),
                     info.expires_at,
                 );
-                match info.subject {
+                let verified = match info.subject {
                     Some(subject) => verified.with_subject(subject.as_inner().clone()),
+                    None => verified,
+                };
+                let verified = if info.authorization_details.is_empty() {
+                    verified
+                } else {
+                    verified.with_authorization_details(
+                        info.authorization_details
+                            .iter()
+                            .map(|d| d.as_object().clone())
+                            .collect(),
+                    )
+                };
+                match info.dpop_jkt {
+                    Some(jkt) => {
+                        verified.with_confirmation(Confirmation::Jkt(jkt.as_str().to_owned()))
+                    }
                     None => verified,
                 }
             }))

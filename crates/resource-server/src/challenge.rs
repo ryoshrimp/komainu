@@ -4,6 +4,7 @@ use axum::{
 };
 use url::{Host, Url};
 
+use crate::AuthScheme;
 use crate::error::BearerError;
 
 /// The `realm`, `scope` and `resource_metadata` attributes shared by every challenge of one resource.
@@ -12,6 +13,9 @@ pub struct Challenge {
     realm: Option<String>,
     scope: Vec<String>,
     resource_metadata: Option<Url>,
+    /// Set by `BearerConfig::with_dpop`.
+    #[cfg(feature = "dpop")]
+    pub(crate) dpop: crate::DpopMode,
 }
 
 /// Why a [`Challenge`] setting was rejected.
@@ -105,25 +109,105 @@ impl Challenge {
         Ok(self)
     }
 
-    /// The `WWW-Authenticate` value for `error`.
+    /// The `WWW-Authenticate` value for `error`: the Bearer challenge.
     ///
     /// Attributes are `realm`, `error`, `error_description`, `scope` and `resource_metadata`, in
     /// that order; attributes that are not set or do not apply are left out. `scope` is the list
     /// set with [`with_scope`](Self::with_scope) for a 401 (`Missing`, `InvalidToken`), `required`
     /// for a 403, and absent for a 400.
+    ///
+    /// This is the only challenge when DPoP is not enabled. Use
+    /// [`header_values`](Self::header_values) to get the challenges of the DPoP mode too.
     pub fn header_value(&self, error: &BearerError) -> HeaderValue {
+        self.render("Bearer", error, true, false)
+    }
+
+    /// Every `WWW-Authenticate` value for `error`, as the DPoP mode of the resource requires.
+    ///
+    /// Without DPoP (the default, or without the `dpop` feature) this is
+    /// [`header_value`](Self::header_value) alone. With `DpopMode::Allowed` there are two, `Bearer`
+    /// and `DPoP`; with `DpopMode::Required` only `DPoP`. The `DPoP` challenge ends with
+    /// `algs="ES256 RS256"`. `error` and `error_description` are put on the challenge of `scheme`
+    /// only (on `DPoP` in `Required` mode whatever `scheme` is), and nowhere for
+    /// [`BearerError::Missing`]. `realm`, `scope` and `resource_metadata` are on every challenge.
+    pub fn header_values(&self, error: &BearerError, scheme: AuthScheme) -> Vec<HeaderValue> {
+        #[cfg(feature = "dpop")]
+        {
+            use crate::DpopMode;
+            let algs = true;
+            match self.dpop {
+                DpopMode::Disabled => {}
+                DpopMode::Allowed => {
+                    return vec![
+                        self.render("Bearer", error, scheme == AuthScheme::Bearer, false),
+                        self.render("DPoP", error, scheme == AuthScheme::Dpop, algs),
+                    ];
+                }
+                DpopMode::Required => {
+                    return vec![self.render("DPoP", error, true, algs)];
+                }
+            }
+        }
+        let _ = scheme;
+        vec![self.header_value(error)]
+    }
+
+    /// The whole response: `error.status()`, an empty body, `WWW-Authenticate` (one header per
+    /// value of [`header_values`](Self::header_values)) and `Cache-Control: no-store`.
+    pub fn response_for(&self, error: &BearerError, scheme: AuthScheme) -> Response {
+        let mut response = Response::new(axum::body::Body::empty());
+        *response.status_mut() = error.status();
+        let headers = response.headers_mut();
+        for value in self.header_values(error, scheme) {
+            headers.append(header::WWW_AUTHENTICATE, value);
+        }
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        response
+    }
+
+    /// The whole response with the Bearer challenge: `error.status()`, an empty body,
+    /// `WWW-Authenticate` and `Cache-Control: no-store`.
+    pub fn response(&self, error: &BearerError) -> Response {
+        let mut response = Response::new(axum::body::Body::empty());
+        *response.status_mut() = error.status();
+        let headers = response.headers_mut();
+        headers.insert(header::WWW_AUTHENTICATE, self.header_value(error));
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        response
+    }
+
+    /// One challenge. `error` shapes `scope`; `with_error` puts `error` and `error_description`
+    /// on it; `algs` adds the `DPoP` `algs` attribute.
+    fn render(
+        &self,
+        scheme: &str,
+        error: &BearerError,
+        with_error: bool,
+        algs: bool,
+    ) -> HeaderValue {
         let mut attrs: Vec<String> = Vec::new();
         if let Some(realm) = &self.realm {
             attrs.push(format!("realm=\"{realm}\""));
         }
-        if let Some(code) = error.code() {
-            attrs.push(format!("error=\"{code}\""));
+        if with_error {
+            if let Some(code) = error.code() {
+                attrs.push(format!("error=\"{code}\""));
+            }
+            if let Some(description) = error.description() {
+                attrs.push(format!("error_description=\"{description}\""));
+            }
         }
-        if let Some(description) = error.description() {
-            attrs.push(format!("error_description=\"{description}\""));
-        }
+        // The scheme that did not fail is challenged as if no credential had come.
+        let error = if with_error {
+            error
+        } else {
+            &BearerError::Missing
+        };
         match error {
-            BearerError::Missing | BearerError::InvalidToken => {
+            BearerError::Missing
+            | BearerError::InvalidToken
+            | BearerError::InvalidDpopProof
+            | BearerError::UseDpopNonce => {
                 if !self.scope.is_empty() {
                     attrs.push(format!("scope=\"{}\"", self.scope.join(" ")));
                 }
@@ -144,23 +228,22 @@ impl Challenge {
         if let Some(url) = &self.resource_metadata {
             attrs.push(format!("resource_metadata=\"{}\"", url.as_str()));
         }
+        #[cfg(feature = "dpop")]
+        if algs {
+            let names: Vec<&str> = komainu_jose::dpop::DPOP_ALGORITHMS
+                .iter()
+                .map(|a| a.as_str())
+                .collect();
+            attrs.push(format!("algs=\"{}\"", names.join(" ")));
+        }
+        #[cfg(not(feature = "dpop"))]
+        let _ = algs;
         let value = if attrs.is_empty() {
-            "Bearer".to_owned()
+            scheme.to_owned()
         } else {
-            format!("Bearer {}", attrs.join(", "))
+            format!("{scheme} {}", attrs.join(", "))
         };
         HeaderValue::from_str(&value).expect("all parts are printable ASCII")
-    }
-
-    /// The whole response: `error.status()`, an empty body, `WWW-Authenticate` and
-    /// `Cache-Control: no-store`.
-    pub fn response(&self, error: &BearerError) -> Response {
-        let mut response = Response::new(axum::body::Body::empty());
-        *response.status_mut() = error.status();
-        let headers = response.headers_mut();
-        headers.insert(header::WWW_AUTHENTICATE, self.header_value(error));
-        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        response
     }
 }
 

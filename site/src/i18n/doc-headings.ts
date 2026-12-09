@@ -9,6 +9,27 @@ const ja: Record<string, string> = {
   'Dynamic client registration': '動的クライアント登録',
   'Client ID metadata documents': 'Client ID Metadata Document',
   'A signed JWT answer': '署名付き JWT のレスポンス',
+  'An encrypted JWT answer': '暗号化した JWT のレスポンス',
+  'Encrypted access tokens': '暗号化したアクセストークン',
+
+  // docs/credential-issuance.md
+  '2. Before you start': '2. 始める前に',
+  '3. Issuer keys and certificates': '3. 発行者の鍵と証明書',
+  '4. Configure the Credential Issuer': '4. Credential Issuer を設定する',
+  '5. Store the claims': '5. クレームを保存する',
+  '6. Register the wallet': '6. ウォレットを登録する',
+  '7. Issue a Credential': '7. Credential を発行する',
+  '8. Start from a Credential Offer': '8. Credential Offer から始める',
+  'Batch issuance': 'バッチ発行',
+  'Deferred issuance': '遅延発行',
+  Notification: 'Notification',
+  'Token Status List': 'Token Status List',
+  'Key Attestation': 'Key Attestation',
+  'Issuance time': '発行時刻',
+
+  // docs/credential-issuance.md の「10. Encrypt Credential Requests and Responses」の中
+  'On the server': 'サーバーで',
+  'In a library': 'ライブラリーで',
 
   // docs/mcp.md
   '1. Overview': '1. 概要',
@@ -25,6 +46,11 @@ const ja: Record<string, string> = {
   Configuration: '設定',
   'Known limits': '既知の制限',
   Limits: '制限',
+
+  // docs/security/haip.md
+  'Pinned drafts': '固定された draft の版',
+  'Combined Issuance': 'Combined Issuance',
+  'FAPI 2.0': 'FAPI 2.0',
 
   // docs/security/mcp-authorization.md
   'Authorization server': '認可サーバー',
@@ -59,6 +85,28 @@ const ja: Record<string, string> = {
   'Logout and CSRF': 'ログアウトと CSRF',
   '§4.13: forwarded headers': '§4.13: Forwarded ヘッダー',
   'Audience restriction': 'audience の制限',
+
+  // docs/security/status-list.md
+  'Compressing the response (§8.2)': 'レスポンスの圧縮（§8.2）',
+
+  // docs/security/rfc9126.md、rfc9396.md、rfc9449.md
+  'Where komainu is stricter than the RFC': 'komainu が RFC より厳密な点',
+  'Single use': '1 回限りの使用',
+  'Requiring PAR': 'PAR を必須にする',
+  'Numbers and key order': '数値とキーの順序',
+  'Locations and the audience': 'locations と audience',
+  'Where DPoP applies': 'DPoP が適用される範囲',
+  'Out of scope': '対象外',
+
+  // docs/security/rfc7800.md、rfc9278.md
+  'What komainu reads': 'komainu が読む内容',
+  'Not read: §3.3 and §3.4': '読まない項目: §3.3 と §3.4',
+  'Audience (§4)': 'audience（§4）',
+  'A token with cnf is not a Bearer token': 'cnf を持つトークンは Bearer トークンではない',
+  'Issuing cnf': 'cnf の発行',
+  'The form of the URI (§3)': 'URI の形（§3）',
+  'SHA-256 (§5)': 'SHA-256（§5）',
+  'Several public keys per private key (§7.1)': '1 つの秘密鍵に複数の公開鍵（§7.1）',
 };
 
 /** docs の見出しを `lang` で表示する文言にする。英語はそのまま返す。 */

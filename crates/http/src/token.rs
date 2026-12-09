@@ -4,15 +4,19 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use komainu_application::{GRANT_TYPE_JWT_BEARER, RequestContext, TokenError, TokenRequest};
+
 use serde::Serialize;
 
-use crate::client_auth::client_authentication;
+use crate::client_auth::client_authentication_with_extensions;
 use crate::cors;
+use crate::dpop::{add_nonce_headers, proof_header};
 use crate::form::{is_form_content_type, split_client_credentials};
 use crate::metrics::count_token_request;
 use crate::middleware::Ctx;
 use crate::oauth_error::{apply_headers, token_error_response, token_headers};
 use crate::state::AppState;
+
+const GRANT_TYPE_PRE_AUTHORIZED_CODE: &str = "urn:ietf:params:oauth:grant-type:pre-authorized_code";
 
 #[derive(Serialize)]
 struct TokenBody {
@@ -22,6 +26,8 @@ struct TokenBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     refresh_token: Option<String>,
     scope: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authorization_details: Option<serde_json::Value>,
 }
 
 fn grant_type_label(grant_type: Option<&str>) -> &'static str {
@@ -30,6 +36,7 @@ fn grant_type_label(grant_type: Option<&str>) -> &'static str {
         Some("client_credentials") => "client_credentials",
         Some("refresh_token") => "refresh_token",
         Some(GRANT_TYPE_JWT_BEARER) => "jwt_bearer",
+        Some(GRANT_TYPE_PRE_AUTHORIZED_CODE) => "pre_authorized_code",
         _ => "other",
     }
 }
@@ -51,6 +58,7 @@ pub(crate) async fn token(
 ) -> Response {
     let origin = cors::request_origin(&headers);
     let (mut response, client_id) = token_inner(&state, &ctx, &headers, &body).await;
+    add_nonce_headers(&state.token, &mut response);
     cors::apply(&state.token, origin, client_id, &mut response).await;
     response
 }
@@ -66,16 +74,27 @@ async fn token_inner(
         return (failure("other", &TokenError::InvalidRequest), None);
     }
     let (credentials, rest) = split_client_credentials(body);
-    let request = TokenRequest::from_pairs(rest);
+    let mut request = TokenRequest::from_pairs(rest.clone())
+        .without_extension_parameters(&state.extension_credential_names.parameters);
     let label = grant_type_label(request.grant_type.as_deref());
     let Some(credentials) = credentials else {
         return (failure(label, &TokenError::InvalidRequest), None);
     };
-    let authentication = match client_authentication(headers, credentials) {
+    let authentication = match client_authentication_with_extensions(
+        headers,
+        credentials,
+        &rest,
+        &state.extension_credential_names,
+    ) {
         Ok(authentication) => authentication,
         Err(error) => return (failure(label, &error), None),
     };
     let client_id = cors::public_client_id(&authentication);
+    match proof_header(headers) {
+        Ok(Some(proof)) => request = request.with_dpop_proof(proof.to_owned()),
+        Ok(None) => {}
+        Err(()) => return (failure(label, &TokenError::InvalidDpopProof), client_id),
+    }
     let response = match state.token.exchange(ctx, authentication, request).await {
         Ok(response) => {
             count_token_request(label, "success");
@@ -87,6 +106,8 @@ async fn token_inner(
                     .refresh_token
                     .map(|token| token.expose().to_owned()),
                 scope: response.scope.to_string(),
+                authorization_details: (!response.authorization_details.is_empty())
+                    .then(|| response.authorization_details.to_json()),
             };
             let mut http = Json(body).into_response();
             apply_headers(&mut http, token_headers());

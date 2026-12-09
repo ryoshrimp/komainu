@@ -1,0 +1,8 @@
+[
+    {
+        "test-name": "oid4vci-1_0-issuer-metadata-test-signed",
+        "variant": "*",
+        "configuration-filename": "*",
+        "comment": "komainu serves unsigned Credential Issuer metadata: signed_metadata is optional (OpenID4VCI 1.0 section 12.2.3) and not implemented."
+    }
+]

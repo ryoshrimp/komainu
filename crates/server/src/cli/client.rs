@@ -6,22 +6,25 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use komainu::application::{AdminService, ListPage, RegisterClient};
 use komainu::domain::{
-    AccessTokenFormat, ClientId, ClientKeys, ClientName, ClientType, ClientUpdate, GrantType,
-    JwksDocument, JwksUri, Origin, RedirectUri, ResourceUri, ScopeSet, SigningAlgorithm,
-    TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientName, ClientType,
+    ClientUpdate, GrantType, JweSettings, JwksDocument, JwksUri, Origin, RedirectUri, ResourceUri,
+    ScopeSet, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 
 use super::admin_exit;
 use super::output::{self, OutputFormat};
+use super::resource_server::{Alg, Enc};
 use crate::Exit;
 use crate::wiring::background_context;
 
 const CLIENT_TYPES: [&str; 2] = ["confidential", "public"];
-const AUTH_METHODS: [&str; 4] = [
+const AUTH_METHODS: [&str; 6] = [
     "client_secret_basic",
     "client_secret_post",
     "private_key_jwt",
     "none",
+    "attest_jwt_client_auth",
+    "attest_jwt_client_auth_dpop",
 ];
 const ACCESS_TOKEN_FORMATS: [&str; 2] = ["opaque", "jwt"];
 const ACCESS_TOKEN_ALGS: [&str; 2] = ["RS256", "ES256"];
@@ -73,9 +76,14 @@ pub struct CreateArgs {
     name: String,
     #[arg(long = "type", value_parser = CLIENT_TYPES, default_value = "confidential")]
     client_type: String,
-    /// Default: client_secret_basic for confidential clients, none for public clients.
+    /// Default: client_secret_basic for confidential clients, none for public clients. The
+    /// attest_jwt_client_auth methods work only when `[wallet_attestation]` is set.
     #[arg(long, value_parser = AUTH_METHODS)]
     auth_method: Option<String>,
+    /// The client_id. Default: a new UUID. A wallet using attest_jwt_client_auth registers its
+    /// own identifier here, which may be a URL.
+    #[arg(long = "client-id")]
+    client_id: Option<String>,
     #[arg(long = "redirect-uri", value_name = "URI")]
     redirect_uris: Vec<String>,
     #[arg(long = "allowed-origin", value_name = "ORIGIN")]
@@ -90,6 +98,10 @@ pub struct CreateArgs {
     /// Resource servers this client may request (RFC 8707); also the aud of JWT access tokens.
     #[arg(long = "access-token-audience", value_name = "URI")]
     access_token_audiences: Vec<String>,
+    /// `authorization_details` types (RFC 9396) the client may use, space separated. Each must
+    /// be a type the server supports.
+    #[arg(long, value_name = "TYPES")]
+    authorization_details_types: Option<String>,
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "RS256")]
     access_token_signing_alg: String,
     /// Default: authorization_code.
@@ -113,10 +125,23 @@ pub struct CreateArgs {
     /// Algorithm for signing JWT introspection responses (RFC 9701).
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "RS256")]
     introspection_signed_response_alg: String,
-    /// JWK Set file with the public keys (private_key_jwt).
+    /// Encrypt JWT introspection responses with this JWE `alg` (RFC 9701 §5). Needs
+    /// --introspection-encrypted-response-enc and --jwks-file or --jwks-uri.
+    #[arg(long, value_enum, requires = "introspection_encrypted_response_enc")]
+    introspection_encrypted_response_alg: Option<Alg>,
+    /// The JWE `enc` for encrypted introspection responses.
+    #[arg(long, value_enum, requires = "introspection_encrypted_response_alg")]
+    introspection_encrypted_response_enc: Option<Enc>,
+    /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`).
+    #[arg(long, value_name = "true|false")]
+    dpop_bound_access_tokens: Option<bool>,
+    /// Require the client to push its authorization requests to /par (RFC 9126).
+    #[arg(long)]
+    require_pushed_authorization_requests: bool,
+    /// JWK Set file with the public keys (private_key_jwt, or encrypted introspection responses).
     #[arg(long, value_name = "PATH", conflicts_with = "jwks_uri")]
     jwks_file: Option<PathBuf>,
-    /// URL of the client's JWK Set (private_key_jwt).
+    /// URL of the client's JWK Set (private_key_jwt, or encrypted introspection responses).
     #[arg(long, value_name = "URL")]
     jwks_uri: Option<String>,
     #[arg(long, value_enum, default_value = "text")]
@@ -171,6 +196,10 @@ pub struct UpdateArgs {
     /// Remove all access token audiences.
     #[arg(long)]
     clear_access_token_audiences: bool,
+    /// Replaces the `authorization_details` types (RFC 9396) the client may use, space separated.
+    /// An empty string removes them all.
+    #[arg(long, value_name = "TYPES")]
+    authorization_details_types: Option<String>,
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
     access_token_signing_alg: Option<String>,
     #[arg(long = "grant-type", value_parser = GRANT_TYPES)]
@@ -183,6 +212,8 @@ pub struct UpdateArgs {
     skip_consent: Option<bool>,
     #[arg(long, value_name = "true|false")]
     introspection_allowed: Option<bool>,
+    #[arg(long, value_name = "true|false")]
+    require_pushed_authorization_requests: Option<bool>,
     /// Replaces the resource servers this introspection client may introspect tokens for.
     #[arg(
         long = "introspection-resource",
@@ -196,12 +227,35 @@ pub struct UpdateArgs {
     /// Algorithm for signing JWT introspection responses (RFC 9701).
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
     introspection_signed_response_alg: Option<String>,
+    /// Encrypt JWT introspection responses with this JWE `alg` (RFC 9701 §5). Needs
+    /// --introspection-encrypted-response-enc and keys (--jwks-file, --jwks-uri or already set).
+    #[arg(
+        long,
+        value_enum,
+        requires = "introspection_encrypted_response_enc",
+        conflicts_with = "no_introspection_encryption"
+    )]
+    introspection_encrypted_response_alg: Option<Alg>,
+    /// The JWE `enc` for encrypted introspection responses.
+    #[arg(
+        long,
+        value_enum,
+        requires = "introspection_encrypted_response_alg",
+        conflicts_with = "no_introspection_encryption"
+    )]
+    introspection_encrypted_response_enc: Option<Enc>,
+    /// Stop encrypting introspection responses. A secret-authenticated client also loses its keys.
+    #[arg(long)]
+    no_introspection_encryption: bool,
+    /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`).
+    #[arg(long, value_name = "true|false")]
+    dpop_bound_access_tokens: Option<bool>,
     #[arg(long, value_parser = AUTH_METHODS)]
     auth_method: Option<String>,
-    /// JWK Set file with the public keys (private_key_jwt).
+    /// JWK Set file with the public keys (private_key_jwt, or encrypted introspection responses).
     #[arg(long, value_name = "PATH", conflicts_with = "jwks_uri")]
     jwks_file: Option<PathBuf>,
-    /// URL of the client's JWK Set (private_key_jwt).
+    /// URL of the client's JWK Set (private_key_jwt, or encrypted introspection responses).
     #[arg(long, value_name = "URL")]
     jwks_uri: Option<String>,
     #[arg(long, value_enum, default_value = "text")]
@@ -227,6 +281,17 @@ fn client_keys(
     Ok(None)
 }
 
+/// The `alg` and `enc` of the two options (clap makes them come together).
+fn introspection_encryption(alg: Option<Alg>, enc: Option<Enc>) -> Option<JweSettings> {
+    match (alg, enc) {
+        (Some(alg), Some(enc)) => Some(JweSettings {
+            alg: alg.into(),
+            enc: enc.into(),
+        }),
+        _ => None,
+    }
+}
+
 fn parse<T: std::str::FromStr<Err = komainu::domain::DomainError>>(value: &str) -> Result<T, Exit> {
     value.parse().map_err(Exit::usage)
 }
@@ -242,6 +307,13 @@ fn scopes(value: &str) -> Result<ScopeSet, Exit> {
     } else {
         ScopeSet::parse(value).map_err(Exit::usage)
     }
+}
+
+fn detail_types(value: &str) -> Result<Vec<AuthorizationDetailType>, Exit> {
+    value
+        .split_whitespace()
+        .map(|t| AuthorizationDetailType::try_new(t).map_err(Exit::usage))
+        .collect()
 }
 
 fn redirect_uris(values: &[String]) -> Result<Vec<RedirectUri>, Exit> {
@@ -266,7 +338,10 @@ fn resource_uris(values: &[String]) -> Result<Vec<ResourceUri>, Exit> {
 }
 
 fn grant_types(values: &[String]) -> Result<BTreeSet<GrantType>, Exit> {
-    values.iter().map(|value| parse(value)).collect()
+    values
+        .iter()
+        .map(|value| GrantType::parse_builtin(value).map_err(Exit::usage))
+        .collect()
 }
 
 pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exit> {
@@ -275,7 +350,9 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
         ClientCommand::Create(args) => {
             let client_type: ClientType = parse(&args.client_type)?;
             let auth_method = match &args.auth_method {
-                Some(value) => parse(value)?,
+                Some(value) => value
+                    .parse::<TokenEndpointAuthMethod>()
+                    .map_err(Exit::usage)?,
                 None => match client_type {
                     ClientType::Confidential => TokenEndpointAuthMethod::ClientSecretBasic,
                     ClientType::Public => TokenEndpointAuthMethod::None,
@@ -288,13 +365,18 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
             };
             let keys = client_keys(args.jwks_file.as_ref(), args.jwks_uri.as_ref())?;
             let private_key_jwt = auth_method == TokenEndpointAuthMethod::PrivateKeyJwt;
-            if private_key_jwt != keys.is_some() {
+            let introspection_encryption = introspection_encryption(
+                args.introspection_encrypted_response_alg,
+                args.introspection_encrypted_response_enc,
+            );
+            if (private_key_jwt || introspection_encryption.is_some()) != keys.is_some() {
                 return Err(Exit::new(
                     2,
-                    "exactly one of --jwks-file and --jwks-uri is required with, and only allowed with, --auth-method private_key_jwt",
+                    "exactly one of --jwks-file and --jwks-uri is required with, and only allowed with, --auth-method private_key_jwt or --introspection-encrypted-response-alg",
                 ));
             }
             let input = RegisterClient {
+                client_id: args.client_id.as_deref().map(client_id).transpose()?,
                 name: ClientName::try_new(args.name).map_err(Exit::usage)?,
                 client_type,
                 auth_method,
@@ -308,6 +390,9 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 frame_ancestors: origins(&args.frame_ancestors)?,
                 access_token_format: parse::<AccessTokenFormat>(&args.access_token_format)?,
                 access_token_audiences: resource_uris(&args.access_token_audiences)?,
+                authorization_details_types: detail_types(
+                    args.authorization_details_types.as_deref().unwrap_or(""),
+                )?,
                 access_token_signing_alg: parse::<SigningAlgorithm>(
                     &args.access_token_signing_alg,
                 )?,
@@ -315,7 +400,10 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 introspection_signed_response_alg: parse::<SigningAlgorithm>(
                     &args.introspection_signed_response_alg,
                 )?,
+                introspection_encryption,
                 introspection_resources: resource_uris(&args.introspection_resources)?,
+                dpop_bound_access_tokens: args.dpop_bound_access_tokens.unwrap_or(false),
+                require_pushed_authorization_requests: args.require_pushed_authorization_requests,
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -367,7 +455,11 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 allowed_scopes: args.scope.as_deref().map(scopes).transpose()?,
                 default_scopes: args.default_scope.as_deref().map(scopes).transpose()?,
                 skip_consent: args.skip_consent,
-                auth_method: args.auth_method.as_deref().map(parse).transpose()?,
+                auth_method: args
+                    .auth_method
+                    .as_deref()
+                    .map(|v| v.parse::<TokenEndpointAuthMethod>().map_err(Exit::usage))
+                    .transpose()?,
                 keys: client_keys(args.jwks_file.as_ref(), args.jwks_uri.as_ref())?,
                 allowed_origins: if args.clear_allowed_origins {
                     Some(Vec::new())
@@ -395,6 +487,11 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 } else {
                     Some(resource_uris(&args.access_token_audiences)?)
                 },
+                authorization_details_types: args
+                    .authorization_details_types
+                    .as_deref()
+                    .map(detail_types)
+                    .transpose()?,
                 access_token_signing_alg: args
                     .access_token_signing_alg
                     .as_deref()
@@ -406,6 +503,15 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     .as_deref()
                     .map(parse::<SigningAlgorithm>)
                     .transpose()?,
+                introspection_encryption: if args.no_introspection_encryption {
+                    Some(None)
+                } else {
+                    introspection_encryption(
+                        args.introspection_encrypted_response_alg,
+                        args.introspection_encrypted_response_enc,
+                    )
+                    .map(Some)
+                },
                 introspection_resources: if args.clear_introspection_resources {
                     Some(Vec::new())
                 } else if args.introspection_resources.is_empty() {
@@ -413,6 +519,8 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 } else {
                     Some(resource_uris(&args.introspection_resources)?)
                 },
+                dpop_bound_access_tokens: args.dpop_bound_access_tokens,
+                require_pushed_authorization_requests: args.require_pushed_authorization_requests,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

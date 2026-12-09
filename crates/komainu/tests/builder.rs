@@ -110,6 +110,8 @@ mod flow {
             .register_client(
                 &ctx(),
                 RegisterClient {
+                    client_id: None,
+                    authorization_details_types: Vec::new(),
                     name: ClientName::try_new("Example App".to_owned()).unwrap(),
                     client_type: ClientType::Confidential,
                     auth_method: TokenEndpointAuthMethod::ClientSecretPost,
@@ -126,7 +128,10 @@ mod flow {
                     access_token_signing_alg: SigningAlgorithm::Rs256,
                     introspection_allowed: false,
                     introspection_signed_response_alg: SigningAlgorithm::Rs256,
+                    introspection_encryption: None,
                     introspection_resources: Vec::new(),
+                    dpop_bound_access_tokens: false,
+                    require_pushed_authorization_requests: false,
                 },
             )
             .await
@@ -732,5 +737,244 @@ mod metadata_document_without_reqwest {
             .err()
             .unwrap();
         assert!(matches!(error, BuildError::MissingMetadataDocumentFetcher));
+    }
+}
+
+mod authorization_details {
+    use std::sync::Arc;
+
+    use komainu::application::{
+        ApplicationConfig, AuthorizationDetailTypeDefinition, ClientMetadataDocumentPolicy,
+        ConfiguredAuthorizationDetailsPolicy, RegistrationMode, RegistrationPolicy,
+    };
+    use komainu::domain::AuthorizationDetailType;
+    use komainu::{BuildError, Komainu, KomainuBuilder};
+    use komainu_testkit::InMemoryUnitOfWorkFactory;
+
+    fn kind(value: &str) -> AuthorizationDetailType {
+        AuthorizationDetailType::try_new(value).unwrap()
+    }
+
+    fn definition(value: &str) -> AuthorizationDetailTypeDefinition {
+        AuthorizationDetailTypeDefinition {
+            detail_type: kind(value),
+            description: "described".to_owned(),
+        }
+    }
+
+    fn builder() -> KomainuBuilder {
+        let builder = Komainu::builder().store(InMemoryUnitOfWorkFactory::new());
+        #[cfg(not(feature = "std"))]
+        let builder = super::no_std_parts(builder);
+        #[cfg(feature = "http")]
+        let builder = builder
+            .http_config(komainu::http::HttpConfig::new("https://auth.example.com").unwrap());
+        builder
+    }
+
+    fn config() -> ApplicationConfig {
+        ApplicationConfig::new("https://auth.example.com")
+            .with_authorization_details_types(vec![definition("payment")])
+    }
+
+    fn unsupported(error: Option<BuildError>) -> String {
+        match error {
+            Some(BuildError::UnsupportedAuthorizationDetailsType(value)) => value,
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn allowed_types_within_the_configured_types_build() {
+        let config = config()
+            .with_registration(
+                RegistrationPolicy::new(RegistrationMode::Open)
+                    .with_allowed_authorization_details_types(vec![kind("payment")]),
+            )
+            .with_client_metadata_document(
+                ClientMetadataDocumentPolicy::new(false)
+                    .with_allowed_authorization_details_types(Vec::new()),
+            );
+        builder().application_config(config).build().unwrap();
+    }
+
+    #[test]
+    fn unsupported_registration_type_is_rejected() {
+        let config = config().with_registration(
+            RegistrationPolicy::new(RegistrationMode::Open)
+                .with_allowed_authorization_details_types(vec![kind("payment"), kind("other")]),
+        );
+        let error = builder().application_config(config).build().err();
+        assert_eq!(unsupported(error), "other");
+    }
+
+    #[test]
+    fn unsupported_client_metadata_document_type_is_rejected() {
+        let config = config().with_client_metadata_document(
+            ClientMetadataDocumentPolicy::new(false)
+                .with_allowed_authorization_details_types(vec![kind("other")]),
+        );
+        let error = builder().application_config(config).build().err();
+        assert_eq!(unsupported(error), "other");
+    }
+
+    #[test]
+    fn a_given_policy_replaces_the_configured_types() {
+        let policy = Arc::new(ConfiguredAuthorizationDetailsPolicy::new(vec![definition(
+            "other",
+        )]));
+        let config = config().with_registration(
+            RegistrationPolicy::new(RegistrationMode::Open)
+                .with_allowed_authorization_details_types(vec![kind("other")]),
+        );
+        builder()
+            .application_config(config.clone())
+            .authorization_details_policy(policy)
+            .build()
+            .unwrap();
+        // Without it, "other" is not among the configured types.
+        let error = builder().application_config(config).build().err();
+        assert_eq!(unsupported(error), "other");
+    }
+}
+
+mod extensions {
+    use std::sync::Arc;
+
+    use komainu::application::ClientAuthVerified;
+    use komainu::application::port::BoxFuture;
+    use komainu::{
+        BuildError, ClientAuthRejection, ClientAuthRequest, CredentialNames, ExtensionClientAuth,
+        ExtensionGrant, ExtensionGrantRequest, GrantDecision, GrantRejection, Komainu,
+        PresentedClientCredentials,
+    };
+    use komainu_testkit::InMemoryUnitOfWorkFactory;
+
+    struct Grant(&'static str);
+    impl ExtensionGrant for Grant {
+        fn grant_type(&self) -> &str {
+            self.0
+        }
+        fn handle<'a>(
+            &'a self,
+            _: ExtensionGrantRequest<'a>,
+        ) -> BoxFuture<'a, Result<GrantDecision, GrantRejection>> {
+            Box::pin(async { Err(GrantRejection::InvalidGrant) })
+        }
+    }
+
+    struct Auth(&'static str);
+    impl ExtensionClientAuth for Auth {
+        fn method(&self) -> &str {
+            self.0
+        }
+        fn credential_names(&self) -> CredentialNames {
+            CredentialNames::default()
+        }
+        fn identify(&self, _: &PresentedClientCredentials) -> Option<String> {
+            None
+        }
+        fn verify<'a>(
+            &'a self,
+            _: ClientAuthRequest<'a>,
+        ) -> BoxFuture<'a, Result<ClientAuthVerified, ClientAuthRejection>> {
+            Box::pin(async { Ok(ClientAuthVerified::new()) })
+        }
+    }
+
+    fn builder() -> komainu::KomainuBuilder {
+        let builder = Komainu::builder().store(InMemoryUnitOfWorkFactory::new());
+        #[cfg(feature = "http")]
+        let builder = builder
+            .http_config(komainu::http::HttpConfig::new("https://auth.example.com").unwrap());
+        #[cfg(not(feature = "std"))]
+        let builder = {
+            use komainu_testkit::{FixedClock, PlainPasswordHasher, SequenceRandom};
+            builder
+                .clock(Arc::new(FixedClock::new(time::OffsetDateTime::UNIX_EPOCH)))
+                .random(Arc::new(SequenceRandom::default()))
+                .password_hasher(Arc::new(PlainPasswordHasher))
+        };
+        builder
+    }
+
+    fn invalid(b: komainu::KomainuBuilder) -> bool {
+        matches!(b.build().err(), Some(BuildError::InvalidExtension { .. }))
+    }
+
+    #[test]
+    fn valid_extensions_build() {
+        let b = builder()
+            .grant_handler(Arc::new(Grant("urn:example:grant:a")))
+            .client_auth_method(Arc::new(Auth("attest_jwt")));
+        assert!(b.build().is_ok());
+    }
+
+    #[test]
+    fn invalid_extensions_are_refused() {
+        assert!(invalid(
+            builder().grant_handler(Arc::new(Grant("refresh_token")))
+        ));
+        assert!(invalid(
+            builder().grant_handler(Arc::new(Grant("not a uri")))
+        ));
+        assert!(invalid(builder().grant_handler(Arc::new(Grant("plain")))));
+        assert!(invalid(builder().grant_handler(Arc::new(Grant(
+            "urn:ietf:params:oauth:grant-type:pre-authorized_code"
+        )))));
+        assert!(invalid(
+            builder()
+                .grant_handler(Arc::new(Grant("urn:example:grant:a")))
+                .grant_handler(Arc::new(Grant("urn:example:grant:a")))
+        ));
+        assert!(invalid(
+            builder().client_auth_method(Arc::new(Auth("none")))
+        ));
+        assert!(invalid(
+            builder()
+                .client_auth_method(Arc::new(Auth("a")))
+                .client_auth_method(Arc::new(Auth("a")))
+        ));
+    }
+
+    /// Claims the given credential names.
+    struct Names(
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+    );
+    impl ExtensionClientAuth for Names {
+        fn method(&self) -> &str {
+            self.0
+        }
+        fn credential_names(&self) -> CredentialNames {
+            CredentialNames::new(
+                self.1.iter().map(|s| (*s).to_owned()).collect(),
+                self.2.iter().map(|s| (*s).to_owned()).collect(),
+            )
+        }
+        fn identify(&self, _: &PresentedClientCredentials) -> Option<String> {
+            None
+        }
+        fn verify<'a>(
+            &'a self,
+            _: ClientAuthRequest<'a>,
+        ) -> BoxFuture<'a, Result<ClientAuthVerified, ClientAuthRejection>> {
+            Box::pin(async { Ok(ClientAuthVerified::new()) })
+        }
+    }
+
+    #[test]
+    fn credential_names_of_builtin_methods_are_refused() {
+        assert!(invalid(builder().client_auth_method(Arc::new(Names(
+            "m",
+            &[],
+            &["client_secret"]
+        )))));
+        assert!(invalid(builder().client_auth_method(Arc::new(Names(
+            "m",
+            &["Authorization"],
+            &[]
+        )))));
     }
 }

@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use komainu_domain::{
     AggregateRoot, AuthorizationCode, AuthorizationCodeEvent, AuthorizationRequest,
     AuthorizationRequestEvent, Client, ClientEvent, ClientId, Consent, ConsentEvent, Grant,
-    GrantEvent, IssuerEvent, RefreshToken, RefreshTokenEvent, RevocationReason, Subject,
-    TrustedIssuer, User, UserEvent,
+    GrantEvent, IssuerEvent, PreAuthorizedCode, PreAuthorizedCodeEvent, RefreshToken,
+    RefreshTokenEvent, RevocationReason, Subject, TrustedIssuer, User, UserEvent,
 };
 
 use crate::audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
@@ -206,11 +206,24 @@ pub(crate) fn grant_events(
         .collect()
 }
 
+/// The `type`s of `details` as one audit value: sorted, without duplicates, space separated.
+/// Empty when there is no element. The elements themselves are never audited.
+pub(crate) fn details_types(details: &komainu_domain::AuthorizationDetails) -> String {
+    details
+        .types()
+        .iter()
+        .map(|t| t.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(crate) fn request_events(
     deps: &Dependencies,
     ctx: &RequestContext,
     request: &mut AuthorizationRequest,
 ) -> Vec<AuditEvent> {
+    let types = details_types(request.authorization_details());
+    let has_issuer_state = request.issuer_state().is_some();
     request
         .pull_events()
         .into_iter()
@@ -241,10 +254,21 @@ pub(crate) fn request_events(
                     scope,
                 ),
             };
-            audit_event(deps, ctx, kind, outcome, AuditActor::User)
+            let event = audit_event(deps, ctx, kind, outcome, AuditActor::User)
                 .client(&client_id)
                 .subject(&subject)
-                .detail("scope", scope.to_string())
+                .detail("scope", scope.to_string());
+            let event = if kind == AuditKind::AuthorizationApproved && !types.is_empty() {
+                event.detail("authorization_details_types", types.clone())
+            } else {
+                event
+            };
+            // The value is never audited, only that there was one.
+            if kind == AuditKind::AuthorizationApproved && has_issuer_state {
+                event.detail("issuer_state_present", "true")
+            } else {
+                event
+            }
         })
         .collect()
 }
@@ -293,6 +317,79 @@ pub(crate) fn code_events(
         .collect()
 }
 
+/// `Redeemed` is folded into `token.issued`. The failure count of `tx_code` is audited
+/// as `pre_authorized_code.tx_code_failed`; a lock adds `locked`.
+pub(crate) fn pre_authorized_code_events(
+    deps: &Dependencies,
+    ctx: &RequestContext,
+    code: &mut PreAuthorizedCode,
+) -> Vec<AuditEvent> {
+    let mut events = Vec::new();
+    for event in code.pull_events() {
+        match event {
+            PreAuthorizedCodeEvent::Issued {
+                subject, client_id, ..
+            } => {
+                let audit = audit_event(
+                    deps,
+                    ctx,
+                    AuditKind::PreAuthorizedCodeIssued,
+                    AuditOutcome::Success,
+                    AuditActor::System,
+                )
+                .subject(&subject);
+                events.push(match client_id {
+                    Some(id) => audit.client(&id),
+                    None => audit,
+                });
+            }
+            PreAuthorizedCodeEvent::Replayed {
+                subject,
+                client_id,
+                grant_id,
+                ..
+            } => events.push(
+                audit_event(
+                    deps,
+                    ctx,
+                    AuditKind::PreAuthorizedCodeReplayed,
+                    AuditOutcome::Failure,
+                    AuditActor::Client,
+                )
+                .client(&client_id)
+                .subject(&subject)
+                .detail("grant_id", grant_id.as_inner().to_string()),
+            ),
+            PreAuthorizedCodeEvent::TxCodeFailed {
+                subject,
+                client_id,
+                failures,
+                ..
+            } => events.push(
+                audit_event(
+                    deps,
+                    ctx,
+                    AuditKind::PreAuthorizedCodeTxCodeFailed,
+                    AuditOutcome::Failure,
+                    AuditActor::Client,
+                )
+                .client(&client_id)
+                .subject(&subject)
+                .detail("failures", failures.to_string())
+                .detail("locked", "false"),
+            ),
+            PreAuthorizedCodeEvent::Locked { .. } => {
+                // Folded into the preceding `TxCodeFailed`.
+                if let Some(last) = events.pop() {
+                    events.push(last.detail("locked", "true"));
+                }
+            }
+            PreAuthorizedCodeEvent::Redeemed { .. } => {}
+        }
+    }
+    events
+}
+
 pub(crate) fn consent_events(
     deps: &Dependencies,
     ctx: &RequestContext,
@@ -331,7 +428,7 @@ pub(crate) fn consent_events(
         .collect()
 }
 
-/// Only `ReplayDetected` is audited; `Issued` and `Rotated` are folded into `token.issued`.
+/// Only `ReplayDetected` is audited; `Issued`, `Rotated` and `Used` are folded into `token.issued`.
 pub(crate) fn refresh_events(
     deps: &Dependencies,
     ctx: &RequestContext,
@@ -356,7 +453,9 @@ pub(crate) fn refresh_events(
                 .client(&client_id)
                 .detail("grant_id", grant_id.as_inner().to_string()),
             ),
-            RefreshTokenEvent::Issued { .. } | RefreshTokenEvent::Rotated { .. } => None,
+            RefreshTokenEvent::Issued { .. }
+            | RefreshTokenEvent::Rotated { .. }
+            | RefreshTokenEvent::Used { .. } => None,
         })
         .collect()
 }

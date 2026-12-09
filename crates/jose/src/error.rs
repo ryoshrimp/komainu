@@ -6,7 +6,7 @@
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JoseError {
-    /// A `Kid` or `typ` value violates its rules.
+    /// A `Kid`, `typ`, thumbprint or JWK Thumbprint URI value violates its rules.
     #[error("invalid {field}: {reason}")]
     InvalidValue {
         /// The name of the rejected value.
@@ -14,13 +14,15 @@ pub enum JoseError {
         /// Why it was rejected.
         reason: &'static str,
     },
-    /// The input is not well-formed (length, segments, base64url, JSON, header member types).
+    /// The input is not well-formed (length, segments, base64url, JSON, header member types, or a
+    /// JWE plaintext that cannot be decompressed or is too long).
     #[error("malformed input: {0}")]
     Malformed(&'static str),
     /// The `alg` is not supported, or is `none`.
     #[error("unsupported algorithm")]
     UnsupportedAlgorithm,
-    /// A header parameter that must not be present (`crit`, or `cty` in a JWT).
+    /// A header parameter that must not be present (`crit`, `zip` that is not `DEF` or not
+    /// allowed, or `cty` in a JWT).
     #[error("unsupported header parameter: {0}")]
     UnsupportedHeader(&'static str),
     /// No key could be selected for the token.
@@ -38,12 +40,22 @@ pub enum JoseError {
     /// A key could not be loaded, or is not supported.
     #[error("invalid key: {0}")]
     InvalidKey(&'static str),
+    /// A certificate or certificate chain could not be read.
+    #[error("invalid certificate: {0}")]
+    InvalidCertificate(&'static str),
+    /// The first certificate of `x5c` does not hold the signing key's public key.
+    #[error("the x5c certificate does not match the signing key")]
+    CertificateKeyMismatch,
     /// Key generation failed (for example the OS random number generator failed).
     #[error("key generation failed")]
     KeyGeneration,
     /// Writing PEM, DER or JSON failed, or signing failed.
     #[error("encoding failed: {0}")]
     Encoding(&'static str),
+    /// A JWE could not be decrypted: the tag does not match, a key could not be unwrapped or
+    /// the RSA decryption failed. The causes are deliberately not told apart.
+    #[error("decryption failed")]
+    DecryptionFailed,
     /// A required claim is missing.
     #[error("missing claim: {0}")]
     MissingClaim(&'static str),
@@ -102,6 +114,14 @@ mod tests {
         assert_eq!(JoseError::InvalidTyp.to_string(), "invalid typ");
         assert_eq!(JoseError::InvalidKey("der").to_string(), "invalid key: der");
         assert_eq!(
+            JoseError::InvalidCertificate("der").to_string(),
+            "invalid certificate: der"
+        );
+        assert_eq!(
+            JoseError::CertificateKeyMismatch.to_string(),
+            "the x5c certificate does not match the signing key"
+        );
+        assert_eq!(
             JoseError::KeyGeneration.to_string(),
             "key generation failed"
         );
@@ -109,6 +129,7 @@ mod tests {
             JoseError::Encoding("pem").to_string(),
             "encoding failed: pem"
         );
+        assert_eq!(JoseError::DecryptionFailed.to_string(), "decryption failed");
         assert_eq!(
             JoseError::MissingClaim("exp").to_string(),
             "missing claim: exp"

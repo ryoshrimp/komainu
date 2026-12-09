@@ -16,7 +16,8 @@ struct Env {
 
 async fn env() -> Env {
     let db = common::start_db().await;
-    let config = common::write_config(&db.url, common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let config = common::write_config(&db.url, listeners.main_addr(), listeners.ops_addr());
     Env { db, config }
 }
 
@@ -51,6 +52,8 @@ impl Env {
             settings.key_sealer,
             settings.metadata_document_fetcher,
             settings.metadata,
+            None,
+            None,
         )
         .unwrap()
     }
@@ -569,6 +572,70 @@ async fn cli_introspection_signed_response_alg_is_created_shown_and_updated() {
 
     let mut args = base.to_vec();
     args.extend_from_slice(&["--introspection-signed-response-alg", "HS256"]);
+    assert_eq!(env.run(&args).status.code(), Some(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_dpop_bound_access_tokens_is_created_shown_and_updated() {
+    let env = env().await;
+    let base = [
+        "client",
+        "create",
+        "--name",
+        "app",
+        "--redirect-uri",
+        "https://app.example/cb",
+    ];
+    let json_of = |extra: &[&str]| {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--output", "json"]);
+        let out = env.run(&args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        serde_json::from_str::<serde_json::Value>(&common::stdout(&out)).unwrap()
+    };
+    assert_eq!(json_of(&[])["dpop_bound_access_tokens"], false);
+    let bound = json_of(&["--dpop-bound-access-tokens", "true"]);
+    assert_eq!(bound["dpop_bound_access_tokens"], true);
+    let id = bound["client_id"].as_str().unwrap().to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&shown, "dpop_bound_access_tokens"), "true");
+
+    let default_id = json_of(&[])["client_id"].as_str().unwrap().to_owned();
+    let on = env.run(&[
+        "client",
+        "update",
+        &default_id,
+        "--dpop-bound-access-tokens",
+        "true",
+    ]);
+    assert_eq!(on.status.code(), Some(0), "{on:?}");
+    assert_eq!(
+        field(&common::stdout(&on), "dpop_bound_access_tokens"),
+        "true"
+    );
+
+    // Unrelated updates keep the value; an explicit one replaces it.
+    let kept = env.run(&["client", "update", &id, "--name", "renamed"]);
+    assert_eq!(
+        field(&common::stdout(&kept), "dpop_bound_access_tokens"),
+        "true"
+    );
+    let off = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--dpop-bound-access-tokens",
+        "false",
+    ]);
+    assert_eq!(off.status.code(), Some(0), "{off:?}");
+    assert_eq!(
+        field(&common::stdout(&off), "dpop_bound_access_tokens"),
+        "false"
+    );
+
+    let mut args = base.to_vec();
+    args.extend_from_slice(&["--dpop-bound-access-tokens", "maybe"]);
     assert_eq!(env.run(&args).status.code(), Some(2));
 }
 
@@ -1152,4 +1219,467 @@ async fn cli_issuer_software_statements_option() {
         Some(2)
     );
     std::fs::remove_dir_all(dir).ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_authorization_details_types_are_created_replaced_cleared_and_shown() {
+    use std::io::Write;
+    let env = env().await;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&env.config)
+        .unwrap()
+        .write_all(
+            b"\n[[authorization_details_types]]\ntype = \"payment\"\ndescription = \"Pay\"\n\n\
+              [[authorization_details_types]]\ntype = \"account\"\ndescription = \"Accounts\"\n",
+        )
+        .unwrap();
+    let create = |types: &str| {
+        env.run(&[
+            "client",
+            "create",
+            "--name",
+            "rar",
+            "--redirect-uri",
+            "https://app.example/cb",
+            "--authorization-details-types",
+            types,
+        ])
+    };
+
+    // A type the server does not support is a usage error.
+    let unknown = create("payment other");
+    assert_eq!(unknown.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&unknown.stderr);
+    assert!(
+        stderr.contains("authorization_details type is not supported: other"),
+        "{stderr}"
+    );
+
+    let created = create("payment account");
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    let id = field(&common::stdout(&created), "client_id").to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "authorization_details_types"),
+        "payment account"
+    );
+    let json = env.run(&["client", "show", &id, "--output", "json"]);
+    let json: serde_json::Value = serde_json::from_str(&common::stdout(&json)).unwrap();
+    assert_eq!(
+        json["authorization_details_types"],
+        serde_json::json!(["payment", "account"])
+    );
+
+    // An omitted option keeps the list; an unsupported type changes nothing.
+    let renamed = env.run(&["client", "update", &id, "--name", "rar2"]);
+    assert_eq!(renamed.status.code(), Some(0), "{renamed:?}");
+    let bad = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--authorization-details-types",
+        "nope",
+    ]);
+    assert_eq!(bad.status.code(), Some(2));
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "authorization_details_types"),
+        "payment account"
+    );
+
+    let replaced = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--authorization-details-types",
+        "account",
+    ]);
+    assert_eq!(replaced.status.code(), Some(0), "{replaced:?}");
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&shown, "authorization_details_types"), "account");
+
+    let cleared = env.run(&["client", "update", &id, "--authorization-details-types", ""]);
+    assert_eq!(cleared.status.code(), Some(0), "{cleared:?}");
+    let json = env.run(&["client", "show", &id, "--output", "json"]);
+    let json: serde_json::Value = serde_json::from_str(&common::stdout(&json)).unwrap();
+    assert_eq!(json["authorization_details_types"], serde_json::json!([]));
+
+    // Without the option a new client has none.
+    let plain = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "plain",
+        "--redirect-uri",
+        "https://app.example/cb",
+    ]));
+    let shown = common::stdout(&env.run(&["client", "show", field(&plain, "client_id")]));
+    assert_eq!(field(&shown, "authorization_details_types"), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_unsupported_allowed_authorization_details_type_fails_at_startup() {
+    use std::io::Write;
+    let env = env().await;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&env.config)
+        .unwrap()
+        .write_all(
+            b"\n[[authorization_details_types]]\ntype = \"payment\"\n\
+              description = \"Pay\"\n\n[registration]\n\
+              allowed_authorization_details_types = [\"payment\", \"other\"]\n",
+        )
+        .unwrap();
+    let out = env.run(&["client", "list"]);
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("other"), "{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_require_pushed_authorization_requests_is_created_updated_and_shown() {
+    let env = env().await;
+    let id_of = |args: &[&str]| {
+        let mut full = vec![
+            "client",
+            "create",
+            "--name",
+            "c",
+            "--redirect-uri",
+            "https://app.example/cb",
+        ];
+        full.extend_from_slice(args);
+        let text = common::stdout(&env.run(&full));
+        field(&text, "client_id").to_owned()
+    };
+    let show = |id: &str| common::stdout(&env.run(&["client", "show", id]));
+    let update = |id: &str, value: &str| {
+        let out = env.run(&[
+            "client",
+            "update",
+            id,
+            "--require-pushed-authorization-requests",
+            value,
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    };
+
+    // Off unless asked for.
+    let plain = id_of(&[]);
+    assert_eq!(
+        field(&show(&plain), "require_pushed_authorization_requests"),
+        "false"
+    );
+
+    let id = id_of(&["--require-pushed-authorization-requests"]);
+    assert_eq!(
+        field(&show(&id), "require_pushed_authorization_requests"),
+        "true"
+    );
+    let json = common::stdout(&env.run(&["client", "show", &id, "--output", "json"]));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["require_pushed_authorization_requests"], true);
+
+    // An update that does not mention it leaves it alone; true and false set it.
+    let out = env.run(&["client", "update", &id, "--skip-consent", "true"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        field(&show(&id), "require_pushed_authorization_requests"),
+        "true"
+    );
+    update(&id, "false");
+    assert_eq!(
+        field(&show(&id), "require_pushed_authorization_requests"),
+        "false"
+    );
+    update(&id, "true");
+    assert_eq!(
+        field(&show(&id), "require_pushed_authorization_requests"),
+        "true"
+    );
+
+    // Not a boolean: clap refuses.
+    let out = env.run(&[
+        "client",
+        "update",
+        &id,
+        "--require-pushed-authorization-requests",
+        "maybe",
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+/// Adds `[wallet_attestation]` with one trusted client to the config of `env`.
+fn enable_wallet_attestation(env: &Env, client_id: &str) {
+    use komainu::jose::x509::test_util::{TestCa, TestCurve};
+    let dir = env.config.parent().unwrap();
+    let pem = dir.join("wallet-anchors.pem");
+    let ca = TestCa::iaca(TestCurve::P256, time::OffsetDateTime::now_utc());
+    std::fs::write(&pem, ca.certificate_pem()).unwrap();
+    let mut body = std::fs::read_to_string(&env.config).unwrap();
+    body.push_str(&format!(
+        "\n[clients]\nallow_public = true\n\n[wallet_attestation]\nstatus_check = false\n\n[wallet_attestation.clients]\n\"{client_id}\" = \"{}\"\n",
+        pem.display()
+    ));
+    std::fs::write(&env.config, body).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_client_create_registers_an_attestation_client_with_its_own_client_id() {
+    let env = env().await;
+    let url = "https://wallet.example/product";
+    let args = |extra: &[&'static str]| {
+        let mut args = vec![
+            "client",
+            "create",
+            "--name",
+            "wallet",
+            "--grant-type",
+            "client_credentials",
+            "--scope",
+            "read",
+            "--auth-method",
+            "attest_jwt_client_auth",
+            "--client-id",
+            url,
+        ];
+        args.extend_from_slice(extra);
+        args
+    };
+    // The method is not served until `[wallet_attestation]` is set.
+    assert_eq!(env.run(&args(&[])).status.code(), Some(2));
+    enable_wallet_attestation(&env, url);
+    let output = env.run(&args(&[]));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let out = common::stdout(&output);
+    assert_eq!(field(&out, "client_id"), url);
+    // The same client_id again.
+    assert_eq!(env.run(&args(&[])).status.code(), Some(4));
+    // A public client cannot use it.
+    let public = env.run(&[
+        "client",
+        "create",
+        "--name",
+        "wallet2",
+        "--type",
+        "public",
+        "--grant-type",
+        "authorization_code",
+        "--redirect-uri",
+        "https://app.example/cb",
+        "--scope",
+        "read",
+        "--auth-method",
+        "attest_jwt_client_auth",
+        "--client-id",
+        "https://wallet.example/other",
+    ]);
+    assert_eq!(public.status.code(), Some(2));
+    // The method can be changed to the combined one.
+    let update = env.run(&[
+        "client",
+        "update",
+        url,
+        "--auth-method",
+        "attest_jwt_client_auth_dpop",
+    ]);
+    assert_eq!(update.status.code(), Some(0), "{update:?}");
+    let shown = common::stdout(&env.run(&["client", "show", url]));
+    assert!(shown.contains("attest_jwt_client_auth_dpop"), "{shown}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_resource_server_lifecycle_and_exit_codes() {
+    let env = env().await;
+    let dir = std::env::temp_dir().join(format!("komainu-cli-rs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("jwks.json");
+    std::fs::write(&file, JWKS).unwrap();
+    let path = file.to_str().unwrap();
+    let uri = "https://rs.example.org";
+    let err = |o: &std::process::Output| String::from_utf8_lossy(&o.stderr).into_owned();
+    let register = |uri: &str, extra: &[&str]| {
+        let mut args = vec!["resource-server", "register", "--uri", uri];
+        args.extend_from_slice(extra);
+        env.run(&args)
+    };
+    let ok = ["--jwks-file", path, "--alg", "ECDH-ES", "--enc", "A128GCM"];
+
+    let out = register(uri, &ok);
+    assert_eq!(out.status.code(), Some(0));
+    let text = common::stdout(&out);
+    assert_eq!(field(&text, "alg"), "ECDH-ES");
+    assert_eq!(field(&text, "enc"), "A128GCM");
+    assert_eq!(field(&text, "keys"), "jwks (1 keys)");
+    // Duplicate (4); bad URI (2); no keys (2); RSA alg for an EC key (2); bad file (2).
+    let dup = register(uri, &ok);
+    assert_eq!(dup.status.code(), Some(4));
+    assert!(err(&dup).contains("error: already exists"), "{}", err(&dup));
+    let both = register(
+        "https://rs5.example.org",
+        &[
+            "--jwks-file",
+            path,
+            "--jwks-uri",
+            "https://rs5.example.org/jwks",
+            "--alg",
+            "ECDH-ES",
+            "--enc",
+            "A128GCM",
+        ],
+    );
+    assert_eq!(both.status.code(), Some(2));
+    assert_eq!(register("not a uri", &ok).status.code(), Some(2));
+    assert_eq!(
+        register(
+            "https://rs2.example.org",
+            &["--alg", "ECDH-ES", "--enc", "A128GCM"]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    let rsa = register(
+        "https://rs3.example.org",
+        &[
+            "--jwks-file",
+            path,
+            "--alg",
+            "RSA-OAEP-256",
+            "--enc",
+            "A128GCM",
+        ],
+    );
+    assert_eq!(rsa.status.code(), Some(2));
+    assert!(err(&rsa).contains("error: invalid jwks"), "{}", err(&rsa));
+    assert_eq!(
+        register(
+            "https://rs4.example.org",
+            &[
+                "--jwks-file",
+                "/nonexistent/jwks.json",
+                "--alg",
+                "ECDH-ES",
+                "--enc",
+                "A128GCM"
+            ]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    assert_eq!(env.audit("resource_server.registered").await.0, 1);
+
+    let shown = common::stdout(&env.run(&["resource-server", "show", uri]));
+    assert_eq!(field(&shown, "uri"), uri);
+    let json = common::stdout(&env.run(&["resource-server", "show", uri, "--format", "json"]));
+    assert!(json.contains(r#""jwks_uri":null"#), "{json}");
+    assert!(common::stdout(&env.run(&["resource-server", "list"])).contains(uri));
+    let missing = "https://none.example.org";
+    for sub in ["show", "remove"] {
+        let out = env.run(&["resource-server", sub, missing]);
+        assert_eq!(out.status.code(), Some(3));
+        assert!(err(&out).contains("error: not found"), "{}", err(&out));
+    }
+    let out = env.run(&[
+        "resource-server",
+        "update",
+        missing,
+        "--alg",
+        "ECDH-ES",
+        "--enc",
+        "A256GCM",
+    ]);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(err(&out).contains("error: not found"), "{}", err(&out));
+
+    // update: nothing (2), alg without enc (2), ok (0).
+    let nothing = env.run(&["resource-server", "update", uri]);
+    assert_eq!(nothing.status.code(), Some(2));
+    assert!(
+        err(&nothing).contains("nothing to update"),
+        "{}",
+        err(&nothing)
+    );
+    assert_eq!(
+        env.run(&["resource-server", "update", uri, "--alg", "ECDH-ES"])
+            .status
+            .code(),
+        Some(2)
+    );
+    let up = env.run(&[
+        "resource-server",
+        "update",
+        uri,
+        "--alg",
+        "ECDH-ES+A256KW",
+        "--enc",
+        "A256GCM",
+    ]);
+    assert_eq!(up.status.code(), Some(0));
+    assert_eq!(field(&common::stdout(&up), "enc"), "A256GCM");
+    assert_eq!(env.audit("resource_server.updated").await.0, 1);
+
+    let removed = env.run(&["resource-server", "remove", uri]);
+    assert_eq!(removed.status.code(), Some(0));
+    assert_eq!(common::stdout(&removed).trim(), format!("removed {uri}"));
+    assert_eq!(env.audit("resource_server.removed").await.0, 1);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_introspection_encryption_is_created_shown_updated_and_misused() {
+    let env = env().await;
+    let dir = std::env::temp_dir().join(format!("komainu-cli-ienc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("rs.json");
+    std::fs::write(&file, JWKS).unwrap();
+    let path = file.to_str().unwrap();
+    let pair = [
+        "--introspection-encrypted-response-alg",
+        "ECDH-ES",
+        "--introspection-encrypted-response-enc",
+        "A256GCM",
+    ];
+    let create = |extra: &[&str]| env.run(&[create_args("read"), extra.to_vec()].concat());
+
+    let created = create(&[&pair[..], &["--jwks-file", path]].concat());
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    let out = common::stdout(&created);
+    let id = field(&out, "client_id").to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "introspection_encrypted_response_alg"),
+        "ECDH-ES"
+    );
+
+    // Only one of the pair, or no keys, or keys without encryption on a secret method.
+    let half = create(&[
+        "--introspection-encrypted-response-alg",
+        "ECDH-ES",
+        "--jwks-file",
+        path,
+    ]);
+    assert_eq!(half.status.code(), Some(2));
+    assert_eq!(create(&pair).status.code(), Some(2));
+    assert_eq!(create(&["--jwks-file", path]).status.code(), Some(2));
+
+    let off = env.run(&["client", "update", &id, "--no-introspection-encryption"]);
+    assert_eq!(off.status.code(), Some(0), "{off:?}");
+    let json = common::stdout(&env.run(&["client", "show", &id, "--output", "json"]));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(
+        json["introspection_encrypted_response_alg"].is_null(),
+        "{json}"
+    );
+    let both = env.run(
+        &[
+            &["client", "update", &id, "--no-introspection-encryption"][..],
+            &pair[..],
+        ]
+        .concat(),
+    );
+    assert_eq!(both.status.code(), Some(2));
 }

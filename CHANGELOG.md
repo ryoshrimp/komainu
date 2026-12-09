@@ -9,6 +9,750 @@ a breaking change bumps the minor version.
 
 ## [Unreleased]
 
+## [0.1.0-alpha.5] - 2026-12-09
+
+### Added
+
+- `docs/credential-issuance.md`, a guide that goes from a fresh `komainu serve` to a first SD-JWT VC,
+  then a Credential Offer, an mDL, encrypted Credential Requests and Responses, and HAIP; and the
+  example `wallet_proofs` of `komainu`, which makes the wallet's key, DPoP proofs and Credential
+  proofs for it. `docs/getting-started.md` has a short "Issuing Credentials" section that points to
+  it, and the README `Command line` lists the `credential-key`, `credential-data`,
+  `credential-offer` and `credential-status` commands.
+- `komainu-vc-postgres`: the PostgreSQL stores for the Verifiable Credential crates, with their
+  migrations: `PostgresIssuanceStore` and `PostgresCredentialOfferStore` (feature `vci`) for
+  `komainu-vci`, and `PostgresStatusListStore` (feature `status-list`) for `komainu-status-list`.
+  `komainu-vci` and `komainu-status-list` do not depend on sqlx.
+- `komainu-vc-http`: the axum `Router`s of the Verifiable Credential crates: `metadata_router`,
+  `jwt_vc_issuer_router`, `nonce_router`, `credential_offer_router`, `credential_router`
+  (the Credential, Deferred Credential and Notification Endpoints, behind a `BearerLayer`, which it
+  re-exports) and, with the feature `status-list`, `status_list_router`. `komainu-vci` and
+  `komainu-status-list` do not depend on axum or `komainu-resource-server`. The feature `vci` of
+  `komainu` enables the crate.
+- `komainu`: every public crate a feature pulls in is re-exported at the top level, as the crate
+  name without `komainu-` and with `_`: `vc_http` and `sd_jwt` (feature `vci`; `vc_postgres` too
+  with `postgres`), `mdoc` and `cose` (feature `mdoc`), and `resource_server` with `vci` as well as
+  `http`.
+- `komainu-vci` has the features `qr`, `mdoc`, `status-list` and `test-util`. The Credential
+  Endpoint, the Deferred Credential and Notification Endpoints and the Credential Offer need no
+  feature, and `komainu-sd-jwt` and `tracing` are dependencies of the crate. The feature `mdoc`
+  enables `mso_mdoc` Credentials, and the feature `mdoc` of `komainu` enables it in `komainu-vci`.
+- `komainu-vci`: entry points that do not use HTTP, for HTTP frameworks other than axum:
+  `CredentialEndpoint::credential`, `deferred_credential`, `notification` and `paths`
+  (with `EndpointRequest`, `EndpointResponse`, `ResponseBody`, `EndpointPaths` and
+  `MAX_REQUEST_BYTES`), `CredentialIssuerMetadata::document_bytes`, and
+  `CredentialOfferEndpoint::path` and `offer_json`. `AccessToken` is the verified access token these
+  take, and `CredentialDataRequest::token` is an `AccessToken`. `komainu_vci::Clock` and
+  `SystemClock` are taken by `CredentialEndpointBuilder::clock`.
+- `komainu-server`: `komainu serve` takes its listeners from the parent process when they are
+  handed over as in systemd socket activation (`LISTEN_FDS=2`: file descriptor 3 is the main
+  listener, 4 is the ops listener), and does not bind `server.listen` and `ops.listen` then. Any
+  other layout of inherited sockets is an error (exit code 1). The `komainu started` log now
+  reports the addresses the listeners really use, and has a new `inherited` field.
+- HAIP 1.0 (issuer side): a checklist of the HAIP 1.0 requirements that concern a Credential Issuer
+  and its authorization server, with the status of each row. Signed Credential Issuer Metadata is a
+  gap (#203); the FAPI 2.0 Security Profile provisions are partially met: the rest of FAPI 2.0 (#40)
+  is not done yet. The checklist is [docs/security/haip.md](docs/security/haip.md).
+- `komainu-vci`: `RequestEncryption::zip_values` and `ResponseEncryption::zip_values`, the
+  `zip_values_supported` member of `credential_request_encryption` and
+  `credential_response_encryption`, `zip` in the `credential_response_encryption` of a request
+  (the Credential Response is compressed with `zip=DEF`), and Credential Requests whose JWE has
+  `zip=DEF`, on the Credential and Deferred Credential Endpoints. Both are off by default.
+- `komainu-server`: `zip_values` (`["DEF"]`) in `[credential_issuer.request_encryption]` and
+  `[credential_issuer.response_encryption]`, to accept Credential Requests compressed with
+  `zip=DEF` and to compress the Credential Response when the Wallet asks. Empty by default.
+- `komainu-vci`: `IssuanceTime` (`Exact`, `Randomized`, `Rounded`) and
+  `CredentialEndpointBuilder::issuance_time`, `CredentialEndpointError::InvalidIssuanceTime`, and
+  `CredentialSigner::not_before` (with an implementation for `KeySigner` and
+  `komainu::StoreCredentialSigner`), so the time claims of a batch of Credentials can differ
+  (OpenID4VCI 1.0 section 15.4.1). By default the times of a Credential (`iat`, `nbf`, `exp`, and
+  `signed`, `validFrom` and `validUntil` of an mdoc) are moved back by up to 24 hours, by a
+  different random amount for each Credential of a batch, and the `expires_at` and `not_before` of
+  `CredentialData` move by the same amount; `IssuanceTime::Exact` keeps them.
+- `komainu-server`: `issuance_time` (`"randomized"`, the default, `"rounded"` or `"exact"`) and
+  `issuance_time_secs` in `[credential_issuer]`, to choose how the times of a Credential are moved
+  back.
+- `conformance/vci/`: a script that runs the OpenID Foundation `oid4vci-1_0-issuer-haip-test-plan`
+  (SD-JWT VC and mdoc, wallet-initiated and issuer-initiated) against `komainu-server` in Docker,
+  the manual and weekly workflow `conformance-vci.yml`, and the guide
+  [docs/conformance/oid4vci.md](docs/conformance/oid4vci.md). The test PKI makes a CRL of the
+  issuer CA on every run, Caddy serves it at `http://komainu.test/crl/iaca.crl`, and
+  `lib/conditions.py` counts the failures and warnings per condition in the exported logs.
+  The issued mDL has all mandatory data elements of ISO/IEC 18013-5 Table 20, the test PKI's
+  issuing CA and leaf certificates start two days back (so that the randomized issuance time is not
+  cut short), `expected-skips.json` and `expected-failures.json` are passed by default (change them
+  with `EXPECTED_SKIPS` and `EXPECTED_FAILURES`), and the test clients receive refresh tokens. They also show the consent screen, a user `bob`
+  exists to deny consent, and `plans/haip.json` overrides the scripted browser per module: it denies
+  consent, captures the `request_uri` error page, and, in
+  `fapi2-security-profile-final-par-ensure-reused-request-uri-prior-to-auth-completion-succeeds`,
+  only opens the login page on the first visit.
+- Token Status List in `komainu-server`. With `[credential_issuer.status_list]` (`bits`,
+  `list_size`, `ttl_secs`, `validity_secs`), every issued SD-JWT VC carries `status.status_list`
+  (`idx`, `uri`) and the server serves the lists at `/status-lists/{id}` as `statuslist+jwt`. The
+  tokens are signed with a new `status-list` credential key: create it with
+  `komainu credential-key create --usage status-list`, certify it, and set
+  `[credential_keys] status_list_trust_anchors` (required by the section). `komainu
+  credential-status list --user <name> [--configuration <id>]` shows the entries and
+  `komainu credential-status set --list <id> --index <idx> --status valid|invalid|suspended`
+  changes one (`invalid` is final). `komainu migrate` and `serve --migrate` now also create the
+  tables of the Status List store (`_komainu_status_list_migrations`), whether or not
+  `[credential_issuer]` is set. Migration `0027` allows `status-list` rows in
+  `credential_signing_keys`.
+- `komainu`: `StoreStatusListSigner` (feature `status-list`) signs Status List Tokens with the
+  current `status-list` key and puts its certificate chain in `x5c`.
+- `komainu-status-list`: `StatusListSigner::for_token` (default: `None`) lets a signer choose the
+  key, `kid` and `x5c` for each token. `build_jwt` and `build_cwt` use it when it returns `Some`;
+  `KeySigner` output is unchanged.
+- `komainu-server` serves a Credential Issuer when the configuration has a `[credential_issuer]`
+  section: the metadata (`/.well-known/openid-credential-issuer`), the Nonce and Credential
+  Endpoints, Deferred and Notification Endpoints (`deferred`, `notification`), encrypted Credential
+  Requests and Responses (`request_encryption`, `response_encryption`), Key Attestation
+  (`key_attestation_trust_anchors`, `key_attestations`) and `batch_size`, for `dc+sd-jwt` and
+  `mso_mdoc` Credential configurations. It issues the claims set with `komainu credential-data`
+  (to users, not to `client_credentials` tokens) and needs `signing.encryption_key`. Without the
+  section nothing changes. `credential-data` checks the claims against the format of the
+  configuration. The Credential Endpoint (and the Deferred and Notification Endpoints) requires
+  DPoP-bound access tokens: a Bearer credential gets 401. With `[dpop] nonce_secret` set, its
+  proofs must also carry a server-provided DPoP nonce.
+- `komainu credential-offer create --configuration <id>... [--by-reference] [--output uri|json]`
+  makes a Credential Offer for the authorization code grant. Its `issuer_state` is signed with
+  `[credential_issuer] issuer_state_secret` (32 bytes or more in base64, valid for
+  `issuer_state_ttl_secs`), and the server accepts only such values in authorization requests, so
+  a changed or expired `issuer_state` gets `invalid_request`. With `--by-reference` the offer is
+  kept in Postgres for `offer_ttl_secs` and served at `/credential-offer/{id}`; the cleanup job
+  deletes expired offers. `komainu migrate` creates the new table.
+- `komainu-vci`: `StoredOffer::new`; `komainu-vc-postgres`: `PostgresCredentialOfferStore`
+  (feature `vci`). The Postgres stores for `komainu-vci` share one migration history
+  (`_komainu_vci_migrations`), so `PostgresIssuanceStore::migrate` and
+  `PostgresCredentialOfferStore::migrate` can run in any order.
+- `komainu-resource-server`: DPoP nonces (RFC 9449 section 9). `DpopConfig::with_nonces` takes a
+  `DpopNonces` (`issue`, `verify`); a proof without a valid nonce is answered with 401
+  `use_dpop_nonce` and a `DPoP-Nonce` header. `BearerError::UseDpopNonce` is new.
+  `komainu_application::DpopNonceConfig` has `issue` and `verify`, and `Komainu::dpop_nonces()`
+  returns them as a `DpopNonces`, so a nonce from the token endpoint is also valid at a resource
+  server.
+- `komainu credential-data` (`set`, `show`, `list`, `ready`, `delete`) manages the claims that Credentials
+  are issued with, kept per user and Credential configuration in the new `credential_data` table
+  (run `komainu migrate`). `set` reads a JSON object from standard input and rejects the claims the
+  issuer sets itself (`vct`, `iss`, `sub`, `cnf`, `status` and more) and unknown `$` keys.
+- `komainu-status-list` has a Status List checker for the verifying side: `StatusListChecker::check`
+  fetches a Status List Token through a `StatusListFetcher`, verifies it against `TrustAnchors`,
+  caches the list and returns the `Status` at a `StatusListRef` (`CheckError` says why not). It does
+  not log.
+- Key Attestation (OpenID4VCI 1.0 Appendix D, HAIP 1.0 §4.5.1) in `komainu-vci`.
+  `CredentialConfiguration::key_attestations` takes a `KeyAttestationRequirement`: `Optional`
+  adds the proof type `attestation` to the metadata, and `Required(KeyAttestationsRequired)`
+  publishes `key_attestations_required` (with `key_storage` and `user_authentication`) on `jwt`
+  and `attestation`. It needs `key_binding`. `ProofVerifier::key_attestation_trust` takes the
+  `TrustAnchors` of the key storage providers (the Key Attestation JWT has an `x5c` chain, a
+  `typ` of `key-attestation+jwt`, `attested_keys`, a `nonce` and `iat`, and at most 24 KiB), and
+  `verify` reads the `key_attestation` header of a `jwt` proof. `ProofVerifier::verify_attestation`
+  verifies a proof of type `attestation`. `KeyAttestation` (`attested_keys`, `key_storage`,
+  `user_authentication`, `certification`, `status` as an `AttestationStatus`, and more) is read
+  from `VerifiedProof::key_attestation`. `CredentialEndpointBuilder::key_attestation_trust` sets
+  the anchors, and the Credential Endpoint issues one Credential for each attested key; the keys of
+  all proofs together are limited by `batch_size`. With the feature `status-list`,
+  `key_attestation_status` takes an `Arc<StatusListChecker>` that checks the `status` of an attestation
+  (an attestation with a `status` and no checker is refused; a list that cannot be fetched is a
+  503). `VerifiedProof::key` is the key that signed a `jwt` proof (or the first attested key of an
+  `attestation` proof), and `VerifiedProof::keys` gives the keys to bind Credentials to (all
+  `attested_keys` with a Key Attestation). `CredentialDataRequest::proofs` has the verified proofs
+  (empty without key binding and on a Deferred Credential Request). `build()` fails with
+  `ConfigurationError::KeyAttestationWithoutKeyBinding` or `InvalidKeyAttestationRequirement`, and
+  the endpoint with `CredentialEndpointError::KeyAttestationTrustMissing`. The checklist is
+  [docs/security/oid4vci.md](docs/security/oid4vci.md).
+- Encrypted introspection responses (RFC 9701 §5): a client with `introspection_encryption` (a JWE
+  `alg` and `enc`, and `keys`) gets the JWT introspection response as a JWE (`cty` `JWT`) that
+  holds the signed `token-introspection+jwt`, encrypted to its keys. The CLI has
+  `client create` / `client update --introspection-encrypted-response-alg` and
+  `--introspection-encrypted-response-enc` (both or neither; `--jwks-file` / `--jwks-uri` can now
+  be used with them on a secret-authenticated client) and `client update
+  --no-introspection-encryption`. If the encryption fails the endpoint answers `server_error`.
+  The authorization server metadata has `introspection_encryption_alg_values_supported` and
+  `introspection_encryption_enc_values_supported`. Dynamic registration never sets it. The
+  PostgreSQL schema needs migration 0025.
+- Encrypted access tokens: when the client's JWT access token is for a resource server in the
+  registry, the token is a JWE (`cty` `JWT`) that holds the signed JWT, encrypted to that resource
+  server's key. A token for several resources is `invalid_target` (`a resource that requires
+  encrypted access tokens must be the only resource`) when one of them is a registered resource
+  server. If the encryption fails (no key, the `jwks_uri` cannot be fetched, the token is too long)
+  the token endpoint answers `server_error`, nothing is stored and the audit log gets
+  `token.encryption_failed`. Without registered resource servers nothing changes.
+- `komainu-resource-server`: `JwtVerifierBuilder::decryption_keys` and `decryption_enc` accept
+  encrypted access tokens (JWE with `cty` `JWT`; the default `enc` values are `A128GCM` and
+  `A256GCM`). `JwtVerifier` still accepts a plain JWT when it has keys. The crate re-exports
+  `DecryptionKey`, `KeyManagementAlgorithm` and `ContentEncryptionAlgorithm` with the feature
+  `jwt`, and `DEFAULT_MAX_ACCESS_TOKEN_LEN` (16384) is the default length limit of `JwtVerifier`
+  and `IntrospectionVerifier`.
+- The resource server registry: a resource server is registered per resource URI with its public
+  keys (`jwks` or `jwks_uri`) and the JWE `alg` and `enc` to encrypt to. `AdminService` has
+  `register_resource_server`, `update_resource_server`, `remove_resource_server`,
+  `get_resource_server` and `list_resource_servers`, and the audit kinds are
+  `resource_server.registered`, `resource_server.updated` and `resource_server.removed`
+  (no key material). `komainu resource-server register|update|remove|show|list` manages it.
+  `EncryptionKeyResolver` is the new `Dependencies::encryption_keys`; it takes an optional
+  `JwksFetcher` and a `Clock`, and has no public methods yet. The migration `0023` adds the table
+  `resource_servers`.
+- `StoreRequestDecryptionKeys` (feature `vci`): the `request-encryption` keys of the issuer key
+  store as a `DecryptionKeySource`, for `RequestEncryption::new`. `komainu credential-key create
+  --usage request-encryption` makes such a key; it takes no `--subject` and prints only the `kid`
+  (`{"kid": ...}` with `--format json`).
+- `CredentialKeyUsage::RequestEncryption` (`request-encryption`): an issuer key that decrypts VCI
+  Credential Requests. It is a P-256 key with no certificate, active from creation.
+  `CredentialKeyService::create_request_encryption_key` makes one and `decryption_keys` returns
+  them all, newest first, as `ECDH-ES` `DecryptionKey`s (cached for 60 seconds). `create` and
+  `current` with this usage fail with `CredentialKeyError::UnsupportedUsage`, and
+  `attach_certificate` with `CertificateNotUsed`. The migration `0022` allows the usage in
+  `credential_signing_keys` and keeps a certificate off its rows.
+- `komainu-jose` has the module `jwe`: JWE Compact Serialization (RFC 7516) with `encrypt`,
+  `decrypt`, `decrypt_with_any`, `decrypt_with_options`, `decrypt_with_any_options` and
+  `peek_header`. The key management algorithms are `ECDH-ES`, `ECDH-ES+A128KW` and
+  `ECDH-ES+A256KW` on P-256 and `RSA-OAEP-256`; the content encryption algorithms are `A128GCM`
+  and `A256GCM`. `EncryptionKey`, `EncryptionKeySet` (which selects the key to encrypt to) and
+  `DecryptionKey` hold the keys. `EncryptOptions::zip` compresses the plaintext with
+  `CompressionAlgorithm::Deflate` (`zip=DEF`) and `JweHeader::zip` reports it. `crit` is
+  rejected; `zip` (`DEF`) is read only when `DecryptOptions::allowed_zip` allows it, and
+  `DecryptOptions::max_plaintext_len` limits the plaintext after decompression.
+- The `komainu-status-list` crate: Token Status List
+  ([draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21))
+  for the Status Issuer and the Status Provider. `StatusList` packs 1, 2, 4 or 8 bits per status
+  and encodes it (ZLIB, base64url); `build_jwt` and `build_cwt` make the Status List Token (JWT with
+  `typ` `statuslist+jwt`, and CWT with `type` (label 16) `application/statuslist+cwt`, signed with
+  a `StatusListSigner` such as `KeySigner`); `StatusListManager` allocates random
+  indexes without reuse, opens and closes lists, changes statuses (`set_status`), finds entries by
+  their context and caches the tokens until `ttl`. Storage is `MemoryStore` or
+  `PostgresStatusListStore` of `komainu-vc-postgres` (its own migration history table).
+  `status_list_router` of `komainu-vc-http` serves `GET {base}/status-lists/{list_id}` (JWT or CWT by `Accept`, CORS)
+  and the Aggregation `GET {base}/status-lists`. Historical requests (`time`) answer `501`, the response
+  is not compressed (see the gzip example in the checklist), and there is no HTTP API to change a
+  status. With the feature `test-util`, `komainu_status_list::conformance::run_store_conformance`
+  runs the store conformance tests against a `StatusListStore` of your own. The checklist is
+  [docs/security/status-list.md](docs/security/status-list.md)
+  ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
+- `komainu-vci` has the feature `status-list`: `CredentialEndpointBuilder::status_list` takes a
+  `StatusListManager` (the crate `komainu-status-list` is `komainu::status_list` in the facade),
+  and the Credential Endpoint gives every Credential (each one of a
+  batch) its own Status List entry, writes `status.status_list` (`idx` and `uri`) and records who
+  it was issued to, so that the application can revoke it later
+  ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
+- `komainu`: the feature `status-list` re-exports `komainu-status-list` as `komainu::status_list`
+  and enables the `status-list` feature of `komainu-vci`. With the feature `postgres` it also
+  enables the feature `status-list` of `komainu-vc-postgres`
+  ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
+- The Pre-Authorized Code grant and Credential Offer of OpenID4VCI 1.0
+  ([#36](https://github.com/ryoshrimp/komainu/issues/36), §3.5, §4, §6.1).
+  The authorization server has the grant `urn:ietf:params:oauth:grant-type:pre-authorized_code`
+  and the `tx_code` (a wrong value counts, and 5 failures lock the code), and a code is used once
+  and stored as a SHA-256 hash. Your app issues a code with `Komainu::pre_authorization()`
+  (`PreAuthorizationService`); the grant needs `KomainuBuilder::credential_datasets`, and
+  `komainu-server` does not issue Pre-Authorized Codes. The authorization request and PAR accept
+  `issuer_state` (§5.1.3), which `CredentialDatasets::accept_issuer_state` checks: its default
+  refuses every `issuer_state`, and a request without `issuer_state` passes. A failed check
+  answers `server_error`. The metadata lists the grant and
+  `pre-authorized_grant_anonymous_access_supported` (always `false`). `ApplicationConfig` has
+  `pre_authorized_code_ttl` (300 seconds by default). New audit kinds:
+  `pre_authorized_code.issued`, `.replayed`, `.tx_code_failed`, `token.rejected` and
+  `authorization.issuer_state_check_failed`; `authorization.approved` has `issuer_state_present`.
+  The migration `0019_pre_authorized_codes.sql` adds the table, and the cleanup job deletes expired
+  codes. A client uses the grant when its `grant_types` has the URN and it may use
+  `openid_credential`; it can be registered through dynamic client registration or the admin API,
+  and only when `CredentialDatasets` is given. Anonymous access (a token request without `client_id`) is not supported.
+- `komainu-vci` has the Credential Offer: `CredentialOffer` (a builder, JSON, `check_against` the
+  metadata), `PreAuthorizedCodeGrant`, `TxCode`, `AuthorizationCodeGrant`, and `OfferUri` for the
+  by value and the by reference `openid-credential-offer://` URIs. It also has `CredentialOfferEndpoint` (serves
+  `GET {credential_issuer}/credential-offer/{id}`), the port `CredentialOfferStore` and
+  `InMemoryCredentialOfferStore`. The feature `qr` adds `qr_svg` (and the
+  `qrcode` dependency). The `vci` feature of `komainu` turns them on, and the example
+  `pre_authorized_offer` shows the flow.
+- Extension points for the token endpoint ([#151](https://github.com/ryoshrimp/komainu/issues/151)):
+  the traits `ExtensionGrant` (a grant type with an absolute URI) and `ExtensionClientAuth` (a
+  client authentication method), registered with `KomainuBuilder::grant_handler` and
+  `KomainuBuilder::client_auth_method`. They only decide; the server issues and stores the token and
+  does the DPoP, refresh token, audit (`token.rejected`) and `authorization_details`. The client
+  registration and the admin API accept the names, and the metadata lists them
+  (`ServerCapabilities::extension_auth_signing_algs`). A bad name fails `build()` with
+  `BuildError::InvalidExtension`.
+- The `komainu-mdoc` crate: the issuer side of mdoc (ISO/IEC 18013-5, see
+  [docs/security/iso18013-5.md](docs/security/iso18013-5.md),
+  [#38](https://github.com/ryoshrimp/komainu/issues/38)). `IssuerSignedBuilder` makes the
+  `IssuerSignedItem`s (random `digestID`s and 32 random bytes each), the Mobile Security Object
+  (SHA-256 `valueDigests`, `deviceKeyInfo`, `validityInfo` and an optional `status`) and `issuerAuth`
+  (a COSE_Sign1 with the certificate chain in `x5chain`), signing in the process (`sign`) or
+  elsewhere (`prepare`, `to_be_signed`, `attach_signature`). `IssuerSigned::verify` reads one back
+  and checks the signature, the MSO and every digest. Device authentication, presentation and
+  decoy digests are not built.
+- `komainu-jose` has the module `x509`: `certificate_signing_request` makes a PKCS#10 CSR for an
+  ES256 key, and `validate_chain` checks a `CertificateChain` against `TrustAnchors` (signatures,
+  names, validity at a given time, CA constraints, critical extensions) and, with
+  `CertificateProfile::MdocDocumentSigner`, the Document Signer profile of ISO/IEC 18013-5
+  Annex B.1.4. Revocation is not checked. The feature `test-util` adds `x509::test_util::TestCa`,
+  which issues test certificates at run time (not for production). `CertificateChain` has the new
+  methods `leaf_subject` and `leaf_issuer` (RFC 4514 strings).
+- `StatusReference::to_cbor` of `komainu-status-list` makes the `status` of an mdoc MSO
+  (draft-ietf-oauth-status-list-21 §6.3).
+- `komainu-vci` has the feature `mdoc`: the Credential Endpoint issues `mso_mdoc` Credentials
+  (`MdocSigner`, `MdocSigning`, `CredentialData::mdoc` and `mdoc_namespace`,
+  `CredentialEndpointBuilder::mdoc_signer` and `mdoc_validity`, 365 days by default). The device key
+  is the key of the `jwt` proof (P-256), the signing algorithm of the configuration must list -7 or -9
+  (ES256), and the MSO carries a Token Status List reference when `status_list` is set. A `Pending`
+  answer, the Deferred Credential Endpoint and the `notification_id` work for `mso_mdoc` too. The
+  crate `komainu-mdoc` is `komainu::mdoc` in the facade.
+- Keys and certificates for signing Credentials: `CredentialKeyService` (in `komainu-application`)
+  makes an ES256 key inside the store (sealed with the `KeySealer`), returns the CSR, and attaches
+  the certificate chain that your CA (for mdoc, the IACA) issued after validating it against the
+  trust anchors of `CredentialKeyConfig`. The usage (`CredentialKeyUsage`, `#[non_exhaustive]`) is
+  `mdoc`, `sd-jwt-vc` (an SD-JWT VC signed with an `x5c` header), `status-list` (Status List
+  Tokens) or `request-encryption` (see below). `CredentialKeyService::current` picks the active
+  key with the latest
+  `notBefore`. The migration `0020_credential_signing_keys` adds the table, and the audit events
+  are `credential_key.created`, `credential_key.certificate_attached` and `credential_key.revoked`.
+  `UnitOfWork` has the new method `credential_signing_keys`, which returns the new port
+  `CredentialSigningKeyRepository` (implemented by `komainu-adapter-postgres` and `komainu-testkit`;
+  see the conformance suite).
+- `komainu`: `KomainuBuilder::credential_keys` builds the `CredentialKeyService` (it needs a
+  `KeySealer`, independent of `[signing]`), and `StoreCredentialSigner::mdoc` and `sd_jwt_vc`
+  sign Credentials with the stored keys. The feature `mdoc` enables the `mdoc` feature of
+  `komainu-vci`, and `test-util` the one of `komainu-jose`. `komainu::jose` re-exports
+  `komainu-jose`. The example `mdoc_issuance` issues an mdoc with a test CA.
+- `komainu credential-key create|attach-cert|list|revoke` and the section `[credential_keys]`
+  (`mdoc_trust_anchors`, `sd_jwt_vc_trust_anchors`: PEM files) of `komainu-server`. `create` needs
+  `--subject` for `mdoc` and `sd-jwt-vc` (`error: --subject is required for <usage>`, exit code 2).
+  See [docs/credential-issuance.md](docs/credential-issuance.md).
+- The `komainu-cose` crate: CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) with
+  deterministic encoding, COSE_Sign1 with ES256 and COSE_Key for P-256
+  ([RFC 9052](https://www.rfc-editor.org/rfc/rfc9052),
+  [RFC 9053](https://www.rfc-editor.org/rfc/rfc9053)). It is the building block for mdoc
+  ([#38](https://github.com/ryoshrimp/komainu/issues/38)). `label::TYP` (16,
+  [RFC 9596](https://www.rfc-editor.org/rfc/rfc9596)) is the header label `type`.
+- `komainu-jose` has new functions for COSE: `SigningKey::sign_message` and
+  `VerifyingKey::verify_message` sign and verify raw bytes, and `VerifyingKey::p256_coordinates`,
+  `VerifyingKey::from_p256_coordinates` and `VerifyingKey::from_p256_sec1` convert a P-256 key
+  from and to its coordinates or SEC1 encoding
+  ([#38](https://github.com/ryoshrimp/komainu/issues/38)).
+- `komainu-vci` has the Credential Endpoint (OpenID4VCI 1.0 §8):
+  `CredentialEndpoint` answers `POST {credential_issuer}/credential` (`credential_router` of
+  `komainu-vc-http`, behind a `BearerLayer`), checks the `jwt` key proofs (one Credential for each key, up to `batch_size`),
+  and issues `dc+sd-jwt` Credentials immediately or later. You give it a `CredentialDataSource` for
+  the claims (it returns a `CredentialIssuance`: `Ready` with the `CredentialData`, or `Pending` to
+  answer `202`, see the Deferred Credential Endpoint below) and a `CredentialSigner` (`KeySigner`
+  for a key in memory, optionally with `x5c`). A configuration is allowed by the `scope` of the
+  token or by an `openid_credential` element of its `authorization_details`.
+  `CredentialIssuerMetadataBuilder::batch_size` publishes
+  `batch_credential_issuance`. The checklist is [docs/security/oid4vci.md](docs/security/oid4vci.md)
+  ([#36](https://github.com/ryoshrimp/komainu/issues/36)).
+- `komainu-vci` has the Deferred Credential Endpoint (OpenID4VCI 1.0 §9) and the Notification
+  Endpoint (§11). Declare them with
+  `CredentialIssuerMetadataBuilder::deferred_credential_endpoint` and `notification_endpoint`
+  (they publish `deferred_credential_endpoint` and `notification_endpoint`). When your
+  `CredentialDataSource` returns `Pending`, the Credential Endpoint answers `202` with a
+  `transaction_id` and `interval`, and `POST {credential_issuer}/deferred_credential` asks the data
+  source again; a transaction is used once, and only by the same `client_id` and `sub`. With
+  Notification, a successful response has a `notification_id`, and
+  `POST {credential_issuer}/notification` hands the event to your `NotificationHandler`. The port
+  `IssuanceStore` keeps the transactions and notification records (ids are stored as SHA-256
+  hashes): `InMemoryIssuanceStore`, or `PostgresIssuanceStore` of `komainu-vc-postgres` (its own
+  migration history table, `delete_expired`). The builder has `issuance_store`, `transaction_ttl`,
+  `notification_handler` and `notification_ttl`, and `build()` rejects a declaration and a builder
+  that disagree. With the feature `test-util`,
+  `komainu_vci::conformance::run_issuance_store_conformance` runs the store conformance tests
+  against an `IssuanceStore` of your own. The `komainu` feature
+  `postgres` enables the feature `vci` of `komainu-vc-postgres` with `vci`
+  ([#36](https://github.com/ryoshrimp/komainu/issues/36)).
+- `komainu-resource-server`: `Authenticated::insufficient_scope` answers `403 insufficient_scope`
+  for a requirement that is not a list of scopes (the Deferred Credential Endpoint uses it).
+- `komainu-resource-server`: `VerifiedToken::authorization_details` (with
+  `VerifiedToken::with_authorization_details`), filled by `JwtVerifier` and `IntrospectionVerifier`.
+- The authorization server supports `authorization_details` of type `openid_credential`
+  (OpenID4VCI §5.1.1, §6.2): the port `CredentialDatasets` (in `komainu::application::port`),
+  `KomainuBuilder::credential_datasets`, and `AuthorizationDetailsPolicy::enrich`, which puts
+  `credential_identifiers` in the token response, the JWT access token and the introspection
+  answer. `BuildError::AuthorizationDetailsTypeConflict` is a new variant when the type is defined
+  twice. `komainu-server` gives its `CredentialDatasets` when `[credential_issuer]` is set.
+- `komainu`: the feature `vci` re-exports `komainu-vci` as `komainu::vci`.
+- `komainu-jose` can sign a JWS with its public key in the `jwk` header (`SignOptions::embed_jwk`)
+  and verify one with that key (`jws::verify_embedded_jwk`, which returns `EmbeddedKeyVerified`).
+  It rejects `x5c`, `x5u` and `jku`, private key parameters in `jwk`, and a key that does not
+  match `alg`. It does not decide whether the embedded key is trusted. These are parts for
+  OpenID for Verifiable Credential Issuance
+  ([#36](https://github.com/ryoshrimp/komainu/issues/36)) and DPoP
+  ([#32](https://github.com/ryoshrimp/komainu/issues/32)).
+- `komainu-jose` can write the `x5c` header (RFC 7515 §4.1.6): `CertificateChain` reads an X.509
+  certificate chain from DER or PEM, and `SignOptions::x5c` adds it in `jws::sign` and
+  `jwt::encode`, failing with `JoseError::CertificateKeyMismatch` unless the first certificate
+  holds the signing key. The chain is not validated, and verification still ignores `x5c`.
+- `komainu-sd-jwt` issues SD-JWT VCs (draft-ietf-oauth-sd-jwt-vc-28) with the new `vc` module:
+  `SdJwtVcBuilder` sets `vct` and the SD-JWT VC claims, rejects those claim names in the claims
+  and makes `vct`, `vct#integrity`, `aka_vcts` and `status` non-disclosable. `UnsignedSdJwtVc`
+  signs with `typ: dc+sd-jwt`, optionally with `x5c`, or attaches an external JWS
+  ([#37](https://github.com/ryoshrimp/komainu/issues/37)). Type Metadata is not included.
+- `JwtVcIssuerMetadata` in `komainu-vci`: the JWT VC Issuer Metadata of SD-JWT VC
+  (draft-ietf-oauth-sd-jwt-vc-28 §4), with either a `jwks_uri` or an inline `JwkSet`. It checks
+  that the issuer is an `https` URL, and `jwt_vc_issuer_router` of `komainu-vc-http` serves it at
+  `/.well-known/jwt-vc-issuer` ([#37](https://github.com/ryoshrimp/komainu/issues/37)).
+- The `komainu-sd-jwt` crate issues SD-JWTs ([RFC 9901](https://www.rfc-editor.org/rfc/rfc9901)):
+  Disclosures, decoy digests, `cnf`, and signing with `komainu-jose` or an external signer
+  ([#37](https://github.com/ryoshrimp/komainu/issues/37)). It has no Holder or Verifier side.
+- The `komainu-vci` crate, for a Credential Issuer (OpenID for Verifiable Credential Issuance 1.0,
+  [#36](https://github.com/ryoshrimp/komainu/issues/36)): `CredentialIssuerMetadata` (§12.2), built with a
+  builder that checks the identifier, the authorization servers, the display and the Credential
+  configurations for `dc+sd-jwt` and `mso_mdoc` (`CredentialConfiguration`, `ClaimDescription`,
+  `IssuerDisplay`, `CredentialDisplay`). The builder refuses two configurations with the same
+  `scope` and different Credential Types (format and `vct` or `doctype`) with
+  `MetadataError::ScopeForSeveralCredentialTypes` (HAIP 1.0 section 4.3; `komainu-server` refuses
+  the same in `[[credential_issuer.configurations]]`), and `CredentialConfiguration::key_binding`
+  takes only `ES256` and `RS256`, the algorithms `komainu-jose` can verify
+  (`ConfigurationError::InvalidProofSigningAlgorithm` otherwise). `document` and `document_bytes`
+  give the JSON document (`Serialize` leaves out `credential_request_encryption.jwks`), and
+  `metadata_router` of `komainu-vc-http` serves it at `/.well-known/openid-credential-issuer`. It
+  also has a Nonce Endpoint (§7:
+  `NonceKey`, `NonceIssuer`, whose `nonce_router` answers `POST` with a stateless `c_nonce`) and publishes
+  `nonce_endpoint` when a configuration has `key_binding`. `ProofVerifier` checks the `jwt` proof of a
+  Credential Request (Appendix F.1: `typ`, algorithm, the `jwk` header, `aud`, `iss`, `iat`, and the
+  `c_nonce`) and returns the key to bind the credential to; it always requires a nonce. The crate
+  depends on no komainu crate other than `komainu-jose` and `komainu-sd-jwt` (and, with its
+  features, `komainu-status-list`, `komainu-mdoc` and `komainu-cose`). The checklist is
+  [docs/security/oid4vci.md](docs/security/oid4vci.md).
+- The `cnf` claim (RFC 7800) and JWK Thumbprint URI (RFC 9278), as parts for DPoP
+  ([#32](https://github.com/ryoshrimp/komainu/issues/32)). `komainu-jose` has `JwkThumbprint`,
+  `CertificateThumbprint`, `JwkThumbprintUri`, `Confirmation` (`Jwk`, `Jkt` and `X5tS256`, with
+  `from_json`, `jwk_thumbprint` and `matches_key`), `VerifyingKey::jwk_thumbprint` and
+  `VerifyingKey::jwk_thumbprint_uri`. `komainu-resource-server` has `Confirmation` (`Jkt`,
+  `X5tS256` and `Unsupported`), `VerifiedToken::confirmation` and `VerifiedToken::with_confirmation`.
+  `JwtVerifier` and `IntrospectionVerifier` read `cnf` into it. The checklists are
+  [docs/security/rfc7800.md](docs/security/rfc7800.md) and
+  [docs/security/rfc9278.md](docs/security/rfc9278.md). The authorization server issues `cnf` with
+  `jkt` for a DPoP-bound token (see DPoP below).
+- Rich Authorization Requests ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396),
+  [#31](https://github.com/ryoshrimp/komainu/issues/31)). `/authorize` and
+  `/token` accept `authorization_details`, a JSON array of at most 10 elements and 2048 bytes. A
+  request that is not valid is `invalid_authorization_details` (a redirect on `/authorize`, `400`
+  on `/token`). The consent screen shows every element (`ConsentScreen::authorization_details`,
+  `AuthorizationDetailView`), and a remembered consent never skips it. The granted elements are in
+  the token response, in the `authorization_details` claim of a JWT access token, and in the
+  introspection answer (JSON and JWT). A token request for an authorization code or a refresh token
+  can narrow them with its own `authorization_details`; the `client_credentials` and `jwt-bearer`
+  grants accept the parameter too. The `locations` of an element must be in the client's
+  `access_token_audiences` and become the audience of a token request without `resource`. A number
+  does not keep its notation and the order of the keys is not kept, so an amount should be a string.
+  The checklist is [docs/security/rfc9396.md](docs/security/rfc9396.md).
+- The server defines the supported types in `[[authorization_details_types]]` (`type`,
+  `description`) of the configuration, and the metadata advertises them as
+  `authorization_details_types_supported` (absent when there is none). A library user passes the
+  port `AuthorizationDetailsPolicy` (`supported_types`, `validate`, `contains`, `describe`) to
+  `KomainuBuilder::authorization_details_policy`; the default is
+  `ConfiguredAuthorizationDetailsPolicy`, built from `ApplicationConfig::authorization_details_types`
+  (`AuthorizationDetailTypeDefinition`, `with_authorization_details_types`). `BuildError` has the
+  new variant `UnsupportedAuthorizationDetailsType`.
+- Each client has the list `authorization_details_types` (at most 20) of the types it may use. A
+  client without types cannot send `authorization_details`. `komainu client create` and
+  `komainu client update` have `--authorization-details-types "a b"`; `update` replaces the list,
+  `""` empties it, and leaving the option out keeps it. A dynamic client sets it with the
+  registration metadata `authorization_details_types`, and a client ID metadata document with the
+  member of the same name (a type that is not supported or not allowed is dropped). The
+  `[registration]` and `[client_metadata_document]` sections have `allowed_authorization_details_types`
+  (`with_allowed_authorization_details_types` on `RegistrationPolicy` and
+  `ClientMetadataDocumentPolicy`).
+- The migration `0016_rich_authorization_requests` stores the elements with the authorization
+  request, the code, the grant and the access token, and the types with the client (`jsonb`).
+- DPoP ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449),
+  [#32](https://github.com/ryoshrimp/komainu/issues/32)). `POST /token`
+  accepts a DPoP proof in the `DPoP` header, for every grant (ES256 and RS256). With a proof, the
+  access token is bound to the proof's key (`token_type` `DPoP`, `cnf.jkt` in a JWT access token
+  and in the introspection response), and so is the refresh token of a public client. A proof can
+  be used once; a bad or repeated one is `invalid_dpop_proof`. With a nonce secret configured
+  (`DpopPolicy::with_nonce`), the endpoint answers `use_dpop_nonce` and sends `DPoP-Nonce`; the
+  nonce is stateless. The CORS preflight of `/token` and `/revoke` allows the `DPoP` header. The
+  authorization server metadata has `dpop_signing_alg_values_supported` (`["ES256", "RS256"]`), and
+  `ServerCapabilities` has the field `dpop_signing_algs`. The server reads the `[dpop]` section
+  (`iat_leeway_secs`, `nonce_secret`, `nonce_lifetime_secs`; `KOMAINU_DPOP__NONCE_SECRET`).
+  The checklist is [docs/security/rfc9449.md](docs/security/rfc9449.md).
+- `GET /authorize` accepts `dpop_jkt` (RFC 9449 §10). The authorization code is then bound to that
+  key: the token request needs a proof of the same key, or it fails with `invalid_grant`. A
+  malformed or repeated `dpop_jkt` is `invalid_request`.
+- `dpop_bound_access_tokens` (RFC 9449 §5.2) can be set in dynamic client registration (create,
+  update and read; a non-boolean value is `invalid_client_metadata`), in a client ID metadata
+  document, and with `client create` / `client update --dpop-bound-access-tokens <true|false>`.
+  `client show` prints it. A client with it must send a proof.
+- `komainu-resource-server` with the feature `dpop` accepts DPoP-bound tokens
+  ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §7). `BearerConfig::with_dpop` takes a
+  `DpopConfig` (a `DpopMode` of `Disabled`, `Allowed` or `Required`, the public origin, and a
+  `DpopReplayCache`; `InMemoryDpopReplayCache` is provided). In `Allowed` and `Required` mode,
+  `BearerLayer` checks `Authorization: DPoP` with the `DPoP` proof (method, URI, `ath`, `jkt`
+  against `cnf.jkt`, and replay of the `jti`) and puts `Authenticated` in the request.
+  `Authenticated::scheme()` tells `AuthScheme::Bearer` from `AuthScheme::Dpop`. `Required` refuses
+  Bearer tokens with `401`. A `DPoP` request that fails answers `401` with
+  `WWW-Authenticate: DPoP error="invalid_dpop_proof"` or `error="invalid_token"`; a replay cache
+  that is full or fails answers `503`. `Allowed` sends a `Bearer` and a `DPoP algs="ES256 RS256"`
+  challenge (`Challenge::header_values`, `Challenge::response_for`), and the 403 of
+  `require_scopes` names the scheme of the request. The protected resource metadata has
+  `dpop_signing_alg_values_supported` and, in `Required` mode, `dpop_bound_access_tokens_required`.
+  `IntrospectionVerifier` accepts `token_type` `DPoP` when `cnf.jkt` is present.
+- `komainu-application` exports `DpopPolicy`, `DpopPolicyError`, `DpopNonceConfig`, `DpopNonceSecret`
+  and `InvalidNonceSecret`, and `ApplicationConfig` has the field `dpop` and `with_dpop`.
+- `komainu-jose` has the module `dpop` (`verify_proof`, `normalize_htu`, `access_token_hash`) and
+  `komainu-domain` has `Jkt`.
+- The migration `0017_dpop` adds `dpop_jkt` to the authorization request, the code, the access
+  token and the refresh token, `dpop_bound_access_tokens` to the client, and the kind `dpop_proof`
+  to the used assertions.
+- Pushed Authorization Requests ([RFC 9126](https://www.rfc-editor.org/rfc/rfc9126),
+  [#31](https://github.com/ryoshrimp/komainu/issues/31); JAR is not part of it). `POST /par`
+  authenticates the client like `/token` (`client_secret_basic`, `client_secret_post`,
+  `private_key_jwt` with `{issuer}/par` as an accepted `aud`, and `none` for a public client),
+  validates the request like `/authorize`, stores it, and answers `201` with
+  `{"request_uri": "urn:ietf:params:oauth:request_uri:...", "expires_in": ...}`. `/authorize`
+  accepts `request_uri` (with `client_id`) and takes the stored parameters. A `request_uri` works
+  only for the client that pushed it and is used up when the authorization completes (a code is
+  issued, or the user denies; FAPI 2.0 Security Profile 5.3.2.2 Note 3), not when `/authorize`
+  loads it, so reloading the authorization page or a browser prefetch does not end in the error
+  screen. A failure that is not a completion (a validation error, a disabled client, a `client_id`
+  of another client) does not use it up. An unknown, expired, used or foreign `request_uri` is the
+  error screen `400`, never a redirect (`ErrorKind::InvalidRequestUri`), and so is the completion
+  of a second authorization request made from a used one. A `request` or `request_uri`
+  given twice is refused at `/authorize` too. A new client ID metadata document client has its
+  document fetched by its first `POST /par`. `dpop_jkt` can be pushed like the other parameters.
+  The checklist is [docs/security/rfc9126.md](docs/security/rfc9126.md).
+- PAR can be required. `oauth.require_pushed_authorization_requests` (default `false`) applies to
+  every client, and each client has `require_pushed_authorization_requests`, set with
+  `komainu client create --require-pushed-authorization-requests`,
+  `komainu client update --require-pushed-authorization-requests true|false`, the registration
+  metadata (DCR and RFC 7592) and the member of a client ID metadata document. A request that does
+  not use `/par` is `invalid_request`, "pushed authorization request is required". A client
+  registered through DCR or CIMD can write the flag itself (a RFC 7592 update that leaves it out
+  sets `false`, and a new fetch of the document replaces it), so an administrator who must enforce
+  PAR uses the server-wide setting.
+- The server metadata has `pushed_authorization_request_endpoint` (`{issuer}/par`) and
+  `require_pushed_authorization_requests`. `/par` answers CORS like `/token` for a public client's
+  `allowed_origins`.
+- The settings `oauth.pushed_authorization_request_ttl_secs` (default 60, 1 to 600; the lifetime
+  of a `request_uri`) and `oauth.require_pushed_authorization_requests`
+  (`ApplicationConfig::with_pushed_authorization_request_ttl`,
+  `with_require_pushed_authorization_requests`). A value out of range stops the start.
+- The metric `komainu_pushed_authorization_requests_total{result}` (`success` or the error code)
+  and the audit event `authorization_request.pushed`. The migration
+  `0018_pushed_authorization_requests` adds the table of pushed requests and the client column
+  `require_pushed_authorization_requests`, and the migration `0028` adds the `used_at` and
+  `retain_until` of a pushed request. A pushed request is kept until `retain_until` (`expires_at`
+  plus `oauth.authorization_request_ttl_secs`), and then `purge_expired` deletes it (counted in
+  `PurgeCounts::pushed_authorization_requests`). A custom store implements the port
+  `PushedAuthorizationRequestRepository` (`find` and `mark_used`).
+- `komainu-vci` encrypts the Credential Request and the Credential Response (OID4VCI 1.0
+  sections 8.2 and 8.3). `RequestEncryption` (with `DecryptionKeySource` and
+  `StaticDecryptionKeys`) and `ResponseEncryption` go to the metadata builder as
+  `credential_request_encryption` and `credential_response_encryption`. A Credential Request or a
+  Deferred Credential Request of `Content-Type: application/jwt` is a JWE that is decrypted with
+  the keys of the source, and `credential_response_encryption` encrypts the 200 and the 202 of both
+  endpoints as `application/jwt`; errors stay plaintext JSON. `CredentialIssuerMetadata::document`
+  gives the document with the public `jwks`, and the new accessors and
+  `MetadataError::ResponseEncryptionWithoutRequestEncryption` and
+  `MetadataError::EmptyEncryptionValues` go with them.
+- Attestation-Based Client Authentication
+  ([draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-attestation-based-client-auth-12),
+  HAIP 1.0 §4.4.1), so a wallet can authenticate at `/token`, `/par`, `/revoke` and `/introspect` with
+  the `OAuth-Client-Attestation` and `OAuth-Client-Attestation-PoP` headers. `WalletAttestationAuth`
+  (`komainu-application`, re-exported by `komainu`) is an `ExtensionClientAuth` with the methods
+  `attest_jwt_client_auth` and `attest_jwt_client_auth_dpop`. The attestation is checked with its
+  `x5c` chain against the trust anchors of that client (`ES256` and `RS256`); the PoP is checked with
+  the `cnf` key (`iat` window, `aud`, `jti` replay). With `attest_jwt_client_auth_dpop`, a `/token`
+  or `/par` request with an attestation and a `DPoP` proof and no PoP is authenticated by the DPoP
+  key (the combined mode); `/revoke` and `/introspect` do not read a `DPoP` header. The checklist is
+  [docs/security/wallet-attestation.md](docs/security/wallet-attestation.md).
+- The challenge of the attestation: `POST /challenge` and `challenge_endpoint` in the metadata, a
+  stateless HMAC value (`AttestationChallengeConfig`, `ChallengeSecret`, `AttestationChallenges`),
+  optional or required, and the errors `use_attestation_challenge` (400, with the
+  `OAuth-Client-Attestation-Challenge` header) and `use_fresh_attestation` (400, set by
+  `max_attestation_age_secs`).
+- A check of the attestation's `status` claim against a Token Status List (JWT form): the
+  `AttestationStatusCheck` port (with `StatusListReference`, `AttestationStatusOutcome` and
+  `AttestationStatusError`) in `komainu-application`, which has no dependency on
+  `komainu-status-list`; `StatusListAttestationCheck`, `ReqwestStatusListFetcher` and
+  `StatusListFetcherConfig` in `komainu-adapter-reqwest`; and a cache of at most
+  `status_max_cache_secs`. A status that is not valid is `invalid_client`; a list that cannot be
+  fetched or verified is `temporarily_unavailable` (503).
+- The metadata members `client_attestation_signing_alg_values_supported`,
+  `client_attestation_pop_signing_alg_values_supported`, `challenge_endpoint` and, with
+  `advertise_pop_methods`, `client_attestation_pop_methods_supported`.
+- `KomainuBuilder::wallet_attestation` and `KomainuBuilder::attestation_status_check`, and the server
+  section `[wallet_attestation]` (`pop_iat_window_secs`, `max_attestation_age_secs`, `combined_mode`,
+  `advertise_pop_methods`, `status_check`, `status_max_cache_secs`, `challenge_secret`,
+  `challenge_lifetime_secs`, `challenge_required` and `[wallet_attestation.clients]`, a PEM file of
+  trust anchors per `client_id`). It is on when `clients` has an entry. See `docs/getting-started.md`.
+- `komainu client create --client-id` and `--auth-method attest_jwt_client_auth` or
+  `attest_jwt_client_auth_dpop` (for a confidential client; also in `client update`).
+- An administrator can register a client with a `client_id` of their choice (`RegisterClient::client_id`),
+  and a URL `client_id` such as `https://wallet.example/product`. The server does not fetch a client
+  ID metadata document for such a client.
+- `ExtensionClientAuth` has new methods for an extension that needs them: `additional_methods`
+  (more method names), `advertised_methods` (the names in the metadata) and `metadata` (members of the
+  authorization server metadata; `validate_extensions`, and so `KomainuBuilder::build`, rejects a
+  member in `RESERVED_METADATA_MEMBERS` or one that another extension returns).
+  `ExtensionClientAuth::verify` returns a `ClientAuthVerified`, which can carry the `jti` that the
+  core records against replay and the instance key, or a `ClientAuthRejection` (`UseChallenge`,
+  `UseFreshAttestation` and `Unavailable` among them). `ClientAuthRequest` gives the `method` and
+  the `dpop_jkt` of the request, at `/token` and `/par`. The authentication runs without holding
+  the database transaction.
+- `POST /par` accepts a DPoP proof (RFC 9449 §10.1). The proof in the `DPoP` header is checked
+  as at `/token` (`htm` `POST`, `htu` `{issuer}/par`, `iat`, the nonce, and the `jti` against
+  replay), and the thumbprint of its key becomes the `dpop_jkt` of the pushed request, so the
+  authorization code is bound to that key with no `dpop_jkt` in the body. A body `dpop_jkt` that is
+  not the key of the proof is `invalid_dpop_proof`. Every response of `/par` has `DPoP-Nonce` (when
+  a nonce is configured) and `Access-Control-Expose-Headers: DPoP-Nonce`. A proof for `/token`,
+  without the nonce, or reused is refused with `400` (`PushedAuthorizationError::InvalidDpopProof`
+  and `UseDpopNonce`). `PushedAuthorizationService::push` takes the `DPoP` header value. The audit
+  event `authorization_request.pushed` has the `dpop_jkt` in its detail. A proof is not required.
+
+### Changed
+
+- Breaking (new members): `NewAuthorizationRequest::request_uri_hash`,
+  `AuthorizationRequest::request_uri_hash` (a getter) and
+  `AuthorizationRequestRecord::request_uri_hash`.
+  Code that builds the record or `NewAuthorizationRequest` with a struct literal no longer
+  compiles. The migration `0028` adds `authorization_requests.request_uri_hash`.
+- Breaking (new members): `NewClient::introspection_encryption`, `ClientRecord::introspection_encryption`,
+  `ClientUpdate::introspection_encryption`, `RegisterClient::introspection_encryption` and
+  `ClientView::introspection_encryption`. Code that builds these with a struct literal no longer
+  compiles.
+- A client that authenticates with a secret can now have `keys` when it has
+  `introspection_encryption` (before, only `private_key_jwt` and extension methods could). The
+  migration `0025` rebuilds the `clients_keys_check` constraint for this. Removing the encryption
+  (`ClientUpdate::introspection_encryption: Some(None)`, `client update
+  --no-introspection-encryption`) also removes the keys of a secret-authenticated client.
+- Access token length: a token is now accepted up to 16384 bytes (`OpaqueToken`,
+  `JwtVerifier` and `IntrospectionVerifier`, was 8192), and the server issues a token of up to
+  15360 bytes at most (a longer one is `server_error`; with encryption, audit
+  `token.encryption_failed` with `reason` `too_long`). The limits of DPoP proofs and VCI proofs stay
+  8192. The form body limit stays 16384.
+- Introspection returns `jti` from the value stored with the access token. Tokens issued before
+  the migration `0024` have no stored `jti`, so Introspection omits `jti` for them until they expire
+  (`access_token_ttl`). The migration `0024` adds the nullable column `access_tokens.jti`.
+- Breaking (new members): `AccessTokenRecord::jti` (a new public field), `AuditKind::TokenEncryptionFailed`
+  and `InvalidTargetReason::EncryptionRequiresSingleAudience`. Code that builds an
+  `AccessTokenRecord` with a struct literal or matches `AuditKind` exhaustively no longer compiles.
+- Breaking (new members; `AuditKind` is exhaustive): `UnitOfWork::resource_servers` (implement it
+  in your own unit of work), `Dependencies::encryption_keys`, and
+  `AuditKind::ResourceServerRegistered`, `ResourceServerUpdated` and `ResourceServerRemoved`. An
+  exhaustive `match` on `AuditKind` no longer compiles.
+- `komainu_jose::JoseError` has a new variant, `DecryptionFailed` (the type is `#[non_exhaustive]`,
+  so adding it is compatible).
+- `BuildError::MissingKeySealer` now reads "a key sealer is required when signing or credential keys are enabled; call KomainuBuilder::key_sealer", because `KomainuBuilder::credential_keys` needs a key sealer too.
+- Breaking: `GrantType`, `TokenEndpointAuthMethod` and `GrantOrigin` are no longer `Copy` (they
+  have new values that hold a name). Use
+  `.clone()`. `GrantType::PreAuthorizedCode`, `GrantType::Extension` and
+  `TokenEndpointAuthMethod::Extension` are new values of these enums (`GrantType` and
+  `TokenEndpointAuthMethod` are not `#[non_exhaustive]`), and so are `GrantOrigin::PreAuthorizedCode`
+  and `GrantOrigin::Extension`.
+- Breaking: `ClientAuthentication` is `#[non_exhaustive]`, and `AuthorizeErrorCode` has the new
+  value `ServerError` (`server_error`), used when `CredentialDatasets::accept_issuer_state` fails.
+- Breaking (new fields): `TokenRequest::tx_code`, `TokenRequest::pre_authorized_code`,
+  `TokenRequest::extension_parameters` and `AuthorizeParams::issuer_state` (a struct literal needs
+  them; `TokenRequest` implements `Default`). The lists in the authorization server metadata of
+  `komainu-http` are `Vec<String>` (they were `Vec<&'static str>`).
+- Breaking (new values; `AuditKind` and `ApplicationConfigError` are exhaustive):
+  `AuditKind::AuthorizationIssuerStateCheckFailed`, `PreAuthorizedCodeIssued`,
+  `PreAuthorizedCodeReplayed`, `PreAuthorizedCodeTxCodeFailed` and `TokenRejected`, and
+  `ApplicationConfigError::PreAuthorizedCodeTtlOutOfRange`, `UnknownGrantType` and
+  `UnknownAuthMethod`. An exhaustive `match` on these enums no longer compiles.
+- Breaking (new fields): `PurgeCounts::pre_authorized_codes`; `Dependencies::extension_grants`,
+  `extension_client_auths` and `credential_datasets`; and `issuer_state` in `GrantRecord`,
+  `AuthorizationCodeRecord`, `AuthorizationRequestRecord` and `NewAuthorizationRequest` of
+  `komainu-domain`. A struct literal must set them.
+  The trait `UnitOfWork` has the new method `pre_authorized_codes`, which returns the new port
+  `PreAuthorizedCodeRepository`, so a custom store must implement both (`komainu-testkit` has a
+  conformance test).
+
+- Breaking (new values): `TokenError::InvalidDpopProof` and `TokenError::UseDpopNonce`
+  (`invalid_dpop_proof` and `use_dpop_nonce`, both `400`) and `BearerError::InvalidDpopProof`
+  (`401`, in `komainu-resource-server`); `TokenResponse::token_type` can be `"DPoP"`. Add the new
+  arm where you match them.
+- Breaking (new fields): `TokenRequest::dpop_proof`, `AuthorizeParams::dpop_jkt` (use
+  `..Default::default()` where you build it), `AccessTokenInfo::dpop_jkt`,
+  `IntrospectedToken::dpop_jkt`, `NewClient::dpop_bound_access_tokens`,
+  `RegisterClient::dpop_bound_access_tokens` and `ClientView::dpop_bound_access_tokens`
+  (`ClientUpdate` has an `Option<bool>` of the same name). For a store implementer, the records
+  `AuthorizationRequestRecord`, `AuthorizationCodeRecord`, `AccessTokenRecord` and
+  `RefreshTokenRecord` (and `NewAuthorizationRequest`) have the new field `dpop_jkt: Option<Jkt>`,
+  `ClientRecord` has `dpop_bound_access_tokens`, `AssertionKind` has the new value `DpopProof`,
+  and `AccessToken::issue` and `RefreshToken::issue` take the thumbprint. The conformance suite of
+  `komainu-testkit` checks them.
+- `BearerLayer` answers `401 invalid_token` to a token that has a `cnf` claim when it is sent
+  with the `Bearer` scheme, whether it is a JWT or comes from an introspection response: a
+  sender-constrained token is not a Bearer token. With the feature `dpop` and a `DpopConfig` in
+  `Allowed` or `Required` mode (`BearerConfig::with_dpop`), a DPoP-bound token is accepted with the
+  `DPoP` scheme. A token with a `cnf` that cannot be read is also `401 invalid_token`
+  ([#32](https://github.com/ryoshrimp/komainu/issues/32)).
+- The response of dynamic client registration (and of `GET` and `PUT /register/{client_id}`) always
+  has `authorization_details_types`, `[]` when the client has none.
+- Breaking (new values): `AdminError::UnsupportedAuthorizationDetailsType` (a type that the server
+  does not support; the CLI reports a usage error), `AuthorizeErrorCode::InvalidAuthorizationDetails`,
+  `TokenError::InvalidAuthorizationDetails` and
+  `ApplicationConfigError::AuthorizationDetailsTypeDuplicated`. An exhaustive `match` on them no
+  longer compiles.
+- Breaking (new fields): `RegisterClient::authorization_details_types` and
+  `ClientView::authorization_details_types` in `komainu-application`; `AuthorizeParams::authorization_details`,
+  `ConsentPrompt::authorization_details`, `TokenRequest::authorization_details`,
+  `TokenResponse::authorization_details`, `AccessTokenInfo::authorization_details` and
+  `IntrospectedToken::authorization_details`; `Dependencies::authorization_details`. A struct
+  literal must set them. In `komainu-domain`, `NewClient`, `ClientUpdate`, `ClientRecord`,
+  `NewAuthorizationRequest` and the records of the authorization request, the authorization code,
+  the grant and the access token have `authorization_details_types` or `authorization_details`.
+- Breaking (arguments): `AccessToken::issue`, `Grant::for_client_credentials` and
+  `Grant::for_jwt_bearer` have the new argument `authorization_details`, and
+  `ServerCapabilities::from_config` is now `ServerCapabilities::new(config, policy)`.
+- Breaking (new fields, new values; `AuditKind` is exhaustive): `AuthorizeParams::request_uri`
+  and `AuthorizeParams::request`;
+  `RegisterClient::require_pushed_authorization_requests` and
+  `ClientView::require_pushed_authorization_requests` in `komainu-application`; `NewClient`,
+  `ClientUpdate` and `ClientRecord` in `komainu-domain` (`require_pushed_authorization_requests`);
+  `PurgeCounts::pushed_authorization_requests`; `NonRedirectableError::InvalidRequestUri`,
+  `ApplicationConfigError::PushedAuthorizationRequestTtlOutOfRange` and
+  `AuditKind::AuthorizationRequestPushed`. A struct literal must set the fields, and an exhaustive
+  `match` on the enums no longer compiles.
+  The trait `UnitOfWork` has the new method `pushed_authorization_requests`, which returns the new
+  port `PushedAuthorizationRequestRepository`, so a custom store must implement both
+  (`komainu-testkit` has a conformance test).
+- `AuthorizationServerMetadata`, `ServerCapabilities`, `ConsentScreen`, `ApplicationConfig`,
+  `RegistrationPolicy` and `ClientMetadataDocumentPolicy` are `#[non_exhaustive]`, so the new
+  fields (`authorization_details_types_supported`, `authorization_details_types`,
+  `authorization_details`, `allowed_authorization_details_types`) do not break a caller. A
+  custom `ScreenRenderer` that does not show `ConsentScreen::authorization_details` hides the
+  elements from the user, so it should show them.
+- Breaking: `TokenError`, `RevocationError`, `IntrospectionError` and `AssertionKind` are now
+  `#[non_exhaustive]`. New values: `UseAttestationChallenge` and `UseFreshAttestation` of the three
+  error enums (and of the new `PushedAuthorizationError`), and
+  `AssertionKind::ExtensionClientAuthentication`. A `match` needs a wildcard arm.
+- Breaking: `RegisterClient` has the new field `client_id: Option<ClientId>`; a struct literal sets
+  `client_id: None`.
+- Breaking: `RefreshTokenRecord::instance_jkt` is new, and `RefreshToken::issue` takes one more
+  argument (`instance_jkt: Option<Jkt>`, last). A refresh token issued to a client that authenticated
+  with an instance key (a Client Attestation) is bound to that key, and a refresh with another key is
+  rejected. A custom store must keep the field. The migration `0021_extension_client_authentication`
+  adds the column `refresh_tokens.instance_jkt` and the kind `extension_client_authentication` of
+  `used_assertions`.
+- Breaking: `komainu_server::wiring::services` takes the new argument
+  `wallet_attestation: Option<WalletAttestationConfig>`, and `komainu_server::wiring::Settings` and
+  `komainu_server::config::Config` have the new public field `wallet_attestation` (a struct literal
+  must set it).
+- `BuildError` (already `#[non_exhaustive]`) has the new values `WalletAttestation`,
+  `MissingAttestationStatusCheck`, `AttestationStatusCheck` and `AttestationChallengeWithoutDpopNonce`.
+- The token endpoint now answers an authorization code request without `code_verifier` with
+  `invalid_grant` instead of `invalid_request`, like a malformed or mismatched verifier. The code
+  stays unused. The request is counted under `result="invalid_grant"` in
+  `komainu_token_requests_total`.
+- The token endpoint no longer rotates sender-constrained refresh tokens (those of a client that
+  authenticates, or bound to a DPoP key or a client instance key), as FAPI 2.0 Security Profile
+  §5.3.2.1 requires. The response to a refresh has no `refresh_token`, and the same token can be
+  used again until it expires. Using it does not extend its lifetime: such a token now expires
+  `refresh_token_ttl` (default 30 days) after its issuance, so a client that refreshes regularly has
+  to be authorized again after that time. A public client's refresh token without a binding is
+  still rotated, and reuse of a rotated token still revokes the grant.
+- Breaking (new value; `RefreshTokenEvent` is exhaustive): `komainu_domain::RefreshTokenEvent::Used`.
+  New method `RefreshToken::use_in_place`.
+
+### Security
+
+- The workspace now requires `serde_json` 1.0.157 or later, which fixes RUSTSEC-2026-0649
+  (a `RawValue` read from a map skips JSON validation) and RUSTSEC-2026-0650 (parsing a `Value`
+  from untrusted input can overflow the stack).
+
 ## [0.1.0-alpha.4] - 2026-12-01
 
 ### Added
@@ -747,7 +1491,8 @@ in an axum application.
   (`komainu_testkit::conformance`).
 - `minimal` and `custom_screens` examples in the `komainu` crate.
 
-[Unreleased]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.4...HEAD
+[Unreleased]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.5...HEAD
+[0.1.0-alpha.5]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.4...v0.1.0-alpha.5
 [0.1.0-alpha.4]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.3...v0.1.0-alpha.4
 [0.1.0-alpha.3]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.2...v0.1.0-alpha.3
 [0.1.0-alpha.2]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.1...v0.1.0-alpha.2

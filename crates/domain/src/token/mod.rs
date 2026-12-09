@@ -47,7 +47,11 @@ mod test_support {
                 redirect_uri: RedirectUri::try_new("https://a.example/cb".to_owned()).unwrap(),
                 redirect_uri_provided: true,
                 scope: scopes("read write"),
+                dpop_jkt: None,
+                issuer_state: None,
+                request_uri_hash: None,
                 resources: vec![res("https://a.example"), res("https://b.example")],
+                authorization_details: AuthorizationDetails::none(),
                 state: None,
                 csrf_token_hash: TokenHash::from_bytes([1; 32]),
                 pkce: PkceChallenge::new(

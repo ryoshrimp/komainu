@@ -60,6 +60,8 @@ async fn app() -> (Router, String, String) {
         .register_client(
             &ctx,
             RegisterClient {
+                client_id: None,
+                authorization_details_types: Vec::new(),
                 name: ClientName::try_new("Example".to_owned()).unwrap(),
                 client_type: ClientType::Confidential,
                 auth_method: TokenEndpointAuthMethod::ClientSecretPost,
@@ -76,7 +78,10 @@ async fn app() -> (Router, String, String) {
                 access_token_signing_alg: SigningAlgorithm::Rs256,
                 introspection_allowed: false,
                 introspection_signed_response_alg: SigningAlgorithm::Rs256,
+                introspection_encryption: None,
                 introspection_resources: Vec::new(),
+                dpop_bound_access_tokens: false,
+                require_pushed_authorization_requests: false,
             },
         )
         .await

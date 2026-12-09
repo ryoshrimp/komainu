@@ -57,6 +57,11 @@ pub enum NonRedirectableError {
     /// `decide` was called without a valid session.
     #[error("login required")]
     LoginRequired,
+    /// `request_uri` is malformed, unknown, expired, already used, or was pushed by another
+    /// client (RFC 9126 §4). Also returned when an authorization request made from the same
+    /// `request_uri` was completed first.
+    #[error("request_uri is invalid")]
+    InvalidRequestUri,
 }
 
 /// Error codes of RFC 6749 §4.1.2.1 used by this server.
@@ -68,6 +73,10 @@ pub enum AuthorizeErrorCode {
     UnsupportedResponseType,
     InvalidScope,
     InvalidTarget,
+    /// RFC 9396 section 5.
+    InvalidAuthorizationDetails,
+    /// A port failed (RFC 6749 section 4.1.2.1).
+    ServerError,
 }
 
 impl AuthorizeErrorCode {
@@ -79,6 +88,8 @@ impl AuthorizeErrorCode {
             Self::UnsupportedResponseType => "unsupported_response_type",
             Self::InvalidScope => "invalid_scope",
             Self::InvalidTarget => "invalid_target",
+            Self::InvalidAuthorizationDetails => "invalid_authorization_details",
+            Self::ServerError => "server_error",
         }
     }
 }

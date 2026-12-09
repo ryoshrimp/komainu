@@ -46,6 +46,12 @@ pub enum RefreshTokenEvent {
         client_id: ClientId,
         occurred_at: OffsetDateTime,
     },
+    /// The token was used without rotation.
+    Used {
+        grant_id: GrantId,
+        client_id: ClientId,
+        occurred_at: OffsetDateTime,
+    },
     ReplayDetected {
         grant_id: GrantId,
         client_id: ClientId,

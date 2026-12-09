@@ -89,12 +89,14 @@ pub fn scopes(s: &str) -> ScopeSet {
 }
 
 pub fn grants(list: &[GrantType]) -> BTreeSet<GrantType> {
-    list.iter().copied().collect()
+    list.iter().cloned().collect()
 }
 
 /// Registration input of a confidential client using `client_secret_basic`.
 pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
     RegisterClient {
+        client_id: None,
+        authorization_details_types: Vec::new(),
         name: ClientName::try_new("Example App".to_owned()).unwrap(),
         client_type: ClientType::Confidential,
         auth_method: TokenEndpointAuthMethod::ClientSecretBasic,
@@ -111,13 +113,18 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         access_token_signing_alg: SigningAlgorithm::Rs256,
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_encryption: None,
         introspection_resources: Vec::new(),
+        dpop_bound_access_tokens: false,
+        require_pushed_authorization_requests: false,
     }
 }
 
 /// Registration input of a public client (no secret, `none` authentication).
 pub fn public(grant_types: &[GrantType]) -> RegisterClient {
     RegisterClient {
+        client_id: None,
+        authorization_details_types: Vec::new(),
         client_type: ClientType::Public,
         auth_method: TokenEndpointAuthMethod::None,
         ..confidential(grant_types)
@@ -201,10 +208,14 @@ fn insert_dynamic(
             frame_ancestors: Vec::new(),
             access_token_format: template.access_token_format,
             access_token_audiences: Vec::new(),
+            authorization_details_types: Vec::new(),
             access_token_signing_alg: template.access_token_signing_alg,
             introspection_allowed: false,
             introspection_signed_response_alg: template.introspection_signed_response_alg,
+            introspection_encryption: None,
             introspection_resources: Vec::new(),
+            dpop_bound_access_tokens: false,
+            require_pushed_authorization_requests: false,
         },
         secret,
         DynamicRegistration {
@@ -466,6 +477,8 @@ pub fn jwks_uri() -> JwksUri {
 
 pub fn private_key_jwt(keys: ClientKeys) -> RegisterClient {
     RegisterClient {
+        client_id: None,
+        authorization_details_types: Vec::new(),
         auth_method: TokenEndpointAuthMethod::PrivateKeyJwt,
         keys: Some(keys),
         ..confidential(&ALL_GRANTS)
@@ -554,6 +567,16 @@ pub fn rotated_signing_env(config: ApplicationConfig) -> TestEnv {
     env
 }
 
+/// `ServerCapabilities::new` with the default `authorization_details` policy of `config`.
+pub fn caps_of(config: &ApplicationConfig) -> komainu_application::ServerCapabilities {
+    komainu_application::ServerCapabilities::new(
+        config,
+        &komainu_application::ConfiguredAuthorizationDetailsPolicy::new(
+            config.authorization_details_types.clone(),
+        ),
+    )
+}
+
 /// The dependencies of `fx` (same store and signing keys) with `config`.
 pub fn reconfigured(fx: &Fixture, config: ApplicationConfig) -> komainu_application::Dependencies {
     let mut deps = fx.env.deps.clone();
@@ -572,4 +595,162 @@ pub fn jws_part(token: &str, index: usize) -> serde_json::Map<String, serde_json
         serde_json::Value::Object(map) => map,
         other => panic!("not an object: {other}"),
     }
+}
+
+// ---- DPoP (RFC 9449) ----
+
+/// A DPoP proof key. The jose crate has no public way to sign a proof, so the tests sign with
+/// p256 directly.
+pub struct DpopKey {
+    key: p256::ecdsa::SigningKey,
+    pub jwk: serde_json::Value,
+    pub jkt: String,
+}
+
+impl DpopKey {
+    pub fn new() -> Self {
+        use p256::pkcs8::DecodePrivateKey;
+        let jose_key = SigningKey::generate_es256().unwrap();
+        let pem = jose_key.to_pkcs8_pem().unwrap();
+        let key = p256::ecdsa::SigningKey::from_pkcs8_pem(pem.expose_secret_ref()).unwrap();
+        Self {
+            key,
+            jwk: serde_json::from_str(&jose_key.verifying_key().to_jwk()).unwrap(),
+            jkt: jose_key.verifying_key().jwk_thumbprint().to_string(),
+        }
+    }
+
+    /// A proof for `POST {ISSUER}/token` made at `iat`.
+    pub fn proof(&self, jti: &str, iat: i64, nonce: Option<&str>) -> String {
+        self.proof_for("POST", &format!("{ISSUER}/token"), jti, iat, nonce)
+    }
+
+    pub fn proof_for(
+        &self,
+        htm: &str,
+        htu: &str,
+        jti: &str,
+        iat: i64,
+        nonce: Option<&str>,
+    ) -> String {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+        use p256::ecdsa::signature::Signer;
+        let header = serde_json::json!({"typ": "dpop+jwt", "alg": "ES256", "jwk": self.jwk});
+        let mut claims = serde_json::json!({"jti": jti, "htm": htm, "htu": htu, "iat": iat});
+        if let Some(nonce) = nonce {
+            claims["nonce"] = nonce.into();
+        }
+        let input = format!(
+            "{}.{}",
+            B64.encode(header.to_string()),
+            B64.encode(claims.to_string())
+        );
+        let sig: p256::ecdsa::Signature = self.key.sign(input.as_bytes());
+        format!("{input}.{}", B64.encode(sig.to_bytes()))
+    }
+}
+
+/// The request with a proof attached.
+pub fn with_dpop(mut request: TokenRequest, proof: String) -> TokenRequest {
+    request.dpop_proof = Some(proof);
+    request
+}
+
+/// Makes `client` require DPoP-bound tokens.
+pub fn require_dpop(fx: &Fixture, client: &ClientId) {
+    block_on(fx.admin.update_client(
+        &ctx(),
+        client,
+        komainu_domain::ClientUpdate {
+            dpop_bound_access_tokens: Some(true),
+            ..Default::default()
+        },
+    ))
+    .unwrap();
+}
+
+// ---- encrypting resource servers (access token encryption, T6) ----
+
+/// The resource server that encrypts in the per-grant tests.
+pub const ENCRYPTING_RS: &str = "https://rs.example";
+
+/// A fresh ECDH-ES key and a JWKS document with its public key.
+pub fn ecdh_rs_keys() -> (komainu_jose::jwe::DecryptionKey, komainu_domain::ClientKeys) {
+    let key = komainu_jose::jwe::DecryptionKey::generate_p256(
+        komainu_jose::jwe::KeyManagementAlgorithm::EcdhEs,
+    )
+    .unwrap();
+    let set = serde_json::json!({ "keys": [key.public_jwk()] });
+    let keys = komainu_domain::ClientKeys::Jwks(
+        komainu_domain::JwksDocument::try_new(set.to_string()).unwrap(),
+    );
+    (key, keys)
+}
+
+/// A JWKS URI the (404 by default) fetcher cannot serve: every encryption for it fails.
+pub fn unreachable_rs_keys() -> komainu_domain::ClientKeys {
+    komainu_domain::ClientKeys::JwksUri(
+        komainu_domain::JwksUri::try_new("https://rs.example/jwks".to_owned()).unwrap(),
+    )
+}
+
+/// Registers [`ENCRYPTING_RS`] with ECDH-ES and A128GCM.
+pub fn register_encrypting_rs(fx: &Fixture, keys: komainu_domain::ClientKeys) {
+    block_on(fx.admin.register_resource_server(
+        &ctx(),
+        komainu_application::RegisterResourceServer {
+            uri: ENCRYPTING_RS.to_owned(),
+            keys,
+            alg: komainu_domain::JweAlgorithm::EcdhEs,
+            enc: komainu_domain::JweEncryption::A128Gcm,
+        },
+    ))
+    .unwrap();
+}
+
+/// Checks that `token` is a JWE (five parts) that `key` opens into a JWS (three parts).
+pub fn assert_encrypted_for(token: &str, key: &komainu_jose::jwe::DecryptionKey) {
+    assert_eq!(token.matches('.').count(), 4, "not a JWE");
+    let opened = komainu_jose::jwe::decrypt(
+        token,
+        key,
+        &[komainu_jose::jwe::ContentEncryptionAlgorithm::A128Gcm],
+    )
+    .unwrap();
+    assert_eq!(opened.header.cty.as_deref(), Some("JWT"));
+    assert_eq!(opened.plaintext.iter().filter(|b| **b == b'.').count(), 2);
+}
+
+/// Checks the failure of an encryption: one `token.encryption_failed` audit, no `token.issued`,
+/// and no stored access token. `grant_type` is the one the request named.
+pub fn assert_encryption_refused(fx: &Fixture, grant_type: &str) {
+    use komainu_application::AuditKind;
+    let events = fx.env.store.audit_events();
+    let failed: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == AuditKind::TokenEncryptionFailed)
+        .collect();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(
+        failed[0].details.get("grant_type").map(String::as_str),
+        Some(grant_type)
+    );
+    assert!(events.iter().all(|e| e.kind != AuditKind::TokenIssued));
+    assert!(fx.env.store.state().access_tokens.is_empty());
+}
+
+/// A public client (authentication method `none`; refresh tokens have no sender constraint and
+/// are rotated) with a user `alice`, and an authorization code for `scope`.
+/// Returns the fixture, the client id and the code.
+pub fn public_client_flow(mut cfg: ApplicationConfig, scope: &str) -> (Fixture, String, String) {
+    cfg.allow_public_clients = true;
+    let fx = Fixture::with_config(cfg);
+    let id = register_public(
+        &fx,
+        public(&[GrantType::AuthorizationCode, GrantType::RefreshToken]),
+    );
+    create_user(&fx, "alice");
+    let code = obtain_code(&fx, &id, "alice", &[("scope", scope)]);
+    (fx, id.as_inner().to_string(), code)
 }

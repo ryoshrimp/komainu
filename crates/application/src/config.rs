@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, Client, GrantType, ResourceUri, ScopeToken, SigningAlgorithm, SigningPolicy,
-    TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, Client, GrantType, ResourceUri, ScopeToken, Secret,
+    SigningAlgorithm, SigningPolicy, TokenEndpointAuthMethod,
 };
 use time::Duration;
 
+use crate::port::AuthorizationDetailTypeDefinition;
 use crate::signing::SigningConfig;
 use crate::token::AuthMethodRegistry;
 
@@ -40,6 +41,10 @@ pub struct RegistrationPolicy {
     pub mode: RegistrationMode,
     /// Scopes a dynamic client may request. `None` means every configured scope.
     pub allowed_scopes: Option<Vec<ScopeToken>>,
+    /// `authorization_details` types a dynamic client may register. `None` means every type the
+    /// server supports. They must be among the types of the `AuthorizationDetailsPolicy`
+    /// (checked by `KomainuBuilder::build`).
+    pub allowed_authorization_details_types: Option<Vec<AuthorizationDetailType>>,
     /// `access_token_audiences` given to every dynamic client.
     /// At most [`Client::MAX_ACCESS_TOKEN_AUDIENCES`] values, without duplicates; checked by
     /// [`ApplicationConfig::validate`] when the policy is used.
@@ -63,6 +68,7 @@ impl RegistrationPolicy {
         Self {
             mode,
             allowed_scopes: None,
+            allowed_authorization_details_types: None,
             access_token_audiences: Vec::new(),
             access_token_format: AccessTokenFormat::Opaque,
             access_token_signing_alg: SigningAlgorithm::Es256,
@@ -75,6 +81,16 @@ impl RegistrationPolicy {
     #[must_use]
     pub fn with_allowed_scopes(mut self, value: Vec<ScopeToken>) -> Self {
         self.allowed_scopes = Some(value);
+        self
+    }
+
+    /// Sets `allowed_authorization_details_types`.
+    #[must_use]
+    pub fn with_allowed_authorization_details_types(
+        mut self,
+        value: Vec<AuthorizationDetailType>,
+    ) -> Self {
+        self.allowed_authorization_details_types = Some(value);
         self
     }
 
@@ -134,6 +150,9 @@ pub struct ClientMetadataDocumentPolicy {
     pub allowed_hosts: Vec<HostPattern>,
     /// `None`: every scope the server defines.
     pub allowed_scopes: Option<Vec<ScopeToken>>,
+    /// `None`: every `authorization_details` type the server supports. They must be among the
+    /// types of the `AuthorizationDetailsPolicy` (checked by `KomainuBuilder::build`).
+    pub allowed_authorization_details_types: Option<Vec<AuthorizationDetailType>>,
     /// `access_token_audiences` given to every metadata document client.
     /// At most [`Client::MAX_ACCESS_TOKEN_AUDIENCES`] values, without duplicates; checked by
     /// [`ApplicationConfig::validate`] when the policy is used.
@@ -158,6 +177,7 @@ impl ClientMetadataDocumentPolicy {
             enabled,
             allowed_hosts: Vec::new(),
             allowed_scopes: None,
+            allowed_authorization_details_types: None,
             access_token_audiences: Vec::new(),
             access_token_format: AccessTokenFormat::Opaque,
             access_token_signing_alg: SigningAlgorithm::Es256,
@@ -176,6 +196,16 @@ impl ClientMetadataDocumentPolicy {
     #[must_use]
     pub fn with_allowed_scopes(mut self, value: Vec<ScopeToken>) -> Self {
         self.allowed_scopes = Some(value);
+        self
+    }
+
+    /// Sets `allowed_authorization_details_types`.
+    #[must_use]
+    pub fn with_allowed_authorization_details_types(
+        mut self,
+        value: Vec<AuthorizationDetailType>,
+    ) -> Self {
+        self.allowed_authorization_details_types = Some(value);
         self
     }
 
@@ -289,6 +319,14 @@ pub struct ApplicationConfig {
     /// Defaults to `None`.
     pub refresh_token_max_lifetime: Option<Duration>,
     pub authorization_request_ttl: Duration,
+    /// Lifetime of a `request_uri` issued by `/par` (RFC 9126). `validate` accepts 1 to 600
+    /// seconds. Defaults to 60 seconds.
+    pub pushed_authorization_request_ttl: Duration,
+    /// Lifetime of a pre-authorized code when the request gives none (OID4VCI 1.0 §3.5).
+    /// `validate` accepts 60 to 86400 seconds. Defaults to 300 seconds.
+    pub pre_authorized_code_ttl: Duration,
+    /// Every `/authorize` request must carry a `request_uri` from `/par`. Defaults to `false`.
+    pub require_pushed_authorization_requests: bool,
     pub login_session_ttl: Duration,
     pub require_state: bool,
     pub allow_public_clients: bool,
@@ -300,6 +338,11 @@ pub struct ApplicationConfig {
     pub allow_private_use_redirect_schemes: bool,
     /// Scopes the server knows. Client allowed_scopes must be a subset.
     pub scopes: Vec<ScopeDefinition>,
+    /// `authorization_details` types the server supports, with their consent-screen
+    /// descriptions. Only used to build the default `ConfiguredAuthorizationDetailsPolicy`; a
+    /// policy given to `KomainuBuilder::authorization_details_policy` takes precedence.
+    /// [`Self::validate`] rejects a repeated `type`.
+    pub authorization_details_types: Vec<AuthorizationDetailTypeDefinition>,
     /// Expired rows are deleted this long after expiry (F-13).
     pub purge_grace: Duration,
     pub audit_retention: Duration,
@@ -319,6 +362,12 @@ pub struct ApplicationConfig {
     pub registration: RegistrationPolicy,
     /// Client ID metadata documents. Defaults to disabled.
     pub client_metadata_document: ClientMetadataDocumentPolicy,
+    /// DPoP (RFC 9449). Defaults to [`DpopPolicy::new`]. Its ranges are checked by the
+    /// [`DpopPolicy`] constructors, so [`Self::validate`] does not look at it.
+    pub dpop: DpopPolicy,
+    /// Whether `Dependencies::credential_datasets` is set. Each service's `new` sets it from
+    /// the dependencies, so a library user cannot.
+    pub(crate) credential_datasets_present: bool,
 }
 
 impl ApplicationConfig {
@@ -360,6 +409,20 @@ impl ApplicationConfig {
         self
     }
 
+    /// Sets `pushed_authorization_request_ttl`.
+    #[must_use]
+    pub fn with_pushed_authorization_request_ttl(mut self, value: Duration) -> Self {
+        self.pushed_authorization_request_ttl = value;
+        self
+    }
+
+    /// Sets `require_pushed_authorization_requests`.
+    #[must_use]
+    pub fn with_require_pushed_authorization_requests(mut self, value: bool) -> Self {
+        self.require_pushed_authorization_requests = value;
+        self
+    }
+
     /// Sets `login_session_ttl`.
     #[must_use]
     pub fn with_login_session_ttl(mut self, value: Duration) -> Self {
@@ -392,6 +455,23 @@ impl ApplicationConfig {
     #[must_use]
     pub fn with_scopes(mut self, value: Vec<ScopeDefinition>) -> Self {
         self.scopes = value;
+        self
+    }
+
+    /// Sets `authorization_details_types`.
+    #[must_use]
+    pub fn with_authorization_details_types(
+        mut self,
+        value: Vec<AuthorizationDetailTypeDefinition>,
+    ) -> Self {
+        self.authorization_details_types = value;
+        self
+    }
+
+    /// Sets `pre_authorized_code_ttl`.
+    #[must_use]
+    pub fn with_pre_authorized_code_ttl(mut self, value: Duration) -> Self {
+        self.pre_authorized_code_ttl = value;
         self
     }
 
@@ -444,6 +524,13 @@ impl ApplicationConfig {
         self
     }
 
+    /// Sets `dpop`.
+    #[must_use]
+    pub fn with_dpop(mut self, value: DpopPolicy) -> Self {
+        self.dpop = value;
+        self
+    }
+
     /// Checks combinations of settings that cannot work together, and that no duration setting
     /// is longer than [`Self::MAX_DURATION`]. For a used registration or client metadata document
     /// policy it also checks the count and the duplicates of `access_token_audiences`. Returns the
@@ -451,6 +538,16 @@ impl ApplicationConfig {
     pub fn validate(&self) -> Result<(), ApplicationConfigError> {
         if self.issuer.is_empty() {
             return Err(ApplicationConfigError::EmptyIssuer);
+        }
+        if !(Duration::seconds(1)..=Duration::seconds(600))
+            .contains(&self.pushed_authorization_request_ttl)
+        {
+            return Err(ApplicationConfigError::PushedAuthorizationRequestTtlOutOfRange);
+        }
+        if !(Duration::seconds(60)..=Duration::seconds(86_400))
+            .contains(&self.pre_authorized_code_ttl)
+        {
+            return Err(ApplicationConfigError::PreAuthorizedCodeTtlOutOfRange);
         }
         if self
             .refresh_token_max_lifetime
@@ -464,6 +561,25 @@ impl ApplicationConfig {
         {
             return Err(ApplicationConfigError::AuthorizationCodeDisabled);
         }
+        // Extensions are registered through `Dependencies`; a disabled list cannot name one.
+        if let Some(GrantType::Extension(name)) = self
+            .disabled_grant_types
+            .iter()
+            .find(|g| matches!(g, GrantType::Extension(_)))
+        {
+            return Err(ApplicationConfigError::UnknownGrantType(
+                name.as_str().to_owned(),
+            ));
+        }
+        if let Some(TokenEndpointAuthMethod::Extension(name)) = self
+            .disabled_auth_methods
+            .iter()
+            .find(|m| matches!(m, TokenEndpointAuthMethod::Extension(_)))
+        {
+            return Err(ApplicationConfigError::UnknownAuthMethod(
+                name.as_str().to_owned(),
+            ));
+        }
         if AuthMethodRegistry::builtin(self).available(self).is_empty() {
             return Err(ApplicationConfigError::NoAuthMethod);
         }
@@ -471,6 +587,14 @@ impl ApplicationConfig {
             && signing.policy().retire_overlap() < self.access_token_ttl
         {
             return Err(ApplicationConfigError::RetireOverlapTooShort);
+        }
+        let mut seen_types = BTreeSet::new();
+        for definition in &self.authorization_details_types {
+            if !seen_types.insert(definition.detail_type.as_str()) {
+                return Err(ApplicationConfigError::AuthorizationDetailsTypeDuplicated(
+                    definition.detail_type.as_str().to_owned(),
+                ));
+            }
         }
         let registration = &self.registration;
         if registration
@@ -605,11 +729,15 @@ impl ApplicationConfig {
             refresh_token_ttl: Duration::days(30),
             refresh_token_max_lifetime: None,
             authorization_request_ttl: Duration::seconds(600),
+            pushed_authorization_request_ttl: Duration::seconds(60),
+            pre_authorized_code_ttl: Duration::seconds(300),
+            require_pushed_authorization_requests: false,
             login_session_ttl: Duration::hours(8),
             require_state: false,
             allow_public_clients: false,
             allow_private_use_redirect_schemes: false,
             scopes: Vec::new(),
+            authorization_details_types: Vec::new(),
             purge_grace: Duration::hours(24),
             audit_retention: Duration::days(90),
             issuer: issuer.into(),
@@ -618,9 +746,158 @@ impl ApplicationConfig {
             disabled_auth_methods: BTreeSet::new(),
             registration: RegistrationPolicy::default(),
             client_metadata_document: ClientMetadataDocumentPolicy::default(),
+            dpop: DpopPolicy::new(),
+            credential_datasets_present: false,
         }
     }
 }
+
+/// DPoP settings (RFC 9449).
+#[derive(Debug, Clone)]
+pub struct DpopPolicy {
+    iat_leeway: std::time::Duration,
+    nonce: Option<DpopNonceConfig>,
+}
+
+impl DpopPolicy {
+    /// Creates a policy with an `iat` leeway of 60 seconds and no server-provided nonce.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            iat_leeway: std::time::Duration::from_secs(60),
+            nonce: None,
+        }
+    }
+
+    /// Sets how far a proof's `iat` may differ from the server's clock.
+    ///
+    /// # Errors
+    ///
+    /// [`DpopPolicyError::IatLeewayOutOfRange`] unless `leeway` is 1 to 600 seconds.
+    pub fn with_iat_leeway(mut self, leeway: std::time::Duration) -> Result<Self, DpopPolicyError> {
+        if !(std::time::Duration::from_secs(1)..=std::time::Duration::from_secs(600))
+            .contains(&leeway)
+        {
+            return Err(DpopPolicyError::IatLeewayOutOfRange);
+        }
+        self.iat_leeway = leeway;
+        Ok(self)
+    }
+
+    /// Turns on server-provided nonces (`DPoP-Nonce`), signed with `secret` and valid for
+    /// `lifetime`.
+    ///
+    /// # Errors
+    ///
+    /// [`DpopPolicyError::NonceLifetimeOutOfRange`] unless `lifetime` is 10 to 3600 seconds.
+    pub fn with_nonce(
+        mut self,
+        secret: DpopNonceSecret,
+        lifetime: std::time::Duration,
+    ) -> Result<Self, DpopPolicyError> {
+        if !(std::time::Duration::from_secs(10)..=std::time::Duration::from_secs(3600))
+            .contains(&lifetime)
+        {
+            return Err(DpopPolicyError::NonceLifetimeOutOfRange);
+        }
+        self.nonce = Some(DpopNonceConfig { secret, lifetime });
+        Ok(self)
+    }
+
+    /// How far a proof's `iat` may differ from the server's clock.
+    #[must_use]
+    pub fn iat_leeway(&self) -> std::time::Duration {
+        self.iat_leeway
+    }
+
+    /// The nonce settings, or `None` when nonces are off.
+    #[must_use]
+    pub fn nonce(&self) -> Option<&DpopNonceConfig> {
+        self.nonce.as_ref()
+    }
+}
+
+impl Default for DpopPolicy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Settings of the server-provided DPoP nonce. The secret is not exposed.
+#[derive(Debug, Clone)]
+pub struct DpopNonceConfig {
+    secret: DpopNonceSecret,
+    lifetime: std::time::Duration,
+}
+
+impl DpopNonceConfig {
+    pub(crate) fn secret(&self) -> &DpopNonceSecret {
+        &self.secret
+    }
+
+    /// Issues a nonce valid at `now` (the one the token endpoint hands out).
+    #[must_use]
+    pub fn issue(&self, now: time::OffsetDateTime) -> String {
+        crate::dpop::issue_nonce(self, now)
+    }
+
+    /// Whether `value` is a nonce of this configuration that is valid at `now`.
+    #[must_use]
+    pub fn verify(&self, value: &str, now: time::OffsetDateTime) -> bool {
+        crate::dpop::verify_nonce(self, value, now)
+    }
+
+    /// How long an issued nonce stays valid.
+    #[must_use]
+    pub fn lifetime(&self) -> std::time::Duration {
+        self.lifetime
+    }
+}
+
+/// An invalid [`DpopPolicy`] setting.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DpopPolicyError {
+    /// The `iat` leeway is outside 1 to 600 seconds.
+    #[error("DPoP iat leeway must be between 1 and 600 seconds")]
+    IatLeewayOutOfRange,
+    /// The nonce lifetime is outside 10 to 3600 seconds.
+    #[error("DPoP nonce lifetime must be between 10 and 3600 seconds")]
+    NonceLifetimeOutOfRange,
+}
+
+/// A secret of at least 32 bytes that signs DPoP nonces. `Debug` does not print the value.
+#[derive(Debug)]
+pub struct DpopNonceSecret(Secret<Vec<u8>>);
+
+impl DpopNonceSecret {
+    /// Wraps `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidNonceSecret`] if `bytes` is shorter than 32 bytes.
+    pub fn new(bytes: Vec<u8>) -> Result<Self, InvalidNonceSecret> {
+        if bytes.len() < 32 {
+            return Err(InvalidNonceSecret);
+        }
+        Ok(Self(Secret::new(bytes)))
+    }
+
+    pub(crate) fn expose<R>(&self, f: impl FnOnce(&[u8]) -> R) -> R {
+        f(self.0.expose_secret_ref())
+    }
+}
+
+impl Clone for DpopNonceSecret {
+    fn clone(&self) -> Self {
+        Self(self.0.clone_secret())
+    }
+}
+
+/// The DPoP nonce secret is shorter than 32 bytes.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("DPoP nonce secret must be at least 32 bytes")]
+pub struct InvalidNonceSecret;
 
 /// An invalid [`ApplicationConfig`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -628,9 +905,22 @@ pub enum ApplicationConfigError {
     /// `issuer` is empty.
     #[error("issuer must not be empty")]
     EmptyIssuer,
+    /// `pushed_authorization_request_ttl` is not between 1 and 600 seconds.
+    #[error("pushed_authorization_request_ttl must be between 1 and 600 seconds")]
+    PushedAuthorizationRequestTtlOutOfRange,
+    /// `pre_authorized_code_ttl` is not between 60 and 86400 seconds.
+    #[error("pre_authorized_code_ttl must be between 60 and 86400 seconds")]
+    PreAuthorizedCodeTtlOutOfRange,
     /// `disabled_grant_types` contains `AuthorizationCode`.
     #[error("authorization_code cannot be disabled")]
     AuthorizationCodeDisabled,
+    /// `disabled_grant_types` names an extension grant type. Extensions cannot be disabled by
+    /// configuration: do not register them.
+    #[error("disabled_grant_types names an extension grant type: {0}")]
+    UnknownGrantType(String),
+    /// `disabled_auth_methods` names an extension authentication method.
+    #[error("disabled_auth_methods names an extension authentication method: {0}")]
+    UnknownAuthMethod(String),
     /// Every client authentication method is disabled or unavailable.
     #[error("at least one client authentication method must stay enabled")]
     NoAuthMethod,
@@ -643,6 +933,9 @@ pub enum ApplicationConfigError {
     /// `registration.allowed_scopes` names a scope that is not in `scopes`.
     #[error("registration allowed_scopes must be defined in scopes")]
     RegistrationScopeUndefined,
+    /// `authorization_details_types` defines the same `type` twice. Holds the `type`.
+    #[error("authorization_details_types must not contain duplicates: {0}")]
+    AuthorizationDetailsTypeDuplicated(String),
     /// `registration.unused_client_ttl` is shorter than one hour.
     #[error("registration unused_client_ttl must be at least one hour")]
     UnusedClientTtlTooShort,
@@ -770,6 +1063,25 @@ mod tests {
     }
 
     #[test]
+    fn validate_rejects_a_duplicated_authorization_details_type() {
+        let definition = |description: &str| AuthorizationDetailTypeDefinition {
+            detail_type: AuthorizationDetailType::try_new("payment").unwrap(),
+            description: description.to_owned(),
+        };
+        let config = ApplicationConfig::new("https://as.example.com")
+            .with_authorization_details_types(vec![definition("a")]);
+        config.validate().unwrap();
+        let config =
+            config.with_authorization_details_types(vec![definition("a"), definition("b")]);
+        assert_eq!(
+            config.validate(),
+            Err(ApplicationConfigError::AuthorizationDetailsTypeDuplicated(
+                "payment".to_owned()
+            ))
+        );
+    }
+
+    #[test]
     fn validate_checks_client_metadata_document_policy() {
         let base = ApplicationConfig::new("https://as.example.com");
         assert_eq!(base.validate(), Ok(()));
@@ -797,6 +1109,20 @@ mod tests {
             SigningPolicy::new(active, Duration::days(7), overlap).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn validate_limits_the_pushed_authorization_request_ttl() {
+        let with = |secs| {
+            ApplicationConfig::new("https://as.example.com")
+                .with_pushed_authorization_request_ttl(Duration::seconds(secs))
+                .validate()
+        };
+        assert_eq!(with(1), Ok(()));
+        assert_eq!(with(600), Ok(()));
+        let out_of_range = Err(ApplicationConfigError::PushedAuthorizationRequestTtlOutOfRange);
+        assert_eq!(with(0), out_of_range);
+        assert_eq!(with(601), out_of_range);
     }
 
     #[test]

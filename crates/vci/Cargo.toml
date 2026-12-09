@@ -1,0 +1,64 @@
+[package]
+name = "komainu-vci"
+description = "Credential Issuer support for komainu: OpenID for Verifiable Credential Issuance 1.0 Credential Issuer metadata, Nonce Endpoint, key proof verification, Credential Endpoint, Deferred Credential Endpoint and Notification Endpoint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["openid4vci", "verifiable-credentials", "oauth2", "sd-jwt", "mdoc"]
+categories = ["authentication", "web-programming::http-server"]
+exclude = ["tests/fixtures/"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# QR code (SVG) of a Credential Offer URI.
+qr = ["dep:qrcode"]
+# Token Status List entries for every Credential (`CredentialEndpointBuilder::status_list`)
+# and the status check of key attestations.
+status-list = ["dep:komainu-status-list"]
+# `mso_mdoc` Credentials (ISO/IEC 18013-5 mdoc): `MdocSigner` and the `mso_mdoc` format.
+mdoc = ["dep:komainu-mdoc", "dep:komainu-cose"]
+# `conformance`: the store conformance tests (for store implementations). Not for production use.
+test-util = ["dep:tokio"]
+
+[dependencies]
+komainu-jose.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+thiserror.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+rand.workspace = true
+base64.workspace = true
+time.workspace = true
+komainu-sd-jwt.workspace = true
+tracing.workspace = true
+komainu-status-list = { workspace = true, optional = true }
+komainu-mdoc = { workspace = true, optional = true }
+komainu-cose = { workspace = true, optional = true }
+qrcode = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt"], optional = true }
+
+[dev-dependencies]
+komainu-jose = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "store"
+required-features = ["test-util"]
+
+[[test]]
+name = "mdoc"
+required-features = ["mdoc"]
+
+[[test]]
+name = "offer"
+required-features = ["qr"]

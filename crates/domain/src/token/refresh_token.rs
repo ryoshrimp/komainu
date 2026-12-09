@@ -3,7 +3,7 @@ use time::{Duration, OffsetDateTime};
 
 use super::event::RefreshTokenEvent;
 use crate::error::DomainError;
-use crate::{ClientId, Grant, GrantId, TokenHash};
+use crate::{ClientId, Grant, GrantId, Jkt, TokenHash};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshTokenStatus {
@@ -29,6 +29,8 @@ pub struct RefreshToken {
     id: TokenHash,
     grant_id: GrantId,
     client_id: ClientId,
+    dpop_jkt: Option<Jkt>,
+    instance_jkt: Option<Jkt>,
     status: RefreshTokenStatus,
     issued_at: OffsetDateTime,
     expires_at: OffsetDateTime,
@@ -42,6 +44,9 @@ pub struct RefreshTokenRecord {
     pub id: TokenHash,
     pub grant_id: GrantId,
     pub client_id: ClientId,
+    pub dpop_jkt: Option<Jkt>,
+    /// The client instance key the token is bound to (client authentication by an extension).
+    pub instance_jkt: Option<Jkt>,
     pub status: RefreshTokenStatus,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
@@ -59,6 +64,8 @@ impl RefreshToken {
         now: OffsetDateTime,
         ttl: Duration,
         max_lifetime: Option<Duration>,
+        dpop_jkt: Option<Jkt>,
+        instance_jkt: Option<Jkt>,
     ) -> Result<RefreshToken, DomainError> {
         if !grant.is_active() {
             return Err(DomainError::InvalidState("grant is revoked"));
@@ -77,6 +84,8 @@ impl RefreshToken {
             id: token_hash,
             grant_id: *grant.id(),
             client_id: grant.client_id().clone(),
+            dpop_jkt,
+            instance_jkt,
             status: RefreshTokenStatus::Active,
             issued_at: now,
             expires_at,
@@ -98,7 +107,19 @@ impl RefreshToken {
         &self.client_id
     }
 
-    pub fn rotate(
+    /// `Some` when presenting the token requires a proof from the same key.
+    pub fn dpop_jkt(&self) -> Option<&Jkt> {
+        self.dpop_jkt.as_ref()
+    }
+
+    /// `Some` when a refresh must authenticate with the same client instance key.
+    pub fn instance_jkt(&self) -> Option<&Jkt> {
+        self.instance_jkt.as_ref()
+    }
+
+    /// Fails with `Replayed` (and records `ReplayDetected`) for a token that was already rotated,
+    /// then `ClientMismatch`, then `Expired`.
+    fn check_usable(
         &mut self,
         client_id: &ClientId,
         now: OffsetDateTime,
@@ -119,8 +140,36 @@ impl RefreshToken {
         if now >= self.expires_at {
             return Err(RotateRefreshTokenError::Expired);
         }
+        Ok(())
+    }
+
+    pub fn rotate(
+        &mut self,
+        client_id: &ClientId,
+        now: OffsetDateTime,
+    ) -> Result<(), RotateRefreshTokenError> {
+        self.check_usable(client_id, now)?;
         self.status = RefreshTokenStatus::Rotated { rotated_at: now };
         self.record_event(RefreshTokenEvent::Rotated {
+            grant_id: self.grant_id,
+            client_id: self.client_id.clone(),
+            occurred_at: now,
+        });
+        Ok(())
+    }
+
+    /// Uses the token without rotating it: it stays active and keeps its expiry.
+    ///
+    /// Fails like [`RefreshToken::rotate`]: `Replayed` for a token that was already rotated
+    /// (and records `ReplayDetected`), `ClientMismatch`, then `Expired`.
+    /// On success it records [`RefreshTokenEvent::Used`] and changes nothing else.
+    pub fn use_in_place(
+        &mut self,
+        client_id: &ClientId,
+        now: OffsetDateTime,
+    ) -> Result<(), RotateRefreshTokenError> {
+        self.check_usable(client_id, now)?;
+        self.record_event(RefreshTokenEvent::Used {
             grant_id: self.grant_id,
             client_id: self.client_id.clone(),
             occurred_at: now,
@@ -133,6 +182,8 @@ impl RefreshToken {
             id: self.id,
             grant_id: self.grant_id,
             client_id: self.client_id.clone(),
+            dpop_jkt: self.dpop_jkt.clone(),
+            instance_jkt: self.instance_jkt.clone(),
             status: self.status,
             issued_at: self.issued_at,
             expires_at: self.expires_at,
@@ -145,6 +196,8 @@ impl RefreshToken {
             id: record.id,
             grant_id: record.grant_id,
             client_id: record.client_id,
+            dpop_jkt: record.dpop_jkt,
+            instance_jkt: record.instance_jkt,
             status: record.status,
             issued_at: record.issued_at,
             expires_at: record.expires_at,
@@ -162,19 +215,78 @@ mod tests {
     const HASH: TokenHash = TokenHash::from_bytes([8; 32]);
 
     fn issued() -> RefreshToken {
-        RefreshToken::issue(HASH, &code_grant(), t0(), Duration::seconds(100), None).unwrap()
+        RefreshToken::issue(
+            HASH,
+            &code_grant(),
+            t0(),
+            Duration::seconds(100),
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn issue_keeps_the_dpop_jkt_through_rotation_and_records() {
+        let jkt = crate::Jkt::parse("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs").unwrap();
+        let mut token = RefreshToken::issue(
+            HASH,
+            &code_grant(),
+            t0(),
+            Duration::seconds(100),
+            None,
+            Some(jkt.clone()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(token.dpop_jkt(), Some(&jkt));
+        token.rotate(&cid(), t0()).unwrap();
+        assert_eq!(token.dpop_jkt(), Some(&jkt));
+        let restored = RefreshToken::from_record(token.to_record());
+        assert_eq!(restored.dpop_jkt(), Some(&jkt));
+        assert_eq!(issued().dpop_jkt(), None);
+    }
+
+    #[test]
+    fn issue_keeps_the_instance_jkt_through_rotation_and_records() {
+        let jkt = crate::Jkt::parse("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs").unwrap();
+        let mut token = RefreshToken::issue(
+            HASH,
+            &code_grant(),
+            t0(),
+            Duration::seconds(100),
+            None,
+            None,
+            Some(jkt.clone()),
+        )
+        .unwrap();
+        assert_eq!(token.instance_jkt(), Some(&jkt));
+        token.rotate(&cid(), t0()).unwrap();
+        let restored = RefreshToken::from_record(token.to_record());
+        assert_eq!(restored.instance_jkt(), Some(&jkt));
+        assert_eq!(issued().instance_jkt(), None);
     }
 
     #[test]
     fn issue_requires_active_grant() {
         let mut grant = code_grant();
         grant.revoke(RevocationReason::UserDisabled, t0());
-        let result = RefreshToken::issue(HASH, &grant, t0(), Duration::seconds(100), None);
+        let result =
+            RefreshToken::issue(HASH, &grant, t0(), Duration::seconds(100), None, None, None);
         assert!(matches!(result, Err(DomainError::InvalidState(_))));
     }
 
     fn issue_with(now: OffsetDateTime, max: Option<Duration>) -> Result<RefreshToken, DomainError> {
-        RefreshToken::issue(HASH, &code_grant(), now, Duration::seconds(100), max)
+        RefreshToken::issue(
+            HASH,
+            &code_grant(),
+            now,
+            Duration::seconds(100),
+            max,
+            None,
+            None,
+        )
     }
 
     #[test]
@@ -235,6 +347,62 @@ mod tests {
     }
 
     #[test]
+    fn use_in_place_keeps_the_token_active_and_reusable() {
+        let mut token = issued();
+        token.pull_events();
+        let before = token.to_record();
+        assert_eq!(token.use_in_place(&cid(), t0()), Ok(()));
+        assert_eq!(
+            token.use_in_place(&cid(), t0() + Duration::seconds(50)),
+            Ok(())
+        );
+        assert_eq!(token.to_record(), before);
+        assert_eq!(token.to_record().status, RefreshTokenStatus::Active);
+        assert_eq!(token.to_record().expires_at, t0() + Duration::seconds(100));
+        assert!(matches!(
+            token.pull_events().as_slice(),
+            [
+                RefreshTokenEvent::Used { .. },
+                RefreshTokenEvent::Used { .. }
+            ]
+        ));
+    }
+
+    #[test]
+    fn use_in_place_checks_client_then_expiry() {
+        let other = ClientId::try_new("c2".to_owned()).unwrap();
+        let mut token = issued();
+        assert_eq!(
+            token.use_in_place(&other, t0()),
+            Err(RotateRefreshTokenError::ClientMismatch)
+        );
+        assert_eq!(
+            token.use_in_place(&cid(), t0() + Duration::seconds(100)),
+            Err(RotateRefreshTokenError::Expired)
+        );
+        assert_eq!(
+            token.use_in_place(&other, t0() + Duration::seconds(100)),
+            Err(RotateRefreshTokenError::ClientMismatch)
+        );
+    }
+
+    #[test]
+    fn use_in_place_on_a_rotated_token_is_a_replay() {
+        let mut token = issued();
+        token.pull_events();
+        token.rotate(&cid(), t0()).unwrap();
+        token.pull_events();
+        assert_eq!(
+            token.use_in_place(&cid(), t0()),
+            Err(RotateRefreshTokenError::Replayed { grant_id: gid(1) })
+        );
+        assert!(matches!(
+            token.pull_events().as_slice(),
+            [RefreshTokenEvent::ReplayDetected { .. }]
+        ));
+    }
+
+    #[test]
     fn client_and_expiry_checks() {
         let other = ClientId::try_new("c2".to_owned()).unwrap();
         let mut token = issued();
@@ -256,7 +424,8 @@ mod tests {
 
     #[test]
     fn issue_with_max_ttl_saturates() {
-        let token = RefreshToken::issue(HASH, &code_grant(), t0(), Duration::MAX, None).unwrap();
+        let token = RefreshToken::issue(HASH, &code_grant(), t0(), Duration::MAX, None, None, None)
+            .unwrap();
         assert_eq!(
             token.to_record().expires_at,
             t0().saturating_add(Duration::MAX)

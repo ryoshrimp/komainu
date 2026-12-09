@@ -44,6 +44,11 @@ description = "Read your data"
 [[scopes]]
 name = "write"
 description = "Modify your data"
+
+# Optional, RFC 9396: the authorization_details types this server supports
+[[authorization_details_types]]
+type = "payment_initiation"
+description = "Initiate a payment from your account"
 ```
 
 All other items have defaults; see [config/komainu.example.toml](../config/komainu.example.toml).
@@ -80,6 +85,10 @@ browser's address bar.
 komainu serve          # or: komainu serve --migrate
 curl -i http://127.0.0.1:9090/readyz     # ops listener: 200 when the database is reachable
 ```
+
+`komainu serve` can also use systemd socket activation. Give the service a socket unit with two
+`ListenStream=` sockets, the main listener first and the ops listener second. When systemd passes
+them (`LISTEN_FDS=2`), komainu uses them instead of binding `server.listen` and `ops.listen`.
 
 Dynamic client registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)) is off by
 default. To let clients register themselves, set `[registration] mode = "initial_access_token"`,
@@ -240,6 +249,13 @@ curl http://localhost:8080/jwks
 names an algorithm that is not in `signing.algorithms`, and when the `KID` is malformed. An unknown
 `KID` exits with code 3.
 
+## Issuing Credentials
+
+`komainu serve` is also a Credential Issuer (OpenID4VCI 1.0) when the configuration has a
+`[credential_issuer]` section. It issues SD-JWT VC and mdoc Credentials, and it can encrypt the
+Credential Request and Response. [Issuing Credentials with komainu](credential-issuance.md) walks
+through the keys, the configuration, the claims, encryption and a first Credential.
+
 ## JWT access tokens
 
 By default the access token is an opaque string that only komainu can check. A client can get an
@@ -279,6 +295,154 @@ with the keys of `GET /jwks`.
    (`jwt access token client uses a signing algorithm that is not enabled`). The server still
    starts. `komainu client update CLIENT_ID --access-token-signing-alg ...` or putting the
    algorithm back fixes it. Registering or updating such a client is refused (exit code 2).
+
+### Encrypted access tokens
+
+A JWT access token can be encrypted ([RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) §6) so
+that the client cannot read the claims (`sub`, `authorization_details` and so on). Register the
+resource server with its public key. Any token whose audience is that resource server is then
+signed and encrypted to it (a JWE with `cty` `JWT`); other tokens do not change.
+
+```sh
+komainu resource-server register --uri https://api.example --jwks-file api-jwks.json \
+  --alg ECDH-ES --enc A256GCM         # or --jwks-uri https://api.example/jwks.json
+komainu resource-server show https://api.example
+komainu resource-server update https://api.example --alg ECDH-ES+A256KW --enc A256GCM
+komainu resource-server list
+komainu resource-server remove https://api.example
+```
+
+- `--alg` is `ECDH-ES`, `ECDH-ES+A128KW`, `ECDH-ES+A256KW` (P-256) or `RSA-OAEP-256`, `--enc` is
+  `A128GCM` or `A256GCM`. The JWK Set must contain a key for the `alg`. With `--jwks-uri`, komainu
+  fetches the keys when a token is issued. `--uri` is the resource URI that appears in the token's `aud`.
+  `register`, `update` and `remove` are audited without any key material.
+- Only a JWT client is affected (`--access-token-format jwt`), and the token must be for exactly
+  one resource: a request for several resources that includes a registered one is
+  `400 invalid_target`. If komainu cannot encrypt (no key, the `jwks_uri` cannot be fetched, the
+  token is too long) the token request is `500 server_error`, nothing is stored, and the audit log
+  has `token.encryption_failed`.
+- The resource server decrypts with the `komainu-resource-server` crate (feature `jwt`). Without
+  `decryption_keys` it rejects every JWE; with them it still accepts a plain JWT, so you can
+  migrate one side at a time:
+
+  ```rust,ignore
+  use komainu_resource_server::{DecryptionKey, KeyManagementAlgorithm};
+  let key = DecryptionKey::from_pkcs8_pem(&pem, KeyManagementAlgorithm::EcdhEs)?
+      .with_kid(komainu_jose::Kid::try_new("rs-key-1".to_owned())?);
+  let verifier = JwtVerifier::builder(/* ... */).decryption_keys(vec![key]).build()?;
+  ```
+
+  `decryption_enc` narrows the accepted `enc` values (default `A128GCM` and `A256GCM`).
+- Rotating the resource server's key: komainu caches the keys of a `--jwks-uri` for 3600 seconds
+  (`JWKS_CACHE_TTL`) and, when none of the cached keys fits the `alg`, fetches them again, at most
+  once every 60 seconds. It uses the first key of the JWK Set that fits the `alg`. So put the new
+  key first, and keep the old private key in `decryption_keys` for the cache time plus the access
+  token lifetime (one hour plus `oauth.access_token_ttl_secs`), because tokens made with the old
+  key stay valid until they expire. Do it in this order: first add the new private key to the
+  resource server's `decryption_keys`, then publish the new key first in the JWK Set. With
+  `--jwks-file` there is no cache (the file's contents are stored by `resource-server register` or
+  `update`, and `komainu resource-server update URI --jwks-file ...` takes effect at once), so
+  keep the old key only for the access token lifetime.
+- Introspection returns `jti` from the value komainu stored with the token. An access token issued
+  before the update has none, so its Introspection answer has no `jti` until it expires.
+
+Length limits: komainu accepts a token of up to 16384 bytes (`/revoke`, `/introspect`,
+`JwtVerifier`, `IntrospectionVerifier`), the same as the form body limit, and it issues one of up
+to 15360 bytes, so every token it issues fits in a form. A token that long travels in
+`Authorization: Bearer`, so check the header limits of what stands in front of the resource server:
+the HTTP/2 `SETTINGS_MAX_HEADER_LIST_SIZE` and the header limit of a proxy (for example nginx
+`large_client_header_buffers 4 16k;`, whose default 8k line limit is too small).
+A JWE is larger than the JWT it holds, so keep the audience list and the scope short.
+
+## Rich authorization requests (optional)
+
+`authorization_details` (RFC 9396) asks for a permission that a scope cannot express. Define the
+types in the configuration (`[[authorization_details_types]]` above), then give a client the types
+it may use:
+
+```sh
+komainu client create --name bank-app --redirect-uri https://localhost:3000/callback --scope read \
+  --access-token-audience https://bank.example \
+  --authorization-details-types "payment_initiation"
+```
+
+`komainu client update CLIENT_ID --authorization-details-types ""` removes the types, and leaving
+the option out keeps them. A client with no types, or a request for a type that the server does not
+support, gets `invalid_authorization_details`. The client sends the JSON array on `/authorize`
+(URL-encoded):
+
+```
+authorization_details=[{"type":"payment_initiation","locations":["https://bank.example"],"instructedAmount":{"currency":"EUR","amount":"123.50"}}]
+```
+
+The user sees the element on the consent screen, and the token response has the granted
+`authorization_details`; a JWT access token has the same claim, and `POST /introspect` returns it.
+A `locations` value must be in the client's `--access-token-audience` list. Write an amount as a
+string, because numbers do not keep their notation. `GET /.well-known/oauth-authorization-server`
+lists the types in `authorization_details_types_supported`. See
+[docs/security/rfc9396.md](security/rfc9396.md).
+
+The `openid_credential` type, which a Wallet uses to ask for a Credential, is described in
+[Issuing Credentials](credential-issuance.md#6-register-the-wallet).
+
+## DPoP (optional)
+
+A client that sends a DPoP proof (RFC 9449) in the `DPoP` header of `POST /token` gets an access
+token bound to its key (`token_type` `DPoP`); without a proof it gets a Bearer token as before.
+A proof in the `DPoP` header of `POST /par` binds the authorization code to the key of the proof
+(as `dpop_jkt` does), and is checked by the same rules as at `/token`.
+`komainu client create` and `client update` have `--dpop-bound-access-tokens true` to make a
+client send one. The `[dpop]` section is optional:
+
+```toml
+[dpop]
+iat_leeway_secs = 60          # how far a proof's iat may be from now, 1 to 600
+nonce_secret = ""             # standard base64, 32 bytes or more. Empty: no DPoP-Nonce
+nonce_lifetime_secs = 300     # 10 to 3600
+```
+
+Make a `nonce_secret` with `komainu key generate-encryption-key` and prefer the environment
+variable `KOMAINU_DPOP__NONCE_SECRET` to the file. With a secret, the token endpoint answers a
+proof without a valid nonce with `use_dpop_nonce` and a `DPoP-Nonce` header; `/par` does the same. See
+[docs/security/rfc9449.md](security/rfc9449.md).
+
+A Wallet sends the proof to the Credential Endpoint too; see
+[Issuing Credentials](credential-issuance.md#7-issue-a-credential).
+
+## Wallet Attestation (optional)
+
+A wallet (an OpenID4VCI client) can authenticate with a Client Attestation that its wallet provider
+signed, and a proof that it holds the key in the attestation
+(draft-ietf-oauth-attestation-based-client-auth-12, HAIP 1.0 section 4.4.1). The section is off until
+`clients` has an entry, one PEM file of trust anchors (the wallet provider's CA) per `client_id`:
+
+```toml
+[wallet_attestation]
+pop_iat_window_secs = 60         # how far a PoP's iat may be from now, 1 to 600
+max_attestation_age_secs = 0     # 0: only the attestation's exp limits it
+combined_mode = true             # also accept attest_jwt_client_auth_dpop (a DPoP proof at /token and /par)
+advertise_pop_methods = false    # add client_attestation_pop_methods_supported to the metadata
+status_check = true              # false: an attestation with a status claim fails with 503
+status_max_cache_secs = 300      # 1 to 3600
+challenge_secret = ""            # standard base64, 32 bytes or more. Empty: no POST /challenge
+challenge_lifetime_secs = 300    # 10 to 3600
+challenge_required = false       # needs challenge_secret, and [dpop] nonce_secret with combined_mode
+
+[wallet_attestation.clients]
+"https://wallet.example/product" = "/etc/komainu/wallet-trust-anchors.pem"
+```
+
+Register each wallet product with its `client_id` and one of the two methods:
+
+```sh
+komainu client create --name wallet --type confidential \
+  --auth-method attest_jwt_client_auth --client-id https://wallet.example/product
+```
+
+Prefer the environment variable `KOMAINU_WALLET_ATTESTATION__CHALLENGE_SECRET` to the file for the
+secret. See [docs/security/wallet-attestation.md](security/wallet-attestation.md).
+
+How a Credential Issuer uses Wallet Attestation is in [Issuing Credentials](credential-issuance.md#12-haip).
 
 ## Token introspection
 
@@ -370,9 +534,40 @@ for a JWT ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)):
    `[signing]` is off, the client's algorithm is not in `[signing].algorithms`, there is no active
    key for it, or signing failed. With the default `[signing].algorithms = ["ES256"]` and the
    default client algorithm `RS256` every request for a JWT gets this `500`, so do step 1 first.
-   The answer is not encrypted. See the [RFC 9701 checklist](security/rfc9701.md).
+   The answer is encrypted only for a client with an encryption setting (next section). See the
+   [RFC 9701 checklist](security/rfc9701.md).
 
 A request with no client authentication at all gets `400 invalid_request`, not `401`.
+
+### An encrypted JWT answer
+
+A resource server can also ask that the signed JWT be encrypted to it
+([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701) §5), so that nothing between komainu and the
+resource server can read it. Only an administrator sets this (dynamic registration and Client ID
+Metadata Documents do not). Give the client its public keys and the `alg` and `enc`; both
+options are needed, and `--jwks-file` or `--jwks-uri` is allowed for a secret-authenticated client
+only for this purpose:
+
+```sh
+komainu client create --name api --grant-type client_credentials --introspection-allowed \
+  --introspection-resource https://api.example --introspection-signed-response-alg ES256 \
+  --jwks-file api-jwks.json \
+  --introspection-encrypted-response-alg ECDH-ES --introspection-encrypted-response-enc A256GCM
+komainu client update CLIENT_ID --introspection-encrypted-response-alg ECDH-ES+A256KW \
+  --introspection-encrypted-response-enc A128GCM
+komainu client update CLIENT_ID --no-introspection-encryption
+```
+
+`--no-introspection-encryption` also removes the keys of a secret-authenticated client (a client
+that uses `private_key_jwt` keeps them). The `alg` and `enc` values are those of the access
+tokens above. The request is the same as for a signed answer (`Accept:
+application/token-introspection+jwt`); the body is then a JWE whose plaintext is the signed
+`token-introspection+jwt` (`cty` `JWT`), and the `Content-Type` is unchanged. A request for
+plain JSON is answered with plain JSON. If komainu cannot encrypt, the answer is `500 server_error`
+and the cause is in the log. Error responses are not encrypted. The authorization server metadata
+lists `introspection_encryption_alg_values_supported` and
+`introspection_encryption_enc_values_supported`. `IntrospectionVerifier` does not ask for an
+encrypted answer.
 
 ## Native apps
 

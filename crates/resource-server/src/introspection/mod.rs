@@ -72,14 +72,15 @@
 //!
 //! A token is accepted when the answer has `"active": true` and the following hold. An answer with `"active": false`, or an `active: true` answer that breaks one of them, is `Ok(None)` from `verify`, which `BearerLayer` answers with `401 invalid_token`. A body that is not a JSON object, or an `active` that is not a boolean, is an `InvalidResponse` error instead (see Errors). The token is never written to a log or an error.
 //!
-//! - `token_type`, when present, is `Bearer` (compared without regard to case).
+//! - `token_type`, when present, is `Bearer` or `DPoP` (compared without regard to case). A `DPoP` answer must also have `cnf.jkt`.
 //! - `client_id` is a non-empty string.
 //! - `aud` is a non-empty string or a non-empty array of non-empty strings.
 //! - `exp` is an integer, and now is before `exp` plus `leeway` (60 s by default, at most 3600 s).
 //! - `scope`, when present, is a space-separated string. `sub`, when present, is a non-empty string.
-//! - A token longer than `max_token_len` (8192 bytes by default) is rejected without asking the authorization server.
+//! - `cnf`, when present, is a JSON object with at most one of `jwk`, `jkt`, `x5t#S256`, `jwe` and `jku` (two or more make the token invalid; other members are ignored), and a `jkt` or `x5t#S256` is a SHA-256 thumbprint (43 characters of base64url).
+//! - A token longer than `max_token_len` (16384 bytes by default) is rejected without asking the authorization server.
 //!
-//! The verified token is mapped as follows: `client_id` and `scopes` (empty when `scope` is absent) are copied, `audiences` keeps the order of `aud`, and `expires_at` is `exp`. `subject` is `None` when `sub` is absent or equals `client_id` (the token was issued to the client itself by the client credentials grant), and `Some(sub)` otherwise.
+//! The verified token is mapped as follows: `client_id` and `scopes` (empty when `scope` is absent) are copied, `audiences` keeps the order of `aud`, and `expires_at` is `exp`. `subject` is `None` when `sub` is absent or equals `client_id` (the token was issued to the client itself by the client credentials grant), and `Some(sub)` otherwise. `confirmation` is `None` without `cnf`, `Some(Confirmation::Jkt(_))` for `jkt`, `Some(Confirmation::X5tS256(_))` for `x5t#S256`, and `Some(Confirmation::Unsupported)` for `jwk` (this verifier does not read keys), `jwe`, `jku` or a `cnf` with none of the five. A token with a `confirmation` is sender-constrained, so `BearerLayer` answers it with `401 invalid_token` instead of accepting it as a Bearer token. With the `dpop` feature and `BearerConfig::with_dpop`, it accepts the token when the request has `Authorization: DPoP` and a proof of the key `cnf.jkt` names.
 //!
 //! # Errors
 //!

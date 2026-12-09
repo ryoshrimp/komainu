@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientId, ClientKeys, ClientType, GrantType, JwksDocument, JwksUri,
-    NewClient, RedirectUri, RegistrationMetadata, ScopeSet, ScopeToken, SigningAlgorithm,
-    TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientType,
+    GrantType, JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata, ScopeSet,
+    ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::{Map, Value};
 
@@ -34,6 +34,14 @@ fn string(members: &Members, key: &str) -> Result<Option<String>, TerminalReason
     }
 }
 
+fn boolean(members: &Members, key: &str) -> Result<Option<bool>, TerminalReason> {
+    match members.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(TerminalReason::InvalidDocument),
+    }
+}
+
 fn string_array(members: &Members, key: &str) -> Result<Option<Vec<String>>, TerminalReason> {
     match members.get(key) {
         None => Ok(None),
@@ -55,6 +63,7 @@ pub(crate) fn interpret(
     body: &str,
     policy: &ClientMetadataDocumentPolicy,
     config: &ApplicationConfig,
+    supported_types: &[AuthorizationDetailType],
 ) -> Result<(NewClient, RegistrationMetadata), TerminalReason> {
     // 1. A JSON object.
     let members = match serde_json::from_str::<Value>(body) {
@@ -155,6 +164,27 @@ pub(crate) fn interpret(
         return Err(TerminalReason::InvalidDocument);
     }
 
+    // 8b. `authorization_details` types: the requested ones that the server supports and allows
+    // to documents. Others are dropped, not rejected.
+    let detail_types: Vec<AuthorizationDetailType> =
+        string_array(&members, "authorization_details_types")?
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|t| AuthorizationDetailType::try_new(t).ok())
+            .filter(|t| {
+                supported_types.contains(t)
+                    && policy
+                        .allowed_authorization_details_types
+                        .as_ref()
+                        .is_none_or(|allowed| allowed.contains(t))
+            })
+            .fold(Vec::new(), |mut out, t| {
+                if !out.contains(&t) && out.len() < Client::MAX_AUTHORIZATION_DETAILS_TYPES {
+                    out.push(t);
+                }
+                out
+            });
+
     // 9. and 10. Display metadata; the name defaults to the host of the URL.
     let host = url.metadata_document_host().unwrap_or_default();
     let default_name: String = host.chars().take(MAX_HOST_NAME_CHARS).collect();
@@ -166,7 +196,7 @@ pub(crate) fn interpret(
         .into_iter()
         .map(|uri| RedirectUri::try_new(uri).map_err(invalid))
         .collect::<Result<Vec<_>, _>>()?;
-    let grant_list: Vec<GrantType> = grant_types.iter().copied().collect();
+    let grant_list: Vec<GrantType> = grant_types.iter().cloned().collect();
     Client::check_redirect_uris(
         client_type,
         &grant_list,
@@ -174,6 +204,9 @@ pub(crate) fn interpret(
         config.allow_private_use_redirect_schemes,
     )
     .map_err(invalid)?;
+
+    let require_pushed_authorization_requests =
+        boolean(&members, "require_pushed_authorization_requests")?.unwrap_or(false);
 
     // 12. Everything the document cannot say is fixed.
     let new = NewClient {
@@ -191,13 +224,17 @@ pub(crate) fn interpret(
         frame_ancestors: Vec::new(),
         access_token_format: policy.access_token_format,
         access_token_audiences: policy.access_token_audiences.clone(),
+        authorization_details_types: detail_types,
         access_token_signing_alg: match policy.access_token_format {
             AccessTokenFormat::Jwt => policy.access_token_signing_alg,
             AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
         },
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_encryption: None,
         introspection_resources: Vec::new(),
+        dpop_bound_access_tokens: boolean(&members, "dpop_bound_access_tokens")?.unwrap_or(false),
+        require_pushed_authorization_requests,
     };
     Ok((new, metadata))
 }

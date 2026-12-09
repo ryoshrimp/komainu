@@ -1,21 +1,32 @@
 # Releasing to crates.io
 
-komainu is published as eleven crates. They depend on each other, so they are published in this
+komainu is published as eighteen crates. They depend on each other, so they are published in this
 order (the order is encoded in `scripts/release.py`):
 
 1. `komainu-jose`
-2. `komainu-domain`
-3. `komainu-application`
-4. `komainu-adapter-std`
-5. `komainu-adapter-reqwest`
-6. `komainu-testkit`
-7. `komainu-adapter-postgres`
-8. `komainu-resource-server`
-9. `komainu-http`
-10. `komainu`
-11. `komainu-server`
+2. `komainu-cose`
+3. `komainu-status-list`
+4. `komainu-mdoc`
+5. `komainu-sd-jwt`
+6. `komainu-domain`
+7. `komainu-application`
+8. `komainu-adapter-std`
+9. `komainu-adapter-reqwest`
+10. `komainu-testkit`
+11. `komainu-adapter-postgres`
+12. `komainu-resource-server`
+13. `komainu-vci`
+14. `komainu-vc-postgres`
+15. `komainu-vc-http`
+16. `komainu-http`
+17. `komainu`
+18. `komainu-server`
 
 `komainu-jose` does not depend on the other crates, so it goes first.
+`komainu-cose` and `komainu-sd-jwt` depend only on `komainu-jose`, `komainu-status-list` depends
+only on `komainu-jose` and `komainu-cose`, and `komainu-mdoc` depends only on `komainu-jose` and
+`komainu-cose`, so they follow right after (`komainu-status-list` and `komainu-mdoc` after
+`komainu-cose`).
 
 `komainu-testkit` comes before `komainu-adapter-postgres` and `komainu-http` because
 `komainu-adapter-postgres`, `komainu-http`, `komainu` and `komainu-server` all have a versioned
@@ -50,7 +61,7 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
 
 1. Create the GitHub `crates-io` deployment environment. Restrict deployment branches to `main`;
    enable required reviewers if your plan supports it.
-2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the eleven
+2. As an owner on crates.io, open the **Trusted Publishing** settings of **each** of the eighteen
    crates above and add the same GitHub publisher:
 
    | Field | Value |
@@ -64,6 +75,11 @@ Publishing uses GitHub Actions OIDC, not a stored crates.io API token.
    be configured for it. If a crate has no version on crates.io yet, do the first release locally
    with `python3 scripts/release.py --publish` and your local cargo credentials, then set up
    Trusted Publishing.
+
+   As described above, `komainu-cose`, `komainu-status-list`, `komainu-mdoc`, `komainu-sd-jwt`,
+   `komainu-vci`, `komainu-vc-postgres` and `komainu-vc-http` are new crates in 0.1.0-alpha.5, so
+   publish them manually with a token at that release, before you set up Trusted Publishing for
+   them.
 3. Do not add a `CARGO_REGISTRY_TOKEN` secret; there is intentionally no fallback to a long-lived
    token.
 

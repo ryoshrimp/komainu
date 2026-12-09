@@ -5,7 +5,7 @@ use askama::Template;
 use axum::http::header::{ACCEPT_LANGUAGE, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use komainu_application::{NonRedirectableError, ScopeView};
+use komainu_application::{AuthorizationDetailView, NonRedirectableError, ScopeView};
 use komainu_domain::Origin;
 
 use crate::security_headers::FrameAncestors;
@@ -43,7 +43,8 @@ pub trait ScreenRenderer: Send + Sync + 'static {
     ///
     /// Returns a [`RenderError`] when the document cannot be produced.
     fn login(&self, screen: &LoginScreen<'_>) -> Result<String, RenderError>;
-    /// The consent screen.
+    /// The consent screen. It must show `authorization_details` to the user; otherwise the user
+    /// approves without knowing what is granted.
     ///
     /// # Errors
     ///
@@ -152,8 +153,12 @@ pub struct ConsentScreen<'a> {
     /// Requested scopes, sorted by name.
     pub scopes: &'a [ScopeView],
     /// Target resources (RFC 8707): the request order, or the allow list order when omitted.
-    /// Empty when there are none.
+    /// Empty when there are none. The `locations` of `authorization_details` are appended.
     pub resources: &'a [String],
+    /// The requested `authorization_details` elements (RFC 9396), in order. Empty when there
+    /// are none. A custom screen must show these to the user: without them the user would
+    /// approve without knowing what is granted. `json` is untrusted: escape it when rendering.
+    pub authorization_details: &'a [AuthorizationDetailView],
 }
 
 /// Context of the screen that asks before an error is redirected to an unverified client.
@@ -230,6 +235,8 @@ pub enum ErrorKind {
     RedirectUriSchemeNotAllowed,
     /// The authorization request is unknown, expired or already used.
     RequestNotFound,
+    /// `request_uri` is invalid, expired or already used.
+    InvalidRequestUri,
     /// The CSRF token does not match.
     CsrfMismatch,
     /// The user has to sign in again.
@@ -259,6 +266,7 @@ impl ErrorKind {
             Self::RequestNotFound => {
                 "This authorization request has expired or was already used. Please start again from the application."
             }
+            Self::InvalidRequestUri => "The request_uri is invalid, expired or already used.",
             Self::CsrfMismatch => "The form has expired. Please start again from the application.",
             Self::LoginRequired => "Please sign in again.",
             Self::TemporarilyUnavailable => "Temporarily unavailable.",
@@ -283,6 +291,7 @@ impl From<NonRedirectableError> for ErrorKind {
             NonRedirectableError::MissingRedirectUri => Self::MissingRedirectUri,
             NonRedirectableError::RedirectUriSchemeNotAllowed => Self::RedirectUriSchemeNotAllowed,
             NonRedirectableError::RequestNotFound => Self::RequestNotFound,
+            NonRedirectableError::InvalidRequestUri => Self::InvalidRequestUri,
             NonRedirectableError::CsrfMismatch => Self::CsrfMismatch,
             NonRedirectableError::LoginRequired => Self::LoginRequired,
             NonRedirectableError::InvalidClientMetadataDocument => {
@@ -342,6 +351,7 @@ struct ConsentPage<'a> {
     loopback_redirect: bool,
     scopes: &'a [ScopeView],
     resources: &'a [String],
+    authorization_details: &'a [AuthorizationDetailView],
     request_id: &'a str,
     csrf_token: &'a str,
 }
@@ -401,6 +411,7 @@ impl ScreenRenderer for DefaultScreens {
             loopback_redirect: screen.loopback_redirect,
             scopes: screen.scopes,
             resources: screen.resources,
+            authorization_details: screen.authorization_details,
             request_id: screen.form.authorization_request_id,
             csrf_token: screen.form.csrf_token,
         })
@@ -596,6 +607,7 @@ mod tests {
                 loopback_redirect: false,
                 scopes: &scopes,
                 resources: &[],
+                authorization_details: &[],
             })
             .unwrap();
         assert_eq!(body, include_str!("snapshots/consent.html"));
@@ -622,9 +634,48 @@ mod tests {
                 loopback_redirect: false,
                 scopes: &scopes,
                 resources: &resources,
+                authorization_details: &[],
             })
             .unwrap();
         assert_eq!(body, include_str!("snapshots/consent_resources.html"));
+    }
+
+    #[test]
+    fn consent_with_authorization_details_matches_snapshot() {
+        let scopes = [ScopeView {
+            name: "read".into(),
+            description: "Read your data".into(),
+        }];
+        let details = [
+            AuthorizationDetailView {
+                detail_type: "payment".into(),
+                description: Some("Make a payment".into()),
+                json: "{\n  \"type\": \"payment\",\n  \"note\": \"<b>\"\n}".into(),
+            },
+            AuthorizationDetailView {
+                detail_type: "account".into(),
+                description: None,
+                json: "{\n  \"type\": \"account\"\n}".into(),
+            },
+        ];
+        let body = DefaultScreens
+            .consent(&ConsentScreen {
+                request: REQUEST,
+                form: form("https://auth.example.com/authorize/decision"),
+                client_name: "Example <App>",
+                unverified: false,
+                client_id_host: None,
+                redirect_host: "app.example",
+                loopback_redirect: false,
+                scopes: &scopes,
+                resources: &[],
+                authorization_details: &details,
+            })
+            .unwrap();
+        assert_eq!(
+            body,
+            include_str!("snapshots/consent_authorization_details.html")
+        );
     }
 
     #[test]
@@ -682,6 +733,7 @@ mod tests {
                 loopback_redirect: false,
                 scopes: &scopes,
                 resources: &[],
+                authorization_details: &[],
             })
             .unwrap();
         assert_eq!(body, include_str!("snapshots/consent_unverified.html"));
@@ -722,6 +774,7 @@ mod tests {
                 loopback_redirect: false,
                 scopes: &scopes,
                 resources: &[],
+                authorization_details: &[],
             })
             .unwrap();
         assert_eq!(
@@ -779,6 +832,7 @@ mod tests {
                 loopback_redirect: true,
                 scopes: &scopes,
                 resources: &[],
+                authorization_details: &[],
             })
             .unwrap();
         assert_eq!(body, include_str!("snapshots/consent_loopback.html"));

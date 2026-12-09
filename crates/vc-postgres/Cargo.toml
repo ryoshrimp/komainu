@@ -1,0 +1,46 @@
+[package]
+name = "komainu-vc-postgres"
+description = "PostgreSQL stores for komainu-vci and komainu-status-list"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["postgres", "postgresql", "sqlx", "verifiable-credentials", "openid4vci"]
+categories = ["authentication", "database"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# `PostgresIssuanceStore` and `PostgresCredentialOfferStore`.
+vci = ["dep:komainu-vci"]
+# `PostgresStatusListStore`.
+status-list = ["dep:komainu-status-list"]
+# Tests against a Postgres in Docker. Also enables `vci` and `status-list`.
+pg-tests = ["vci", "status-list"]
+
+[dependencies]
+komainu-vci = { workspace = true, optional = true }
+komainu-status-list = { workspace = true, optional = true }
+sqlx.workspace = true
+serde_json.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+testcontainers-modules.workspace = true
+komainu-vci = { workspace = true, features = ["test-util"] }
+komainu-status-list = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "vci"
+required-features = ["pg-tests"]
+
+[[test]]
+name = "status_list"
+required-features = ["pg-tests"]

@@ -19,6 +19,14 @@
 <li>{{ resource }}</li>
 {% endfor %}
 </ul>
+{% endif %}{% if !authorization_details.is_empty() %}
+<h2>Requested details</h2>
+<ul>
+{% for detail in authorization_details %}
+<li>{% if let Some(description) = detail.description %}{{ description }}{% else %}{{ detail.detail_type }}{% endif %}
+<pre>{{ detail.json }}</pre></li>
+{% endfor %}
+</ul>
 {% endif %}<form method="post" action="{{ base_url }}/authorize/decision">
 <input type="hidden" name="request_id" value="{{ request_id }}">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

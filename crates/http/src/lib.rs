@@ -6,11 +6,13 @@
 
 mod authorize;
 mod bearer;
+mod challenge;
 mod client_auth;
 mod consent;
 mod cookies;
 mod cors;
 mod csp;
+mod dpop;
 mod form;
 mod introspect;
 mod jwks;
@@ -19,6 +21,7 @@ mod metadata;
 mod metrics;
 mod middleware;
 mod oauth_error;
+mod par;
 mod registration;
 mod revoke;
 mod screens;
@@ -63,6 +66,7 @@ pub fn router(state: AppState) -> Router {
         .route("/logout", post(login::logout))
         .route("/token", post(token::token).options(cors::preflight))
         .route("/revoke", post(revoke::revoke).options(cors::preflight))
+        .route("/par", post(par::par).options(cors::preflight))
         .route("/introspect", post(introspect::introspect))
         .route("/jwks", get(jwks::serve))
         .route(
@@ -78,9 +82,11 @@ pub fn router(state: AppState) -> Router {
                 .put(registration::update)
                 .delete(registration::delete),
         );
-    forms
-        .merge(registration)
-        .with_state(state)
+    let mut app = forms.merge(registration);
+    if state.attestation_challenges.is_some() {
+        app = app.route("/challenge", post(challenge::challenge));
+    }
+    app.with_state(state)
         // Layers run from the last one added (outermost) to the first (innermost).
         .layer(axum::middleware::from_fn_with_state(
             config,

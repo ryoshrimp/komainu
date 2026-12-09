@@ -45,6 +45,17 @@ pub struct ProtectedResourceMetadata {
         serialize_with = "serialize_url"
     )]
     resource_tos_uri: Option<Url>,
+    #[cfg(feature = "dpop")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dpop_signing_alg_values_supported: Vec<&'static str>,
+    #[cfg(feature = "dpop")]
+    #[serde(skip_serializing_if = "is_false")]
+    dpop_bound_access_tokens_required: bool,
+}
+
+#[cfg(feature = "dpop")]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn serialize_url<S: Serializer>(url: &Option<Url>, s: S) -> Result<S::Ok, S::Error> {
@@ -134,6 +145,10 @@ impl ProtectedResourceMetadata {
             resource_documentation: None,
             resource_policy_uri: None,
             resource_tos_uri: None,
+            #[cfg(feature = "dpop")]
+            dpop_signing_alg_values_supported: Vec::new(),
+            #[cfg(feature = "dpop")]
+            dpop_bound_access_tokens_required: false,
         })
     }
 
@@ -273,6 +288,36 @@ impl ProtectedResourceMetadata {
         } else {
             vec!["header"]
         };
+    }
+
+    /// Keeps the DPoP members in step with the mode of a [`BearerConfig`](crate::BearerConfig).
+    #[cfg(feature = "dpop")]
+    pub(crate) fn set_dpop(&mut self, mode: crate::DpopMode) {
+        use crate::DpopMode;
+        self.dpop_signing_alg_values_supported = if mode == DpopMode::Disabled {
+            Vec::new()
+        } else {
+            komainu_jose::dpop::DPOP_ALGORITHMS
+                .iter()
+                .map(|a| a.as_str())
+                .collect()
+        };
+        self.dpop_bound_access_tokens_required = mode == DpopMode::Required;
+    }
+
+    /// `dpop_signing_alg_values_supported`: empty unless DPoP is enabled with
+    /// [`BearerConfig::with_dpop`](crate::BearerConfig::with_dpop).
+    #[cfg(feature = "dpop")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "dpop")))]
+    pub fn dpop_signing_alg_values_supported(&self) -> &[&'static str] {
+        &self.dpop_signing_alg_values_supported
+    }
+
+    /// `dpop_bound_access_tokens_required`: true when DPoP is `Required`.
+    #[cfg(feature = "dpop")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "dpop")))]
+    pub fn dpop_bound_access_tokens_required(&self) -> bool {
+        self.dpop_bound_access_tokens_required
     }
 
     /// `"header"`, then `"body"` when the form body is allowed.

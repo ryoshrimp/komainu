@@ -37,6 +37,62 @@ fn register_confidential_client_returns_a_working_secret() {
     assert_eq!(event.details["client_type"], "confidential");
 }
 
+fn payment_config() -> komainu_application::ApplicationConfig {
+    config().with_authorization_details_types(vec![
+        komainu_application::AuthorizationDetailTypeDefinition {
+            detail_type: komainu_domain::AuthorizationDetailType::try_new("payment").unwrap(),
+            description: "Pay".to_owned(),
+        },
+    ])
+}
+
+#[test]
+fn unsupported_authorization_details_type_is_rejected_on_register_and_update() {
+    let fx = Fixture::with_config(payment_config());
+    let kind = |t: &str| komainu_domain::AuthorizationDetailType::try_new(t).unwrap();
+
+    let mut input = confidential(&ALL_GRANTS);
+    input.authorization_details_types = vec![kind("other")];
+    let err = block_on(fx.admin.register_client(&ctx(), input)).unwrap_err();
+    assert!(matches!(
+        err,
+        AdminError::UnsupportedAuthorizationDetailsType(t) if t == "other"
+    ));
+    assert!(fx.env.store.state().clients.is_empty());
+
+    let mut input = confidential(&ALL_GRANTS);
+    input.authorization_details_types = vec![kind("payment")];
+    let registered = block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client;
+    let view = block_on(fx.admin.get_client(&ctx(), &registered.id)).unwrap();
+    assert_eq!(view.authorization_details_types, vec![kind("payment")]);
+
+    let err = block_on(fx.admin.update_client(
+        &ctx(),
+        &registered.id,
+        ClientUpdate {
+            authorization_details_types: Some(vec![kind("other")]),
+            ..ClientUpdate::default()
+        },
+    ))
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        AdminError::UnsupportedAuthorizationDetailsType(_)
+    ));
+    let cleared = block_on(fx.admin.update_client(
+        &ctx(),
+        &registered.id,
+        ClientUpdate {
+            authorization_details_types: Some(Vec::new()),
+            ..ClientUpdate::default()
+        },
+    ))
+    .unwrap();
+    assert!(cleared.authorization_details_types.is_empty());
+}
+
 #[test]
 fn unknown_scope_is_rejected() {
     let mut cfg = config();
@@ -474,6 +530,34 @@ fn user_and_client_crud_and_listing() {
     // Reads write no audit events; the audit log is empty of get/list kinds and secrets.
     let dump = format!("{:?}", fx.env.store.audit_events());
     assert!(!dump.contains(PASSWORD) && !dump.contains("another password"));
+}
+
+#[test]
+fn require_pushed_authorization_requests_is_registered_and_updated_by_option() {
+    let fx = Fixture::new();
+    let mut input = confidential(&ALL_GRANTS);
+    input.require_pushed_authorization_requests = true;
+    let client = register(&fx, input);
+    let get = || block_on(fx.admin.get_client(&ctx(), &client.id)).unwrap();
+    assert!(get().require_pushed_authorization_requests);
+    let update = |value: Option<bool>| {
+        block_on(fx.admin.update_client(
+            &ctx(),
+            &client.id,
+            komainu_domain::ClientUpdate {
+                require_pushed_authorization_requests: value,
+                ..Default::default()
+            },
+        ))
+        .unwrap()
+    };
+    // None leaves it as it is.
+    assert!(update(None).require_pushed_authorization_requests);
+    assert!(!update(Some(false)).require_pushed_authorization_requests);
+    assert!(!get().require_pushed_authorization_requests);
+    assert!(!update(None).require_pushed_authorization_requests);
+    assert!(update(Some(true)).require_pushed_authorization_requests);
+    assert!(get().require_pushed_authorization_requests);
 }
 
 // ---- private_key_jwt keys (F-1) ----
@@ -1042,4 +1126,138 @@ fn confidential_private_use_redirect_uri_keeps_its_error() {
             "{err:?}"
         );
     }
+}
+
+#[test]
+fn register_client_takes_the_given_client_id() {
+    use komainu_domain::ClientId;
+    let fx = Fixture::new();
+    let id = ClientId::try_new("https://wallet.example/product".to_owned()).unwrap();
+    let mut input = confidential(&ALL_GRANTS);
+    input.client_id = Some(id.clone());
+    let registered = block_on(fx.admin.register_client(&ctx(), input)).unwrap();
+    assert_eq!(registered.client.id, id);
+    assert_eq!(
+        registered.client.origin,
+        komainu_domain::ClientOrigin::Admin
+    );
+    // The same client_id again is a conflict.
+    let mut again = confidential(&ALL_GRANTS);
+    again.client_id = Some(id);
+    assert!(matches!(
+        block_on(fx.admin.register_client(&ctx(), again)),
+        Err(AdminError::Conflict)
+    ));
+    // Without one, a new id is made.
+    let other = block_on(fx.admin.register_client(&ctx(), confidential(&ALL_GRANTS))).unwrap();
+    assert_ne!(other.client.id, registered.client.id);
+}
+
+#[test]
+fn resource_server_registry_lifecycle_and_audit() {
+    use komainu_application::{RegisterResourceServer, UpdateResourceServer};
+    use komainu_domain::{ClientKeys, JweAlgorithm, JweEncryption, JweSettings, JwksDocument};
+
+    const JWKS: &str = r#"{"keys":[{"kty":"EC","crv":"P-256","kid":"k1","x":"MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4","y":"4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM"}]}"#;
+    let fx = Fixture::new();
+    let uri = "https://rs.example.org";
+    let input = |alg| RegisterResourceServer {
+        uri: uri.to_owned(),
+        keys: ClientKeys::Jwks(JwksDocument::try_new(JWKS.to_owned()).unwrap()),
+        alg,
+        enc: JweEncryption::A128Gcm,
+    };
+    let kinds = || -> Vec<String> {
+        fx.env
+            .store
+            .audit_events()
+            .iter()
+            .map(|e| e.kind.as_str().to_owned())
+            .filter(|k| k.starts_with("resource_server."))
+            .collect()
+    };
+    // An RSA algorithm cannot use an EC key.
+    assert!(matches!(
+        block_on(
+            fx.admin
+                .register_resource_server(&ctx(), input(JweAlgorithm::RsaOaep256))
+        ),
+        Err(AdminError::InvalidJwks(_))
+    ));
+    let mut bad = input(JweAlgorithm::EcdhEs);
+    bad.uri = "not a uri".to_owned();
+    assert!(matches!(
+        block_on(fx.admin.register_resource_server(&ctx(), bad)),
+        Err(AdminError::Invalid(_))
+    ));
+    assert!(kinds().is_empty());
+    block_on(
+        fx.admin
+            .register_resource_server(&ctx(), input(JweAlgorithm::EcdhEs)),
+    )
+    .unwrap();
+    assert!(matches!(
+        block_on(
+            fx.admin
+                .register_resource_server(&ctx(), input(JweAlgorithm::EcdhEs))
+        ),
+        Err(AdminError::Conflict)
+    ));
+    let rs_uri = ResourceUri::try_new(uri).unwrap();
+    // The final pair is checked on update too.
+    assert!(matches!(
+        block_on(fx.admin.update_resource_server(
+            &ctx(),
+            &rs_uri,
+            UpdateResourceServer {
+                keys: None,
+                encryption: Some(JweSettings {
+                    alg: JweAlgorithm::RsaOaep256,
+                    enc: JweEncryption::A128Gcm
+                }),
+            }
+        )),
+        Err(AdminError::InvalidJwks(_))
+    ));
+    let updated = block_on(fx.admin.update_resource_server(
+        &ctx(),
+        &rs_uri,
+        UpdateResourceServer {
+            keys: None,
+            encryption: Some(JweSettings {
+                alg: JweAlgorithm::EcdhEsA256Kw,
+                enc: JweEncryption::A256Gcm,
+            }),
+        },
+    ))
+    .unwrap();
+    assert_eq!(updated.encryption.enc, JweEncryption::A256Gcm);
+    let page = ListPage {
+        after: None,
+        limit: 10,
+    };
+    assert_eq!(
+        block_on(fx.admin.list_resource_servers(&ctx(), page))
+            .unwrap()
+            .len(),
+        1
+    );
+    block_on(fx.admin.remove_resource_server(&ctx(), &rs_uri)).unwrap();
+    assert!(matches!(
+        block_on(fx.admin.get_resource_server(&ctx(), &rs_uri)),
+        Err(AdminError::NotFound)
+    ));
+    assert!(matches!(
+        block_on(fx.admin.remove_resource_server(&ctx(), &rs_uri)),
+        Err(AdminError::NotFound)
+    ));
+    assert_eq!(
+        kinds(),
+        [
+            "resource_server.registered",
+            "resource_server.updated",
+            "resource_server.removed"
+        ]
+    );
+    assert!(!format!("{:?}", fx.env.store.audit_events()).contains("MKBCTNIc"));
 }

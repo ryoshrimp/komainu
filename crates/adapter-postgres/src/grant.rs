@@ -7,16 +7,16 @@ use std::str::FromStr;
 use time::OffsetDateTime;
 
 use crate::codec::{
-    col, hash_from_db, hash_to_db, resources_from_db, resources_to_db, scope_from_db, scope_to_db,
-    valid,
+    col, details_from_db, details_to_db, hash_from_db, hash_to_db, issuer_state_from_db,
+    issuer_state_to_db, resources_from_db, resources_to_db, scope_from_db, scope_to_db, valid,
 };
 use crate::error::{corrupted, map_sqlx, not_found};
 use crate::uow::PgUnitOfWork;
 
 macro_rules! columns {
     () => {
-        "id, client_id, subject, scope, origin, origin_code_hash, status, revoked_at, \
-         revocation_reason, created_at, resources"
+        "id, client_id, subject, scope, origin, origin_code_hash, origin_grant_type, status, \
+         revoked_at, revocation_reason, created_at, resources, authorization_details, issuer_state"
     };
 }
 
@@ -24,18 +24,23 @@ macro_rules! columns {
 struct Split<'a> {
     origin: &'static str,
     origin_code_hash: Option<&'a [u8]>,
+    origin_grant_type: Option<&'a str>,
     status: &'static str,
     revoked_at: Option<OffsetDateTime>,
     reason: Option<&'static str>,
 }
 
 fn split(r: &GrantRecord) -> Split<'_> {
-    let (origin, origin_code_hash) = match &r.origin {
+    let (origin, origin_code_hash, origin_grant_type) = match &r.origin {
         GrantOrigin::AuthorizationCode { code_hash } => {
-            ("authorization_code", Some(hash_to_db(code_hash)))
+            ("authorization_code", Some(hash_to_db(code_hash)), None)
         }
-        GrantOrigin::ClientCredentials => ("client_credentials", None),
-        GrantOrigin::JwtBearer => ("jwt_bearer", None),
+        GrantOrigin::ClientCredentials => ("client_credentials", None, None),
+        GrantOrigin::JwtBearer => ("jwt_bearer", None, None),
+        GrantOrigin::PreAuthorizedCode { code_hash } => {
+            ("pre_authorized_code", Some(hash_to_db(code_hash)), None)
+        }
+        GrantOrigin::Extension { grant_type } => ("extension", None, Some(grant_type.as_str())),
     };
     let (status, revoked_at, reason) = match r.status {
         GrantStatus::Active => ("active", None, None),
@@ -46,6 +51,7 @@ fn split(r: &GrantRecord) -> Split<'_> {
     Split {
         origin,
         origin_code_hash,
+        origin_grant_type,
         status,
         revoked_at,
         reason,
@@ -56,12 +62,19 @@ fn from_row(row: &PgRow) -> Result<Grant, StoreError> {
     let origin = match (
         col::<String>(row, "origin")?.as_str(),
         col::<Option<Vec<u8>>>(row, "origin_code_hash")?,
+        col::<Option<String>>(row, "origin_grant_type")?,
     ) {
-        ("authorization_code", Some(hash)) => GrantOrigin::AuthorizationCode {
+        ("authorization_code", Some(hash), None) => GrantOrigin::AuthorizationCode {
             code_hash: hash_from_db(hash, "grants.origin_code_hash")?,
         },
-        ("client_credentials", None) => GrantOrigin::ClientCredentials,
-        ("jwt_bearer", None) => GrantOrigin::JwtBearer,
+        ("client_credentials", None, None) => GrantOrigin::ClientCredentials,
+        ("jwt_bearer", None, None) => GrantOrigin::JwtBearer,
+        ("pre_authorized_code", Some(hash), None) => GrantOrigin::PreAuthorizedCode {
+            code_hash: hash_from_db(hash, "grants.origin_code_hash")?,
+        },
+        ("extension", None, Some(grant_type)) => GrantOrigin::Extension {
+            grant_type: valid(ExtensionName::new(grant_type), "grants.origin_grant_type")?,
+        },
         _ => return Err(corrupted("grants.origin")),
     };
     let status = match (
@@ -89,6 +102,11 @@ fn from_row(row: &PgRow) -> Result<Grant, StoreError> {
         subject,
         scope: scope_from_db(col(row, "scope")?, "grants.scope")?,
         resources: resources_from_db(col(row, "resources")?, "grants.resources")?,
+        authorization_details: details_from_db(
+            col(row, "authorization_details")?,
+            "grants.authorization_details",
+        )?,
+        issuer_state: issuer_state_from_db(col(row, "issuer_state")?, "grants.issuer_state")?,
         origin,
         status,
         created_at: col(row, "created_at")?,
@@ -134,8 +152,9 @@ impl GrantRepository for PgUnitOfWork {
             let s = split(&r);
             sqlx::query(
                 "INSERT INTO grants (id, client_id, subject, scope, origin, origin_code_hash, \
-                 status, revoked_at, revocation_reason, created_at, resources) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                 origin_grant_type, status, revoked_at, revocation_reason, created_at, resources, \
+                 authorization_details, issuer_state) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
             )
             .bind(r.id.as_inner())
             .bind(r.client_id.as_inner())
@@ -143,11 +162,14 @@ impl GrantRepository for PgUnitOfWork {
             .bind(scope_to_db(&r.scope))
             .bind(s.origin)
             .bind(s.origin_code_hash)
+            .bind(s.origin_grant_type)
             .bind(s.status)
             .bind(s.revoked_at)
             .bind(s.reason)
             .bind(r.created_at)
             .bind(resources_to_db(&r.resources))
+            .bind(details_to_db(&r.authorization_details))
+            .bind(issuer_state_to_db(&r.issuer_state))
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -161,8 +183,9 @@ impl GrantRepository for PgUnitOfWork {
             let s = split(&r);
             let done = sqlx::query(
                 "UPDATE grants SET client_id = $2, subject = $3, scope = $4, origin = $5, \
-                 origin_code_hash = $6, status = $7, revoked_at = $8, revocation_reason = $9, \
-                 created_at = $10, resources = $11 WHERE id = $1",
+                 origin_code_hash = $6, origin_grant_type = $7, status = $8, revoked_at = $9, \
+                 revocation_reason = $10, created_at = $11, resources = $12, \
+                 authorization_details = $13, issuer_state = $14 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.client_id.as_inner())
@@ -170,11 +193,14 @@ impl GrantRepository for PgUnitOfWork {
             .bind(scope_to_db(&r.scope))
             .bind(s.origin)
             .bind(s.origin_code_hash)
+            .bind(s.origin_grant_type)
             .bind(s.status)
             .bind(s.revoked_at)
             .bind(s.reason)
             .bind(r.created_at)
             .bind(resources_to_db(&r.resources))
+            .bind(details_to_db(&r.authorization_details))
+            .bind(issuer_state_to_db(&r.issuer_state))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;

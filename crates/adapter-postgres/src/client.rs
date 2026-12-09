@@ -8,7 +8,10 @@ use sqlx::postgres::PgRow;
 use sqlx::types::Json;
 use time::OffsetDateTime;
 
-use crate::codec::{col, hash_from_db, hash_to_db, scope_from_db, scope_to_db, valid};
+use crate::codec::{
+    col, detail_types_from_db, detail_types_to_db, hash_from_db, hash_to_db, scope_from_db,
+    scope_to_db, valid,
+};
 use crate::error::{corrupted, map_sqlx, not_found};
 use crate::uow::PgUnitOfWork;
 
@@ -18,8 +21,11 @@ macro_rules! columns {
          allowed_scopes, default_scopes, skip_consent, jwks, jwks_uri, status, created_at, \
          updated_at, allowed_origins, access_token_format, access_token_audiences, \
          access_token_signing_alg, introspection_allowed, introspection_signed_response_alg, \
+         introspection_encrypted_response_alg, introspection_encrypted_response_enc, \
          introspection_resources, origin, registration_metadata, registration_token_hash, \
-         first_used_at, deleted_at, metadata_fetched_at, metadata_expires_at, frame_ancestors"
+         first_used_at, deleted_at, metadata_fetched_at, metadata_expires_at, frame_ancestors, \
+         authorization_details_types, dpop_bound_access_tokens, \
+         require_pushed_authorization_requests"
     };
 }
 
@@ -47,6 +53,19 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         .into_iter()
         .map(|u| valid(ResourceUri::try_new(u), "clients.introspection_resources"))
         .collect::<Result<_, _>>()?;
+    let introspection_encryption = match (
+        col::<Option<String>>(row, "introspection_encrypted_response_alg")?,
+        col::<Option<String>>(row, "introspection_encrypted_response_enc")?,
+    ) {
+        (None, None) => None,
+        (Some(alg), Some(enc)) => Some(JweSettings {
+            alg: JweAlgorithm::from_str(&alg)
+                .map_err(|_| corrupted("clients.introspection_encrypted_response_alg"))?,
+            enc: JweEncryption::from_str(&enc)
+                .map_err(|_| corrupted("clients.introspection_encrypted_response_enc"))?,
+        }),
+        _ => return Err(corrupted("clients.introspection_encrypted_response_alg")),
+    };
     let grant_types = col::<Vec<String>>(row, "grant_types")?
         .iter()
         .map(|g| GrantType::from_str(g).map_err(|_| corrupted("clients.grant_types")))
@@ -86,6 +105,7 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         None
     };
     Ok(Client::from_record(ClientRecord {
+        dpop_bound_access_tokens: col(row, "dpop_bound_access_tokens")?,
         id: valid(ClientId::try_new(col(row, "id")?), "clients.id")?,
         name: valid(ClientName::try_new(col(row, "name")?), "clients.name")?,
         client_type: ClientType::from_str(&col::<String>(row, "client_type")?)
@@ -107,17 +127,23 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         )?)
         .map_err(|_| corrupted("clients.access_token_format"))?,
         access_token_audiences,
+        authorization_details_types: detail_types_from_db(
+            col(row, "authorization_details_types")?,
+            "clients.authorization_details_types",
+        )?,
         access_token_signing_alg: SigningAlgorithm::from_str(&col::<String>(
             row,
             "access_token_signing_alg",
         )?)
         .map_err(|_| corrupted("clients.access_token_signing_alg"))?,
         introspection_allowed: col(row, "introspection_allowed")?,
+        require_pushed_authorization_requests: col(row, "require_pushed_authorization_requests")?,
         introspection_signed_response_alg: SigningAlgorithm::from_str(&col::<String>(
             row,
             "introspection_signed_response_alg",
         )?)
         .map_err(|_| corrupted("clients.introspection_signed_response_alg"))?,
+        introspection_encryption,
         introspection_resources,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
@@ -180,11 +206,15 @@ impl ClientRepository for PgUnitOfWork {
                  redirect_uris, grant_types, allowed_scopes, default_scopes, skip_consent, \
                  jwks, jwks_uri, status, created_at, updated_at, allowed_origins, access_token_format, \
                  access_token_audiences, access_token_signing_alg, introspection_allowed, \
-                 introspection_signed_response_alg, introspection_resources, origin, \
+                 introspection_signed_response_alg, introspection_encrypted_response_alg, \
+                 introspection_encrypted_response_enc, introspection_resources, origin, \
                  registration_metadata, registration_token_hash, first_used_at, deleted_at, \
-                 metadata_fetched_at, metadata_expires_at, frame_ancestors) \
+                 metadata_fetched_at, metadata_expires_at, frame_ancestors, \
+                 authorization_details_types, dpop_bound_access_tokens, \
+                 require_pushed_authorization_requests) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)",
+                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, \
+                 $33, $34, $35)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -207,6 +237,8 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.access_token_signing_alg.as_str())
             .bind(r.introspection_allowed)
             .bind(r.introspection_signed_response_alg.as_str())
+            .bind(r.introspection_encryption.map(|e| e.alg.as_str()))
+            .bind(r.introspection_encryption.map(|e| e.enc.as_str()))
             .bind(introspection_resources_to_db(&r))
             .bind(r.origin.as_str())
             .bind(registration_metadata_to_db(&r).map(Json))
@@ -216,6 +248,9 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.metadata_document.as_ref().map(|m| m.fetched_at))
             .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
             .bind(origins_to_db(&r.frame_ancestors))
+            .bind(detail_types_to_db(&r.authorization_details_types))
+            .bind(r.dpop_bound_access_tokens)
+            .bind(r.require_pushed_authorization_requests)
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -236,7 +271,11 @@ impl ClientRepository for PgUnitOfWork {
                  introspection_allowed = $20, introspection_signed_response_alg = $21, \
                  introspection_resources = $22, origin = $23, registration_metadata = $24, \
                  registration_token_hash = $25, deleted_at = $26, metadata_fetched_at = $27, \
-                 metadata_expires_at = $28, frame_ancestors = $29 WHERE id = $1",
+                 metadata_expires_at = $28, frame_ancestors = $29, \
+                 authorization_details_types = $30, dpop_bound_access_tokens = $31, \
+                 require_pushed_authorization_requests = $32, \
+                 introspection_encrypted_response_alg = $33, \
+                 introspection_encrypted_response_enc = $34 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -267,6 +306,11 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.metadata_document.as_ref().map(|m| m.fetched_at))
             .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
             .bind(origins_to_db(&r.frame_ancestors))
+            .bind(detail_types_to_db(&r.authorization_details_types))
+            .bind(r.dpop_bound_access_tokens)
+            .bind(r.require_pushed_authorization_requests)
+            .bind(r.introspection_encryption.map(|e| e.alg.as_str()))
+            .bind(r.introspection_encryption.map(|e| e.enc.as_str()))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -398,10 +442,20 @@ impl ClientRepository for PgUnitOfWork {
                 };
             }
             delete_of_clients!("authorization_codes");
+            // A code bound to nobody can still point at a grant of these clients.
+            sqlx::query(
+                "DELETE FROM pre_authorized_codes WHERE client_id = ANY($1) \
+                 OR grant_id IN (SELECT id FROM grants WHERE client_id = ANY($1))",
+            )
+            .bind(&raw)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(map_sqlx)?;
             delete_of_clients!("access_tokens");
             delete_of_clients!("refresh_tokens");
             delete_of_clients!("authorization_requests");
             delete_of_clients!("deferred_authorization_errors");
+            delete_of_clients!("pushed_authorization_requests");
             delete_of_clients!("consents");
             delete_of_clients!("grants");
             sqlx::query("DELETE FROM clients WHERE id = ANY($1)")

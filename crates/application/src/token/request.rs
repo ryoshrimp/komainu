@@ -1,14 +1,19 @@
 use std::fmt;
 
-use komainu_domain::{ClientId, GrantId, OpaqueToken, ResourceUri, ScopeSet, Secret, Subject};
+use komainu_domain::{
+    AuthorizationDetails, ClientId, GrantId, Jkt, OpaqueToken, ResourceUri, ScopeSet, Secret,
+    Subject,
+};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 use time::OffsetDateTime;
 
+use super::extension::PresentedClientCredentials;
 use crate::support::{collect_params, collect_repeated};
 
 /// Client credentials as presented to the token endpoint (parsed by the HTTP layer).
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum ClientAuthentication {
     /// `Authorization: Basic`, already URL-decoded.
     Basic {
@@ -28,6 +33,8 @@ pub enum ClientAuthentication {
         client_id: Option<String>,
         assertion: Secret<String>,
     },
+    /// Credentials of a method registered through `ExtensionClientAuth`.
+    Extension(PresentedClientCredentials),
     /// No credentials.
     None,
 }
@@ -43,18 +50,52 @@ pub struct TokenRequest {
     pub code_verifier: Option<String>,
     /// `assertion` of the jwt-bearer grant.
     pub assertion: Option<String>,
+    /// `authorization_details` (RFC 9396), the raw JSON. Not shown by `Debug`.
+    pub authorization_details: Option<String>,
+    /// `pre-authorized_code` of the Pre-Authorized Code grant (OID4VCI 1.0 §3.5).
+    pub pre_authorized_code: Option<String>,
+    /// `tx_code` of the Pre-Authorized Code grant.
+    pub tx_code: Option<String>,
     /// Every `resource` (RFC 8707), in order. Unlike the others, empty values are kept and
     /// repetition is allowed.
     pub resources: Vec<String>,
     /// Names of the above parameters that appeared more than once.
     pub duplicated: Vec<&'static str>,
+    /// The value of the `DPoP` header (RFC 9449), if the HTTP layer found exactly one.
+    pub dpop_proof: Option<String>,
+    /// Every form parameter except `grant_type`, `client_id`, `client_secret`,
+    /// `client_assertion`, `client_assertion_type` and the credentials of extension client
+    /// authentication (see `without_extension_parameters`), in order. Not shown by `Debug`
+    /// except the names.
+    pub extension_parameters: Vec<(String, String)>,
 }
 
 impl TokenRequest {
+    /// Sets the value of the `DPoP` header. The form (`from_pairs`) never sets it.
+    #[must_use]
+    pub fn with_dpop_proof(mut self, proof: String) -> Self {
+        self.dpop_proof = Some(proof);
+        self
+    }
+
     /// `client_id` and `client_secret` are not read here (the HTTP layer extracts them).
     pub fn from_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Self {
         let pairs: Vec<(String, String)> = pairs.into_iter().collect();
         let resources = collect_repeated(&pairs, "resource");
+        let extension_parameters = pairs
+            .iter()
+            .filter(|(name, _)| {
+                !matches!(
+                    name.as_str(),
+                    "grant_type"
+                        | "client_id"
+                        | "client_secret"
+                        | "client_assertion"
+                        | "client_assertion_type"
+                )
+            })
+            .cloned()
+            .collect();
         let (
             [
                 grant_type,
@@ -64,6 +105,9 @@ impl TokenRequest {
                 refresh_token,
                 code_verifier,
                 assertion,
+                authorization_details,
+                pre_authorized_code,
+                tx_code,
             ],
             duplicated,
         ) = collect_params(
@@ -76,6 +120,9 @@ impl TokenRequest {
                 "refresh_token",
                 "code_verifier",
                 "assertion",
+                "authorization_details",
+                "pre-authorized_code",
+                "tx_code",
             ],
         );
         Self {
@@ -86,9 +133,23 @@ impl TokenRequest {
             refresh_token,
             code_verifier,
             assertion,
+            authorization_details,
+            pre_authorized_code,
+            tx_code,
             resources,
             duplicated,
+            dpop_proof: None,
+            extension_parameters,
         }
+    }
+
+    /// Removes the named parameters from `extension_parameters`: the credentials of extension
+    /// client authentication are not for the grant.
+    #[must_use]
+    pub fn without_extension_parameters(mut self, names: &[String]) -> Self {
+        self.extension_parameters
+            .retain(|(name, _)| !names.contains(name));
+        self
     }
 }
 
@@ -114,8 +175,23 @@ impl fmt::Debug for TokenRequest {
             .field("refresh_token", &Redacted(&self.refresh_token))
             .field("code_verifier", &Redacted(&self.code_verifier))
             .field("assertion", &Redacted(&self.assertion))
+            .field(
+                "authorization_details",
+                &Redacted(&self.authorization_details),
+            )
+            .field("pre_authorized_code", &Redacted(&self.pre_authorized_code))
+            .field("tx_code", &Redacted(&self.tx_code))
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
+            .field("dpop_proof", &Redacted(&self.dpop_proof))
+            .field(
+                "extension_parameters",
+                &self
+                    .extension_parameters
+                    .iter()
+                    .map(|(name, _)| name)
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -124,7 +200,7 @@ impl fmt::Debug for TokenRequest {
 #[derive(Debug)]
 pub struct TokenResponse {
     pub access_token: OpaqueToken,
-    /// Always "Bearer".
+    /// "Bearer", or "DPoP" when the request carried a DPoP proof (RFC 9449).
     pub token_type: &'static str,
     pub expires_in: u64,
     pub refresh_token: Option<OpaqueToken>,
@@ -132,6 +208,8 @@ pub struct TokenResponse {
     pub scope: ScopeSet,
     /// The audience of the access token (not part of the JSON response).
     pub audiences: Vec<ResourceUri>,
+    /// The elements of the access token (RFC 9396). Empty when there is none.
+    pub authorization_details: AuthorizationDetails,
 }
 
 /// What a valid access token stands for.
@@ -144,8 +222,12 @@ pub struct AccessTokenInfo {
     pub scope: ScopeSet,
     /// The token's audience (RFC 8707), in issue order. Empty when none was given.
     pub audiences: Vec<ResourceUri>,
+    /// The token's `authorization_details` (RFC 9396). Empty when there is none.
+    pub authorization_details: AuthorizationDetails,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
+    /// The thumbprint of the key the token is bound to (RFC 9449). `None` for a Bearer token.
+    pub dpop_jkt: Option<Jkt>,
 }
 
 /// The `token_type_hint` values (RFC 7009 §2.1).
@@ -236,6 +318,10 @@ impl fmt::Debug for IntrospectionRequest {
 
 /// The answer of `TokenService::introspect` (RFC 7662 §2.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "boxing the public variant would be a breaking change"
+)]
 pub enum Introspection {
     /// `{"active": false}`.
     Inactive,
@@ -270,7 +356,10 @@ impl Serialize for Introspection {
             map.serialize_entry("scope", &scope)?;
         }
         map.serialize_entry("client_id", token.client_id.as_inner())?;
-        map.serialize_entry("token_type", "Bearer")?;
+        match &token.dpop_jkt {
+            Some(_) => map.serialize_entry("token_type", "DPoP")?,
+            None => map.serialize_entry("token_type", "Bearer")?,
+        }
         map.serialize_entry("exp", &token.expires_at.unix_timestamp())?;
         map.serialize_entry("iat", &token.issued_at.unix_timestamp())?;
         map.serialize_entry("sub", &token.subject)?;
@@ -282,6 +371,15 @@ impl Serialize for Introspection {
         map.serialize_entry("iss", &token.issuer)?;
         if let Some(jti) = &token.jti {
             map.serialize_entry("jti", jti)?;
+        }
+        if !token.authorization_details.is_empty() {
+            map.serialize_entry(
+                "authorization_details",
+                &token.authorization_details.to_json(),
+            )?;
+        }
+        if let Some(jkt) = &token.dpop_jkt {
+            map.serialize_entry("cnf", &serde_json::json!({ "jkt": jkt.as_str() }))?;
         }
         map.end()
     }
@@ -301,8 +399,12 @@ pub struct IntrospectedToken {
     /// The stored audiences of the token, in their stored order. A token with no audience is
     /// inactive, so this is never empty in an active answer.
     pub audiences: Vec<String>,
+    /// The token's `authorization_details` (RFC 9396). Empty when there is none.
+    pub authorization_details: AuthorizationDetails,
     /// The presented JWT's `jti`. `None` for an opaque token.
     pub jti: Option<String>,
+    /// The thumbprint of the key the token is bound to (RFC 9449). `None` for a Bearer token.
+    pub dpop_jkt: Option<Jkt>,
 }
 
 #[cfg(test)]
@@ -322,7 +424,9 @@ mod tests {
             expires_at: OffsetDateTime::from_unix_timestamp(2_000).unwrap(),
             issuer: "https://as.example.com".to_owned(),
             audiences: audiences.iter().map(|a| (*a).to_owned()).collect(),
+            authorization_details: AuthorizationDetails::none(),
             jti: jti.map(str::to_owned),
+            dpop_jkt: None,
         })
     }
 

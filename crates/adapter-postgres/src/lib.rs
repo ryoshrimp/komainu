@@ -11,12 +11,16 @@ mod authorization_request;
 mod client;
 mod codec;
 mod consent;
+mod credential_signing_key;
 mod deferred_error;
 mod error;
 mod grant;
 mod initial_access_token;
+mod pre_authorized_code;
 mod purge;
+mod pushed_authorization_request;
 mod refresh_token;
+mod resource_server;
 mod session;
 mod signing_key;
 mod subject_mapping;
@@ -179,6 +183,97 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0015_client_frame_ancestors.sql").into_sql_str(),
         false,
     );
+    let rich_authorization_requests = Migration::new(
+        16,
+        Cow::Borrowed("rich_authorization_requests"),
+        MigrationType::Simple,
+        include_str!("../migrations/0016_rich_authorization_requests.sql").into_sql_str(),
+        false,
+    );
+    let dpop = Migration::new(
+        17,
+        Cow::Borrowed("dpop"),
+        MigrationType::Simple,
+        include_str!("../migrations/0017_dpop.sql").into_sql_str(),
+        false,
+    );
+    let pushed_authorization_requests = Migration::new(
+        18,
+        Cow::Borrowed("pushed_authorization_requests"),
+        MigrationType::Simple,
+        include_str!("../migrations/0018_pushed_authorization_requests.sql").into_sql_str(),
+        false,
+    );
+    let pre_authorized_codes = Migration::new(
+        19,
+        Cow::Borrowed("pre_authorized_codes"),
+        MigrationType::Simple,
+        include_str!("../migrations/0019_pre_authorized_codes.sql").into_sql_str(),
+        false,
+    );
+    let credential_signing_keys = Migration::new(
+        20,
+        Cow::Borrowed("credential_signing_keys"),
+        MigrationType::Simple,
+        include_str!("../migrations/0020_credential_signing_keys.sql").into_sql_str(),
+        false,
+    );
+    let extension_client_authentication = Migration::new(
+        21,
+        Cow::Borrowed("extension_client_authentication"),
+        MigrationType::Simple,
+        include_str!("../migrations/0021_extension_client_authentication.sql").into_sql_str(),
+        false,
+    );
+    let credential_key_request_encryption = Migration::new(
+        22,
+        Cow::Borrowed("credential_key_request_encryption"),
+        MigrationType::Simple,
+        include_str!("../migrations/0022_credential_key_request_encryption.sql").into_sql_str(),
+        false,
+    );
+    let resource_servers = Migration::new(
+        23,
+        Cow::Borrowed("resource_servers"),
+        MigrationType::Simple,
+        include_str!("../migrations/0023_resource_servers.sql").into_sql_str(),
+        false,
+    );
+    let access_token_jti = Migration::new(
+        24,
+        Cow::Borrowed("access_token_jti"),
+        MigrationType::Simple,
+        include_str!("../migrations/0024_access_token_jti.sql").into_sql_str(),
+        false,
+    );
+    let client_introspection_encryption = Migration::new(
+        25,
+        Cow::Borrowed("client_introspection_encryption"),
+        MigrationType::Simple,
+        include_str!("../migrations/0025_client_introspection_encryption.sql").into_sql_str(),
+        false,
+    );
+    let credential_data = Migration::new(
+        26,
+        Cow::Borrowed("credential_data"),
+        MigrationType::Simple,
+        include_str!("../migrations/0026_credential_data.sql").into_sql_str(),
+        false,
+    );
+    let credential_key_status_list = Migration::new(
+        27,
+        Cow::Borrowed("credential_key_status_list"),
+        MigrationType::Simple,
+        include_str!("../migrations/0027_credential_key_status_list.sql").into_sql_str(),
+        false,
+    );
+    let pushed_request_completion = Migration::new(
+        28,
+        Cow::Borrowed("pushed_request_completion"),
+        MigrationType::Simple,
+        include_str!("../migrations/0028_pushed_request_completion.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -195,6 +290,19 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         client_id_metadata_document,
         authorization_codes_challenge_index,
         client_frame_ancestors,
+        rich_authorization_requests,
+        dpop,
+        pushed_authorization_requests,
+        pre_authorized_codes,
+        credential_signing_keys,
+        extension_client_authentication,
+        credential_key_request_encryption,
+        resource_servers,
+        access_token_jti,
+        client_introspection_encryption,
+        credential_data,
+        credential_key_status_list,
+        pushed_request_completion,
     ])
     .run(pool)
     .await

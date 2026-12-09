@@ -1,8 +1,8 @@
-// 元文書（docs/getting-started.md、docs/mcp.md、README.md）の節を、どのガイドのページに出すかを決める。
+// 元文書（docs/getting-started.md、docs/credential-issuance.md、docs/mcp.md、README.md）の節を、どのガイドのページに出すかを決める。
 import type { Localized } from '../i18n';
 import { readRepoFile } from './repo';
 
-export type GuideGroup = 'first' | 'guides' | 'reference';
+export type GuideGroup = 'first' | 'guides' | 'credentials' | 'reference';
 
 export interface GuidePage {
   slug: string;
@@ -12,24 +12,48 @@ export interface GuidePage {
   source: string;
   /** 取り込む「## 」見出し（順に並べる）。変わったらビルドを止める。'*' は題名（「# 」）のあとの全部。 */
   headings: string[] | '*';
+  /**
+   * ページの上に「This guide continues from <ページ>.」を出すときの、前のページの slug。
+   * '' は Run the server（/get-started/）。undefined なら出さない。
+   */
+  continuesFrom?: string;
 }
 
 const GS = 'docs/getting-started.md';
+const CI = 'docs/credential-issuance.md';
 
 export const guidePages: GuidePage[] = [
-  { slug: 'authorization-code', title: { en: 'Authorization code flow', ja: '認可コードフロー' }, group: 'first', source: GS, headings: ['6. Authorization code'] },
+  { slug: 'authorization-code', title: { en: 'Authorization code flow', ja: '認可コードフロー' }, group: 'first', source: GS, headings: ['6. Authorization code'], continuesFrom: '' },
   { slug: 'embed-in-axum', title: { en: 'Embed in an axum app', ja: 'axum アプリに組み込む' }, group: 'first', source: 'README.md', headings: ['Embedding as a library'] },
   { slug: 'protect-an-mcp-server', title: { en: 'Protect an MCP server', ja: 'MCP サーバーを保護する' }, group: 'guides', source: 'docs/mcp.md', headings: '*' },
-  { slug: 'signing-keys', title: { en: 'Signing keys', ja: '署名鍵' }, group: 'guides', source: GS, headings: ['7. Enable signing keys (optional)'] },
-  { slug: 'jwt-access-tokens', title: { en: 'JWT access tokens', ja: 'JWT アクセストークン' }, group: 'guides', source: GS, headings: ['JWT access tokens'] },
-  { slug: 'token-introspection', title: { en: 'Token introspection', ja: 'トークンイントロスペクション' }, group: 'guides', source: GS, headings: ['Token introspection'] },
+  { slug: 'signing-keys', title: { en: 'Signing keys', ja: '署名鍵' }, group: 'guides', source: GS, headings: ['7. Enable signing keys (optional)'], continuesFrom: '' },
+  { slug: 'jwt-access-tokens', title: { en: 'JWT access tokens', ja: 'JWT アクセストークン' }, group: 'guides', source: GS, headings: ['JWT access tokens'], continuesFrom: '' },
+  { slug: 'token-introspection', title: { en: 'Token introspection', ja: 'トークンイントロスペクション' }, group: 'guides', source: GS, headings: ['Token introspection'], continuesFrom: '' },
   { slug: 'dynamic-client-registration', title: { en: 'Dynamic client registration', ja: '動的クライアント登録' }, group: 'guides', source: 'README.md', headings: ['Dynamic client registration', 'Client ID metadata documents'] },
-  { slug: 'native-apps', title: { en: 'Native apps', ja: 'ネイティブアプリ' }, group: 'guides', source: GS, headings: ['Native apps'] },
-  { slug: 'browser-based-apps', title: { en: 'Browser-based apps', ja: 'ブラウザーベースのアプリ' }, group: 'guides', source: GS, headings: ['Browser-based apps (SPA)'] },
-  { slug: 'operations', title: { en: 'Operations', ja: '運用' }, group: 'guides', source: GS, headings: ['Operations notes'] },
+  { slug: 'native-apps', title: { en: 'Native apps', ja: 'ネイティブアプリ' }, group: 'guides', source: GS, headings: ['Native apps'], continuesFrom: '' },
+  { slug: 'browser-based-apps', title: { en: 'Browser-based apps', ja: 'ブラウザーベースのアプリ' }, group: 'guides', source: GS, headings: ['Browser-based apps (SPA)'], continuesFrom: '' },
+  { slug: 'rich-authorization-requests', title: { en: 'Rich authorization requests', ja: 'Rich Authorization Requests' }, group: 'guides', source: GS, headings: ['Rich authorization requests (optional)'], continuesFrom: '' },
+  { slug: 'dpop', title: { en: 'DPoP', ja: 'DPoP' }, group: 'guides', source: GS, headings: ['DPoP (optional)'], continuesFrom: '' },
+  { slug: 'operations', title: { en: 'Operations', ja: '運用' }, group: 'guides', source: GS, headings: ['Operations notes'], continuesFrom: '' },
+  { slug: 'issue-a-credential', title: { en: 'Issue a Credential', ja: 'Credential を発行する' }, group: 'credentials', source: CI, headings: ['1. Overview', '2. Before you start', '3. Issuer keys and certificates', '4. Configure the Credential Issuer', '5. Store the claims', '6. Register the wallet', '7. Issue a Credential', '8. Start from a Credential Offer'], continuesFrom: '' },
+  { slug: 'mdoc', title: { en: 'Add an mDL (mdoc)', ja: 'mDL（mdoc）を発行する' }, group: 'credentials', source: CI, headings: ['9. Add an mDL (mdoc)'], continuesFrom: 'issue-a-credential' },
+  { slug: 'encrypted-credentials', title: { en: 'Encrypted Credential Requests and Responses', ja: 'Credential Request と Response の暗号化' }, group: 'credentials', source: CI, headings: ['10. Encrypt Credential Requests and Responses'], continuesFrom: 'issue-a-credential' },
+  { slug: 'wallet-attestation', title: { en: 'Wallet Attestation', ja: 'Wallet Attestation' }, group: 'credentials', source: GS, headings: ['Wallet Attestation (optional)'], continuesFrom: '' },
+  { slug: 'credential-features', title: { en: 'Optional Credential features', ja: 'Credential の任意の機能' }, group: 'credentials', source: CI, headings: ['11. Other optional features'], continuesFrom: 'issue-a-credential' },
+  { slug: 'haip', title: { en: 'HAIP', ja: 'HAIP' }, group: 'credentials', source: CI, headings: ['12. HAIP'], continuesFrom: 'issue-a-credential' },
+  { slug: 'credential-issuer-library', title: { en: 'Embed a Credential Issuer', ja: 'Credential Issuer を組み込む' }, group: 'credentials', source: CI, headings: ['13. Embedding as a library'], continuesFrom: 'issue-a-credential' },
   { slug: 'configuration', title: { en: 'Configuration', ja: '設定' }, group: 'reference', source: 'README.md', headings: ['Configuration'] },
   { slug: 'command-line', title: { en: 'Command line', ja: 'コマンドライン' }, group: 'reference', source: 'README.md', headings: ['Command line'] },
 ];
+
+{
+  const slugs = new Set(guidePages.map((p) => p.slug));
+  for (const p of guidePages) {
+    if (p.continuesFrom !== undefined && p.continuesFrom !== '' && !slugs.has(p.continuesFrom)) {
+      throw new Error(`src/lib/guide-sections.ts: ${p.slug} の continuesFrom に知らないガイド ${p.continuesFrom} があります`);
+    }
+  }
+}
 
 /** GitHub が見出しに付ける id と同じ作り方。 */
 export function slugify(text: string): string {

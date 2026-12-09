@@ -2,18 +2,23 @@
 
 mod error;
 mod params;
+mod pushed;
+mod validate;
 
 use komainu_domain::{
     AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, AuthorizationRequestStatus,
-    Client, ClientId, ClientOrigin, CodeChallenge, CodeChallengeMethod, Consent,
-    DeferredAuthorizationError, GrantType, LoginSession, NewAuthorizationRequest,
-    NewDeferredAuthorizationError, OpaqueToken, Origin, PkceChallenge, RedirectUri, ResourceUri,
-    ScopeSet, State, Subject,
+    Client, ClientId, ClientOrigin, Consent, DeferredAuthorizationError, LoginSession,
+    NewAuthorizationRequest, NewDeferredAuthorizationError, OpaqueToken, Origin, RedirectUri,
+    Secret, State, Subject, TokenHash,
 };
 use time::OffsetDateTime;
 
 pub use error::{AuthorizeError, AuthorizeErrorCode, LoginError, NonRedirectableError};
 pub use params::AuthorizeParams;
+pub use pushed::{
+    PushedAuthorizationError, PushedAuthorizationResponse, PushedAuthorizationService,
+};
+use validate::{Rejection, RequestEntry, RequestInvalid, ValidatedRequest, validate_request};
 
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
 use crate::client_metadata::{ResolveEndpoint, ResolveError};
@@ -27,11 +32,24 @@ use crate::support::{
 };
 use komainu_domain::ClientType;
 
+/// The part of a `request_uri` (RFC 9126) before the random token.
+const REQUEST_URI_PREFIX: &str = "urn:ietf:params:oauth:request_uri:";
+
 /// A scope shown on the consent screen.
 #[derive(Debug, Clone)]
 pub struct ScopeView {
     pub name: String,
     pub description: String,
+}
+
+/// An `authorization_details` element (RFC 9396) shown on the consent screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorizationDetailView {
+    pub detail_type: String,
+    /// From `AuthorizationDetailsPolicy::describe`.
+    pub description: Option<String>,
+    /// The element, formatted with `serde_json::to_string_pretty`.
+    pub json: String,
 }
 
 #[derive(Debug, Clone)]
@@ -52,7 +70,12 @@ pub struct ConsentPrompt {
     pub scopes: Vec<ScopeView>,
     /// Target resources (RFC 8707) in this order: the request order, or the
     /// allow list order when omitted. Empty when there are none.
+    ///
+    /// With `authorization_details`, the `locations` of the elements follow
+    /// (`AuthorizationRequest::target_resources`).
     pub resources: Vec<String>,
+    /// The requested `authorization_details` elements, in order. Empty when there are none.
+    pub authorization_details: Vec<AuthorizationDetailView>,
     /// Origins that may frame this screen; see `Client::frame_ancestors`. Empty: the screen
     /// cannot be framed.
     pub frame_ancestors: Vec<Origin>,
@@ -123,12 +146,6 @@ pub struct LoggedIn {
 #[derive(Clone)]
 pub struct AuthorizationService {
     deps: Dependencies,
-}
-
-/// A redirectable error found by `start`, before it is either redirected or deferred.
-struct Rejection {
-    code: AuthorizeErrorCode,
-    description: String,
 }
 
 fn non_redirectable(error: NonRedirectableError) -> AuthorizeError {
@@ -213,7 +230,8 @@ fn redirect_error(
 }
 
 impl AuthorizationService {
-    pub fn new(deps: Dependencies) -> Self {
+    pub fn new(mut deps: Dependencies) -> Self {
+        deps.mark_credential_datasets();
         Self { deps }
     }
 
@@ -231,9 +249,22 @@ impl AuthorizationService {
     ) -> Result<StartResult, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
+
+        // A: the stored parameters of a pushed request (RFC 9126) replace the query.
+        let pushed_params;
+        let mut request_uri_hash = None;
+        let (params, entry) = match params.request_uri.as_deref() {
+            Some(raw) => {
+                let (loaded, hash) = self.load_pushed(&params, raw, now).await?;
+                pushed_params = loaded;
+                request_uri_hash = Some(hash);
+                (&pushed_params, RequestEntry::FromPushed)
+            }
+            None => (&params, RequestEntry::Front),
+        };
         let has = |name: &str| params.duplicated.contains(&name);
 
-        // 1-3: errors that must not redirect.
+        // 1-2: errors that must not redirect.
         if has("client_id") || has("redirect_uri") {
             return Err(non_redirectable(NonRedirectableError::DuplicateParameter));
         }
@@ -265,186 +296,31 @@ impl AuthorizationService {
             .filter(Client::is_active)
             .filter(|client| serves_documents || client.origin() != ClientOrigin::MetadataDocument)
             .ok_or_else(unknown)?;
-        let presented = match params.redirect_uri.as_deref() {
-            Some(raw) => Some(
-                RedirectUri::try_new(raw.to_owned())
-                    .map_err(|_| non_redirectable(NonRedirectableError::InvalidRedirectUri))?,
-            ),
-            None => None,
-        };
-        let redirect_uri =
-            client
-                .resolve_redirect_uri(presented.as_ref())
-                .map_err(|e| match e {
-                    komainu_domain::RedirectUriError::NotRegistered => {
-                        non_redirectable(NonRedirectableError::RedirectUriMismatch)
-                    }
-                    komainu_domain::RedirectUriError::Missing => {
-                        non_redirectable(NonRedirectableError::MissingRedirectUri)
-                    }
-                })?;
-        if redirect_uri.is_private_use() && !deps.config.allow_private_use_redirect_schemes {
-            return Err(non_redirectable(
-                NonRedirectableError::RedirectUriSchemeNotAllowed,
-            ));
-        }
 
-        // 4: state must be valid before it can be echoed.
-        let fail = |code, description: &str| Rejection {
-            code,
-            description: description.to_owned(),
-        };
-        let state = match params.state.as_deref() {
-            Some(raw) => match State::try_new(raw.to_owned()) {
-                Ok(state) => Some(state),
-                Err(_) => {
-                    return self
-                        .reject(
-                            uow,
-                            client,
-                            redirect_uri,
-                            None,
-                            fail(AuthorizeErrorCode::InvalidRequest, "state is malformed"),
-                            session,
-                        )
-                        .await;
-                }
-            },
-            None => None,
-        };
-        let echo = if has("state") { None } else { state.clone() };
-        let validated = (|| -> Result<_, Rejection> {
-            // 5-9: errors reported to the client.
-            if !params.duplicated.is_empty() {
-                return Err(fail(
-                    AuthorizeErrorCode::InvalidRequest,
-                    "a parameter appears more than once",
-                ));
-            }
-            match params.response_type.as_deref() {
-                None => {
-                    return Err(fail(
-                        AuthorizeErrorCode::InvalidRequest,
-                        "response_type is missing",
-                    ));
-                }
-                Some("code") => {}
-                Some(_) => {
-                    return Err(fail(
-                        AuthorizeErrorCode::UnsupportedResponseType,
-                        "response_type must be code",
-                    ));
-                }
-            }
-            if !client.supports_grant(GrantType::AuthorizationCode)
-                || (client.client_type() == ClientType::Public && !deps.config.allow_public_clients)
-            {
-                return Err(fail(
-                    AuthorizeErrorCode::UnauthorizedClient,
-                    "the client is not allowed to use this flow",
-                ));
-            }
-            if state.is_none() && deps.config.require_state {
-                return Err(fail(AuthorizeErrorCode::InvalidRequest, "state is missing"));
-            }
-            let requested =
-                match params.scope.as_deref() {
-                    Some(raw) => Some(ScopeSet::parse(raw).map_err(|_| {
-                        fail(AuthorizeErrorCode::InvalidScope, "scope is malformed")
-                    })?),
-                    None => None,
-                };
-            let scope = client
-                .resolve_scope(requested.as_ref())
-                .map_err(|_| fail(AuthorizeErrorCode::InvalidScope, "scope is not allowed"))?;
-
-            // Target resources (RFC 8707): the allow list when omitted, else a subset of it.
-            let resources = if params.resources.is_empty() {
-                client.access_token_audiences().to_vec()
-            } else {
-                // §5.1 on every value first, then the allow list.
-                let mut resources: Vec<ResourceUri> = Vec::new();
-                for raw in &params.resources {
-                    let uri = ResourceUri::try_new(raw.as_str()).map_err(|_| {
-                        fail(
-                            AuthorizeErrorCode::InvalidTarget,
-                            "resource is not a valid resource uri",
-                        )
-                    })?;
-                    if !resources.contains(&uri) {
-                        resources.push(uri);
-                    }
-                }
-                if resources
-                    .iter()
-                    .any(|uri| !client.access_token_audiences().contains(uri))
-                {
-                    return Err(fail(
-                        AuthorizeErrorCode::InvalidTarget,
-                        "resource is not allowed for this client",
-                    ));
-                }
-                resources
-            };
-
-            // 10: PKCE (RFC 7636); S256 only.
-            let Some(challenge) = params.code_challenge.as_deref() else {
-                return Err(fail(
-                    AuthorizeErrorCode::InvalidRequest,
-                    "code_challenge is required",
-                ));
-            };
-            let Ok(method) = params
-                .code_challenge_method
-                .as_deref()
-                .unwrap_or_default()
-                .parse::<CodeChallengeMethod>()
-            else {
-                return Err(fail(
-                    AuthorizeErrorCode::InvalidRequest,
-                    "code_challenge_method must be S256",
-                ));
-            };
-            let challenge = CodeChallenge::try_new(challenge.to_owned()).map_err(|_| {
-                fail(
-                    AuthorizeErrorCode::InvalidRequest,
-                    "code_challenge is malformed",
-                )
-            })?;
-            Ok((scope, resources, challenge, method))
-        })();
-        let (scope, resources, challenge, method) = match validated {
+        // 3-10b
+        let ValidatedRequest {
+            redirect_uri,
+            redirect_uri_provided,
+            state,
+            scope,
+            resources,
+            authorization_details,
+            dpop_jkt,
+            issuer_state,
+            pkce,
+        } = match validate_request(deps, ctx, uow.as_mut(), &client, params, entry).await? {
             Ok(validated) => validated,
-            Err(rejection) => {
+            Err(RequestInvalid::NonRedirectable(error)) => return Err(non_redirectable(error)),
+            Err(RequestInvalid::Rejected {
+                redirect_uri,
+                state,
+                rejection,
+            }) => {
                 return self
-                    .reject(uow, client, redirect_uri, echo, rejection, session)
+                    .reject(uow, client, redirect_uri, state, rejection, session)
                     .await;
             }
         };
-
-        // 10b: a challenge of an issued code must not be reused (RFC 9700 §2.1.1).
-        if uow
-            .authorization_codes()
-            .exists_with_challenge(client.id(), &challenge)
-            .await?
-        {
-            let event = audit_event(
-                deps,
-                ctx,
-                AuditKind::AuthorizationPkceChallengeReused,
-                AuditOutcome::Failure,
-                AuditActor::Client,
-            )
-            .client(client.id());
-            uow.audit_log().append(&event).await?;
-            let rejection = Rejection {
-                code: AuthorizeErrorCode::InvalidRequest,
-                description: "code_challenge was already used".to_owned(),
-            };
-            return self
-                .reject(uow, client, redirect_uri, echo, rejection, session)
-                .await;
-        }
 
         // 11: the pending request.
         let csrf = new_opaque_token(deps.random.as_ref());
@@ -456,12 +332,16 @@ impl AuthorizationService {
                 )),
                 client_id,
                 redirect_uri,
-                redirect_uri_provided: presented.is_some(),
+                redirect_uri_provided,
                 scope,
                 resources,
+                authorization_details,
+                dpop_jkt,
+                issuer_state,
+                request_uri_hash,
                 state,
                 csrf_token_hash: csrf.hash(),
-                pkce: PkceChallenge::new(challenge, method),
+                pkce,
             },
             now,
             deps.config.authorization_request_ttl,
@@ -477,6 +357,73 @@ impl AuthorizationService {
             outcome,
             csrf_token,
         })
+    }
+
+    /// Step A of `start`: reads the pushed request named by `raw` (`request_uri`) and returns its
+    /// parameters with the `client_id` of the query, and the hash of the `request_uri`. The row
+    /// is not changed: it is used up when an authorization made from it completes
+    /// (`use_up_request_uri`).
+    async fn load_pushed(
+        &self,
+        params: &AuthorizeParams,
+        raw: &str,
+        now: OffsetDateTime,
+    ) -> Result<(AuthorizeParams, TokenHash), AuthorizeError> {
+        let has = |name: &str| params.duplicated.contains(&name);
+        if has("request_uri") || has("client_id") {
+            return Err(non_redirectable(NonRedirectableError::DuplicateParameter));
+        }
+        let Some(client_id) = params.client_id.as_deref() else {
+            return Err(non_redirectable(NonRedirectableError::MissingClientId));
+        };
+        let invalid = || non_redirectable(NonRedirectableError::InvalidRequestUri);
+        let token = raw
+            .strip_prefix(REQUEST_URI_PREFIX)
+            .and_then(|rest| OpaqueToken::try_new(Secret::new(rest.to_owned())).ok())
+            .ok_or_else(invalid)?;
+        let hash = token.hash();
+        // The row is not changed, so the unit of work is dropped without a commit.
+        let mut uow = self.deps.store.begin().await?;
+        let pushed = uow.pushed_authorization_requests().find(&hash).await?;
+        let pushed = pushed
+            .filter(|pushed| {
+                !pushed.is_expired(now)
+                    && !pushed.is_used()
+                    && pushed.client_id().as_inner() == client_id
+            })
+            .ok_or_else(invalid)?;
+        let mut params = AuthorizeParams::from_pairs(
+            pushed
+                .parameters()
+                .iter()
+                .cloned()
+                .chain([("client_id".to_owned(), client_id.to_owned())]),
+        );
+        // The value `/par` accepted comes from its own column, not from `parameters`.
+        params.issuer_state = pushed.issuer_state().map(|value| value.as_str().to_owned());
+        Ok((params, hash))
+    }
+
+    /// Marks the pushed request of `request` used (FAPI 2.0 SP 5.3.2.2 Note 3). `Ok` when the
+    /// request did not come from `/par`. The caller returns without committing on an error, so
+    /// nothing is written.
+    async fn use_up_request_uri(
+        uow: &mut dyn UnitOfWork,
+        request: &AuthorizationRequest,
+        now: OffsetDateTime,
+    ) -> Result<(), AuthorizeError> {
+        let Some(hash) = request.request_uri_hash() else {
+            return Ok(());
+        };
+        if uow
+            .pushed_authorization_requests()
+            .mark_used(hash, now)
+            .await?
+        {
+            Ok(())
+        } else {
+            Err(non_redirectable(NonRedirectableError::InvalidRequestUri))
+        }
     }
 
     /// Reports a redirectable error found by `start` (RFC 9700 §4.11.2).
@@ -785,6 +732,7 @@ impl AuthorizationService {
         let not_found = |_| non_redirectable(NonRedirectableError::RequestNotFound);
         let mut events = Vec::new();
         let location = if approve {
+            Self::use_up_request_uri(uow.as_mut(), &request, now).await?;
             let scope = request.scope().clone();
             let resources = request.resources().to_vec();
             let mut consent = match uow.consents().find(&subject, request.client_id()).await? {
@@ -811,6 +759,7 @@ impl AuthorizationService {
             events.extend(code_events(deps, ctx, &mut code));
             location
         } else {
+            Self::use_up_request_uri(uow.as_mut(), &request, now).await?;
             request.deny(subject, now).map_err(not_found)?;
             uow.authorization_requests().update(&request).await?;
             events.extend(request_events(deps, ctx, &mut request));
@@ -982,7 +931,10 @@ impl AuthorizationService {
             },
             ClientType::Public => false,
         };
+        // A request with `authorization_details` always asks, unless the client skips consent.
+        let covered = covered && request.authorization_details().is_empty();
         if client.skip_consent() || covered {
+            Self::use_up_request_uri(uow.as_mut(), &request, now).await?;
             request
                 .approve(subject, now)
                 .map_err(|_| non_redirectable(NonRedirectableError::RequestNotFound))?;
@@ -1028,9 +980,19 @@ impl AuthorizationService {
                 loopback_redirect: is_loopback_redirect(client, request.redirect_uri()),
                 scopes,
                 resources: request
-                    .resources()
+                    .target_resources()
                     .iter()
                     .map(|r| r.as_str().to_owned())
+                    .collect(),
+                authorization_details: request
+                    .authorization_details()
+                    .iter()
+                    .map(|detail| AuthorizationDetailView {
+                        detail_type: detail.detail_type().as_str().to_owned(),
+                        description: deps.authorization_details.describe(detail),
+                        json: serde_json::to_string_pretty(detail.as_object())
+                            .expect("a JSON object always serializes"),
+                    })
                     .collect(),
                 frame_ancestors: client.frame_ancestors().to_vec(),
             },

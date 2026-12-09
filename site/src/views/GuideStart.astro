@@ -40,8 +40,8 @@ const token = `curl -u "$CLIENT_ID:$CLIENT_SECRET" \\
 const nextHrefs = [
   localePath(lang, '/get-started/authorization-code/'),
   localePath(lang, '/get-started/protect-an-mcp-server/'),
+  localePath(lang, '/get-started/issue-a-credential/'),
   localePath(lang, '/get-started/embed-in-axum/'),
-  localePath(lang, '/specs/'),
 ];
 const next = t.next.map((item, i) => ({ ...item, href: nextHrefs[i]! }));
 ---

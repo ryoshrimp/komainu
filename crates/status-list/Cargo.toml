@@ -1,0 +1,43 @@
+[package]
+name = "komainu-status-list"
+description = "Token Status List (draft-ietf-oauth-status-list-21) for komainu: Status List encoding, Status List Tokens, and a Status Issuer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["status-list", "oauth", "verifiable-credentials", "revocation", "jwt"]
+categories = ["authentication", "web-programming::http-server"]
+exclude = ["tests/fixtures/"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# `conformance`: the store conformance tests, for store implementations. Not for production use.
+test-util = ["dep:tokio"]
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+komainu-cose.workspace = true
+komainu-jose.workspace = true
+miniz_oxide.workspace = true
+rand.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt"], optional = true }
+thiserror.workspace = true
+time.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+komainu-jose = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "memory"
+required-features = ["test-util"]
+
+[lints]
+workspace = true

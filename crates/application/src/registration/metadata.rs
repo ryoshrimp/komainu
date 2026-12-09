@@ -24,6 +24,15 @@ pub(super) fn string(members: &Members, name: &str) -> Result<Option<String>, Re
     }
 }
 
+/// A boolean member. A member of another type is `InvalidClientMetadata`.
+pub(super) fn boolean(members: &Members, name: &str) -> Result<Option<bool>, RegistrationError> {
+    match members.get(name) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(wrong_type(name, "a boolean")),
+    }
+}
+
 /// An array of strings. `wrong` builds the error for a value of another type.
 pub(super) fn string_array(
     members: &Members,
@@ -130,7 +139,7 @@ pub(super) fn client_information(
     );
     let grants: Vec<&str> = client.grant_types().iter().map(GrantType::as_str).collect();
     body.insert("grant_types".to_owned(), json!(grants));
-    let response_types: &[&str] = if client.supports_grant(GrantType::AuthorizationCode) {
+    let response_types: &[&str] = if client.supports_grant(&GrantType::AuthorizationCode) {
         &["code"]
     } else {
         &[]
@@ -139,6 +148,19 @@ pub(super) fn client_information(
     body.insert(
         "scope".to_owned(),
         json!(client.allowed_scopes().to_string()),
+    );
+    let detail_types: Vec<&str> = client
+        .authorization_details_types()
+        .iter()
+        .map(|t| t.as_str())
+        .collect();
+    body.insert(
+        "authorization_details_types".to_owned(),
+        json!(detail_types),
+    );
+    body.insert(
+        "require_pushed_authorization_requests".to_owned(),
+        json!(client.require_pushed_authorization_requests()),
     );
     match client.keys() {
         Some(ClientKeys::Jwks(doc)) => {
@@ -151,6 +173,10 @@ pub(super) fn client_information(
         }
         None => {}
     }
+    body.insert(
+        "dpop_bound_access_tokens".to_owned(),
+        json!(client.dpop_bound_access_tokens()),
+    );
     body.insert("client_name".to_owned(), json!(client.name().as_inner()));
     if let Some(meta) = client.registration_metadata() {
         put_localized(&mut body, "client_name", &meta.client_name, String::as_str);

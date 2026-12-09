@@ -4,7 +4,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use komainu_application::{RequestContext, RevocationError, RevocationRequest, TokenError};
 
-use crate::client_auth::client_authentication;
+use crate::client_auth::client_authentication_with_extensions;
 use crate::cors;
 use crate::form::{is_form_content_type, split_client_credentials};
 use crate::metrics::count_revocation_request;
@@ -47,8 +47,13 @@ async fn revoke_inner(
     let Some(credentials) = credentials else {
         return (failure(&RevocationError::InvalidRequest), None);
     };
-    let request = RevocationRequest::from_pairs(rest);
-    let authentication = match client_authentication(headers, credentials) {
+    let request = RevocationRequest::from_pairs(rest.clone());
+    let authentication = match client_authentication_with_extensions(
+        headers,
+        credentials,
+        &rest,
+        &state.extension_credential_names,
+    ) {
         Ok(authentication) => authentication,
         Err(TokenError::InvalidClient { basic_attempted }) => {
             return (
@@ -62,15 +67,8 @@ async fn revoke_inner(
         Err(TokenError::Server(source)) => {
             return (failure(&RevocationError::Server(source)), None);
         }
-        // client_authentication only returns the variants above; anything else is a malformed request.
-        Err(
-            TokenError::InvalidRequest
-            | TokenError::InvalidGrant
-            | TokenError::UnauthorizedClient
-            | TokenError::UnsupportedGrantType
-            | TokenError::InvalidScope
-            | TokenError::InvalidTarget(_),
-        ) => return (failure(&RevocationError::InvalidRequest), None),
+        // client_authentication only returns the variants above; anything else (the enum is non-exhaustive) is a malformed request.
+        Err(_) => return (failure(&RevocationError::InvalidRequest), None),
     };
     let client_id = cors::public_client_id(&authentication);
     let response = match state.token.revoke(ctx, authentication, request).await {

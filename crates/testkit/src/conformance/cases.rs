@@ -1,5 +1,6 @@
 //! The conformance cases, ported from the PostgreSQL adapter tests.
 
+use komainu_domain::AuthorizationDetails;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -44,10 +45,11 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 34] = [
+pub(super) static CASES: [StoreCase; 46] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
+    case!(authorization_details_roundtrip),
     case!(grant_revoked_by_client_request_roundtrip),
     case!(audit_append_commits),
     case!(dropped_uow_is_rolled_back),
@@ -58,8 +60,11 @@ pub(super) static CASES: [StoreCase; 34] = [
     case!(client_access_token_format_roundtrip),
     case!(client_introspection_allowed_roundtrip),
     case!(client_introspection_signed_response_alg_roundtrip),
+    case!(client_introspection_encryption_roundtrip),
     case!(client_introspection_resources_roundtrip),
+    case!(client_require_pushed_authorization_requests_roundtrip),
     case!(deferred_authorization_error_roundtrip),
+    case!(pushed_authorization_request_roundtrip),
     case!(purge_expired_deletes_only_expired_rows),
     case!(client_dynamic_registration_roundtrip),
     case!(client_delete_unused_dynamic),
@@ -70,15 +75,23 @@ pub(super) static CASES: [StoreCase; 34] = [
     case!(purge_expired_deletes_deleted_clients_with_related_rows),
     case!(purge_audit_events_deletes_old_events),
     case!(concurrent_code_redemption_has_one_winner),
+    case!(concurrent_mark_used_has_one_winner),
     case!(private_key_jwt_client_and_jwt_bearer_grant_roundtrip),
     case!(trusted_issuer_roundtrip),
     case!(subject_mapping_roundtrip),
+    case!(resource_server_roundtrip),
     case!(used_assertion_replay),
+    case!(dpop_client_and_jkt_updates_roundtrip),
     case!(signing_key_roundtrip_and_order),
     case!(signing_key_duplicate_kid_is_conflict),
     case!(signing_key_update_schedule_and_delete),
     case!(signing_key_uncommitted_insert_is_invisible),
     case!(authorization_code_exists_with_challenge),
+    case!(pre_authorized_code_roundtrip_and_purge),
+    case!(credential_signing_key_roundtrip_and_order),
+    case!(credential_signing_key_duplicate_kid_is_conflict),
+    case!(credential_signing_key_set_certificate_and_delete),
+    case!(credential_signing_key_request_encryption_roundtrip),
 ];
 
 async fn seed_client_in(uow: &mut dyn UnitOfWork, id: &str) -> CaseResult {
@@ -210,14 +223,18 @@ async fn client_user_session_roundtrip(store: Store) -> CaseResult {
 async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
     seed_client(&store, "c1").await?;
     let request = AuthorizationRequestRecord {
+        dpop_jkt: Some(jkt()),
         id: AuthorizationRequestId::new(uuid::Uuid::from_u128(7)),
         client_id: cid("c1"),
         redirect_uri: uri("https://a.example/cb"),
         redirect_uri_provided: true,
         scope: scope("read write"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
         state: Some(State::try_new("xyz".to_owned()).unwrap()),
         csrf_token_hash: hash(2),
+        issuer_state: Some(IssuerState::new("issuer-state-1").unwrap()),
+        request_uri_hash: Some(hash(9)),
         pkce: pkce(),
         status: AuthorizationRequestStatus::Approved,
         subject: Some(subject("alice")),
@@ -225,8 +242,15 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         updated_at: t(1),
         expires_at: t(600),
     };
-    let grant = grant_record(1, "c1");
+    let query_request = AuthorizationRequestRecord {
+        id: AuthorizationRequestId::new(uuid::Uuid::from_u128(8)),
+        request_uri_hash: None,
+        ..request.clone()
+    };
+    let mut grant = grant_record(1, "c1");
+    grant.issuer_state = Some(IssuerState::new("issuer-state-1").unwrap());
     let code = AuthorizationCodeRecord {
+        dpop_jkt: Some(jkt()),
         id: hash(1),
         client_id: cid("c1"),
         subject: subject("alice"),
@@ -234,6 +258,8 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         redirect_uri_provided: false,
         scope: scope("read"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        issuer_state: Some(IssuerState::new("issuer-state-1").unwrap()),
         pkce: pkce(),
         status: AuthorizationCodeStatus::Redeemed {
             grant_id: gid(1),
@@ -253,16 +279,21 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         updated_at: t(0),
     };
     let access = AccessTokenRecord {
+        dpop_jkt: Some(jkt()),
         id: hash(3),
         grant_id: gid(1),
         client_id: cid("c1"),
         subject: None,
         scope: scope("read"),
         audiences: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
         issued_at: t(0),
         expires_at: t(3600),
+        jti: Some("jti-1".to_owned()),
     };
     let refresh = RefreshTokenRecord {
+        dpop_jkt: Some(jkt()),
+        instance_jkt: Some(jkt()),
         id: hash(4),
         grant_id: gid(1),
         client_id: cid("c1"),
@@ -276,23 +307,38 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         subject: None,
         scope: ScopeSet::empty(),
         resources: Vec::new(),
-        origin: GrantOrigin::ClientCredentials,
+        authorization_details: AuthorizationDetails::none(),
+        issuer_state: None,
+        origin: GrantOrigin::Extension {
+            grant_type: ExtensionName::new("urn:example:grant").unwrap(),
+        },
         status: GrantStatus::Revoked {
             revoked_at: t(4),
             reason: RevocationReason::RefreshTokenReplay,
         },
         created_at: t(0),
     };
+    let pre_authorized = GrantRecord {
+        id: gid(3),
+        origin: GrantOrigin::PreAuthorizedCode { code_hash: hash(5) },
+        ..revoked.clone()
+    };
     {
         let mut uow = store.begin().await?;
         uow.authorization_requests()
             .insert(&AuthorizationRequest::from_record(request.clone()))
+            .await?;
+        uow.authorization_requests()
+            .insert(&AuthorizationRequest::from_record(query_request.clone()))
             .await?;
         uow.grants()
             .insert(&Grant::from_record(grant.clone()))
             .await?;
         uow.grants()
             .insert(&Grant::from_record(revoked.clone()))
+            .await?;
+        uow.grants()
+            .insert(&Grant::from_record(pre_authorized.clone()))
             .await?;
         uow.authorization_codes()
             .insert(&AuthorizationCode::from_record(code.clone()))
@@ -316,6 +362,14 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
             .map(|r| r.to_record()),
         Some(request.clone()),
         "authorization_requests().find_for_update"
+    );
+    ensure_eq!(
+        uow.authorization_requests()
+            .find_for_update(query_request.id)
+            .await?
+            .map(|r| r.to_record()),
+        Some(query_request.clone()),
+        "authorization_requests().find_for_update without request_uri_hash"
     );
     ensure_eq!(
         uow.authorization_codes()
@@ -345,6 +399,11 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
             .map(|g| g.to_record()),
         Some(revoked.clone()),
         "grants().find_for_update"
+    );
+    ensure_eq!(
+        uow.grants().find(gid(3)).await?.map(|g| g.to_record()),
+        Some(pre_authorized.clone()),
+        "grants().find pre_authorized_code"
     );
     ensure_eq!(
         uow.access_tokens()
@@ -391,6 +450,124 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         Some(changed),
         "consents().find after upsert"
     );
+    Ok(())
+}
+
+fn pushed(n: u8, client: &str, expires: i64, retain: i64) -> PushedAuthorizationRequest {
+    PushedAuthorizationRequest::from_record(PushedAuthorizationRequestRecord {
+        request_uri_hash: hash(n),
+        client_id: cid(client),
+        parameters: vec![
+            ("response_type".to_owned(), "code".to_owned()),
+            ("scope".to_owned(), "read write".to_owned()),
+            ("state".to_owned(), "a \"quoted\" \u{3042} state".to_owned()),
+        ],
+        issuer_state: Some(IssuerState::new("issuer-state-1").unwrap()),
+        created_at: t(0),
+        expires_at: t(expires),
+        used_at: None,
+        retain_until: t(retain),
+    })
+}
+
+async fn pushed_authorization_request_roundtrip(store: Store) -> CaseResult {
+    seed_client(&store, "c1").await?;
+    let request = pushed(41, "c1", 600, 1200);
+    let mut uow = store.begin().await?;
+    ensure!(
+        uow.pushed_authorization_requests()
+            .find(&hash(41))
+            .await?
+            .is_none(),
+        "find returned a row before insert"
+    );
+    uow.pushed_authorization_requests().insert(&request).await?;
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    let duplicate = uow.pushed_authorization_requests().insert(&request).await;
+    ensure!(
+        matches!(duplicate, Err(StoreError::Conflict)),
+        "duplicate insert: expected Conflict, got {duplicate:?}"
+    );
+    drop(uow);
+
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.pushed_authorization_requests()
+            .find(&hash(41))
+            .await?
+            .map(|r| r.to_record()),
+        Some(request.to_record()),
+        "find after roundtrip"
+    );
+    ensure!(
+        !uow.pushed_authorization_requests()
+            .mark_used(&hash(99), t(5))
+            .await?,
+        "mark_used of a missing row returned true"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .mark_used(&hash(41), t(5))
+            .await?,
+        "first mark_used returned false"
+    );
+    ensure!(
+        !uow.pushed_authorization_requests()
+            .mark_used(&hash(41), t(6))
+            .await?,
+        "second mark_used returned true"
+    );
+    ensure_eq!(
+        uow.pushed_authorization_requests()
+            .find(&hash(41))
+            .await?
+            .and_then(|r| r.used_at()),
+        Some(t(5)),
+        "used_at after mark_used"
+    );
+    // Dropped without commit: the mark is rolled back.
+    drop(uow);
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.pushed_authorization_requests()
+            .find(&hash(41))
+            .await?
+            .map(|r| r.to_record()),
+        Some(request.to_record()),
+        "find after an uncommitted mark_used"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .mark_used(&hash(41), t(5))
+            .await?,
+        "mark_used after the rollback returned false"
+    );
+    uow.commit().await?;
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.pushed_authorization_requests()
+            .find(&hash(41))
+            .await?
+            .and_then(|r| r.used_at()),
+        Some(t(5)),
+        "used_at after a committed mark_used"
+    );
+    drop(uow);
+
+    // An expired row is returned too; the caller decides.
+    let expired = pushed(42, "c1", 10, 10);
+    let mut uow = store.begin().await?;
+    uow.pushed_authorization_requests().insert(&expired).await?;
+    uow.commit().await?;
+    let mut uow = store.begin().await?;
+    let found = uow.pushed_authorization_requests().find(&hash(42)).await?;
+    ensure!(
+        found.is_some_and(|r| r.is_expired(t(10))),
+        "find of an expired row did not return it"
+    );
+    drop(uow);
     Ok(())
 }
 
@@ -477,14 +654,18 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
     let res = |v: &str| ResourceUri::try_new(v).unwrap();
     let resources = vec![res("https://b.example"), res("https://a.example/")];
     let request = AuthorizationRequestRecord {
+        dpop_jkt: None,
         id: AuthorizationRequestId::new(uuid::Uuid::from_u128(7)),
         client_id: cid("c1"),
         redirect_uri: uri("https://a.example/cb"),
         redirect_uri_provided: true,
         scope: scope("read"),
         resources: resources.clone(),
+        authorization_details: AuthorizationDetails::none(),
         state: None,
         csrf_token_hash: hash(2),
+        issuer_state: None,
+        request_uri_hash: None,
         pkce: pkce(),
         status: AuthorizationRequestStatus::Pending,
         subject: None,
@@ -493,6 +674,7 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
         expires_at: t(600),
     };
     let code = AuthorizationCodeRecord {
+        dpop_jkt: None,
         id: hash(1),
         client_id: cid("c1"),
         subject: subject("alice"),
@@ -500,6 +682,8 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
         redirect_uri_provided: true,
         scope: scope("read"),
         resources: resources.clone(),
+        authorization_details: AuthorizationDetails::none(),
+        issuer_state: None,
         pkce: pkce(),
         status: AuthorizationCodeStatus::Issued,
         issued_at: t(0),
@@ -518,14 +702,17 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
     let mut grant = grant_record(1, "c1");
     grant.resources = resources.clone();
     let access = AccessTokenRecord {
+        dpop_jkt: None,
         id: hash(3),
         grant_id: gid(1),
         client_id: cid("c1"),
         subject: None,
         scope: scope("read"),
         audiences: vec![res("https://a.example/")],
+        authorization_details: AuthorizationDetails::none(),
         issued_at: t(0),
         expires_at: t(3600),
+        jti: None,
     };
     {
         let mut uow = store.begin().await?;
@@ -601,6 +788,186 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
     Ok(())
 }
 
+async fn authorization_details_roundtrip(store: Store) -> CaseResult {
+    let details = AuthorizationDetails::parse(
+        r#"[{"type":"payment","locations":["https://pay.example/"],"actions":["initiate"],
+            "instructedAmount":{"currency":"EUR","amount":"123.50"}},
+           {"type":"account_information","identifier":"x"}]"#,
+    )
+    .unwrap();
+    let types = vec![
+        AuthorizationDetailType::try_new("payment").unwrap(),
+        AuthorizationDetailType::try_new("account_information").unwrap(),
+    ];
+    let mut client = client_record("c1");
+    client.authorization_details_types = types.clone();
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(client.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let request = AuthorizationRequestRecord {
+        dpop_jkt: None,
+        id: AuthorizationRequestId::new(uuid::Uuid::from_u128(7)),
+        client_id: cid("c1"),
+        redirect_uri: uri("https://a.example/cb"),
+        redirect_uri_provided: true,
+        scope: scope("read"),
+        resources: Vec::new(),
+        authorization_details: details.clone(),
+        state: None,
+        csrf_token_hash: hash(2),
+        issuer_state: None,
+        request_uri_hash: None,
+        pkce: pkce(),
+        status: AuthorizationRequestStatus::Pending,
+        subject: None,
+        created_at: t(0),
+        updated_at: t(0),
+        expires_at: t(600),
+    };
+    let code = AuthorizationCodeRecord {
+        dpop_jkt: None,
+        id: hash(1),
+        client_id: cid("c1"),
+        subject: subject("alice"),
+        redirect_uri: uri("https://a.example/cb"),
+        redirect_uri_provided: true,
+        scope: scope("read"),
+        resources: Vec::new(),
+        authorization_details: details.clone(),
+        issuer_state: None,
+        pkce: pkce(),
+        status: AuthorizationCodeStatus::Issued,
+        issued_at: t(0),
+        expires_at: t(60),
+    };
+    let mut grant = grant_record(1, "c1");
+    grant.authorization_details = details.clone();
+    let access = AccessTokenRecord {
+        dpop_jkt: None,
+        id: hash(3),
+        grant_id: gid(1),
+        client_id: cid("c1"),
+        subject: None,
+        scope: scope("read"),
+        audiences: Vec::new(),
+        authorization_details: details.clone(),
+        issued_at: t(0),
+        expires_at: t(3600),
+        jti: None,
+    };
+    {
+        let mut uow = store.begin().await?;
+        uow.authorization_requests()
+            .insert(&AuthorizationRequest::from_record(request.clone()))
+            .await?;
+        uow.grants()
+            .insert(&Grant::from_record(grant.clone()))
+            .await?;
+        uow.authorization_codes()
+            .insert(&AuthorizationCode::from_record(code.clone()))
+            .await?;
+        uow.access_tokens()
+            .insert(&AccessToken::from_record(access.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&client.id).await?.map(|c| c.to_record()),
+        Some(client.clone()),
+        "clients().find authorization_details_types"
+    );
+    ensure_eq!(
+        uow.authorization_requests()
+            .find_for_update(request.id)
+            .await?
+            .map(|r| r.to_record()),
+        Some(request.clone()),
+        "authorization_requests().find_for_update authorization_details"
+    );
+    ensure_eq!(
+        uow.authorization_codes()
+            .find_for_update(&code.id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(code.clone()),
+        "authorization_codes().find_for_update authorization_details"
+    );
+    ensure_eq!(
+        uow.grants().find(gid(1)).await?.map(|g| g.to_record()),
+        Some(grant.clone()),
+        "grants().find authorization_details"
+    );
+    ensure_eq!(
+        uow.access_tokens()
+            .find(&access.id)
+            .await?
+            .map(|a| a.to_record()),
+        Some(access.clone()),
+        "access_tokens().find authorization_details"
+    );
+    // Updates replace the stored values.
+    let narrowed = AuthorizationDetails::parse(r#"[{"type":"payment"}]"#).unwrap();
+    let mut request = request;
+    request.authorization_details = narrowed.clone();
+    uow.authorization_requests()
+        .update(&AuthorizationRequest::from_record(request.clone()))
+        .await?;
+    ensure_eq!(
+        uow.authorization_requests()
+            .find_for_update(request.id)
+            .await?
+            .map(|r| r.to_record()),
+        Some(request),
+        "authorization_requests().find_for_update after update of authorization_details"
+    );
+    let mut code = code;
+    code.authorization_details = narrowed.clone();
+    uow.authorization_codes()
+        .update(&AuthorizationCode::from_record(code.clone()))
+        .await?;
+    ensure_eq!(
+        uow.authorization_codes()
+            .find_for_update(&code.id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(code),
+        "authorization_codes().find_for_update after update of authorization_details"
+    );
+    grant.authorization_details = narrowed;
+    uow.grants()
+        .update(&Grant::from_record(grant.clone()))
+        .await?;
+    ensure_eq!(
+        uow.grants().find(gid(1)).await?.map(|g| g.to_record()),
+        Some(grant),
+        "grants().find after update of authorization_details"
+    );
+    client.authorization_details_types = vec![AuthorizationDetailType::try_new("other").unwrap()];
+    uow.clients()
+        .update(&Client::from_record(client.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&client.id).await?.map(|c| c.to_record()),
+        Some(client.clone()),
+        "clients().find after update of authorization_details_types"
+    );
+    client.authorization_details_types = Vec::new();
+    uow.clients()
+        .update(&Client::from_record(client.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&client.id).await?.map(|c| c.to_record()),
+        Some(client),
+        "clients().find after clearing authorization_details_types"
+    );
+    Ok(())
+}
+
 async fn grant_revoked_by_client_request_roundtrip(store: Store) -> CaseResult {
     seed_client(&store, "c1").await?;
     let record = GrantRecord {
@@ -609,6 +976,8 @@ async fn grant_revoked_by_client_request_roundtrip(store: Store) -> CaseResult {
         subject: None,
         scope: ScopeSet::empty(),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        issuer_state: None,
         origin: GrantOrigin::ClientCredentials,
         status: GrantStatus::Active,
         created_at: t(0),
@@ -822,6 +1191,34 @@ async fn client_introspection_allowed_roundtrip(store: Store) -> CaseResult {
     Ok(())
 }
 
+async fn client_require_pushed_authorization_requests_roundtrip(store: Store) -> CaseResult {
+    let mut record = client_record("c1");
+    record.require_pushed_authorization_requests = true;
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert with require_pushed_authorization_requests"
+    );
+    record.require_pushed_authorization_requests = false;
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record),
+        "clients().find after update of require_pushed_authorization_requests"
+    );
+    Ok(())
+}
+
 async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> CaseResult {
     let mut record = client_record("c1");
     record.introspection_signed_response_alg = SigningAlgorithm::Es256;
@@ -846,6 +1243,64 @@ async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> Cas
         uow.clients().find(&record.id).await?.map(|c| c.to_record()),
         Some(record),
         "clients().find after update of introspection_signed_response_alg"
+    );
+    Ok(())
+}
+
+async fn client_introspection_encryption_roundtrip(store: Store) -> CaseResult {
+    let mut record = client_record("c1");
+    record.keys = Some(ClientKeys::Jwks(jwks_document()));
+    record.introspection_encryption = Some(JweSettings {
+        alg: JweAlgorithm::EcdhEsA128Kw,
+        enc: JweEncryption::A256Gcm,
+    });
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(record.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after insert with introspection_encryption"
+    );
+    record.introspection_encryption = Some(JweSettings {
+        alg: JweAlgorithm::RsaOaep256,
+        enc: JweEncryption::A128Gcm,
+    });
+    uow.clients()
+        .update(&Client::from_record(record.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&record.id).await?.map(|c| c.to_record()),
+        Some(record.clone()),
+        "clients().find after changing introspection_encryption"
+    );
+    // `Some(None)` of `ClientUpdate`: the settings go away and the client reads back without them.
+    let mut client = uow
+        .clients()
+        .find(&record.id)
+        .await?
+        .ok_or_else(|| CaseFailure::new("the client is missing"))?;
+    client
+        .update(
+            ClientUpdate {
+                introspection_encryption: Some(None),
+                ..Default::default()
+            },
+            t(2),
+        )
+        .map_err(|e| CaseFailure::new(format!("Client::update failed: {e}")))?;
+    uow.clients().update(&client).await?;
+    record.introspection_encryption = None;
+    let read = uow.clients().find(&record.id).await?.map(|c| c.to_record());
+    ensure_eq!(
+        read.as_ref().map(|r| r.introspection_encryption),
+        Some(None),
+        "clients().find after removing introspection_encryption"
     );
     Ok(())
 }
@@ -909,18 +1364,22 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     new_grant.created_at = t(2000);
     let access = |n: u8, grant: u128, expires: i64| {
         AccessToken::from_record(AccessTokenRecord {
+            dpop_jkt: None,
             id: hash(n),
             grant_id: gid(grant),
             client_id: cid("c1"),
             subject: None,
             scope: ScopeSet::empty(),
             audiences: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(expires),
+            jti: None,
         })
     };
     let code = |n: u8, expires: i64| {
         AuthorizationCode::from_record(AuthorizationCodeRecord {
+            dpop_jkt: None,
             id: hash(n),
             client_id: cid("c1"),
             subject: subject("alice"),
@@ -928,6 +1387,8 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             redirect_uri_provided: true,
             scope: scope("read"),
             resources: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
+            issuer_state: None,
             pkce: pkce(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: t(0),
@@ -936,6 +1397,8 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     };
     let refresh = |n: u8, expires: i64| {
         RefreshToken::from_record(RefreshTokenRecord {
+            dpop_jkt: None,
+            instance_jkt: None,
             id: hash(n),
             grant_id: gid(1),
             client_id: cid("c1"),
@@ -946,14 +1409,18 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     };
     let request = |n: u128, expires: i64| {
         AuthorizationRequest::from_record(AuthorizationRequestRecord {
+            dpop_jkt: None,
             id: AuthorizationRequestId::new(uuid::Uuid::from_u128(n)),
             client_id: cid("c1"),
             redirect_uri: uri("https://a.example/cb"),
             redirect_uri_provided: true,
             scope: scope("read"),
             resources: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
             state: None,
             csrf_token_hash: hash(9),
+            issuer_state: None,
+            request_uri_hash: None,
             pkce: pkce(),
             status: AuthorizationRequestStatus::Pending,
             subject: None,
@@ -1002,6 +1469,16 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     uow.deferred_authorization_errors()
         .insert(&deferred(12, 1001))
         .await?;
+    uow.pushed_authorization_requests()
+        .insert(&pushed(21, "c1", 1000, 1000))
+        .await?;
+    uow.pushed_authorization_requests()
+        .insert(&pushed(22, "c1", 1001, 1001))
+        .await?;
+    // Expired at the cutoff, but kept until `retain_until`.
+    uow.pushed_authorization_requests()
+        .insert(&pushed(23, "c1", 1000, 1001))
+        .await?;
     // Used assertions are purged only when strictly older than the cutoff.
     for (jti, expires) in [("old", 999), ("edge", 1000), ("new", 1001)] {
         uow.used_assertions()
@@ -1018,7 +1495,9 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
         PurgeCounts {
             authorization_requests: 1,
             deferred_authorization_errors: 1,
+            pushed_authorization_requests: 1,
             authorization_codes: 1,
+            pre_authorized_codes: 0,
             access_tokens: 1,
             refresh_tokens: 1,
             login_sessions: 1,
@@ -1104,6 +1583,27 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             .await?
             .is_some(),
         "deferred error expiring after the cutoff was purged"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .find(&hash(21))
+            .await?
+            .is_none(),
+        "pushed authorization request expiring at the cutoff was kept"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .find(&hash(22))
+            .await?
+            .is_some(),
+        "pushed authorization request expiring after the cutoff was purged"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .find(&hash(23))
+            .await?
+            .is_some(),
+        "pushed authorization request expired but retained after the cutoff was purged"
     );
     for (jti, kept) in [("old", false), ("edge", true), ("new", true)] {
         let outcome = uow
@@ -1196,6 +1696,7 @@ async fn try_redeem(store: &Store, n: u128) -> Result<bool, CaseFailure> {
 async fn concurrent_code_redemption_has_one_winner(store: Store) -> CaseResult {
     seed_client(&store, "c1").await?;
     let code = AuthorizationCodeRecord {
+        dpop_jkt: None,
         id: hash(1),
         client_id: cid("c1"),
         subject: subject("alice"),
@@ -1203,6 +1704,8 @@ async fn concurrent_code_redemption_has_one_winner(store: Store) -> CaseResult {
         redirect_uri_provided: true,
         scope: scope("read"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        issuer_state: None,
         pkce: pkce(),
         status: AuthorizationCodeStatus::Issued,
         issued_at: t(0),
@@ -1218,6 +1721,33 @@ async fn concurrent_code_redemption_has_one_winner(store: Store) -> CaseResult {
     let (first, second) = tokio::join!(try_redeem(&store, 0), try_redeem(&store, 1));
     let wins = u32::from(first?) + u32::from(second?);
     ensure_eq!(wins, 1, "number of transactions that redeemed the code");
+    Ok(())
+}
+
+/// Two transactions race to mark one pushed request used: exactly one gets `true` and the
+/// other gets `false`. In Postgres the row lock serialises them (the second waits for the
+/// first to end); the in-memory store runs them one after the other.
+async fn concurrent_mark_used_has_one_winner(store: Store) -> CaseResult {
+    async fn attempt(store: &Store, n: i64) -> Result<bool, StoreError> {
+        let mut uow = store.begin().await?;
+        let won = uow
+            .pushed_authorization_requests()
+            .mark_used(&hash(1), t(n))
+            .await?;
+        uow.commit().await?;
+        Ok(won)
+    }
+    seed_client(&store, "c1").await?;
+    {
+        let mut uow = store.begin().await?;
+        uow.pushed_authorization_requests()
+            .insert(&pushed(1, "c1", 600, 1200))
+            .await?;
+        uow.commit().await?;
+    }
+    let (first, second) = tokio::join!(attempt(&store, 1), attempt(&store, 2));
+    let wins = u32::from(first?) + u32::from(second?);
+    ensure_eq!(wins, 1, "number of transactions that marked the row used");
     Ok(())
 }
 
@@ -1246,6 +1776,7 @@ async fn authorization_code_exists_with_challenge(store: Store) -> CaseResult {
         "exists before insert"
     );
     let record = AuthorizationCodeRecord {
+        dpop_jkt: None,
         id: hash(1),
         client_id: cid("a"),
         subject: subject("alice"),
@@ -1253,6 +1784,8 @@ async fn authorization_code_exists_with_challenge(store: Store) -> CaseResult {
         redirect_uri_provided: true,
         scope: scope("read"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        issuer_state: None,
         pkce: pkce(),
         status: AuthorizationCodeStatus::Issued,
         issued_at: t(0),
@@ -1309,6 +1842,135 @@ async fn authorization_code_exists_with_challenge(store: Store) -> CaseResult {
     Ok(())
 }
 
+fn jkt() -> Jkt {
+    Jkt::parse("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs").unwrap()
+}
+
+async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
+    let mut client = client_record("c1");
+    ensure_eq!(client.dpop_bound_access_tokens, false, "fixture default");
+    client.dpop_bound_access_tokens = true;
+    let grant = grant_record(1, "c1");
+    let mut request = AuthorizationRequestRecord {
+        dpop_jkt: None,
+        id: AuthorizationRequestId::new(uuid::Uuid::from_u128(7)),
+        client_id: cid("c1"),
+        redirect_uri: uri("https://a.example/cb"),
+        redirect_uri_provided: true,
+        scope: scope("read"),
+        resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        state: None,
+        csrf_token_hash: hash(2),
+        issuer_state: None,
+        request_uri_hash: None,
+        pkce: pkce(),
+        status: AuthorizationRequestStatus::Pending,
+        subject: None,
+        created_at: t(0),
+        updated_at: t(0),
+        expires_at: t(600),
+    };
+    let mut code = AuthorizationCodeRecord {
+        dpop_jkt: None,
+        id: hash(1),
+        client_id: cid("c1"),
+        subject: subject("alice"),
+        redirect_uri: uri("https://a.example/cb"),
+        redirect_uri_provided: false,
+        scope: scope("read"),
+        resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        issuer_state: None,
+        pkce: pkce(),
+        status: AuthorizationCodeStatus::Issued,
+        issued_at: t(0),
+        expires_at: t(60),
+    };
+    let mut refresh = RefreshTokenRecord {
+        dpop_jkt: None,
+        instance_jkt: None,
+        id: hash(4),
+        grant_id: gid(1),
+        client_id: cid("c1"),
+        status: RefreshTokenStatus::Active,
+        issued_at: t(0),
+        expires_at: t(7200),
+    };
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(client.clone()))
+            .await?;
+        uow.grants()
+            .insert(&Grant::from_record(grant.clone()))
+            .await?;
+        uow.authorization_requests()
+            .insert(&AuthorizationRequest::from_record(request.clone()))
+            .await?;
+        uow.authorization_codes()
+            .insert(&AuthorizationCode::from_record(code.clone()))
+            .await?;
+        uow.refresh_tokens()
+            .insert(&RefreshToken::from_record(refresh.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&client.id).await?.map(|c| c.to_record()),
+        Some(client.clone()),
+        "clients().find with dpop_bound_access_tokens"
+    );
+    client.dpop_bound_access_tokens = false;
+    uow.clients()
+        .update(&Client::from_record(client.clone()))
+        .await?;
+    ensure_eq!(
+        uow.clients().find(&client.id).await?.map(|c| c.to_record()),
+        Some(client.clone()),
+        "clients().find after clearing dpop_bound_access_tokens"
+    );
+    request.dpop_jkt = Some(jkt());
+    uow.authorization_requests()
+        .update(&AuthorizationRequest::from_record(request.clone()))
+        .await?;
+    ensure_eq!(
+        uow.authorization_requests()
+            .find_for_update(request.id)
+            .await?
+            .map(|r| r.to_record()),
+        Some(request.clone()),
+        "authorization_requests().find_for_update after update of dpop_jkt"
+    );
+    code.dpop_jkt = Some(jkt());
+    uow.authorization_codes()
+        .update(&AuthorizationCode::from_record(code.clone()))
+        .await?;
+    ensure_eq!(
+        uow.authorization_codes()
+            .find_for_update(&code.id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(code.clone()),
+        "authorization_codes().find_for_update after update of dpop_jkt"
+    );
+    refresh.dpop_jkt = Some(jkt());
+    refresh.instance_jkt = Some(jkt());
+    uow.refresh_tokens()
+        .update(&RefreshToken::from_record(refresh.clone()))
+        .await?;
+    ensure_eq!(
+        uow.refresh_tokens()
+            .find_for_update(&refresh.id)
+            .await?
+            .map(|r| r.to_record()),
+        Some(refresh.clone()),
+        "refresh_tokens().find_for_update after update of dpop_jkt and instance_jkt"
+    );
+    Ok(())
+}
+
 fn used_assertion(kind: AssertionKind, jti: &str, expires: i64) -> UsedAssertion {
     UsedAssertion {
         kind,
@@ -1329,11 +1991,16 @@ async fn private_key_jwt_client_and_jwt_bearer_grant_roundtrip(store: Store) -> 
     with_uri.keys = Some(ClientKeys::JwksUri(
         JwksUri::try_new("https://idp.example.com/jwks".to_owned()).unwrap(),
     ));
+    let mut with_extension = client_record("c3");
+    with_extension.auth_method =
+        TokenEndpointAuthMethod::Extension(ExtensionName::new("attest_jwt_client_auth").unwrap());
+    with_extension.secret_hash = None;
+    with_extension.keys = Some(ClientKeys::Jwks(jwks_document()));
     let mut grant = grant_record(1, "c1");
     grant.origin = GrantOrigin::JwtBearer;
     {
         let mut uow = store.begin().await?;
-        for record in [&with_jwks, &with_uri] {
+        for record in [&with_jwks, &with_uri, &with_extension] {
             uow.clients()
                 .insert(&Client::from_record(record.clone()))
                 .await?;
@@ -1344,7 +2011,7 @@ async fn private_key_jwt_client_and_jwt_bearer_grant_roundtrip(store: Store) -> 
         uow.commit().await?;
     }
     let mut uow = store.begin().await?;
-    for record in [with_jwks, with_uri] {
+    for record in [with_jwks, with_uri, with_extension] {
         ensure_eq!(
             uow.clients().find(&record.id).await?.map(|c| c.to_record()),
             Some(record),
@@ -1464,6 +2131,141 @@ async fn trusted_issuer_roundtrip(store: Store) -> CaseResult {
     Ok(())
 }
 
+async fn resource_server_roundtrip(store: Store) -> CaseResult {
+    let first = resource_server_record("https://a.example.com");
+    let second = resource_server_record("https://b.example.com/v1");
+    {
+        let mut uow = store.begin().await?;
+        uow.resource_servers()
+            .insert(&ResourceServer::from_record(first.clone()))
+            .await?;
+        uow.resource_servers()
+            .insert(&ResourceServer::from_record(second.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.resource_servers()
+            .find(&first.uri)
+            .await?
+            .map(|r| r.to_record()),
+        Some(first.clone()),
+        "resource_servers().find"
+    );
+    ensure_eq!(
+        uow.resource_servers()
+            .find_for_update(&first.uri)
+            .await?
+            .map(|r| r.to_record()),
+        Some(first.clone()),
+        "resource_servers().find_for_update"
+    );
+    ensure!(
+        uow.resource_servers()
+            .find(&resource_uri("https://none.example.com"))
+            .await?
+            .is_none(),
+        "resource_servers().find of an unknown URI returned a row"
+    );
+    ensure!(
+        matches!(
+            uow.resource_servers()
+                .insert(&ResourceServer::from_record(first.clone()))
+                .await,
+            Err(StoreError::Conflict)
+        ),
+        "inserting a resource server with an existing URI must return StoreError::Conflict"
+    );
+    drop(uow);
+
+    // find_many returns the registered ones in ascending URI order; empty input is empty.
+    let mut uow = store.begin().await?;
+    let found: Vec<_> = uow
+        .resource_servers()
+        .find_many(&[
+            second.uri.clone(),
+            resource_uri("https://none.example.com"),
+            first.uri.clone(),
+        ])
+        .await?
+        .iter()
+        .map(|r| r.to_record().uri)
+        .collect();
+    ensure_eq!(
+        found,
+        vec![first.uri.clone(), second.uri.clone()],
+        "resource_servers().find_many"
+    );
+    ensure!(
+        uow.resource_servers().find_many(&[]).await?.is_empty(),
+        "resource_servers().find_many of no URIs must be empty"
+    );
+
+    // update replaces the keys and the encryption settings
+    let mut changed = first.clone();
+    changed.keys =
+        ClientKeys::JwksUri(JwksUri::try_new("https://a.example.com/jwks".to_owned()).unwrap());
+    changed.encryption = JweSettings {
+        alg: JweAlgorithm::RsaOaep256,
+        enc: JweEncryption::A256Gcm,
+    };
+    changed.updated_at = t(5);
+    uow.resource_servers()
+        .update(&ResourceServer::from_record(changed.clone()))
+        .await?;
+    ensure_eq!(
+        uow.resource_servers()
+            .find(&first.uri)
+            .await?
+            .map(|r| r.to_record()),
+        Some(changed.clone()),
+        "resource_servers().find after update"
+    );
+    let uris = |rows: Vec<ResourceServer>| -> Vec<ResourceUri> {
+        rows.iter().map(|r| r.uri().clone()).collect()
+    };
+    let rows = uow
+        .resource_servers()
+        .list(&ListPage {
+            after: None,
+            limit: 1,
+        })
+        .await?;
+    ensure_eq!(
+        uris(rows),
+        vec![first.uri.clone()],
+        "resource_servers().list limit 1"
+    );
+    let rows = uow
+        .resource_servers()
+        .list(&ListPage {
+            after: Some(first.uri.clone()),
+            limit: 10,
+        })
+        .await?;
+    ensure_eq!(
+        uris(rows),
+        vec![second.uri.clone()],
+        "resource_servers().list after the first URI"
+    );
+
+    // delete reports whether a row was removed
+    ensure!(
+        uow.resource_servers().delete(&first.uri).await?,
+        "resource_servers().delete of an existing row must return true"
+    );
+    ensure!(
+        !uow.resource_servers().delete(&first.uri).await?,
+        "resource_servers().delete of a missing row must return false"
+    );
+    ensure!(
+        uow.resource_servers().find(&first.uri).await?.is_none(),
+        "resource_servers().find after delete"
+    );
+    Ok(())
+}
+
 async fn subject_mapping_roundtrip(store: Store) -> CaseResult {
     let issuer = issuer_id("https://a.example.com");
     {
@@ -1550,6 +2352,8 @@ async fn subject_mapping_roundtrip(store: Store) -> CaseResult {
 async fn used_assertion_replay(store: Store) -> CaseResult {
     let grant = used_assertion(AssertionKind::AuthorizationGrant, "j1", 100);
     let client_auth = used_assertion(AssertionKind::ClientAuthentication, "j1", 100);
+    let dpop = used_assertion(AssertionKind::DpopProof, "j1", 100);
+    let extension = used_assertion(AssertionKind::ExtensionClientAuthentication, "j1", 100);
     {
         let mut uow = store.begin().await?;
         ensure_eq!(
@@ -1566,6 +2370,26 @@ async fn used_assertion_replay(store: Store) -> CaseResult {
             uow.used_assertions().record(&client_auth).await?,
             RecordOutcome::Recorded,
             "record of the same issuer and jti with another kind"
+        );
+        ensure_eq!(
+            uow.used_assertions().record(&dpop).await?,
+            RecordOutcome::Recorded,
+            "record of the same issuer and jti as a DPoP proof"
+        );
+        ensure_eq!(
+            uow.used_assertions().record(&dpop).await?,
+            RecordOutcome::Replayed,
+            "second record of the DPoP proof"
+        );
+        ensure_eq!(
+            uow.used_assertions().record(&extension).await?,
+            RecordOutcome::Recorded,
+            "record of the same issuer and jti as an extension client authentication"
+        );
+        ensure_eq!(
+            uow.used_assertions().record(&extension).await?,
+            RecordOutcome::Replayed,
+            "second record of the extension client authentication"
         );
         // Dropped without commit.
     }
@@ -1608,6 +2432,138 @@ async fn signing_key_roundtrip_and_order(store: Store) -> CaseResult {
         keys[0].clone(),
     ];
     ensure_eq!(listed, expected, "signing_keys().list");
+    Ok(())
+}
+
+async fn credential_signing_key_roundtrip_and_order(store: Store) -> CaseResult {
+    // Inserted out of order; `B`, `a` and `b` share `created_at`, so `kid` breaks the tie in
+    // byte order (`B` < `a` < `b`), independent of the DB collation.
+    let keys = [
+        credential_key("c", 20, Some(credential_certificate(5, 50))),
+        credential_key("b", 10, None),
+        credential_key("a", 10, Some(credential_certificate(1, 2))),
+        credential_key("B", 10, None),
+    ];
+    let mut uow = store.begin().await?;
+    for key in &keys {
+        uow.credential_signing_keys().insert(key).await?;
+    }
+    uow.commit().await?;
+    let mut uow = store.begin().await?;
+    let expected = vec![
+        keys[3].clone(),
+        keys[2].clone(),
+        keys[1].clone(),
+        keys[0].clone(),
+    ];
+    ensure_eq!(
+        uow.credential_signing_keys().list().await?,
+        expected,
+        "credential_signing_keys().list"
+    );
+    ensure_eq!(
+        uow.credential_signing_keys()
+            .get(&credential_kid("c"))
+            .await?,
+        Some(keys[0].clone()),
+        "credential_signing_keys().get"
+    );
+    ensure_eq!(
+        uow.credential_signing_keys()
+            .get(&credential_kid("zz"))
+            .await?,
+        None,
+        "get of a missing key"
+    );
+    Ok(())
+}
+
+async fn credential_signing_key_duplicate_kid_is_conflict(store: Store) -> CaseResult {
+    let mut uow = store.begin().await?;
+    uow.credential_signing_keys()
+        .insert(&credential_key("a", 1, None))
+        .await?;
+    let result = uow
+        .credential_signing_keys()
+        .insert(&credential_key("a", 2, None))
+        .await;
+    ensure!(
+        matches!(result, Err(StoreError::Conflict)),
+        "duplicate kid: expected Conflict, got {result:?}"
+    );
+    Ok(())
+}
+
+async fn credential_signing_key_set_certificate_and_delete(store: Store) -> CaseResult {
+    let mut uow = store.begin().await?;
+    uow.credential_signing_keys()
+        .insert(&credential_key("a", 1, None))
+        .await?;
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    let certificate = credential_certificate(10, 20);
+    ensure!(
+        uow.credential_signing_keys()
+            .set_certificate(&credential_kid("a"), &certificate)
+            .await?,
+        "set_certificate of an existing key returned false"
+    );
+    ensure!(
+        !uow.credential_signing_keys()
+            .set_certificate(&credential_kid("zz"), &certificate)
+            .await?,
+        "set_certificate of a missing key returned true"
+    );
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.credential_signing_keys()
+            .get(&credential_kid("a"))
+            .await?,
+        Some(credential_key("a", 1, Some(certificate))),
+        "key after set_certificate"
+    );
+    ensure!(
+        uow.credential_signing_keys()
+            .delete(&credential_kid("a"))
+            .await?,
+        "delete of an existing key returned false"
+    );
+    ensure!(
+        !uow.credential_signing_keys()
+            .delete(&credential_kid("a"))
+            .await?,
+        "second delete returned true"
+    );
+    ensure!(
+        uow.credential_signing_keys().list().await?.is_empty(),
+        "list after delete is not empty"
+    );
+    Ok(())
+}
+
+async fn credential_signing_key_request_encryption_roundtrip(store: Store) -> CaseResult {
+    // A `request-encryption` key has no certificate and is stored and read back as it is.
+    let key = credential_key_for("e", CredentialKeyUsage::RequestEncryption, 5, None);
+    let mut uow = store.begin().await?;
+    uow.credential_signing_keys().insert(&key).await?;
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.credential_signing_keys().list().await?,
+        vec![key.clone()],
+        "list of a request-encryption key"
+    );
+    ensure_eq!(
+        uow.credential_signing_keys()
+            .get(&credential_kid("e"))
+            .await?,
+        Some(key),
+        "get of a request-encryption key"
+    );
     Ok(())
 }
 
@@ -1873,27 +2829,34 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
         .await?;
     uow.access_tokens()
         .insert(&AccessToken::from_record(AccessTokenRecord {
+            dpop_jkt: None,
             id: hash(81),
             grant_id: gid(1),
             client_id: cid(old),
             subject: None,
             scope: ScopeSet::empty(),
             audiences: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(5000),
+            jti: None,
         }))
         .await?;
     uow.authorization_requests()
         .insert(&AuthorizationRequest::from_record(
             AuthorizationRequestRecord {
+                dpop_jkt: None,
                 id: AuthorizationRequestId::new(uuid::Uuid::from_u128(1)),
                 client_id: cid(old),
                 redirect_uri: uri("https://a.example/cb"),
                 redirect_uri_provided: true,
                 scope: scope("read"),
                 resources: Vec::new(),
+                authorization_details: AuthorizationDetails::none(),
                 state: None,
                 csrf_token_hash: hash(9),
+                issuer_state: None,
+                request_uri_hash: None,
                 pkce: pkce(),
                 status: AuthorizationRequestStatus::Pending,
                 subject: None,
@@ -1905,6 +2868,8 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
         .await?;
     uow.refresh_tokens()
         .insert(&RefreshToken::from_record(RefreshTokenRecord {
+            dpop_jkt: None,
+            instance_jkt: None,
             id: hash(82),
             grant_id: gid(1),
             client_id: cid(old),
@@ -1915,6 +2880,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
         .await?;
     uow.authorization_codes()
         .insert(&AuthorizationCode::from_record(AuthorizationCodeRecord {
+            dpop_jkt: None,
             id: hash(83),
             client_id: cid(old),
             subject: subject("alice"),
@@ -1922,6 +2888,8 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
             redirect_uri_provided: true,
             scope: scope("read"),
             resources: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
+            issuer_state: None,
             pkce: pkce(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: t(0),
@@ -1942,6 +2910,9 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
                 expires_at: t(5000),
             },
         ))
+        .await?;
+    uow.pushed_authorization_requests()
+        .insert(&pushed(84, old, 5000, 5000))
         .await?;
     uow.consents()
         .upsert(&Consent::from_record(ConsentRecord {
@@ -2012,6 +2983,13 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
             .await?
             .is_none(),
         "a deferred authorization error of a deleted metadata document client remains"
+    );
+    ensure!(
+        uow.pushed_authorization_requests()
+            .find(&hash(84))
+            .await?
+            .is_none(),
+        "a pushed authorization request of a deleted metadata document client remains"
     );
     ensure!(
         uow.consents()
@@ -2200,18 +3178,23 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         .await?;
     uow.access_tokens()
         .insert(&AccessToken::from_record(AccessTokenRecord {
+            dpop_jkt: None,
             id: hash(61),
             grant_id: gid(1),
             client_id: cid("gone"),
             subject: None,
             scope: ScopeSet::empty(),
             audiences: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
             issued_at: t(0),
             expires_at: t(5000),
+            jti: None,
         }))
         .await?;
     uow.refresh_tokens()
         .insert(&RefreshToken::from_record(RefreshTokenRecord {
+            dpop_jkt: None,
+            instance_jkt: None,
             id: hash(62),
             grant_id: gid(1),
             client_id: cid("gone"),
@@ -2222,6 +3205,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         .await?;
     uow.authorization_codes()
         .insert(&AuthorizationCode::from_record(AuthorizationCodeRecord {
+            dpop_jkt: None,
             id: hash(63),
             client_id: cid("gone"),
             subject: subject("alice"),
@@ -2229,6 +3213,8 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
             redirect_uri_provided: true,
             scope: scope("read"),
             resources: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
+            issuer_state: None,
             pkce: pkce(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: t(0),
@@ -2238,14 +3224,18 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
     uow.authorization_requests()
         .insert(&AuthorizationRequest::from_record(
             AuthorizationRequestRecord {
+                dpop_jkt: None,
                 id: AuthorizationRequestId::new(uuid::Uuid::from_u128(1)),
                 client_id: cid("gone"),
                 redirect_uri: uri("https://a.example/cb"),
                 redirect_uri_provided: true,
                 scope: scope("read"),
                 resources: Vec::new(),
+                authorization_details: AuthorizationDetails::none(),
                 state: None,
                 csrf_token_hash: hash(9),
+                issuer_state: None,
+                request_uri_hash: None,
                 pkce: pkce(),
                 status: AuthorizationRequestStatus::Pending,
                 subject: None,
@@ -2269,6 +3259,9 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 expires_at: t(5000),
             },
         ))
+        .await?;
+    uow.pushed_authorization_requests()
+        .insert(&pushed(31, "gone", 5000, 5000))
         .await?;
     uow.consents()
         .upsert(&Consent::from_record(ConsentRecord {
@@ -2306,14 +3299,18 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
     uow.authorization_requests()
         .insert(&AuthorizationRequest::from_record(
             AuthorizationRequestRecord {
+                dpop_jkt: None,
                 id: AuthorizationRequestId::new(uuid::Uuid::from_u128(3)),
                 client_id: cid("recent"),
                 redirect_uri: uri("https://a.example/cb"),
                 redirect_uri_provided: true,
                 scope: scope("read"),
                 resources: Vec::new(),
+                authorization_details: AuthorizationDetails::none(),
                 state: None,
                 csrf_token_hash: hash(9),
+                issuer_state: None,
+                request_uri_hash: None,
                 pkce: pkce(),
                 status: AuthorizationRequestStatus::Pending,
                 subject: None,
@@ -2337,6 +3334,9 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 expires_at: t(5000),
             },
         ))
+        .await?;
+    uow.pushed_authorization_requests()
+        .insert(&pushed(32, "recent", 5000, 5000))
         .await?;
     uow.consents()
         .upsert(&Consent::from_record(ConsentRecord {
@@ -2399,6 +3399,13 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         "the deferred error of the purged client remains"
     );
     ensure!(
+        uow.pushed_authorization_requests()
+            .find(&hash(31))
+            .await?
+            .is_none(),
+        "the pushed authorization request of the purged client remains"
+    );
+    ensure!(
         uow.consents()
             .find(&subject("alice"), &cid("gone"))
             .await?
@@ -2418,6 +3425,11 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 .await?
                 .is_some()
             && uow
+                .pushed_authorization_requests()
+                .find(&hash(32))
+                .await?
+                .is_some()
+            && uow
                 .consents()
                 .find(&subject("alice"), &cid("recent"))
                 .await?
@@ -2430,5 +3442,122 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         1,
         "audit events remaining after the client purge"
     );
+    Ok(())
+}
+
+/// Round trip of every status, the grant that `Redeemed` references must exist, and purging.
+async fn pre_authorized_code_roundtrip_and_purge(store: Store) -> CaseResult {
+    seed_client(&store, "a").await?;
+    let tx_code = TxCodeHash::new("12345678", TxCodeInputMode::Numeric, 8).unwrap();
+    let active = PreAuthorizedCodeRecord {
+        id: hash(1),
+        subject: subject("alice"),
+        client_id: Some(cid("a")),
+        credential_configuration_ids: vec!["identity".to_owned(), "mdl".to_owned()],
+        tx_code: Some(tx_code),
+        tx_code_failures: 0,
+        status: PreAuthorizedCodeStatus::Active,
+        issued_at: t(0),
+        expires_at: t(300),
+    };
+    let anonymous = PreAuthorizedCodeRecord {
+        id: hash(2),
+        client_id: None,
+        credential_configuration_ids: vec!["identity".to_owned()],
+        tx_code: None,
+        ..active.clone()
+    };
+    {
+        let mut uow = store.begin().await?;
+        uow.pre_authorized_codes()
+            .insert(&PreAuthorizedCode::from_record(active.clone()))
+            .await?;
+        uow.pre_authorized_codes()
+            .insert(&PreAuthorizedCode::from_record(anonymous.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    {
+        let mut uow = store.begin().await?;
+        let duplicate = uow
+            .pre_authorized_codes()
+            .insert(&PreAuthorizedCode::from_record(active.clone()))
+            .await;
+        ensure!(
+            matches!(duplicate, Err(StoreError::Conflict)),
+            "duplicate insert: expected Conflict, got {duplicate:?}"
+        );
+    }
+    let mut uow = store.begin().await?;
+    for expected in [&active, &anonymous] {
+        ensure_eq!(
+            uow.pre_authorized_codes()
+                .find_for_update(&expected.id)
+                .await?
+                .map(|c| c.to_record()),
+            Some(expected.clone()),
+            "pre_authorized_codes().find_for_update"
+        );
+    }
+    ensure!(
+        uow.pre_authorized_codes()
+            .find_for_update(&hash(9))
+            .await?
+            .is_none(),
+        "unknown code is found"
+    );
+    let locked = PreAuthorizedCodeRecord {
+        tx_code_failures: 5,
+        status: PreAuthorizedCodeStatus::Locked,
+        ..active.clone()
+    };
+    uow.pre_authorized_codes()
+        .update(&PreAuthorizedCode::from_record(locked.clone()))
+        .await?;
+    ensure_eq!(
+        uow.pre_authorized_codes()
+            .find_for_update(&active.id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(locked),
+        "pre_authorized_codes().find_for_update after Locked"
+    );
+    let redeemed = PreAuthorizedCodeRecord {
+        status: PreAuthorizedCodeStatus::Redeemed { grant_id: gid(1) },
+        ..anonymous.clone()
+    };
+    // The grant is inserted first: the code references it.
+    let missing_grant = uow
+        .pre_authorized_codes()
+        .update(&PreAuthorizedCode::from_record(redeemed.clone()))
+        .await;
+    ensure!(
+        missing_grant.is_err(),
+        "Redeemed without its grant must be rejected"
+    );
+    drop(uow);
+    let mut uow = store.begin().await?;
+    uow.grants()
+        .insert(&Grant::from_record(grant_record(1, "a")))
+        .await?;
+    uow.pre_authorized_codes()
+        .update(&PreAuthorizedCode::from_record(redeemed.clone()))
+        .await?;
+    ensure_eq!(
+        uow.pre_authorized_codes()
+            .find_for_update(&redeemed.id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(redeemed),
+        "pre_authorized_codes().find_for_update after Redeemed"
+    );
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    let none = uow.purge().purge_expired(t(100)).await?;
+    ensure_eq!(none.pre_authorized_codes, 0, "nothing expired yet");
+    let counts = uow.purge().purge_expired(t(1000)).await?;
+    ensure_eq!(counts.pre_authorized_codes, 2, "expired codes purged");
+    ensure_eq!(counts.grants, 1, "the grant goes after its code");
     Ok(())
 }

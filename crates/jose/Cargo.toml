@@ -16,17 +16,32 @@ base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 time.workspace = true
 rsa.workspace = true
-p256.workspace = true
+aes = { workspace = true, features = ["zeroize"] }
+aes-gcm = { workspace = true, features = ["zeroize"] }
+p256 = { workspace = true, features = ["ecdh"] }
+p384.workspace = true
+p521.workspace = true
 pkcs8.workspace = true
+x509-cert.workspace = true
 zeroize.workspace = true
+miniz_oxide.workspace = true
 rand.workspace = true
+
+[features]
+# `x509::test_util`: a test CA that issues certificates at run time. Not for production use.
+test-util = []
 
 [dev-dependencies]
 proptest.workspace = true
 jsonwebtoken.workspace = true
+
+[[test]]
+name = "x509"
+required-features = ["test-util"]
 
 [lints]
 workspace = true

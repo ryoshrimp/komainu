@@ -5,13 +5,26 @@ use time::OffsetDateTime;
 
 use super::event::GrantEvent;
 use crate::error::DomainError;
-use crate::{AuthorizationCode, ClientId, GrantId, ResourceUri, ScopeSet, Subject, TokenHash};
+use crate::{
+    AuthorizationCode, AuthorizationDetails, ClientId, ExtensionName, GrantId, IssuerState,
+    ResourceUri, ScopeSet, Subject, TokenHash,
+};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrantOrigin {
-    AuthorizationCode { code_hash: TokenHash },
+    AuthorizationCode {
+        code_hash: TokenHash,
+    },
     ClientCredentials,
     JwtBearer,
+    /// OID4VCI 1.0 §3.5; `code_hash` is the SHA-256 of the pre-authorized code.
+    PreAuthorizedCode {
+        code_hash: TokenHash,
+    },
+    /// A grant added through `ExtensionGrant`.
+    Extension {
+        grant_type: ExtensionName,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -76,6 +89,8 @@ pub struct Grant {
     subject: Option<Subject>,
     scope: ScopeSet,
     resources: Vec<ResourceUri>,
+    authorization_details: AuthorizationDetails,
+    issuer_state: Option<IssuerState>,
     origin: GrantOrigin,
     status: GrantStatus,
     created_at: OffsetDateTime,
@@ -91,6 +106,8 @@ pub struct GrantRecord {
     pub subject: Option<Subject>,
     pub scope: ScopeSet,
     pub resources: Vec<ResourceUri>,
+    pub authorization_details: AuthorizationDetails,
+    pub issuer_state: Option<IssuerState>,
     pub origin: GrantOrigin,
     pub status: GrantStatus,
     pub created_at: OffsetDateTime,
@@ -108,9 +125,36 @@ impl Grant {
             Some(code.subject().clone()),
             code.scope().clone(),
             code.resources().to_vec(),
+            code.authorization_details().clone(),
+            code.issuer_state().cloned(),
             GrantOrigin::AuthorizationCode {
                 code_hash: *code.id(),
             },
+            now,
+        )
+    }
+
+    /// The grant a pre-authorized code is redeemed for. `resources` are the audiences of the
+    /// first access token (an access token's audiences must be within the grant's). `scope` is
+    /// empty and there is no `issuer_state`.
+    pub fn from_pre_authorized_code(
+        id: GrantId,
+        code_hash: TokenHash,
+        client_id: ClientId,
+        subject: Subject,
+        resources: Vec<ResourceUri>,
+        authorization_details: AuthorizationDetails,
+        now: OffsetDateTime,
+    ) -> Grant {
+        Self::create(
+            id,
+            client_id,
+            Some(subject),
+            ScopeSet::empty(),
+            resources,
+            authorization_details,
+            None,
+            GrantOrigin::PreAuthorizedCode { code_hash },
             now,
         )
     }
@@ -120,6 +164,7 @@ impl Grant {
         client_id: ClientId,
         scope: ScopeSet,
         resources: Vec<ResourceUri>,
+        authorization_details: AuthorizationDetails,
         now: OffsetDateTime,
     ) -> Grant {
         Self::create(
@@ -128,6 +173,8 @@ impl Grant {
             None,
             scope,
             resources,
+            authorization_details,
+            None,
             GrantOrigin::ClientCredentials,
             now,
         )
@@ -139,6 +186,7 @@ impl Grant {
         subject: Subject,
         scope: ScopeSet,
         resources: Vec<ResourceUri>,
+        authorization_details: AuthorizationDetails,
         now: OffsetDateTime,
     ) -> Grant {
         Self::create(
@@ -147,17 +195,53 @@ impl Grant {
             Some(subject),
             scope,
             resources,
+            authorization_details,
+            None,
             GrantOrigin::JwtBearer,
             now,
         )
     }
 
+    /// The grant an extension grant type (registered by the library user) issues.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the other origin constructors"
+    )]
+    pub fn for_extension(
+        id: GrantId,
+        client_id: ClientId,
+        grant_type: ExtensionName,
+        subject: Option<Subject>,
+        scope: ScopeSet,
+        resources: Vec<ResourceUri>,
+        authorization_details: AuthorizationDetails,
+        now: OffsetDateTime,
+    ) -> Grant {
+        Self::create(
+            id,
+            client_id,
+            subject,
+            scope,
+            resources,
+            authorization_details,
+            None,
+            GrantOrigin::Extension { grant_type },
+            now,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "private constructor shared by the origins"
+    )]
     fn create(
         id: GrantId,
         client_id: ClientId,
         subject: Option<Subject>,
         scope: ScopeSet,
         resources: Vec<ResourceUri>,
+        authorization_details: AuthorizationDetails,
+        issuer_state: Option<IssuerState>,
         origin: GrantOrigin,
         now: OffsetDateTime,
     ) -> Grant {
@@ -167,6 +251,8 @@ impl Grant {
             subject,
             scope,
             resources,
+            authorization_details,
+            issuer_state,
             origin,
             status: GrantStatus::Active,
             created_at: now,
@@ -177,10 +263,12 @@ impl Grant {
             client_id: grant.client_id.clone(),
             subject: grant.subject.clone(),
             scope: grant.scope.clone(),
-            origin: match origin {
+            origin: match &grant.origin {
                 GrantOrigin::AuthorizationCode { .. } => "authorization_code",
                 GrantOrigin::ClientCredentials => "client_credentials",
                 GrantOrigin::JwtBearer => "jwt_bearer",
+                GrantOrigin::PreAuthorizedCode { .. } => "pre_authorized_code",
+                GrantOrigin::Extension { .. } => "extension",
             },
         });
         grant
@@ -224,6 +312,21 @@ impl Grant {
         &self.resources
     }
 
+    /// RFC 9396 elements the grant holds; empty when none.
+    pub fn authorization_details(&self) -> &AuthorizationDetails {
+        &self.authorization_details
+    }
+
+    /// The `issuer_state` of the authorization request the grant came from.
+    pub fn issuer_state(&self) -> Option<&IssuerState> {
+        self.issuer_state.as_ref()
+    }
+
+    /// How the grant came about.
+    pub fn origin(&self) -> &GrantOrigin {
+        &self.origin
+    }
+
     pub fn is_active(&self) -> bool {
         self.status == GrantStatus::Active
     }
@@ -235,7 +338,9 @@ impl Grant {
             subject: self.subject.clone(),
             scope: self.scope.clone(),
             resources: self.resources.clone(),
-            origin: self.origin,
+            authorization_details: self.authorization_details.clone(),
+            issuer_state: self.issuer_state.clone(),
+            origin: self.origin.clone(),
             status: self.status,
             created_at: self.created_at,
         }
@@ -249,6 +354,8 @@ impl Grant {
             subject: record.subject,
             scope: record.scope,
             resources: record.resources,
+            authorization_details: record.authorization_details,
+            issuer_state: record.issuer_state,
             origin: record.origin,
             status: record.status,
             created_at: record.created_at,
@@ -286,6 +393,7 @@ mod tests {
             cid(),
             scopes("read"),
             vec![res("https://a.example")],
+            AuthorizationDetails::none(),
             t0(),
         );
         assert_eq!(cc.resources(), [res("https://a.example")]);
@@ -308,6 +416,7 @@ mod tests {
             Subject::try_new("u1".to_owned()).unwrap(),
             scopes("read"),
             Vec::new(),
+            AuthorizationDetails::none(),
             t0(),
         );
         assert!(grant.subject().is_some());
@@ -320,6 +429,59 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    #[test]
+    fn pre_authorized_code_grant_has_empty_scope_and_origin() {
+        let hash = TokenHash::from_bytes([9; 32]);
+        let mut grant = Grant::from_pre_authorized_code(
+            gid(2),
+            hash,
+            cid(),
+            Subject::try_new("u1".to_owned()).unwrap(),
+            Vec::new(),
+            AuthorizationDetails::none(),
+            t0(),
+        );
+        assert!(grant.scope().is_empty());
+        assert!(grant.resources().is_empty());
+        assert_eq!(grant.issuer_state(), None);
+        assert_eq!(
+            grant.origin(),
+            &GrantOrigin::PreAuthorizedCode { code_hash: hash }
+        );
+        assert!(matches!(
+            grant.pull_events().as_slice(),
+            [GrantEvent::Created {
+                origin: "pre_authorized_code",
+                subject: Some(_),
+                ..
+            }]
+        ));
+        assert_eq!(
+            Grant::from_record(grant.to_record()).to_record(),
+            grant.to_record()
+        );
+    }
+
+    #[test]
+    fn extension_origin_round_trips() {
+        let mut record = code_grant().to_record();
+        record.origin = GrantOrigin::Extension {
+            grant_type: ExtensionName::new("urn:example:g").unwrap(),
+        };
+        assert_eq!(Grant::from_record(record.clone()).to_record(), record);
+    }
+
+    #[test]
+    fn issuer_state_carries_from_request_to_grant() {
+        let state = IssuerState::new("st-1").unwrap();
+        assert_eq!(code_grant().issuer_state(), None);
+        let mut record = code_grant().to_record();
+        record.issuer_state = Some(state.clone());
+        let grant = Grant::from_record(record);
+        assert_eq!(grant.issuer_state(), Some(&state));
+        assert_eq!(grant.to_record().issuer_state, Some(state));
     }
 
     #[test]

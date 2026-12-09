@@ -7,16 +7,40 @@ use axum::response::{IntoResponse, Response};
 use crate::challenge::is_scope_token;
 use crate::{BearerError, Challenge, VerifiedToken};
 
+/// The authentication scheme a request was authenticated with.
+///
+/// Without the `dpop` feature a request is always [`Bearer`](Self::Bearer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AuthScheme {
+    /// `Authorization: Bearer`, or the `access_token` form field (RFC 6750).
+    Bearer,
+    /// `Authorization: DPoP` with a valid proof (RFC 9449).
+    Dpop,
+}
+
 /// The verified token of the request. Put there by [`BearerLayer`](crate::BearerLayer).
 #[derive(Debug, Clone)]
 pub struct Authenticated {
     token: VerifiedToken,
     challenge: Arc<Challenge>,
+    scheme: AuthScheme,
 }
 
 impl Authenticated {
-    pub(crate) fn new(token: VerifiedToken, challenge: Arc<Challenge>) -> Self {
-        Self { token, challenge }
+    pub(crate) fn new(token: VerifiedToken, challenge: Arc<Challenge>, scheme: AuthScheme) -> Self {
+        Self {
+            token,
+            challenge,
+            scheme,
+        }
+    }
+
+    /// The scheme the request was authenticated with. The 403 of
+    /// [`require_scopes`](Self::require_scopes) puts `error="insufficient_scope"` on the
+    /// challenge of this scheme.
+    pub fn scheme(&self) -> AuthScheme {
+        self.scheme
     }
 
     /// The verified token.
@@ -33,12 +57,20 @@ impl Authenticated {
         {
             return Ok(());
         }
-        Err(BearerRejection {
+        Err(self.insufficient_scope(required))
+    }
+
+    /// A 403 `insufficient_scope` for this request's scheme, listing `required` in the `scope`
+    /// attribute (omitted when empty). For checks that
+    /// [`require_scopes`](Self::require_scopes) cannot express.
+    pub fn insufficient_scope(&self, required: &[&str]) -> BearerRejection {
+        BearerRejection {
             error: BearerError::InsufficientScope {
                 required: required.iter().map(|s| (*s).to_owned()).collect(),
             },
             challenge: self.challenge.clone(),
-        })
+            scheme: self.scheme,
+        }
     }
 }
 
@@ -77,6 +109,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Authenticated {
 pub struct BearerRejection {
     error: BearerError,
     challenge: Arc<Challenge>,
+    scheme: AuthScheme,
 }
 
 impl BearerRejection {
@@ -88,6 +121,6 @@ impl BearerRejection {
 
 impl IntoResponse for BearerRejection {
     fn into_response(self) -> Response {
-        self.challenge.response(&self.error)
+        self.challenge.response_for(&self.error, self.scheme)
     }
 }

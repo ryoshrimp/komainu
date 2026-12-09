@@ -9,8 +9,8 @@ use komainu_application::{
     RegistrationRequest, RegistrationService, TokenResponse,
 };
 use komainu_domain::{
-    AccessTokenFormat, ClientId, ClientKeys, ClientOrigin, ClientStatus, GrantStatus, OpaqueToken,
-    ResourceUri, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientOrigin, ClientStatus,
+    GrantStatus, OpaqueToken, ResourceUri, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::{Value, json};
 
@@ -297,6 +297,13 @@ fn unsupported_values_are_invalid_client_metadata() {
             json!({ "grant_types": ["authorization_code", "urn:ietf:params:oauth:grant-type:jwt-bearer"] }),
         ),
     ));
+    // Extension names are not registered (pre-authorized_code: see its own test).
+    for extra in [
+        json!({ "grant_types": ["authorization_code", "urn:example:grant"] }),
+        json!({ "token_endpoint_auth_method": "attest_jwt_client_auth" }),
+    ] {
+        assert_metadata_error(register(&service, with(extra)));
+    }
     // jwks and jwks_uri together.
     assert_metadata_error(register(
         &service,
@@ -613,6 +620,8 @@ mod software_statement {
             BTreeSet::from([common::register(
                 &fx,
                 RegisterClient {
+                    client_id: None,
+                    authorization_details_types: Vec::new(),
                     redirect_uris: vec![],
                     ..confidential(&[GrantType::JwtBearer])
                 },
@@ -964,6 +973,54 @@ mod software_statement {
 }
 
 #[test]
+fn pre_authorized_code_needs_credential_datasets() {
+    use komainu_application::{
+        BoxFuture, CredentialDatasetError, CredentialDatasetRequest, CredentialDatasets,
+    };
+    use std::sync::Arc;
+
+    struct Datasets;
+    impl CredentialDatasets for Datasets {
+        fn credential_configuration_ids(&self) -> Vec<String> {
+            vec!["identity_sd_jwt".to_owned()]
+        }
+
+        fn credential_identifiers<'a>(
+            &'a self,
+            _request: CredentialDatasetRequest<'a>,
+        ) -> BoxFuture<'a, Result<Vec<String>, CredentialDatasetError>> {
+            Box::pin(async { Ok(vec!["ds-1".to_owned()]) })
+        }
+    }
+
+    let body = json!({
+        "grant_types": ["urn:ietf:params:oauth:grant-type:pre-authorized_code"],
+        "response_types": []
+    });
+    let (_fx, service) = open_fixture();
+    assert_metadata_error(register(&service, body.clone()));
+
+    let config = config().with_registration(RegistrationPolicy::new(RegistrationMode::Open));
+    let fx = Fixture::with_env(
+        komainu_testkit::TestEnv::new(config).with_credential_datasets(Arc::new(Datasets)),
+    );
+    let service = RegistrationService::new(fx.env.deps.clone());
+    let info = register(&service, body).unwrap();
+    assert_eq!(
+        info.body["grant_types"],
+        json!(["urn:ietf:params:oauth:grant-type:pre-authorized_code"])
+    );
+    // `response_types` follows the grant types: `["code"]` needs `authorization_code`.
+    assert_metadata_error(register(
+        &service,
+        json!({
+            "grant_types": ["urn:ietf:params:oauth:grant-type:pre-authorized_code"],
+            "response_types": ["code"]
+        }),
+    ));
+}
+
+#[test]
 fn grants_are_deduplicated() {
     let (_fx, service) = open_fixture();
     let info = register(
@@ -1261,4 +1318,245 @@ fn private_use_redirect_uri_is_accepted_when_allowed() {
         json!({ "redirect_uris": ["com.example.app:/cb"], "token_endpoint_auth_method": "none" }),
     )
     .unwrap();
+}
+
+fn payment_config() -> komainu_application::ApplicationConfig {
+    let definition = |t: &str| komainu_application::AuthorizationDetailTypeDefinition {
+        detail_type: AuthorizationDetailType::try_new(t).unwrap(),
+        description: t.to_owned(),
+    };
+    config().with_authorization_details_types(vec![definition("payment"), definition("account")])
+}
+
+fn kind(t: &str) -> AuthorizationDetailType {
+    AuthorizationDetailType::try_new(t).unwrap()
+}
+
+#[test]
+fn authorization_details_types_are_registered_updated_and_returned() {
+    let (fx, service) = fixture_with(
+        RegistrationPolicy::new(RegistrationMode::Open),
+        payment_config(),
+    );
+
+    // Omitted: empty.
+    let plain = register(&service, minimal()).unwrap();
+    assert_eq!(plain.body["authorization_details_types"], json!([]));
+
+    let mut body = minimal();
+    body["authorization_details_types"] = json!(["payment", "account", "payment"]);
+    let info = register(&service, body).unwrap();
+    assert_eq!(
+        info.body["authorization_details_types"],
+        json!(["payment", "account"])
+    );
+    let id = client_id(&info);
+    let stored = fx.env.store.state().clients[&ClientId::try_new(id.clone()).unwrap()].clone();
+    assert_eq!(
+        stored.authorization_details_types,
+        [kind("payment"), kind("account")]
+    );
+    let read = read(&service, &id, &token(&info)).unwrap();
+    assert_eq!(
+        read.body["authorization_details_types"],
+        json!(["payment", "account"])
+    );
+
+    // The update replaces the whole metadata, so omitting the member clears it.
+    let updated = update(
+        &service,
+        &id,
+        &token(&info),
+        json!({
+            "client_id": id,
+            "redirect_uris": [REDIRECT],
+            "authorization_details_types": ["account"]
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        updated.body["authorization_details_types"],
+        json!(["account"])
+    );
+    let cleared = update(
+        &service,
+        &id,
+        &token(&updated),
+        json!({ "client_id": id, "redirect_uris": [REDIRECT] }),
+    )
+    .unwrap();
+    assert_eq!(cleared.body["authorization_details_types"], json!([]));
+}
+
+#[test]
+fn invalid_authorization_details_types_are_invalid_client_metadata() {
+    let (_fx, service) = fixture_with(
+        RegistrationPolicy::new(RegistrationMode::Open)
+            .with_allowed_authorization_details_types(vec![kind("payment")]),
+        payment_config(),
+    );
+    let with = |value: Value| {
+        let mut body = minimal();
+        body["authorization_details_types"] = value;
+        body
+    };
+    // Not supported by the server.
+    assert_metadata_error(register(&service, with(json!(["other"]))));
+    // Supported, but not allowed by the policy.
+    assert_metadata_error(register(&service, with(json!(["payment", "account"]))));
+    // Not an array of strings.
+    assert_metadata_error(register(&service, with(json!("payment"))));
+    assert_metadata_error(register(&service, with(json!([1]))));
+    assert_metadata_error(register(&service, with(json!([""]))));
+    register(&service, with(json!(["payment"]))).unwrap();
+
+    // More than 20 entries.
+    let (_fx, service) = open_fixture();
+    let many: Vec<String> = (0..21).map(|i| format!("t{i}")).collect();
+    assert_metadata_error(register(&service, with(json!(many))));
+
+    // The update validates the same way.
+    let (_fx, service) = fixture_with(
+        RegistrationPolicy::new(RegistrationMode::Open)
+            .with_allowed_authorization_details_types(vec![kind("payment")]),
+        payment_config(),
+    );
+    let info = register(&service, minimal()).unwrap();
+    let id = client_id(&info);
+    for value in [json!(["account"]), json!(["other"]), json!("payment")] {
+        let mut body = with(value);
+        body["client_id"] = json!(id);
+        assert_metadata_error(update(&service, &id, &token(&info), body));
+    }
+}
+
+#[test]
+fn require_pushed_authorization_requests_is_a_boolean_and_always_returned() {
+    let (fx, service) = open_fixture();
+    let with = |value: Value| {
+        let mut body = minimal();
+        body["require_pushed_authorization_requests"] = value;
+        body
+    };
+    let flag = |info: &ClientInformation| {
+        let id = ClientId::try_new(client_id(info)).unwrap();
+        fx.env.store.state().clients[&id].require_pushed_authorization_requests
+    };
+
+    // Omitted: false, and the response says so.
+    let omitted = register(&service, minimal()).unwrap();
+    assert_eq!(
+        omitted.body["require_pushed_authorization_requests"],
+        json!(false)
+    );
+    assert!(!flag(&omitted));
+
+    let off = register(&service, with(json!(false))).unwrap();
+    assert_eq!(
+        off.body["require_pushed_authorization_requests"],
+        json!(false)
+    );
+    assert!(!flag(&off));
+
+    let on = register(&service, with(json!(true))).unwrap();
+    assert_eq!(
+        on.body["require_pushed_authorization_requests"],
+        json!(true)
+    );
+    assert!(flag(&on));
+
+    // Read returns it; RFC 7592 update replaces it (an omitted member resets it to false).
+    let id = client_id(&on);
+    let read_back = read(&service, &id, &token(&on)).unwrap();
+    assert_eq!(
+        read_back.body["require_pushed_authorization_requests"],
+        json!(true)
+    );
+    let mut replacement = minimal();
+    replacement["client_id"] = json!(id);
+    let updated = update(&service, &id, &token(&on), replacement).unwrap();
+    assert_eq!(
+        updated.body["require_pushed_authorization_requests"],
+        json!(false)
+    );
+    assert!(!flag(&updated));
+    let mut replacement = with(json!(true));
+    replacement["client_id"] = json!(id);
+    let updated = update(&service, &id, &token(&updated), replacement).unwrap();
+    assert_eq!(
+        updated.body["require_pushed_authorization_requests"],
+        json!(true)
+    );
+    assert!(flag(&updated));
+
+    // Anything but a boolean is invalid_client_metadata, on register and on update.
+    for bad in [json!("true"), json!(1), json!(null), json!([true])] {
+        let result = register(&service, with(bad.clone()));
+        match result.unwrap_err() {
+            RegistrationError::Invalid { code, description } => {
+                assert_eq!(code, RegistrationErrorCode::InvalidClientMetadata);
+                assert!(
+                    description.contains("require_pushed_authorization_requests must be a boolean"),
+                    "{description}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        let mut replacement = with(bad);
+        replacement["client_id"] = json!(id);
+        assert_metadata_error(update(&service, &id, &token(&updated), replacement));
+    }
+}
+
+#[test]
+fn encrypted_introspection_members_are_ignored() {
+    use komainu_application::{IntrospectionRequest, SigningConfig};
+    use komainu_domain::{ClientUpdate, SigningPolicy};
+    let signing =
+        SigningConfig::new(vec![SigningAlgorithm::Rs256], SigningPolicy::default()).unwrap();
+    let env = komainu_testkit::TestEnv::new(
+        config().with_registration(RegistrationPolicy::new(RegistrationMode::Open)),
+    )
+    .with_jwks_fetcher(std::sync::Arc::new(
+        komainu_testkit::StaticJwksFetcher::new(),
+    ))
+    .with_signing(signing);
+    let fx = Fixture::with_env(env);
+    block_on(fx.env.deps.signing_keys.clone().unwrap().rotate_due(&ctx())).unwrap();
+    let service = RegistrationService::new(fx.env.deps.clone());
+    let info = register(
+        &service,
+        json!({
+            "redirect_uris": [REDIRECT],
+            "introspection_encrypted_response_alg": "ECDH-ES",
+            "introspection_encrypted_response_enc": "A256GCM",
+        }),
+    )
+    .unwrap();
+    assert!(
+        !info
+            .body
+            .contains_key("introspection_encrypted_response_alg")
+    );
+    let id = ClientId::try_new(client_id(&info)).unwrap();
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(view.introspection_encryption, None);
+    // Allow introspection afterwards: the JWT response is a plain JWS.
+    let update = ClientUpdate {
+        introspection_allowed: Some(true),
+        introspection_resources: Some(vec![ResourceUri::try_new("https://api.example").unwrap()]),
+        ..ClientUpdate::default()
+    };
+    block_on(fx.admin.update_client(&ctx(), &id, update)).unwrap();
+    let auth = ClientAuthentication::Basic {
+        client_id: client_id(&info),
+        secret: Secret::new(string(&info, "client_secret")),
+    };
+    let request = IntrospectionRequest {
+        token: Some("a".repeat(43)),
+        token_type_hint: None,
+        ..Default::default()
+    };
+    let signed = block_on(fx.token.introspect_jwt(&ctx(), auth, request)).unwrap();
+    assert_eq!(signed.jwt.matches('.').count(), 2, "{}", signed.jwt);
 }

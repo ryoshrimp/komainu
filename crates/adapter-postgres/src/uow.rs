@@ -3,10 +3,12 @@
 use komainu_application::{
     AccessTokenRepository, AuditLogRepository, AuthorizationCodeRepository,
     AuthorizationRequestRepository, BoxFuture, ClientRepository, ConsentRepository,
-    DeferredAuthorizationErrorRepository, GrantRepository, InitialAccessTokenRepository,
-    LoginSessionRepository, PurgeRepository, RefreshTokenRepository, SigningKeyRepository,
-    StoreError, SubjectMappingRepository, TrustedIssuerRepository, UnitOfWork, UnitOfWorkFactory,
-    UsedAssertionRepository, UserRepository,
+    CredentialSigningKeyRepository, DeferredAuthorizationErrorRepository, GrantRepository,
+    InitialAccessTokenRepository, LoginSessionRepository, PreAuthorizedCodeRepository,
+    PurgeRepository, PushedAuthorizationRequestRepository, RefreshTokenRepository,
+    ResourceServerRepository, SigningKeyRepository, StoreError, SubjectMappingRepository,
+    TrustedIssuerRepository, UnitOfWork, UnitOfWorkFactory, UsedAssertionRepository,
+    UserRepository,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -64,7 +66,13 @@ impl UnitOfWork for PgUnitOfWork {
     fn deferred_authorization_errors(&mut self) -> &mut dyn DeferredAuthorizationErrorRepository {
         self
     }
+    fn pushed_authorization_requests(&mut self) -> &mut dyn PushedAuthorizationRequestRepository {
+        self
+    }
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository {
+        self
+    }
+    fn pre_authorized_codes(&mut self) -> &mut dyn PreAuthorizedCodeRepository {
         self
     }
     fn consents(&mut self) -> &mut dyn ConsentRepository {
@@ -91,10 +99,16 @@ impl UnitOfWork for PgUnitOfWork {
     fn subject_mappings(&mut self) -> &mut dyn SubjectMappingRepository {
         self
     }
+    fn resource_servers(&mut self) -> &mut dyn ResourceServerRepository {
+        self
+    }
     fn used_assertions(&mut self) -> &mut dyn UsedAssertionRepository {
         self
     }
     fn signing_keys(&mut self) -> &mut dyn SigningKeyRepository {
+        self
+    }
+    fn credential_signing_keys(&mut self) -> &mut dyn CredentialSigningKeyRepository {
         self
     }
     fn purge(&mut self) -> &mut dyn PurgeRepository {

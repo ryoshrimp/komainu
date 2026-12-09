@@ -8,9 +8,15 @@ use std::time::Duration;
 
 use common::*;
 use komainu_jose::SigningKey;
-use komainu_resource_server::TokenVerifier;
+use komainu_jose::jwe::{
+    self, ContentEncryptionAlgorithm, DecryptionKey, EncryptOptions, EncryptionKey,
+    KeyManagementAlgorithm,
+};
 use komainu_resource_server::jwt::{
     Algorithm, BuildError, JwkSet, JwtVerifier, JwtVerifierBuilder, KeySource,
+};
+use komainu_resource_server::{
+    Confirmation, DEFAULT_MAX_ACCESS_TOKEN_LEN, TokenVerifier, VerifiedToken,
 };
 use serde_json::{Value, json};
 
@@ -422,4 +428,291 @@ async fn errors_do_not_contain_tokens() {
     let err = remote.verify(&t).await.unwrap_err();
     assert!(!err.to_string().contains(&token));
     assert!(!format!("{err:?}").contains(&token));
+}
+
+// ---- cnf ----
+
+/// RFC 7638 section 3.1.
+const RFC7638_JWK: &str = r#"{"kty":"RSA","n":"0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw","e":"AQAB","alg":"RS256","kid":"2011-04-29"}"#;
+const RFC7638_THUMBPRINT: &str = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs";
+/// A value of 43 characters of base64url that is also a valid thumbprint.
+const THUMBPRINT: &str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFA";
+const EC_JWK: &str = r#"{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}"#;
+
+async fn with_cnf(cnf: Option<Value>) -> Option<VerifiedToken> {
+    let es = es_key("es");
+    let v = verifier(&[&es], &[Algorithm::Es256]);
+    let claims = edit(|c| {
+        if let Some(cnf) = cnf {
+            c.insert("cnf".into(), cnf);
+        }
+    });
+    v.verify(&bearer(sign(&claims, &es))).await.unwrap()
+}
+
+async fn confirmation(cnf: Value) -> Option<Option<Confirmation>> {
+    with_cnf(Some(cnf)).await.map(|t| t.confirmation)
+}
+
+#[tokio::test]
+async fn cnf_is_read() {
+    assert_eq!(with_cnf(None).await.unwrap().confirmation, None);
+    assert_eq!(
+        confirmation(json!({"jkt": THUMBPRINT})).await,
+        Some(Some(Confirmation::Jkt(THUMBPRINT.into())))
+    );
+    let jwk: Value = serde_json::from_str(RFC7638_JWK).unwrap();
+    assert_eq!(
+        confirmation(json!({"jwk": jwk})).await,
+        Some(Some(Confirmation::Jkt(RFC7638_THUMBPRINT.into())))
+    );
+    assert_eq!(
+        confirmation(json!({"x5t#S256": THUMBPRINT, "kid": "x"})).await,
+        Some(Some(Confirmation::X5tS256(THUMBPRINT.into())))
+    );
+    for cnf in [json!({"jku": "https://k.example/jwks"}), json!({})] {
+        assert_eq!(
+            confirmation(cnf).await,
+            Some(Some(Confirmation::Unsupported))
+        );
+    }
+}
+
+#[tokio::test]
+async fn bad_cnf_makes_the_token_invalid() {
+    let mut private: Value = serde_json::from_str(EC_JWK).unwrap();
+    private["d"] = json!("AQAB");
+    let mut okp: Value = serde_json::from_str(EC_JWK).unwrap();
+    okp["kty"] = json!("OKP");
+    let cases = [
+        ("short jkt", json!({"jkt": "short"})),
+        ("string", json!("x")),
+        ("null", Value::Null),
+        (
+            "jkt and x5t",
+            json!({"jkt": THUMBPRINT, "x5t#S256": THUMBPRINT}),
+        ),
+        (
+            "jwk and jku",
+            json!({"jwk": serde_json::from_str::<Value>(EC_JWK).unwrap(), "jku": "https://k.example"}),
+        ),
+        ("private key", json!({"jwk": private})),
+        ("OKP", json!({"jwk": okp})),
+        ("jwk is not an object", json!({"jwk": "x"})),
+    ];
+    for (name, cnf) in cases {
+        assert_eq!(confirmation(cnf).await, None, "{name}");
+    }
+}
+
+// ---- authorization_details ----
+
+async fn with_authorization_details(value: Option<Value>) -> Option<VerifiedToken> {
+    let es = es_key("es");
+    let v = verifier(&[&es], &[Algorithm::Es256]);
+    let claims = edit(|c| {
+        if let Some(value) = value {
+            c.insert("authorization_details".into(), value);
+        }
+    });
+    v.verify(&bearer(sign(&claims, &es))).await.unwrap()
+}
+
+#[tokio::test]
+async fn authorization_details_are_read_in_order() {
+    let token = with_authorization_details(Some(json!([{"type": "b"}, {"type": "a", "x": 1}])))
+        .await
+        .unwrap();
+    let types: Vec<_> = token
+        .authorization_details
+        .iter()
+        .map(|d| &d["type"])
+        .collect();
+    assert_eq!(types, [&json!("b"), &json!("a")]);
+    let empty = with_authorization_details(Some(json!([]))).await.unwrap();
+    assert!(empty.authorization_details.is_empty());
+}
+
+#[tokio::test]
+async fn absent_authorization_details_are_empty() {
+    let token = with_authorization_details(None).await.unwrap();
+    assert!(token.authorization_details.is_empty());
+}
+
+#[tokio::test]
+async fn authorization_details_that_are_not_an_array_make_the_token_invalid() {
+    for value in [Value::Null, json!("x"), json!({"type": "a"}), json!(1)] {
+        assert!(
+            with_authorization_details(Some(value.clone()))
+                .await
+                .is_none(),
+            "{value}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_non_object_authorization_detail_makes_the_token_invalid() {
+    for value in [json!([{"type": "a"}, "x"]), json!([null]), json!([[]])] {
+        assert!(
+            with_authorization_details(Some(value.clone()))
+                .await
+                .is_none(),
+            "{value}"
+        );
+    }
+}
+
+// ---- encrypted access tokens ----
+
+fn recipient() -> (DecryptionKey, EncryptionKey) {
+    let key = DecryptionKey::generate_p256(KeyManagementAlgorithm::EcdhEs).unwrap();
+    let public = EncryptionKey::from_jwk(&key.public_jwk().to_string(), None).unwrap();
+    (key, public)
+}
+
+fn encrypt(plain: &str, key: &EncryptionKey, cty: Option<&str>) -> String {
+    jwe::encrypt(
+        plain.as_bytes(),
+        key,
+        ContentEncryptionAlgorithm::A128Gcm,
+        &EncryptOptions {
+            typ: None,
+            cty: cty.map(str::to_owned),
+            zip: None,
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn encrypted_access_tokens() {
+    let es = es_key("es");
+    let (private, public) = recipient();
+    let plain = sign(&claims(), &es);
+    let jwe_token = encrypt(&plain, &public, Some("JWT"));
+    assert_eq!(jwe_token.matches('.').count(), 4);
+
+    let without = verifier(&[&es], &[Algorithm::Es256]);
+    assert!(!accepted(&without, &jwe_token).await, "no keys");
+
+    let with = builder(&[&es], &[Algorithm::Es256])
+        .decryption_keys(vec![private])
+        .build()
+        .unwrap();
+    let expected = with.verify(&bearer(plain.clone())).await.unwrap();
+    assert!(expected.is_some());
+    let got = with.verify(&bearer(jwe_token.clone())).await.unwrap();
+    assert_eq!(got, expected);
+    assert!(
+        accepted(&with, &plain).await,
+        "a plain JWS is still accepted"
+    );
+    assert!(accepted(&with, &encrypt(&plain, &public, Some("jwt"))).await);
+
+    assert!(
+        !accepted(&with, &encrypt(&plain, &public, None)).await,
+        "no cty"
+    );
+    assert!(
+        !accepted(&with, &encrypt(&plain, &public, Some("JSON"))).await,
+        "other cty"
+    );
+    let (_, other) = recipient();
+    assert!(
+        !accepted(&with, &encrypt(&plain, &other, Some("JWT"))).await,
+        "other key"
+    );
+    let mut tampered = jwe_token.clone().into_bytes();
+    let last = tampered.len() - 2;
+    tampered[last] = if tampered[last] == b'A' { b'B' } else { b'A' };
+    assert!(!accepted(&with, &String::from_utf8(tampered).unwrap()).await);
+    let not_jwt = encrypt("not a jwt", &public, Some("JWT"));
+    assert!(!accepted(&with, &not_jwt).await);
+
+    let a256_only = builder(&[&es], &[Algorithm::Es256])
+        .decryption_keys(vec![recipient().0])
+        .decryption_enc([ContentEncryptionAlgorithm::A256Gcm])
+        .build()
+        .unwrap();
+    assert!(!accepted(&a256_only, &jwe_token).await, "enc not allowed");
+}
+
+#[tokio::test]
+async fn token_length_defaults_to_16384() {
+    assert_eq!(DEFAULT_MAX_ACCESS_TOKEN_LEN, 16384);
+    let es = es_key("es");
+    let v = verifier(&[&es], &[Algorithm::Es256]);
+    let sized = |len: usize| {
+        let mut c = claims();
+        c["pad"] = json!("a".repeat(len));
+        sign(&c, &es)
+    };
+    // About 12 KB of padding: base64url makes the token ~16 KB, under the limit.
+    let under = sized(12000);
+    assert!(under.len() < DEFAULT_MAX_ACCESS_TOKEN_LEN);
+    assert!(accepted(&v, &under).await);
+    let big = sized(16384);
+    assert!(big.len() > DEFAULT_MAX_ACCESS_TOKEN_LEN);
+    assert!(!accepted(&v, &big).await);
+}
+
+/// A signed token of exactly `target` bytes. The `pad` claim and the `kid` length set the size
+/// (base64url skips some sizes for a given `kid`).
+fn jws_of_len(target: usize) -> (SigningKey, String) {
+    for kid_len in 1..=8 {
+        let key = es_key(&"k".repeat(kid_len));
+        let sized = |pad: usize| {
+            let mut c = claims();
+            c["pad"] = json!("a".repeat(pad));
+            sign(&c, &key)
+        };
+        let (mut lo, mut hi) = (0, target);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if sized(mid).len() <= target {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let token = sized(lo);
+        if token.len() == target {
+            return (key, token);
+        }
+    }
+    panic!("no token of {target} bytes");
+}
+
+#[tokio::test]
+async fn the_default_limit_is_exactly_16384_bytes() {
+    let (key, at_limit) = jws_of_len(16384);
+    let v = verifier(&[&key], &[Algorithm::Es256]);
+    assert!(accepted(&v, &at_limit).await);
+
+    let (key, over) = jws_of_len(16385);
+    let v = verifier(&[&key], &[Algorithm::Es256]);
+    assert!(!accepted(&v, &over).await, "16385 bytes");
+    // The length is the only reason: with a larger limit the same token is accepted.
+    let relaxed = builder(&[&key], &[Algorithm::Es256])
+        .max_token_len(16385)
+        .build()
+        .unwrap();
+    assert!(accepted(&relaxed, &over).await);
+}
+
+#[tokio::test]
+async fn the_limit_applies_to_the_length_of_the_jwe() {
+    let es = es_key("es");
+    let (private, public) = recipient();
+    let jwe_token = encrypt(&sign(&claims(), &es), &public, Some("JWT"));
+    let with_limit = |len: usize| {
+        builder(&[&es], &[Algorithm::Es256])
+            .decryption_keys(vec![private.clone()])
+            .max_token_len(len)
+            .build()
+            .unwrap()
+    };
+    assert!(accepted(&with_limit(jwe_token.len()), &jwe_token).await);
+    assert!(!accepted(&with_limit(jwe_token.len() - 1), &jwe_token).await);
 }

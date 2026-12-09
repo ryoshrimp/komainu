@@ -1,0 +1,223 @@
+use super::*;
+
+#[test]
+fn example_file_is_valid() {
+    Jail::expect_with(|jail| {
+        jail.create_file("komainu.toml", EXAMPLE)?;
+        let config = load_validated(jail).expect("example config is valid");
+        assert_eq!(config.scopes.len(), 2);
+        assert_eq!(config.server.listen.port(), 8080);
+        Ok(())
+    });
+}
+
+#[test]
+fn non_string_database_url_is_reported() {
+    Jail::expect_with(|jail| {
+        jail.create_file(
+            "komainu.toml",
+            "[server]\npublic_base_url = \"https://a.example\"\n[database]\nurl = 123\n",
+        )?;
+        let error = load(None).expect_err("url = 123 is rejected").to_string();
+        assert!(error.contains("database.url"), "{error}");
+        assert!(error.contains("failed to deserialize secret"), "{error}");
+        Ok(())
+    });
+}
+
+#[test]
+fn environment_overrides_the_file() {
+    Jail::expect_with(|jail| {
+        jail.create_file("komainu.toml", EXAMPLE)?;
+        jail.set_env("KOMAINU_DATABASE__URL", "postgres://other/db");
+        let config = load_validated(jail).expect("valid");
+        assert_eq!(
+            config.database.url.expose_secret_ref(),
+            "postgres://other/db"
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn missing_required_items_are_rejected() {
+    Jail::expect_with(|_| {
+        let error = load(None)
+            .expect_err("required items are missing")
+            .to_string();
+        assert!(error.contains("database"), "{error}");
+        Ok(())
+    });
+}
+
+#[test]
+fn explicit_config_file_must_exist() {
+    let error = load(Some(Path::new("/nonexistent/komainu.toml"))).expect_err("missing");
+    assert!(error.to_string().contains("not found"));
+}
+
+#[test]
+fn http_public_base_url_needs_the_opt_in() {
+    Jail::expect_with(|jail| {
+        let file = EXAMPLE.replace("https://auth.example.com", "http://auth.example.com");
+        jail.create_file("komainu.toml", &file)?;
+        let error = load_validated(jail)
+            .expect_err("http is rejected")
+            .to_string();
+        assert!(error.contains("https"), "{error}");
+
+        let file = file.replace("allow_insecure_http = false", "allow_insecure_http = true");
+        jail.create_file("komainu.toml", &file)?;
+        load_validated(jail).expect("http is allowed with the opt-in");
+        Ok(())
+    });
+}
+
+#[test]
+fn content_security_policy_is_validated() {
+    Jail::expect_with(|jail| {
+        let file = EXAMPLE.replace(
+            "allow_insecure_http = false",
+            "allow_insecure_http = false\ncontent_security_policy = \"default-src 'none'; frame-ancestors *\"",
+        );
+        jail.create_file("komainu.toml", &file)?;
+        let error = load_validated(jail).expect_err("rejected").to_string();
+        assert!(error.contains("server.content_security_policy"), "{error}");
+
+        let file = EXAMPLE.replace(
+            "allow_insecure_http = false",
+            "allow_insecure_http = false\ncontent_security_policy = \"default-src 'none'\"",
+        );
+        jail.create_file("komainu.toml", &file)?;
+        load_validated(jail).expect("valid");
+        Ok(())
+    });
+}
+
+#[test]
+fn trailing_slash_is_removed() {
+    Jail::expect_with(|jail| {
+        let file = EXAMPLE.replace("https://auth.example.com", "https://auth.example.com/");
+        jail.create_file("komainu.toml", &file)?;
+        let config = load_validated(jail).expect("valid");
+        assert_eq!(config.server.public_base_url, "https://auth.example.com");
+        Ok(())
+    });
+}
+
+#[test]
+fn zero_values_and_equal_listeners_are_rejected() {
+    Jail::expect_with(|jail| {
+        let file = EXAMPLE.replace("ttl_secs = 28800", "ttl_secs = 0");
+        jail.create_file("komainu.toml", &file)?;
+        assert!(load_validated(jail).is_err());
+
+        let file = EXAMPLE.replace("127.0.0.1:9090", "0.0.0.0:8080");
+        jail.create_file("komainu.toml", &file)?;
+        assert!(load_validated(jail).is_err());
+        Ok(())
+    });
+}
+
+#[test]
+fn debug_output_hides_the_database_url() {
+    Jail::expect_with(|jail| {
+        let file = EXAMPLE.replace("komainu:komainu@", "komainu:hunter2-password@");
+        jail.create_file("komainu.toml", &file)?;
+        let config = load_validated(jail).expect("valid");
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("hunter2-password"), "{debug}");
+        assert!(debug.contains("[REDACTED]"), "{debug}");
+        Ok(())
+    });
+}
+
+#[test]
+fn duration_settings_are_limited_to_100_years() {
+    let over_secs = MAX_DURATION_SECS + 1;
+    let over_days = MAX_DURATION_DAYS + 1;
+    let cases: [(&str, &str, u64, u64); 11] = [
+        (
+            "server",
+            "shutdown_timeout_secs",
+            over_secs,
+            MAX_DURATION_SECS,
+        ),
+        (
+            "database",
+            "acquire_timeout_secs",
+            over_secs,
+            MAX_DURATION_SECS,
+        ),
+        ("session", "ttl_secs", over_secs, MAX_DURATION_SECS),
+        (
+            "oauth",
+            "authorization_code_ttl_secs",
+            over_secs,
+            MAX_DURATION_SECS,
+        ),
+        (
+            "oauth",
+            "access_token_ttl_secs",
+            over_secs,
+            MAX_DURATION_SECS,
+        ),
+        (
+            "oauth",
+            "refresh_token_ttl_secs",
+            over_secs,
+            MAX_DURATION_SECS,
+        ),
+        (
+            "oauth",
+            "refresh_token_max_lifetime_secs",
+            over_secs,
+            MAX_DURATION_SECS,
+        ),
+        (
+            "oauth",
+            "authorization_request_ttl_secs",
+            over_secs,
+            MAX_DURATION_SECS,
+        ),
+        ("cleanup", "interval_secs", over_secs, MAX_DURATION_SECS),
+        ("cleanup", "grace_secs", over_secs, MAX_DURATION_SECS),
+        (
+            "cleanup",
+            "audit_retention_days",
+            over_days,
+            MAX_DURATION_DAYS,
+        ),
+    ];
+    for (section, key, over, limit) in cases {
+        let header = format!("[{section}]");
+        let header = header.as_str();
+        let name = format!("{section}.{key}");
+        let bad = set_value(header, key, over);
+        let text = load_text(&bad).expect_err(&name).to_string();
+        assert!(
+            text.contains(&format!("{name} must be {limit} or less")),
+            "{text}"
+        );
+        let ok = set_value(header, key, limit);
+        load_text(&ok).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+
+    let name = "registration.unused_client_ttl_secs";
+    let bad = appended(
+        "[registration]",
+        &format!("unused_client_ttl_secs = {over_secs}"),
+    );
+    let text = load_text(&bad).expect_err(name).to_string();
+    assert!(
+        text.contains(&format!("{name} must be {MAX_DURATION_SECS} or less")),
+        "{text}"
+    );
+    for value in [0, MAX_DURATION_SECS] {
+        let ok = appended(
+            "[registration]",
+            &format!("unused_client_ttl_secs = {value}"),
+        );
+        load_text(&ok).unwrap_or_else(|e| panic!("{name} = {value}: {e}"));
+    }
+}

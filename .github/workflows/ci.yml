@@ -7,7 +7,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   changes:
@@ -61,6 +60,10 @@ jobs:
       - run: cargo clippy -p komainu-resource-server --all-targets --features jwt -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features introspection -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --all-features -- -D warnings
+      - run: cargo clippy -p komainu-vci --all-targets -- -D warnings
+      - run: cargo clippy -p komainu --all-targets --features vci -- -D warnings
+      - run: cargo clippy -p komainu --all-targets --no-default-features --features vci -- -D warnings
+      - run: cargo clippy -p komainu --all-targets --all-features -- -D warnings
       - name: komainu-resource-server without features depends on neither reqwest nor komainu-jose
         run: |
           deps=$(cargo tree -p komainu-resource-server -e normal --prefix none)
@@ -69,6 +72,48 @@ jobs:
         run: |
           deps=$(cargo tree -p komainu-resource-server -e normal --prefix none --features introspection)
           if grep -E '^komainu-jose ' <<<"$deps"; then exit 1; fi
+      - name: komainu-vci depends on no komainu crate other than komainu-jose and komainu-sd-jwt, and not on reqwest, sqlx, axum or qrcode
+        run: |
+          set -o pipefail
+          deps=$(cargo tree -p komainu-vci -e normal --prefix none | tail -n +2)
+          if grep -vE '^(komainu-jose|komainu-sd-jwt) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|sqlx|axum) '; then exit 1; fi
+          if grep -E '^qrcode ' <<<"$deps"; then exit 1; fi
+      - name: komainu-vci with qr, mdoc and status-list depends on no komainu crate other than komainu-jose, komainu-sd-jwt, komainu-mdoc, komainu-cose and komainu-status-list, and not on reqwest, sqlx or axum
+        run: |
+          set -o pipefail
+          deps=$(cargo tree -p komainu-vci -e normal --prefix none --features qr,mdoc,status-list | tail -n +2)
+          if grep -vE '^(komainu-jose|komainu-sd-jwt|komainu-mdoc|komainu-cose|komainu-status-list) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|sqlx|axum) '; then exit 1; fi
+      - run: cargo clippy -p komainu-vci --all-targets --all-features -- -D warnings
+      - run: cargo clippy -p komainu-status-list --all-targets --all-features -- -D warnings
+      - name: komainu-status-list depends on no komainu crate other than komainu-jose and komainu-cose and not on reqwest or axum
+        run: |
+          set -o pipefail
+          deps=$(cargo tree -p komainu-status-list -e normal --prefix none | tail -n +2)
+          if grep -vE '^(komainu-jose|komainu-cose) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|axum) '; then exit 1; fi
+      - name: komainu-status-list with all features depends on no komainu crate other than komainu-jose and komainu-cose and not on reqwest, sqlx or axum
+        run: |
+          set -o pipefail
+          deps=$(cargo tree -p komainu-status-list -e normal --prefix none --all-features | tail -n +2)
+          if grep -vE '^(komainu-jose|komainu-cose) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|sqlx|axum) '; then exit 1; fi
+      - run: cargo clippy -p komainu-vc-postgres --all-targets --features vci -- -D warnings
+      - run: cargo clippy -p komainu-vc-postgres --all-targets --features status-list -- -D warnings
+      - name: komainu-vc-postgres with all features depends on no komainu crate other than komainu-vci, komainu-status-list, komainu-jose, komainu-sd-jwt and komainu-cose, and not on reqwest or axum
+        run: |
+          set -o pipefail
+          deps=$(cargo tree -p komainu-vc-postgres -e normal --prefix none --all-features | tail -n +2)
+          if grep -vE '^(komainu-vci|komainu-status-list|komainu-jose|komainu-sd-jwt|komainu-cose) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|axum) '; then exit 1; fi
+      - run: cargo clippy -p komainu-vc-http --all-targets -- -D warnings
+      - run: cargo clippy -p komainu-vc-http --all-targets --all-features -- -D warnings
+      - name: komainu-vc-http with all features depends on no komainu crate other than komainu-vci, komainu-resource-server, komainu-status-list, komainu-jose, komainu-sd-jwt and komainu-cose, and not on reqwest or sqlx
+        run: |
+          set -o pipefail
+          deps=$(cargo tree -p komainu-vc-http -e normal --prefix none --all-features | tail -n +2)
+          if grep -vE '^(komainu-vci|komainu-resource-server|komainu-status-list|komainu-jose|komainu-sd-jwt|komainu-cose) ' <<<"$deps" | grep -E '^(komainu-[a-z-]+|reqwest|sqlx) '; then exit 1; fi
+      - name: komainu-application depends on no komainu crate other than komainu-domain and komainu-jose
+        run: |
+          set -o pipefail
+          deps=$(cargo tree -p komainu-application -e normal --prefix none | tail -n +2)
+          if grep -vE '^(komainu-domain|komainu-jose) ' <<<"$deps" | grep -E '^komainu-[a-z-]+ '; then exit 1; fi
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
   test:
@@ -101,6 +146,20 @@ jobs:
       - run: cargo test -p komainu --no-default-features --features http,std --test builder
       - run: cargo test -p komainu-resource-server
       - run: cargo test -p komainu-resource-server --all-features
+      - run: cargo test -p komainu-vci
+      - run: cargo test -p komainu-vci --all-features
+      - run: cargo test -p komainu-status-list
+      - run: cargo test -p komainu-status-list --all-features
+      - run: cargo test -p komainu-vc-http
+      - run: cargo test -p komainu-vc-http --all-features
+      - run: cargo test -p komainu --features vci
+      - run: cargo test -p komainu --features mdoc,test-util
+      - run: cargo test -p komainu --no-default-features --features http,std,test-util --test wallet_attestation
+      - run: cargo check -p komainu --features status-list
+      - run: cargo check -p komainu --no-default-features --features vci
+      - run: cargo test -p komainu --no-default-features --features vci --test vci_minimal
+      - run: cargo check -p komainu-vc-postgres --features vci
+      - run: cargo check -p komainu-vc-postgres --features status-list
 
   check:
     needs: [base-branch, lint, test, features, site]

@@ -1,7 +1,9 @@
 //! Reading the introspection response (RFC 7662 §2.2) and mapping it to a `VerifiedToken`.
 
-use crate::VerifiedToken;
+use crate::confirmation::parse_cnf;
 use crate::scope::parse_scope;
+use crate::verifier::parse_authorization_details;
+use crate::{Confirmation, VerifiedToken};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
@@ -57,9 +59,11 @@ pub(crate) fn to_verified(
     now: OffsetDateTime,
     leeway: time::Duration,
 ) -> Option<VerifiedToken> {
+    let mut dpop = false;
     if let Some(token_type) = members.get("token_type") {
         match token_type {
             Value::String(t) if t.eq_ignore_ascii_case("Bearer") => {}
+            Value::String(t) if t.eq_ignore_ascii_case("DPoP") => dpop = true,
             _ => return None,
         }
     }
@@ -76,9 +80,22 @@ pub(crate) fn to_verified(
     if now >= expires_at.checked_add(leeway)? {
         return None;
     }
-    let token = VerifiedToken::new(client_id, scopes, audiences, expires_at);
-    Some(match subject {
-        Some(sub) => token.with_subject(sub),
-        None => token,
-    })
+    let confirmation = match members.get("cnf") {
+        None => None,
+        Some(value) => Some(parse_cnf(value, None).ok()?),
+    };
+    // A DPoP token is bound to a key, so it must say which one.
+    if dpop && !matches!(confirmation, Some(Confirmation::Jkt(_))) {
+        return None;
+    }
+    let authorization_details = parse_authorization_details(members.get("authorization_details"))?;
+    let mut token = VerifiedToken::new(client_id, scopes, audiences, expires_at)
+        .with_authorization_details(authorization_details);
+    if let Some(sub) = subject {
+        token = token.with_subject(sub);
+    }
+    if let Some(confirmation) = confirmation {
+        token = token.with_confirmation(confirmation);
+    }
+    Some(token)
 }

@@ -2,9 +2,14 @@
 
 mod access_token;
 mod client;
+pub(crate) mod credential_data;
+pub(crate) mod credential_key;
+pub(crate) mod credential_offer;
+pub(crate) mod credential_status;
 mod issuer;
 pub(crate) mod key;
 mod output;
+mod resource_server;
 mod user;
 
 use std::path::PathBuf;
@@ -44,9 +49,24 @@ pub enum Command {
     /// Manage trusted external assertion issuers.
     #[command(subcommand)]
     Issuer(issuer::IssuerCommand),
+    /// Manage the resource servers that tokens are encrypted for.
+    #[command(subcommand)]
+    ResourceServer(resource_server::ResourceServerCommand),
     /// Manage the authorization server's signing keys.
     #[command(subcommand)]
     Key(key::KeyCommand),
+    /// Manage the keys and certificates that sign Credentials (mdoc and SD-JWT VC).
+    #[command(subcommand)]
+    CredentialKey(credential_key::CredentialKeyCommand),
+    /// Manage the claims stored for Credentials.
+    #[command(subcommand)]
+    CredentialData(credential_data::CredentialDataCommand),
+    /// Make Credential Offers.
+    #[command(subcommand)]
+    CredentialOffer(credential_offer::CredentialOfferCommand),
+    /// List the Status List entries of a user's Credentials and change their status.
+    #[command(subcommand)]
+    CredentialStatus(credential_status::CredentialStatusCommand),
     /// Manage initial access tokens for dynamic client registration.
     #[command(subcommand)]
     AccessToken(access_token::AccessTokenCommand),
@@ -58,6 +78,7 @@ pub enum AdminCommand {
     Client(client::ClientCommand),
     User(user::UserCommand),
     Issuer(issuer::IssuerCommand),
+    ResourceServer(resource_server::ResourceServerCommand),
     AccessToken(access_token::AccessTokenCommand),
 }
 
@@ -67,6 +88,7 @@ pub(crate) async fn run_admin(admin: &AdminService, command: AdminCommand) -> Re
         AdminCommand::Client(command) => client::run(admin, command).await,
         AdminCommand::User(command) => user::run(admin, command).await,
         AdminCommand::Issuer(command) => issuer::run(admin, command).await,
+        AdminCommand::ResourceServer(command) => resource_server::run(admin, command).await,
         AdminCommand::AccessToken(command) => access_token::run(admin, command).await,
     }
 }
@@ -76,6 +98,7 @@ fn admin_exit(error: AdminError) -> Exit {
     match error {
         AdminError::Invalid(error) => Exit::usage(error),
         error @ (AdminError::UnknownScope(_)
+        | AdminError::UnsupportedAuthorizationDetailsType(_)
         | AdminError::PublicClientsDisabled
         | AdminError::AuthMethodDisabled(_)
         | AdminError::GrantTypeDisabled(_)

@@ -44,6 +44,8 @@ async fn serves_the_document_with_headers() {
         "token_endpoint": "https://auth.example.com/token",
         "revocation_endpoint": "https://auth.example.com/revoke",
         "introspection_endpoint": "https://auth.example.com/introspect",
+        "pushed_authorization_request_endpoint": "https://auth.example.com/par",
+        "require_pushed_authorization_requests": false,
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
         "grant_types_supported": [
@@ -60,6 +62,7 @@ async fn serves_the_document_with_headers() {
         "introspection_endpoint_auth_signing_alg_values_supported": ["RS256", "ES256"],
         "code_challenge_methods_supported": ["S256"],
         "authorization_response_iss_parameter_supported": true,
+        "dpop_signing_alg_values_supported": ["ES256", "RS256"],
         "scopes_supported": ["read", "write"]
     });
     assert_eq!(json_body(&reply.body), expected);
@@ -118,6 +121,37 @@ async fn scopes_key_is_absent_without_scopes() {
     );
     let body = json_body(&harness.send(get(PATH, "")).await.body);
     assert!(body.get("scopes_supported").is_none());
+}
+
+#[tokio::test]
+async fn authorization_details_types_are_published_only_when_supported() {
+    use komainu_application::AuthorizationDetailTypeDefinition;
+    use komainu_domain::AuthorizationDetailType;
+
+    let harness = Harness::new();
+    let body = json_body(&harness.send(get(PATH, "")).await.body);
+    assert!(body.get("authorization_details_types_supported").is_none());
+
+    let definition = |name: &str| AuthorizationDetailTypeDefinition {
+        detail_type: AuthorizationDetailType::try_new(name).unwrap(),
+        description: "A type".to_owned(),
+    };
+    let harness = Harness::from_config(
+        TestEnv::new(
+            app_config()
+                .with_authorization_details_types(vec![definition("payment"), definition("file")]),
+        ),
+        HttpConfig::new(common::BASE).unwrap(),
+    );
+    let body = json_body(&harness.send(get(PATH, "")).await.body);
+    assert_eq!(
+        body["authorization_details_types_supported"],
+        json!(["payment", "file"])
+    );
+    assert_eq!(
+        serde_json::to_value(harness.state.metadata()).unwrap(),
+        body
+    );
 }
 
 #[tokio::test]
@@ -521,4 +555,18 @@ mod config {
         };
         assert_eq!(strip(a), strip(b));
     }
+}
+
+#[tokio::test]
+async fn par_requirement_is_published_from_the_configuration() {
+    let harness = Harness::from_config(
+        TestEnv::new(app_config().with_require_pushed_authorization_requests(true)),
+        HttpConfig::new(common::BASE).unwrap(),
+    );
+    let body = json_body(&harness.send(get(PATH, "")).await.body);
+    assert_eq!(body["require_pushed_authorization_requests"], true);
+    assert_eq!(
+        body["pushed_authorization_request_endpoint"],
+        "https://auth.example.com/par"
+    );
 }

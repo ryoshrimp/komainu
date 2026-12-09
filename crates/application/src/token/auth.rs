@@ -1,8 +1,11 @@
 //! The client authentication methods of `/token` and `/revoke`, as registered handlers.
 
-use komainu_domain::{Client, TokenEndpointAuthMethod};
+use std::sync::Arc;
+
+use komainu_domain::{Client, Jkt, TokenEndpointAuthMethod};
 use komainu_jose::Algorithm;
 
+use super::extension::{ExtensionAuth, ExtensionClientAuth};
 use super::{ClientAuthentication, Endpoint, TokenError, TokenService};
 use crate::config::ApplicationConfig;
 use crate::context::RequestContext;
@@ -11,6 +14,15 @@ use crate::port::{BoxFuture, UnitOfWork};
 /// The request's unit of work and the authenticated client.
 pub(crate) type Authenticated = (Box<dyn UnitOfWork>, Client);
 
+/// What `authenticate_client` returns.
+pub(crate) struct AuthenticatedClient {
+    pub(crate) uow: Box<dyn UnitOfWork>,
+    pub(crate) client: Client,
+    /// The key an extension client authentication proved for the client instance. `None` for
+    /// the built-in methods.
+    pub(crate) instance_key: Option<Jkt>,
+}
+
 /// How the client presented its credentials. `None` when it presented none.
 pub(crate) fn presented_method(auth: &ClientAuthentication) -> Option<TokenEndpointAuthMethod> {
     match auth {
@@ -18,7 +30,7 @@ pub(crate) fn presented_method(auth: &ClientAuthentication) -> Option<TokenEndpo
         ClientAuthentication::Post { .. } => Some(TokenEndpointAuthMethod::ClientSecretPost),
         ClientAuthentication::PublicId { .. } => Some(TokenEndpointAuthMethod::None),
         ClientAuthentication::Assertion { .. } => Some(TokenEndpointAuthMethod::PrivateKeyJwt),
-        ClientAuthentication::None => None,
+        ClientAuthentication::Extension(_) | ClientAuthentication::None => None,
     }
 }
 
@@ -47,6 +59,8 @@ pub(crate) trait ClientAuthMethod: Send + Sync {
 
 pub(crate) struct AuthMethodRegistry {
     methods: Vec<Box<dyn ClientAuthMethod>>,
+    /// Extension methods are chosen by `identify`, not by `presented_method`.
+    extensions: Vec<ExtensionAuth>,
 }
 
 impl AuthMethodRegistry {
@@ -64,18 +78,35 @@ impl AuthMethodRegistry {
                 .into_iter()
                 .filter(|m| !config.disabled_auth_methods.contains(&m.method()))
                 .collect(),
+            extensions: Vec::new(),
         }
     }
 
-    pub(crate) fn find(&self, method: TokenEndpointAuthMethod) -> Option<&dyn ClientAuthMethod> {
+    /// Adds the methods the library user registered.
+    pub(crate) fn with_extensions(mut self, methods: &[Arc<dyn ExtensionClientAuth>]) -> Self {
+        self.extensions = methods
+            .iter()
+            .filter_map(|m| ExtensionAuth::new(Arc::clone(m)))
+            .collect();
+        self
+    }
+
+    /// The registered extension methods, in registration order.
+    pub(crate) fn extensions(&self) -> &[ExtensionAuth] {
+        &self.extensions
+    }
+
+    /// Built-in methods only. Extensions are found with `extensions`.
+    pub(crate) fn find(&self, method: &TokenEndpointAuthMethod) -> Option<&dyn ClientAuthMethod> {
         self.methods
             .iter()
-            .find(|m| m.method() == method)
+            .find(|m| m.method() == *method)
             .map(|m| &**m)
     }
 
     /// Registered and available methods, in registration order.
     pub(crate) fn available(&self, config: &ApplicationConfig) -> Vec<TokenEndpointAuthMethod> {
+        // Built-in only: `ServerCapabilities::with_extensions` appends the extensions.
         self.methods
             .iter()
             .filter(|m| m.is_available(config))
@@ -102,7 +133,7 @@ impl AuthMethodRegistry {
         reason = "only the tests use it; authentication goes through `find`"
     )]
     pub(crate) fn is_registered(&self, method: TokenEndpointAuthMethod) -> bool {
-        self.find(method).is_some()
+        self.find(&method).is_some() || self.extensions.iter().any(|e| e.method() == method)
     }
 }
 
@@ -126,9 +157,9 @@ impl ClientAuthMethod for ClientSecretBasic {
         service: &'a TokenService,
         ctx: &'a RequestContext,
         auth: &'a ClientAuthentication,
-        _endpoint: Endpoint,
+        endpoint: Endpoint,
     ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
-        Box::pin(service.authenticate_presented(ctx, auth))
+        Box::pin(service.authenticate_presented(ctx, auth, endpoint))
     }
 }
 
@@ -147,9 +178,9 @@ impl ClientAuthMethod for ClientSecretPost {
         service: &'a TokenService,
         ctx: &'a RequestContext,
         auth: &'a ClientAuthentication,
-        _endpoint: Endpoint,
+        endpoint: Endpoint,
     ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
-        Box::pin(service.authenticate_presented(ctx, auth))
+        Box::pin(service.authenticate_presented(ctx, auth, endpoint))
     }
 }
 
@@ -168,9 +199,9 @@ impl ClientAuthMethod for PublicNone {
         service: &'a TokenService,
         ctx: &'a RequestContext,
         auth: &'a ClientAuthentication,
-        _endpoint: Endpoint,
+        endpoint: Endpoint,
     ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
-        Box::pin(service.authenticate_presented(ctx, auth))
+        Box::pin(service.authenticate_presented(ctx, auth, endpoint))
     }
 }
 

@@ -1,6 +1,7 @@
 //! Shared helpers: a PostgreSQL container and record fixtures.
 #![allow(dead_code)]
 
+use komainu_domain::AuthorizationDetails;
 use std::collections::BTreeSet;
 
 use komainu_adapter_postgres::{PgStoreConfig, PgUnitOfWorkFactory, connect, migrate};
@@ -71,6 +72,7 @@ pub fn uri(s: &str) -> RedirectUri {
 
 pub fn client_record(id: &str) -> ClientRecord {
     ClientRecord {
+        dpop_bound_access_tokens: false,
         id: cid(id),
         name: ClientName::try_new(format!("Client {id}")).unwrap(),
         client_type: ClientType::Confidential,
@@ -86,10 +88,13 @@ pub fn client_record(id: &str) -> ClientRecord {
         frame_ancestors: Vec::new(),
         access_token_format: AccessTokenFormat::Opaque,
         access_token_audiences: Vec::new(),
+        authorization_details_types: Vec::new(),
         access_token_signing_alg: SigningAlgorithm::Rs256,
         introspection_allowed: false,
         introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_encryption: None,
         introspection_resources: Vec::new(),
+        require_pushed_authorization_requests: false,
         status: ClientStatus::Active,
         origin: ClientOrigin::Admin,
         registration_metadata: None,
@@ -124,6 +129,8 @@ pub fn grant_record(n: u128, client: &str) -> GrantRecord {
         subject: Some(subject("alice")),
         scope: scope("read"),
         resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        issuer_state: None,
         origin: GrantOrigin::AuthorizationCode { code_hash: hash(1) },
         status: GrantStatus::Active,
         created_at: t(0),

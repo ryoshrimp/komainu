@@ -822,3 +822,220 @@ async fn reused_code_challenge_redirects_with_invalid_request() {
     assert_eq!(query_param(location, "state").as_deref(), Some("xyz"));
     assert_eq!(query_param(location, "iss").as_deref(), Some(BASE));
 }
+
+/// A harness whose server supports the `payment` type, and a client that may use it.
+async fn details_setup() -> (Harness, Registered) {
+    use komainu_application::AuthorizationDetailTypeDefinition;
+    use komainu_domain::{AuthorizationDetailType, ClientUpdate};
+
+    let env = komainu_testkit::TestEnv::new(app_config().with_authorization_details_types(vec![
+        AuthorizationDetailTypeDefinition {
+            detail_type: AuthorizationDetailType::try_new("payment").unwrap(),
+            description: "Make a payment".to_owned(),
+        },
+    ]));
+    let config = komainu_http::HttpConfig::new(BASE)
+        .unwrap()
+        .with_cookie_secure(false)
+        .with_csrf_cookie_ttl(env.deps.config.authorization_request_ttl);
+    let h = Harness::from_config(env, config);
+    let client = setup(&h).await;
+    h.admin
+        .update_client(
+            &ctx(),
+            &komainu_domain::ClientId::try_new(client.id()).unwrap(),
+            ClientUpdate {
+                authorization_details_types: Some(vec![
+                    AuthorizationDetailType::try_new("payment").unwrap(),
+                ]),
+                ..ClientUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
+    (h, client)
+}
+
+fn details_param(json: &str) -> String {
+    format!(
+        "&authorization_details={}",
+        form_urlencoded::byte_serialize(json.as_bytes()).collect::<String>()
+    )
+}
+
+async fn consent_page(h: &Harness, client: &Registered, extra: &str) -> Reply {
+    let reply = h.send(get(&authorize_uri(&client.id(), extra), "")).await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    let request_id = query_param(reply.location(), "request_id").expect("request_id");
+    let csrf = reply.cookie_value("komainu_csrf").expect("csrf cookie");
+    let s = Started { request_id, csrf };
+    let csrf_cookie = format!("komainu_csrf={}", s.csrf);
+    let login = h
+        .send(post_form("/login", &csrf_cookie, &login_body(&s, PASSWORD)))
+        .await;
+    let session = login.cookie_value("komainu_session").unwrap();
+    h.send(get(
+        &format!("/authorize/resume?request_id={}", s.request_id),
+        &format!("{csrf_cookie}; komainu_session={session}"),
+    ))
+    .await
+}
+
+#[tokio::test]
+async fn consent_screen_shows_the_authorization_details() {
+    let (h, client) = details_setup().await;
+    let json = r#"[{"type":"payment","actions":["initiate"]}]"#;
+    let consent = consent_page(&h, &client, &details_param(json)).await;
+    assert_eq!(consent.status, StatusCode::OK);
+    assert!(consent.body.contains("Make a payment"), "{}", consent.body);
+    assert!(consent.body.contains("<pre>"));
+    assert!(consent.body.contains("initiate"));
+}
+
+#[tokio::test]
+async fn consent_screen_escapes_the_authorization_details() {
+    let (h, client) = details_setup().await;
+    let json = r#"[{"type":"payment","note":"<script>alert(1)</script>"}]"#;
+    let consent = consent_page(&h, &client, &details_param(json)).await;
+    assert_eq!(consent.status, StatusCode::OK);
+    assert!(
+        consent.body.contains("&#60;script&#62;"),
+        "{}",
+        consent.body
+    );
+    assert!(!consent.body.contains("<script>"));
+}
+
+#[tokio::test]
+async fn invalid_authorization_details_redirects_with_the_error() {
+    let (h, client) = details_setup().await;
+    let (_, s) = start(&h, &client).await;
+    let csrf_cookie = format!("komainu_csrf={}", s.csrf);
+    let login = h
+        .send(post_form("/login", &csrf_cookie, &login_body(&s, PASSWORD)))
+        .await;
+    let cookies = format!(
+        "{csrf_cookie}; komainu_session={}",
+        login.cookie_value("komainu_session").unwrap()
+    );
+    let reply = h
+        .send(get(
+            &authorize_uri(&client.id(), &details_param("[]")),
+            &cookies,
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(
+        query_param(reply.location(), "error").as_deref(),
+        Some("invalid_authorization_details")
+    );
+    assert_eq!(
+        query_param(reply.location(), "error_description").as_deref(),
+        Some("authorization_details must not be empty")
+    );
+}
+
+#[tokio::test]
+async fn malformed_dpop_jkt_redirects_with_invalid_request() {
+    let h = Harness::new();
+    let client = setup(&h).await;
+    let cookies = session_cookies(&h, &client).await;
+    for extra in ["&dpop_jkt=short", "&dpop_jkt=a&dpop_jkt=b"] {
+        let reply = h
+            .send(get(&authorize_uri(&client.id(), extra), &cookies))
+            .await;
+        let location = reply.location();
+        assert!(
+            location.starts_with("https://app.example/cb?"),
+            "{location}"
+        );
+        assert_eq!(
+            query_param(location, "error").as_deref(),
+            Some("invalid_request")
+        );
+    }
+}
+
+/// Datasets that accept `issuer_state` `good` only (OID4VCI 1.0 section 5.1.3).
+struct IssuerStateDatasets;
+
+impl komainu_application::CredentialDatasets for IssuerStateDatasets {
+    fn credential_configuration_ids(&self) -> Vec<String> {
+        vec!["identity_sd_jwt".to_owned()]
+    }
+
+    fn credential_identifiers<'a>(
+        &'a self,
+        _request: komainu_application::CredentialDatasetRequest<'a>,
+    ) -> komainu_application::BoxFuture<
+        'a,
+        Result<Vec<String>, komainu_application::CredentialDatasetError>,
+    > {
+        Box::pin(async { Ok(vec!["ds-1".to_owned()]) })
+    }
+
+    fn accept_issuer_state<'a>(
+        &'a self,
+        request: komainu_application::IssuerStateRequest<'a>,
+    ) -> komainu_application::BoxFuture<'a, Result<bool, komainu_application::CredentialDatasetError>>
+    {
+        let accepted = request.issuer_state == "good";
+        Box::pin(async move { Ok(accepted) })
+    }
+}
+
+/// F-9 / F-10: `/authorize` passes `issuer_state` to the port; a rejected value is an
+/// `invalid_request` redirect (deferred until login), an accepted one reaches consent.
+#[tokio::test]
+async fn issuer_state_is_checked_by_the_port() {
+    let env = komainu_testkit::TestEnv::new(app_config())
+        .with_credential_datasets(std::sync::Arc::new(IssuerStateDatasets));
+    let config = komainu_http::HttpConfig::new(BASE)
+        .unwrap()
+        .with_cookie_secure(false)
+        .with_csrf_cookie_ttl(env.deps.config.authorization_request_ttl);
+    let h = Harness::from_config(env, config);
+    let client = setup(&h).await;
+
+    for (value, expect_error) in [("good", false), ("bad", true)] {
+        let reply = h
+            .send(get(
+                &authorize_uri(&client.id(), &format!("&issuer_state={value}")),
+                "",
+            ))
+            .await;
+        assert_eq!(reply.status, StatusCode::FOUND, "{value}");
+        let s = Started {
+            request_id: query_param(reply.location(), "request_id").unwrap(),
+            csrf: reply.cookie_value("komainu_csrf").unwrap(),
+        };
+        let csrf_cookie = format!("komainu_csrf={}", s.csrf);
+        let login = h
+            .send(post_form("/login", &csrf_cookie, &login_body(&s, PASSWORD)))
+            .await;
+        let cookies = format!(
+            "{csrf_cookie}; komainu_session={}",
+            login.cookie_value("komainu_session").unwrap()
+        );
+        let resume = h
+            .send(get(
+                &format!("/authorize/resume?request_id={}", s.request_id),
+                &cookies,
+            ))
+            .await;
+        if expect_error {
+            assert_eq!(resume.status, StatusCode::FOUND);
+            let location = resume.location();
+            assert!(
+                location.starts_with("https://app.example/cb?"),
+                "{location}"
+            );
+            assert_eq!(
+                query_param(location, "error").as_deref(),
+                Some("invalid_request")
+            );
+        } else {
+            assert_eq!(resume.status, StatusCode::OK, "consent screen");
+        }
+    }
+}

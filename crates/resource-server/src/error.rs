@@ -15,6 +15,12 @@ pub enum BearerError {
         /// The scopes the request needed.
         required: Vec<String>,
     },
+    /// 401 `invalid_dpop_proof` (RFC 9449 §7.1): the `DPoP` proof is missing, malformed, does
+    /// not match the request or the access token, or was already used.
+    InvalidDpopProof,
+    /// 401 `use_dpop_nonce` (RFC 9449 §9): the proof must carry a server-provided nonce. The
+    /// response has a `DPoP-Nonce` header.
+    UseDpopNonce,
 }
 
 /// The reason of a [`BearerError::InvalidRequest`].
@@ -34,23 +40,27 @@ pub enum InvalidRequestReason {
 }
 
 impl BearerError {
-    /// The HTTP status of the response: 401, 400, 401 or 403.
+    /// The HTTP status of the response: 401, 400, 401, 403 or 401.
     pub fn status(&self) -> StatusCode {
         match self {
-            Self::Missing | Self::InvalidToken => StatusCode::UNAUTHORIZED,
+            Self::Missing | Self::InvalidToken | Self::InvalidDpopProof | Self::UseDpopNonce => {
+                StatusCode::UNAUTHORIZED
+            }
             Self::InvalidRequest(_) => StatusCode::BAD_REQUEST,
             Self::InsufficientScope { .. } => StatusCode::FORBIDDEN,
         }
     }
 
-    /// The `error` attribute: `None`, `invalid_request`, `invalid_token` or
-    /// `insufficient_scope`.
+    /// The `error` attribute: `None`, `invalid_request`, `invalid_token`, `insufficient_scope` or
+    /// `invalid_dpop_proof`.
     pub fn code(&self) -> Option<&'static str> {
         match self {
             Self::Missing => None,
             Self::InvalidRequest(_) => Some("invalid_request"),
             Self::InvalidToken => Some("invalid_token"),
             Self::InsufficientScope { .. } => Some("insufficient_scope"),
+            Self::InvalidDpopProof => Some("invalid_dpop_proof"),
+            Self::UseDpopNonce => Some("use_dpop_nonce"),
         }
     }
 
@@ -79,6 +89,10 @@ impl BearerError {
             Self::InsufficientScope { .. } => {
                 Some("The access token does not have the required scope.")
             }
+            Self::UseDpopNonce => Some("The DPoP proof must contain the server-provided nonce."),
+            Self::InvalidDpopProof => Some(
+                "The DPoP proof is missing, invalid, already used, or does not match the request or the access token.",
+            ),
         }
     }
 }
@@ -134,6 +148,14 @@ mod tests {
                 403,
                 Some("insufficient_scope"),
                 Some("The access token does not have the required scope."),
+            ),
+            (
+                BearerError::InvalidDpopProof,
+                401,
+                Some("invalid_dpop_proof"),
+                Some(
+                    "The DPoP proof is missing, invalid, already used, or does not match the request or the access token.",
+                ),
             ),
         ];
         for (err, status, code, desc) in cases {

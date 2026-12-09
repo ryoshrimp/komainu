@@ -7,16 +7,16 @@ use crate::Secret;
 use crate::error::DomainError;
 
 /// A plaintext token, authorization code, client secret, CSRF token or session
-/// token (1-8192 bytes of VSCHAR). It never prints its value.
+/// token (1-16384 bytes of VSCHAR). It never prints its value.
 pub struct OpaqueToken(Secret<String>);
 
 impl OpaqueToken {
     pub fn try_new(value: Secret<String>) -> Result<OpaqueToken, DomainError> {
         let s = value.expose_secret_ref();
-        if s.is_empty() || s.len() > 8192 {
+        if s.is_empty() || s.len() > 16384 {
             return Err(DomainError::invalid(
                 "opaque_token",
-                "length must be 1 to 8192 bytes",
+                "length must be 1 to 16384 bytes",
             ));
         }
         if !s.bytes().all(|b| matches!(b, 0x20..=0x7e)) {
@@ -92,8 +92,8 @@ mod tests {
     #[test]
     fn validation() {
         assert!(OpaqueToken::try_new(Secret::new(String::new())).is_err());
-        assert!(OpaqueToken::try_new(Secret::new("a".repeat(8193))).is_err());
-        assert!(OpaqueToken::try_new(Secret::new("a".repeat(8192))).is_ok());
+        assert!(OpaqueToken::try_new(Secret::new("a".repeat(16385))).is_err());
+        assert!(OpaqueToken::try_new(Secret::new("a".repeat(16384))).is_ok());
         assert!(OpaqueToken::try_new(Secret::new("a\u{7f}".to_owned())).is_err());
         assert!(OpaqueToken::try_new(Secret::new("é".to_owned())).is_err());
     }

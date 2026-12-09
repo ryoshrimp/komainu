@@ -47,8 +47,9 @@ fn collect(
 }
 
 impl Server {
-    fn start(config: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_komainu"))
+    fn start(config: &Path, listeners: common::Listeners) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_komainu"));
+        command
             .env_clear()
             // Debug level makes the leak check stricter than the default `info`.
             .env("KOMAINU_LOG__FORMAT", "json")
@@ -57,9 +58,9 @@ impl Server {
             .arg(config)
             .arg("serve")
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn komainu");
+            .stderr(Stdio::piped());
+        common::hand_over(&mut command, listeners);
+        let mut child = command.spawn().expect("spawn komainu");
         // tracing-subscriber writes to stdout; stderr is collected too, to be safe.
         let logs = Arc::new(Mutex::new(Vec::new()));
         let readers = vec![
@@ -331,7 +332,8 @@ fn text(value: &serde_json::Value, key: &str) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn e2e_full_scenario_and_no_secrets_in_logs() {
     let db = common::start_db().await;
-    let (listen, ops) = (common::free_addr(), common::free_addr());
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
     let config_path = common::write_config(&db.url, listen, ops);
 
     // F-11: the CLI prints the credentials once.
@@ -376,7 +378,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
     let output = common::run(&config_path, &["user", "create", "alice"], Some(PASSWORD));
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 
-    let mut server = Server::start(&config_path);
+    let mut server = Server::start(&config_path, listeners);
     let http = Client::builder()
         .cookie_store(true)
         .redirect(Policy::none())
@@ -439,6 +441,8 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
         settings.key_sealer,
         settings.metadata_document_fetcher,
         settings.metadata,
+        None,
+        None,
     )
     .unwrap();
     let verify = |token: String| {
@@ -665,31 +669,16 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
     secrets.push(("access token 2", access2.clone()));
     secrets.push(("refresh token 2", refresh2.clone()));
 
-    // F-6: refresh rotates the token.
+    // F-6: refresh keeps the sender-constrained token.
     let (status, tokens3) = h.refresh(web, &refresh2).await;
     assert_eq!(status, 200, "{tokens3}");
-    let (access3, refresh3) = (
-        text(&tokens3, "access_token"),
-        text(&tokens3, "refresh_token"),
-    );
+    assert!(tokens3.get("refresh_token").is_none());
+    let access3 = text(&tokens3, "access_token");
     secrets.push(("access token 3", access3.clone()));
-    secrets.push(("refresh token 3", refresh3.clone()));
-    assert_ne!(refresh3, refresh2);
     assert!(verify(access3.clone()).await.is_some());
-
-    // F-7: replaying the rotated token fails and kills the whole series.
-    let (status, body) = h.refresh(web, &refresh2).await;
-    assert_eq!(
-        (status, body["error"].as_str()),
-        (StatusCode::BAD_REQUEST, Some("invalid_grant"))
-    );
-    let (status, body) = h.refresh(web, &refresh3).await;
-    assert_eq!(
-        (status, body["error"].as_str()),
-        (StatusCode::BAD_REQUEST, Some("invalid_grant"))
-    );
-    assert!(verify(access2).await.is_none());
-    assert!(verify(access3).await.is_none());
+    let (status, tokens4) = h.refresh(web, &refresh2).await;
+    assert_eq!(status, 200, "{tokens4}");
+    secrets.push(("access token 4", text(&tokens4, "access_token")));
 
     // F-9: a `skip_consent` client never shows the consent screen.
     let response = h.authorize(&quiet_id, "read").await;
@@ -887,7 +876,6 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
         "consent.granted",
         "authorization_code.issued",
         "authorization_code.replay_detected",
-        "refresh_token.replay_detected",
         "token.issued",
         "client_authentication.failed",
         "issuer.registered",
@@ -912,17 +900,16 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
         // code 1, code 2 (remembered consent) and the skip_consent client's code.
         ("authorization_code.issued", 3),
         ("authorization_code.replay_detected", 1),
-        ("refresh_token.replay_detected", 1),
-        // Both replays revoke their grant, disabling the service client revokes its grant, and
+        // The code replay revokes its grant, disabling the service client revokes its grant, and
         // the revocation endpoint revokes the quiet client's grant.
-        ("grant.revoked", 4),
+        ("grant.revoked", 3),
         ("client_authentication.failed", 1),
         ("issuer.registered", 1),
         ("issuer.subject_mapped", 1),
         // The replayed assertion.
         ("assertion.rejected", 1),
-        // Three code exchanges, one refresh, the client credentials call and the jwt-bearer call.
-        ("token.issued", 6),
+        // Three code exchanges, two refreshes, the client credentials call and the jwt-bearer call.
+        ("token.issued", 7),
     ] {
         assert_eq!(audit.get(kind).copied(), Some(count), "{kind}: {audit:?}");
     }

@@ -59,14 +59,14 @@ fn vary_has_origin(reply: &Reply) -> bool {
 #[tokio::test]
 async fn preflight_answers_any_origin() {
     let h = Harness::with_public_clients();
-    for uri in ["/token", "/revoke"] {
+    for uri in ["/token", "/revoke", "/par"] {
         let reply = h.send(options(uri, Some(EVIL))).await;
         assert_eq!(reply.status, StatusCode::NO_CONTENT, "{uri}");
         assert_eq!(reply.header("access-control-allow-origin"), Some(EVIL));
         assert_eq!(reply.header("access-control-allow-methods"), Some("POST"));
         assert_eq!(
             reply.header("access-control-allow-headers"),
-            Some("Content-Type")
+            Some("Content-Type, DPoP")
         );
         assert_eq!(reply.header("access-control-max-age"), Some("600"));
         assert!(vary_has_origin(&reply));

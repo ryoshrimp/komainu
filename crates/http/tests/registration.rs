@@ -299,6 +299,79 @@ async fn read_update_and_delete_with_the_token() {
 }
 
 #[tokio::test]
+async fn dpop_bound_access_tokens_round_trips_and_must_be_a_boolean() {
+    let h = harness(RegistrationMode::Open);
+    let register = |value: Option<Value>| {
+        let mut body: Value = serde_json::from_slice(&public_metadata()).unwrap();
+        if let Some(v) = value {
+            body["dpop_bound_access_tokens"] = v;
+        }
+        post_json("application/json", serde_json::to_vec(&body).unwrap())
+    };
+
+    // Default: false, and always in the response.
+    let default = h.send(register(None)).await;
+    assert_eq!(default.status, StatusCode::CREATED, "{}", default.body);
+    assert_eq!(json_body(&default.body)["dpop_bound_access_tokens"], false);
+
+    for bad in [json!("true"), json!(1), json!(null)] {
+        let r = h.send(register(Some(bad))).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+        assert_eq!(json_body(&r.body)["error"], "invalid_client_metadata");
+    }
+
+    let direct = h.send(register(Some(json!(true)))).await;
+    assert_eq!(direct.status, StatusCode::CREATED, "{}", direct.body);
+    assert_eq!(json_body(&direct.body)["dpop_bound_access_tokens"], true);
+
+    let created = h.send(register(None)).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let created = json_body(&created.body);
+    let uri = format!("/register/{}", created["client_id"].as_str().unwrap());
+    let mut bearer = format!(
+        "Bearer {}",
+        created["registration_access_token"].as_str().unwrap()
+    );
+    let put = |bearer: &str, body: &Value| {
+        request(
+            "PUT",
+            &uri,
+            Some("application/json"),
+            Some(bearer),
+            serde_json::to_vec(body).unwrap(),
+        )
+    };
+    let get = |bearer: &str| request("GET", &uri, None, Some(bearer), vec![]);
+
+    let read = h.send(get(&bearer)).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let mut body = json_body(&read.body);
+    assert_eq!(body["dpop_bound_access_tokens"], false);
+
+    // false -> true.
+    body["dpop_bound_access_tokens"] = json!(true);
+    let update = h.send(put(&bearer, &body)).await;
+    assert_eq!(update.status, StatusCode::OK, "{}", update.body);
+    let update = json_body(&update.body);
+    assert_eq!(update["dpop_bound_access_tokens"], true);
+    bearer = format!(
+        "Bearer {}",
+        update["registration_access_token"].as_str().unwrap()
+    );
+    let read = h.send(get(&bearer)).await;
+    assert_eq!(json_body(&read.body)["dpop_bound_access_tokens"], true);
+
+    // A non-boolean update is refused and leaves the value alone.
+    body["dpop_bound_access_tokens"] = json!("no");
+    let bad = h.send(put(&bearer, &body)).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.body);
+    assert_eq!(json_body(&bad.body)["error"], "invalid_client_metadata");
+    let read = h.send(get(&bearer)).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(json_body(&read.body)["dpop_bound_access_tokens"], true);
+}
+
+#[tokio::test]
 async fn initial_access_token_mode_needs_a_token() {
     let h = harness(RegistrationMode::InitialAccessToken);
     let missing = h

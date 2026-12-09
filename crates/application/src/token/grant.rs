@@ -1,8 +1,11 @@
 //! The grant types of the token endpoint, as registered handlers.
 
-use komainu_domain::{Client, GrantType};
+use std::sync::Arc;
+
+use komainu_domain::{Client, GrantType, Jkt};
 
 use super::access_jwt::AccessTokenSigners;
+use super::extension::{ExtensionGrant, ExtensionGrantAdapter};
 use super::{Step, TokenError, TokenRequest, TokenService};
 use crate::config::ApplicationConfig;
 use crate::context::RequestContext;
@@ -15,7 +18,13 @@ pub(crate) trait GrantHandler: Send + Sync {
     /// Whether the configuration allows it. When false it is not listed and the request
     /// gets `unsupported_grant_type` (decided before client authentication).
     fn is_available(&self, config: &ApplicationConfig) -> bool;
-    /// Called after client authentication and the `client.supports_grant` check.
+    /// Called after client authentication and the `client.supports_grant` check. `dpop` is the
+    /// thumbprint of the verified DPoP proof key, if the request had a proof. `instance_key` is the
+    /// client instance key an extension client authentication proved, if any.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per input of a grant"
+    )]
     fn handle<'a>(
         &'a self,
         service: &'a TokenService,
@@ -24,6 +33,8 @@ pub(crate) trait GrantHandler: Send + Sync {
         client: &'a Client,
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
+        dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>>;
 }
 
@@ -33,13 +44,14 @@ pub(crate) struct GrantRegistry {
 
 impl GrantRegistry {
     /// Registers every built-in handler in the order authorization_code,
-    /// client_credentials, refresh_token, jwt-bearer, except `config.disabled_grant_types`.
+    /// client_credentials, refresh_token, jwt-bearer, pre-authorized_code, except `config.disabled_grant_types`.
     pub(crate) fn builtin(config: &ApplicationConfig) -> Self {
         let handlers: Vec<Box<dyn GrantHandler>> = vec![
             Box::new(AuthorizationCodeGrant),
             Box::new(ClientCredentialsGrant),
             Box::new(RefreshTokenGrant),
             Box::new(JwtBearerGrant),
+            Box::new(PreAuthorizedCodeGrant),
         ];
         Self {
             handlers: handlers
@@ -47,6 +59,26 @@ impl GrantRegistry {
                 .filter(|h| !config.disabled_grant_types.contains(&h.grant_type()))
                 .collect(),
         }
+    }
+
+    /// Adds the grants the library user registered, after the built-in ones.
+    pub(crate) fn with_extensions(mut self, grants: &[Arc<dyn ExtensionGrant>]) -> Self {
+        self.handlers.extend(
+            grants
+                .iter()
+                .filter_map(|g| ExtensionGrantAdapter::new(Arc::clone(g)))
+                .map(|a| Box::new(a) as Box<dyn GrantHandler>),
+        );
+        self
+    }
+
+    /// The registered extension grant types, in registration order.
+    pub(crate) fn extension_grant_types(&self) -> Vec<GrantType> {
+        self.handlers
+            .iter()
+            .map(|h| h.grant_type())
+            .filter(|t| matches!(t, GrantType::Extension(_)))
+            .collect()
     }
 
     /// Looks up by the `grant_type` parameter. `None` when unregistered or unavailable.
@@ -80,6 +112,7 @@ struct AuthorizationCodeGrant;
 struct ClientCredentialsGrant;
 struct RefreshTokenGrant;
 struct JwtBearerGrant;
+struct PreAuthorizedCodeGrant;
 
 impl GrantHandler for AuthorizationCodeGrant {
     fn grant_type(&self) -> GrantType {
@@ -96,8 +129,10 @@ impl GrantHandler for AuthorizationCodeGrant {
         client: &'a Client,
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
+        dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.authorization_code(ctx, uow, client, request, signers))
+        Box::pin(service.authorization_code(ctx, uow, client, request, signers, dpop, instance_key))
     }
 }
 
@@ -116,8 +151,10 @@ impl GrantHandler for ClientCredentialsGrant {
         client: &'a Client,
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
+        dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.client_credentials(ctx, uow, client, request, signers))
+        Box::pin(service.client_credentials(ctx, uow, client, request, signers, dpop, instance_key))
     }
 }
 
@@ -136,8 +173,10 @@ impl GrantHandler for RefreshTokenGrant {
         client: &'a Client,
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
+        dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.refresh_token(ctx, uow, client, request, signers))
+        Box::pin(service.refresh_token(ctx, uow, client, request, signers, dpop, instance_key))
     }
 }
 
@@ -156,8 +195,41 @@ impl GrantHandler for JwtBearerGrant {
         client: &'a Client,
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
+        dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.jwt_bearer(ctx, uow, client, request, signers))
+        Box::pin(service.jwt_bearer(ctx, uow, client, request, signers, dpop, instance_key))
+    }
+}
+
+impl GrantHandler for PreAuthorizedCodeGrant {
+    fn grant_type(&self) -> GrantType {
+        GrantType::PreAuthorizedCode
+    }
+    /// Only with `CredentialDatasets`: the grant exists to issue `openid_credential`.
+    fn is_available(&self, config: &ApplicationConfig) -> bool {
+        config.credential_datasets_present
+    }
+    fn handle<'a>(
+        &'a self,
+        service: &'a TokenService,
+        ctx: &'a RequestContext,
+        uow: &'a mut dyn UnitOfWork,
+        client: &'a Client,
+        request: &'a TokenRequest,
+        signers: &'a AccessTokenSigners,
+        dpop: Option<&'a Jkt>,
+        instance_key: Option<&'a Jkt>,
+    ) -> BoxFuture<'a, Result<Step, TokenError>> {
+        Box::pin(service.pre_authorized_code(
+            ctx,
+            uow,
+            client,
+            request,
+            signers,
+            dpop,
+            instance_key,
+        ))
     }
 }
 

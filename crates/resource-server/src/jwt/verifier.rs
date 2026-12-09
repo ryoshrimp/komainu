@@ -2,6 +2,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use komainu_jose::jwe::{self, ContentEncryptionAlgorithm, DecryptionKey};
 use komainu_jose::jwt::{self, DEFAULT_LEEWAY, MAX_LEEWAY, Validation};
 use komainu_jose::{Algorithm, JoseError, JwkSet, VerifyingKey, jws};
 
@@ -53,6 +54,8 @@ struct Inner {
     source_kind: &'static str,
     validation: Validation,
     max_token_len: usize,
+    decryption_keys: Vec<DecryptionKey>,
+    decryption_enc: Vec<ContentEncryptionAlgorithm>,
     clock: Arc<dyn Clock>,
     keys: KeyStore,
 }
@@ -83,7 +86,12 @@ impl JwtVerifier {
             source,
             algorithms: Vec::new(),
             leeway: DEFAULT_LEEWAY,
-            max_token_len: jws::DEFAULT_MAX_TOKEN_LEN,
+            max_token_len: crate::DEFAULT_MAX_ACCESS_TOKEN_LEN,
+            decryption_keys: Vec::new(),
+            decryption_enc: vec![
+                ContentEncryptionAlgorithm::A128Gcm,
+                ContentEncryptionAlgorithm::A256Gcm,
+            ],
             cache_ttl: Duration::from_secs(3600),
             min_refetch_interval: Duration::from_secs(60),
             http_timeout: Duration::from_secs(5),
@@ -115,6 +123,33 @@ impl JwtVerifier {
     }
 
     async fn verify_str(&self, t: &str) -> Result<Option<VerifiedToken>, VerifyError> {
+        let inner = &self.inner;
+        // A JWE has five parts (a JWS has three). Decrypt it first, then verify the JWT in it.
+        if t.bytes().filter(|b| *b == b'.').count() == 4 {
+            let inner_jwt = if t.len() > inner.max_token_len || inner.decryption_keys.is_empty() {
+                None
+            } else {
+                match jwe::decrypt_with_any(t, &inner.decryption_keys, &inner.decryption_enc) {
+                    Ok(d)
+                        if d.header
+                            .cty
+                            .as_deref()
+                            .is_some_and(|c| c.eq_ignore_ascii_case("JWT")) =>
+                    {
+                        std::str::from_utf8(&d.plaintext).ok().map(str::to_owned)
+                    }
+                    _ => None,
+                }
+            };
+            return match inner_jwt {
+                Some(jwt) => self.verify_jws(&jwt).await,
+                None => Ok(None),
+            };
+        }
+        self.verify_jws(t).await
+    }
+
+    async fn verify_jws(&self, t: &str) -> Result<Option<VerifiedToken>, VerifyError> {
         let inner = &self.inner;
         let Ok(header) = jws::peek_header(t, inner.max_token_len) else {
             return Ok(None);
@@ -154,6 +189,8 @@ pub struct JwtVerifierBuilder {
     algorithms: Vec<Algorithm>,
     leeway: Duration,
     max_token_len: usize,
+    decryption_keys: Vec<DecryptionKey>,
+    decryption_enc: Vec<ContentEncryptionAlgorithm>,
     cache_ttl: Duration,
     min_refetch_interval: Duration,
     http_timeout: Duration,
@@ -198,7 +235,40 @@ impl JwtVerifierBuilder {
         self
     }
 
-    /// Longest token accepted, in bytes. Default 8192, at least 1.
+    /// The private keys that decrypt an encrypted access token (a JWE whose `cty` is `JWT`).
+    /// With keys, the verifier accepts JWEs as well as plain JWTs; without any, it rejects
+    /// every JWE. Default none.
+    ///
+    /// ```no_run
+    /// use komainu_resource_server::{DecryptionKey, KeyManagementAlgorithm};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let pem = komainu_jose::Secret::new(String::new());
+    /// let key = DecryptionKey::from_pkcs8_pem(&pem, KeyManagementAlgorithm::EcdhEs)?
+    ///     .with_kid(komainu_jose::Kid::try_new("rs-key-1".to_owned())?);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn decryption_keys(mut self, keys: Vec<DecryptionKey>) -> Self {
+        self.decryption_keys = keys;
+        self
+    }
+
+    /// The accepted `enc` values of an encrypted access token. Default `A128GCM` and
+    /// `A256GCM`.
+    pub fn decryption_enc(
+        mut self,
+        values: impl IntoIterator<Item = ContentEncryptionAlgorithm>,
+    ) -> Self {
+        self.decryption_enc.clear();
+        for enc in values {
+            if !self.decryption_enc.contains(&enc) {
+                self.decryption_enc.push(enc);
+            }
+        }
+        self
+    }
+
+    /// Longest token accepted, in bytes. Default 16384 ([`DEFAULT_MAX_ACCESS_TOKEN_LEN`](crate::DEFAULT_MAX_ACCESS_TOKEN_LEN)), at least 1.
     pub fn max_token_len(mut self, len: usize) -> Self {
         self.max_token_len = len;
         self
@@ -350,6 +420,8 @@ impl JwtVerifierBuilder {
                 source_kind,
                 validation,
                 max_token_len: self.max_token_len,
+                decryption_keys: self.decryption_keys,
+                decryption_enc: self.decryption_enc,
                 clock: self.clock,
                 keys,
             }),

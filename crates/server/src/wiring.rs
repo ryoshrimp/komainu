@@ -9,13 +9,14 @@ use komainu::adapter_postgres::{PgStoreConfig, PgUnitOfWorkFactory};
 use komainu::adapter_reqwest::{MetadataDocumentFetcherConfig, ReqwestMetadataDocumentFetcher};
 use komainu::adapter_std::{OsSecureRandom, SystemClock};
 use komainu::application::{
-    ApplicationConfig, ClientMetadataDocumentPolicy, MetadataDocumentFetcher, RegistrationPolicy,
-    RequestContext, ScopeDefinition, new_uuid_v7,
+    ApplicationConfig, AuthorizationDetailTypeDefinition, ClientMetadataDocumentPolicy,
+    MetadataDocumentFetcher, RegistrationPolicy, RequestContext, ScopeDefinition, new_uuid_v7,
 };
-use komainu::domain::{GrantType, ScopeToken, TokenEndpointAuthMethod};
+use komainu::domain::{AuthorizationDetailType, GrantType, ScopeToken, TokenEndpointAuthMethod};
 use komainu::http::{ContentSecurityPolicy, HttpConfig, MetadataConfig};
 use komainu::{
-    AesGcmKeySealer, KeySealer, Komainu, SigningAlgorithm, SigningConfig, SigningPolicy,
+    AesGcmKeySealer, CredentialKeyConfig, KeySealer, Komainu, SigningAlgorithm, SigningConfig,
+    SigningPolicy,
 };
 
 use crate::config::{
@@ -41,12 +42,19 @@ pub struct Settings {
     pub key_sealer: Option<Arc<dyn KeySealer>>,
     /// How often the signing keys are rotated (`signing.rotation_interval_secs`).
     pub rotation_interval: Duration,
+    /// The `[credential_keys]` section; its files are read by `CredentialKeysSection::load` only
+    /// by the `credential-key` commands.
+    pub credential_keys: crate::config::CredentialKeysSection,
     /// Fetches client ID metadata documents; `Some` exactly when
     /// `client_metadata_document.enabled`. Its body limit is `max_document_bytes`. Replace it
     /// before [`services`] to inject another fetcher (tests do).
     pub metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
     /// Optional authorization server metadata members (`[metadata]`).
     pub metadata: MetadataConfig,
+    /// `Some` when `[wallet_attestation].clients` has entries.
+    pub wallet_attestation: Option<komainu::application::WalletAttestationConfig>,
+    /// `Some` when `[credential_issuer]` is present.
+    pub credential_issuer: Option<crate::config::CredentialIssuerSettings>,
 }
 
 /// Maps `[registration]` to the policy. `unused_client_ttl_secs = 0` means no automatic deletion.
@@ -55,6 +63,7 @@ fn registration_policy(config: RegistrationConfig) -> anyhow::Result<Registratio
         mode,
         audiences,
         scopes,
+        authorization_details_types,
         access_token_format,
         access_token_signing_alg,
     } = registration_parts(&config)?;
@@ -69,6 +78,9 @@ fn registration_policy(config: RegistrationConfig) -> anyhow::Result<Registratio
         .with_require_software_statement(config.require_software_statement);
     if let Some(scopes) = scopes {
         policy = policy.with_allowed_scopes(scopes);
+    }
+    if let Some(types) = authorization_details_types {
+        policy = policy.with_allowed_authorization_details_types(types);
     }
     Ok(policy)
 }
@@ -86,6 +98,7 @@ fn client_metadata_document_policy(
         hosts,
         audiences,
         scopes,
+        authorization_details_types,
         unused_client_ttl_secs,
         access_token_format,
         access_token_signing_alg,
@@ -98,6 +111,9 @@ fn client_metadata_document_policy(
         .with_unused_client_ttl(unused_client_ttl_secs.map(secs));
     if let Some(scopes) = scopes {
         policy = policy.with_allowed_scopes(scopes);
+    }
+    if let Some(types) = authorization_details_types {
+        policy = policy.with_allowed_authorization_details_types(types);
     }
     let fetcher = if config.enabled {
         let mut fetcher_config = MetadataDocumentFetcherConfig::default();
@@ -119,6 +135,7 @@ impl Settings {
     ///
     /// The scope names and descriptions must have passed `config::validate`.
     pub fn from_config(config: Config) -> anyhow::Result<Self> {
+        let credential_issuer = crate::config::credential_issuer_settings(&config)?;
         let Config {
             server,
             ops,
@@ -126,11 +143,16 @@ impl Settings {
             session,
             oauth,
             signing,
+            credential_keys,
+            dpop,
+            wallet_attestation,
             clients,
             registration,
             client_metadata_document,
             metadata,
             scopes,
+            authorization_details_types,
+            credential_issuer: _,
             cleanup,
             log,
         } = config;
@@ -143,6 +165,15 @@ impl Settings {
                 })
             })
             .collect::<Result<Vec<_>, komainu::domain::DomainError>>()?;
+        let authorization_details_types = authorization_details_types
+            .into_iter()
+            .map(|definition| {
+                Ok(AuthorizationDetailTypeDefinition {
+                    detail_type: AuthorizationDetailType::try_new(definition.detail_type)?,
+                    description: definition.description,
+                })
+            })
+            .collect::<Result<Vec<_>, komainu::domain::InvalidAuthorizationDetails>>()?;
         let http = if server.allow_insecure_http {
             HttpConfig::new_insecure(&server.public_base_url)
         } else {
@@ -164,11 +195,16 @@ impl Settings {
             .with_access_token_ttl(secs(oauth.access_token_ttl_secs))
             .with_refresh_token_ttl(secs(oauth.refresh_token_ttl_secs))
             .with_authorization_request_ttl(secs(oauth.authorization_request_ttl_secs))
+            .with_pushed_authorization_request_ttl(secs(
+                oauth.pushed_authorization_request_ttl_secs,
+            ))
+            .with_require_pushed_authorization_requests(oauth.require_pushed_authorization_requests)
             .with_login_session_ttl(secs(session.ttl_secs))
             .with_require_state(oauth.require_state)
             .with_allow_public_clients(clients.allow_public)
             .with_allow_private_use_redirect_schemes(clients.allow_private_use_redirect_schemes)
             .with_scopes(scopes)
+            .with_authorization_details_types(authorization_details_types)
             .with_purge_grace(secs(cleanup.grace_secs))
             .with_audit_retention(time::Duration::days(
                 i64::try_from(cleanup.audit_retention_days).unwrap_or(i64::MAX),
@@ -177,7 +213,8 @@ impl Settings {
             client_metadata_document_policy(&client_metadata_document)?;
         let application = application
             .with_registration(registration_policy(registration)?)
-            .with_client_metadata_document(metadata_document_policy);
+            .with_client_metadata_document(metadata_document_policy)
+            .with_dpop(crate::config::dpop_policy(&dpop)?);
         let mut application = match oauth.refresh_token_max_lifetime_secs {
             Some(value) => application.with_refresh_token_max_lifetime(secs(value)),
             None => application,
@@ -234,8 +271,14 @@ impl Settings {
             log,
             key_sealer,
             rotation_interval: Duration::from_secs(signing.rotation_interval_secs),
+            credential_keys,
             metadata_document_fetcher,
             metadata: metadata_config(&metadata)?,
+            wallet_attestation: crate::config::wallet_attestation_config(
+                &wallet_attestation,
+                &dpop,
+            )?,
+            credential_issuer,
         })
     }
 }
@@ -260,6 +303,7 @@ pub struct Services {
 
 /// Wires the production adapters (`SystemClock`, `OsSecureRandom`, Argon2id and the built-in
 /// authenticator) around `store`.
+#[allow(clippy::too_many_arguments)]
 pub fn services(
     store: PgUnitOfWorkFactory,
     application: ApplicationConfig,
@@ -267,6 +311,34 @@ pub fn services(
     key_sealer: Option<Arc<dyn KeySealer>>,
     metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
     metadata: MetadataConfig,
+    credential_keys: Option<CredentialKeyConfig>,
+    wallet_attestation: Option<komainu::application::WalletAttestationConfig>,
+) -> anyhow::Result<Services> {
+    services_with_datasets(
+        store,
+        application,
+        http,
+        key_sealer,
+        metadata_document_fetcher,
+        metadata,
+        credential_keys,
+        wallet_attestation,
+        None,
+    )
+}
+
+/// [`services`] with the `CredentialDatasets` of the Credential Issuer (`[credential_issuer]`).
+#[allow(clippy::too_many_arguments)]
+pub fn services_with_datasets(
+    store: PgUnitOfWorkFactory,
+    application: ApplicationConfig,
+    http: HttpConfig,
+    key_sealer: Option<Arc<dyn KeySealer>>,
+    metadata_document_fetcher: Option<Arc<dyn MetadataDocumentFetcher>>,
+    metadata: MetadataConfig,
+    credential_keys: Option<CredentialKeyConfig>,
+    wallet_attestation: Option<komainu::application::WalletAttestationConfig>,
+    credential_datasets: Option<Arc<dyn komainu::application::port::CredentialDatasets>>,
 ) -> anyhow::Result<Services> {
     let mut builder = Komainu::builder()
         .store(store)
@@ -278,6 +350,15 @@ pub fn services(
     }
     if let Some(fetcher) = metadata_document_fetcher {
         builder = builder.with_metadata_document_fetcher(fetcher);
+    }
+    if let Some(config) = credential_keys {
+        builder = builder.credential_keys(config);
+    }
+    if let Some(config) = wallet_attestation {
+        builder = builder.wallet_attestation(config);
+    }
+    if let Some(datasets) = credential_datasets {
+        builder = builder.credential_datasets(datasets);
     }
     let komainu = builder.build()?;
     Ok(Services { komainu })
@@ -363,6 +444,26 @@ mod tests {
     }
 
     #[test]
+    fn pushed_authorization_request_settings_reach_the_application() {
+        let default = settings("", "").expect("ok");
+        assert_eq!(
+            default.application.pushed_authorization_request_ttl,
+            time::Duration::seconds(60)
+        );
+        assert!(!default.application.require_pushed_authorization_requests);
+        let set = settings(
+            "pushed_authorization_request_ttl_secs = 120\nrequire_pushed_authorization_requests = true",
+            "",
+        )
+        .expect("ok");
+        assert_eq!(
+            set.application.pushed_authorization_request_ttl,
+            time::Duration::seconds(120)
+        );
+        assert!(set.application.require_pushed_authorization_requests);
+    }
+
+    #[test]
     fn unused_client_ttl_secs_zero_turns_the_automatic_deletion_off() {
         let build = |extra: &str| {
             let mut result = None;
@@ -431,6 +532,60 @@ mod tests {
             Ok(())
         });
         result.expect("ran")
+    }
+
+    #[test]
+    fn authorization_details_settings_reach_the_application_config() {
+        let sections = "[[authorization_details_types]]\ntype = \"payment\"\n\
+                        description = \"Pay\"\n\
+                        [registration]\nallowed_authorization_details_types = [\"payment\"]\n\
+                        [client_metadata_document]\nallowed_authorization_details_types = []";
+        let settings = settings_with("", "", sections).expect("ok");
+        let application = &settings.application;
+        assert_eq!(application.authorization_details_types.len(), 1);
+        assert_eq!(
+            application.authorization_details_types[0].description,
+            "Pay"
+        );
+        let registration = application
+            .registration
+            .allowed_authorization_details_types
+            .as_ref()
+            .expect("registration types");
+        assert_eq!(registration[0].as_str(), "payment");
+        assert_eq!(
+            application
+                .client_metadata_document
+                .allowed_authorization_details_types,
+            Some(Vec::new())
+        );
+        let defaults = settings_with("", "", "").expect("ok").application;
+        assert!(defaults.authorization_details_types.is_empty());
+        assert!(
+            defaults
+                .registration
+                .allowed_authorization_details_types
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn dpop_settings_reach_the_application_config() {
+        let sections = "[dpop]\nnonce_secret = \"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU=\"\n\
+                        iat_leeway_secs = 120\nnonce_lifetime_secs = 60";
+        let settings = settings_with("", "", sections).expect("ok");
+        let dpop = &settings.application.dpop;
+        assert_eq!(dpop.iat_leeway(), std::time::Duration::from_secs(120));
+        assert_eq!(
+            dpop.nonce().expect("nonce").lifetime(),
+            std::time::Duration::from_secs(60)
+        );
+        let defaults = settings_with("", "", "").expect("ok").application;
+        assert_eq!(
+            defaults.dpop.iat_leeway(),
+            std::time::Duration::from_secs(60)
+        );
+        assert!(defaults.dpop.nonce().is_none());
     }
 
     #[test]

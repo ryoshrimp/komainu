@@ -3,8 +3,11 @@
 use std::future::Future;
 use std::pin::Pin;
 
+mod attestation_status;
 mod authenticator;
+mod authorization_details;
 mod clock;
+mod credential_datasets;
 mod jwks;
 mod metadata_document;
 mod password;
@@ -14,8 +17,20 @@ mod sealer;
 mod store;
 mod subject;
 
+pub use attestation_status::{
+    AttestationStatusCheck, AttestationStatusError, AttestationStatusOutcome, StatusListReference,
+};
 pub use authenticator::{AuthenticationOutcome, LoginCredentials, ResourceOwnerAuthenticator};
+pub use authorization_details::{
+    AuthorizationDetailContext, AuthorizationDetailEnrichContext, AuthorizationDetailEnrichError,
+    AuthorizationDetailRejection, AuthorizationDetailStage, AuthorizationDetailTypeDefinition,
+    AuthorizationDetailsPolicy, ConfiguredAuthorizationDetailsPolicy,
+};
 pub use clock::Clock;
+pub use credential_datasets::{
+    CredentialDatasetError, CredentialDatasetRequest, CredentialDatasets, CredentialDetailsPolicy,
+    IssuerStateRequest,
+};
 pub use jwks::{JwksFetchError, JwksFetcher};
 pub use metadata_document::{
     FetchedMetadataDocument, MetadataDocumentFetchError, MetadataDocumentFetcher,

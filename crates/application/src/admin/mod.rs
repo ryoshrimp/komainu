@@ -4,13 +4,15 @@ pub(crate) mod checks;
 mod error;
 mod initial_access_token;
 mod issuer;
+mod resource_server;
 
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientId, ClientKeys, ClientName, ClientOrigin, ClientType,
-    ClientUpdate, GrantType, NewClient, NewPassword, OpaqueToken, Origin, RedirectUri, ResourceUri,
-    RevocationReason, ScopeSet, SigningAlgorithm, TokenEndpointAuthMethod, User, UserId, Username,
+    AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
+    ClientOrigin, ClientType, ClientUpdate, GrantType, JweSettings, NewClient, NewPassword,
+    OpaqueToken, Origin, RedirectUri, ResourceUri, RevocationReason, ScopeSet, SigningAlgorithm,
+    TokenEndpointAuthMethod, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -19,6 +21,7 @@ pub use initial_access_token::{
     InitialAccessTokenView, IssueInitialAccessToken, IssuedInitialAccessToken,
 };
 pub use issuer::{IssuerView, RegisterIssuer, SubjectMappingView};
+pub use resource_server::{RegisterResourceServer, ResourceServerView, UpdateResourceServer};
 
 use crate::audit::AuditActor;
 use crate::context::RequestContext;
@@ -30,6 +33,8 @@ use crate::support::{append_all, client_events, grant_events, user_events};
 /// Input of [`AdminService::register_client`].
 #[derive(Debug, Clone)]
 pub struct RegisterClient {
+    /// The `client_id`. `None`: a new UUIDv7. [`AdminError::Conflict`] when it is taken.
+    pub client_id: Option<ClientId>,
     pub name: ClientName,
     pub client_type: ClientType,
     pub auth_method: TokenEndpointAuthMethod,
@@ -38,17 +43,26 @@ pub struct RegisterClient {
     pub allowed_scopes: ScopeSet,
     pub default_scopes: ScopeSet,
     pub skip_consent: bool,
-    /// Required for `private_key_jwt`, forbidden otherwise.
+    /// Required for `private_key_jwt` and when `introspection_encryption` is set, forbidden
+    /// otherwise (extension methods may have them).
     pub keys: Option<ClientKeys>,
     pub allowed_origins: Vec<Origin>,
     /// Origins that may frame the login and consent screens.
     pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
+    /// `authorization_details` types the client may use. Each must be supported by the server.
+    pub authorization_details_types: Vec<AuthorizationDetailType>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    /// Encrypts JWT introspection responses to `keys`.
+    pub introspection_encryption: Option<JweSettings>,
     pub introspection_resources: Vec<ResourceUri>,
+    /// RFC 9449 `dpop_bound_access_tokens`.
+    pub dpop_bound_access_tokens: bool,
+    /// The client must push its authorization requests to `/par` (RFC 9126).
+    pub require_pushed_authorization_requests: bool,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -69,10 +83,16 @@ pub struct ClientView {
     pub frame_ancestors: Vec<Origin>,
     pub access_token_format: AccessTokenFormat,
     pub access_token_audiences: Vec<ResourceUri>,
+    /// `authorization_details` types the client may use. Each must be supported by the server.
+    pub authorization_details_types: Vec<AuthorizationDetailType>,
     pub access_token_signing_alg: SigningAlgorithm,
     pub introspection_allowed: bool,
     pub introspection_signed_response_alg: SigningAlgorithm,
+    /// Encrypts JWT introspection responses to `keys`.
+    pub introspection_encryption: Option<JweSettings>,
     pub introspection_resources: Vec<ResourceUri>,
+    pub dpop_bound_access_tokens: bool,
+    pub require_pushed_authorization_requests: bool,
     pub active: bool,
     pub origin: ClientOrigin,
     /// Set once the client is logically deleted.
@@ -106,10 +126,14 @@ impl ClientView {
             frame_ancestors: client.frame_ancestors().to_vec(),
             access_token_format: client.access_token_format(),
             access_token_audiences: client.access_token_audiences().to_vec(),
+            authorization_details_types: client.authorization_details_types().to_vec(),
             access_token_signing_alg: client.access_token_signing_alg(),
             introspection_allowed: client.introspection_allowed(),
             introspection_signed_response_alg: client.introspection_signed_response_alg(),
+            introspection_encryption: client.introspection_encryption(),
             introspection_resources: client.introspection_resources().to_vec(),
+            dpop_bound_access_tokens: client.dpop_bound_access_tokens(),
+            require_pushed_authorization_requests: client.require_pushed_authorization_requests(),
             active: client.is_active(),
             origin: client.origin(),
             deleted_at: client.deleted_at(),
@@ -308,9 +332,9 @@ impl AdminService {
         input: RegisterClient,
     ) -> Result<RegisteredClient, AdminError> {
         let deps = &self.deps;
-        checks::check_enabled(deps, Some(input.auth_method), Some(&input.grant_types))?;
+        checks::check_enabled(deps, Some(&input.auth_method), Some(&input.grant_types))?;
         checks::check_public_allowed(deps, input.client_type)?;
-        let grants: Vec<GrantType> = input.grant_types.iter().copied().collect();
+        let grants: Vec<GrantType> = input.grant_types.iter().cloned().collect();
         Client::check_redirect_uris(
             input.client_type,
             &grants,
@@ -319,14 +343,24 @@ impl AdminService {
         )
         .map_err(AdminError::Invalid)?;
         checks::check_scopes(deps, &input.allowed_scopes)?;
-        checks::check_keys(deps, input.keys.as_ref())?;
+        checks::check_authorization_details_types(deps, &input.authorization_details_types)?;
+        checks::check_keys(
+            deps,
+            &input.auth_method,
+            input.keys.as_ref(),
+            input.introspection_encryption,
+        )?;
         let secret = matches!(
             input.auth_method,
             TokenEndpointAuthMethod::ClientSecretBasic | TokenEndpointAuthMethod::ClientSecretPost
         )
         .then(|| new_opaque_token(deps.random.as_ref()));
-        let id =
-            ClientId::try_new(new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()).to_string())?;
+        let id = match input.client_id {
+            Some(id) => id,
+            None => ClientId::try_new(
+                new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()).to_string(),
+            )?,
+        };
         let mut client = Client::register(
             NewClient {
                 id,
@@ -343,10 +377,14 @@ impl AdminService {
                 frame_ancestors: input.frame_ancestors,
                 access_token_format: input.access_token_format,
                 access_token_audiences: input.access_token_audiences,
+                authorization_details_types: input.authorization_details_types,
                 access_token_signing_alg: input.access_token_signing_alg,
                 introspection_allowed: input.introspection_allowed,
                 introspection_signed_response_alg: input.introspection_signed_response_alg,
+                introspection_encryption: input.introspection_encryption,
                 introspection_resources: input.introspection_resources,
+                dpop_bound_access_tokens: input.dpop_bound_access_tokens,
+                require_pushed_authorization_requests: input.require_pushed_authorization_requests,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),
@@ -373,17 +411,34 @@ impl AdminService {
         update: ClientUpdate,
     ) -> Result<ClientView, AdminError> {
         let deps = &self.deps;
-        checks::check_enabled(deps, update.auth_method, update.grant_types.as_ref())?;
+        checks::check_enabled(
+            deps,
+            update.auth_method.as_ref(),
+            update.grant_types.as_ref(),
+        )?;
         if let Some(scopes) = &update.allowed_scopes {
             checks::check_scopes(deps, scopes)?;
         }
-        checks::check_keys(deps, update.keys.as_ref())?;
+        if let Some(types) = &update.authorization_details_types {
+            checks::check_authorization_details_types(deps, types)?;
+        }
+        checks::check_fetcher(deps, update.keys.as_ref())?;
         let mut uow = deps.store.begin().await?;
         let mut client = Self::load_client_for_edit(uow.as_mut(), id).await?;
         let checks_redirects = update.redirect_uris.is_some();
+        let rechecks_keys =
+            update.keys.is_some() || matches!(update.introspection_encryption, Some(Some(_)));
         client.update(update, deps.clock.now())?;
+        if rechecks_keys {
+            checks::check_keys(
+                deps,
+                &client.auth_method(),
+                client.keys(),
+                client.introspection_encryption(),
+            )?;
+        }
         if checks_redirects {
-            let grants: Vec<GrantType> = client.grant_types().iter().copied().collect();
+            let grants: Vec<GrantType> = client.grant_types().iter().cloned().collect();
             Client::check_redirect_uris(
                 client.client_type(),
                 &grants,

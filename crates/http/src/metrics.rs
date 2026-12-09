@@ -43,6 +43,11 @@ pub(crate) fn count_revocation_request(result: &str) {
     counter!("komainu_revocation_requests_total", "result" => result.to_owned()).increment(1);
 }
 
+pub(crate) fn count_pushed_authorization_request(result: &str) {
+    counter!("komainu_pushed_authorization_requests_total", "result" => result.to_owned())
+        .increment(1);
+}
+
 pub(crate) fn count_introspection_request(result: &str) {
     counter!("komainu_introspection_requests_total", "result" => result.to_owned()).increment(1);
 }

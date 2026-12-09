@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use komainu_application::{
-    AuthorizationService, CachedJwtSigner, RegistrationMode, RegistrationService,
-    SigningKeyService, TokenService,
+    AttestationChallenges, AuthorizationService, CachedJwtSigner, CredentialNames,
+    PushedAuthorizationService, RegistrationMode, RegistrationService, SigningKeyService,
+    TokenService,
 };
 
 use crate::csp::ContentSecurityPolicy;
@@ -173,13 +174,17 @@ pub enum AppStateError {
 pub struct AppState {
     pub(crate) authorization: AuthorizationService,
     pub(crate) token: TokenService,
+    pub(crate) pushed_authorization: PushedAuthorizationService,
     pub(crate) config: Arc<HttpConfig>,
     pub(crate) screens: Arc<dyn ScreenRenderer>,
     pub(crate) metadata: Arc<AuthorizationServerMetadata>,
     pub(crate) signing_keys: Option<Arc<SigningKeyService>>,
     pub(crate) registration: Option<RegistrationService>,
+    pub(crate) attestation_challenges: Option<AttestationChallenges>,
     pub(crate) metadata_config: Arc<MetadataConfig>,
     pub(crate) metadata_signer: Option<Arc<CachedJwtSigner>>,
+    /// Header and form parameter names of the registered extension client authentications.
+    pub(crate) extension_credential_names: CredentialNames,
 }
 
 impl AppState {
@@ -204,8 +209,15 @@ impl AppState {
                 public_base_url: config.public_base_url().to_owned(),
             });
         }
-        let metadata = AuthorizationServerMetadata::new(&config, &token.server_capabilities());
+        let mut metadata = AuthorizationServerMetadata::new(&config, &token.server_capabilities());
+        metadata.extensions = token.extension_metadata(config.public_base_url());
+        let extension_credential_names = token.extension_credential_names();
         Ok(Self {
+            extension_credential_names,
+            pushed_authorization: PushedAuthorizationService::new(
+                authorization.clone(),
+                token.clone(),
+            ),
             authorization,
             token,
             config: Arc::new(config),
@@ -213,6 +225,7 @@ impl AppState {
             metadata: Arc::new(metadata),
             signing_keys: None,
             registration: None,
+            attestation_challenges: None,
             metadata_config: Arc::new(MetadataConfig::new()),
             metadata_signer: None,
         })
@@ -226,7 +239,8 @@ impl AppState {
     }
 
     /// Passes the signing key service. `GET /jwks` then serves its keys and the metadata gets
-    /// a `jwks_uri` (`{public_base_url}/jwks`) and `introspection_signing_alg_values_supported`;
+    /// a `jwks_uri` (`{public_base_url}/jwks`), `introspection_signing_alg_values_supported` and the
+    /// two `introspection_encryption_*_values_supported` members;
     /// the metadata is derived again.
     #[must_use]
     pub fn with_signing_keys(mut self, service: Arc<SigningKeyService>) -> Self {
@@ -238,6 +252,13 @@ impl AppState {
             .iter()
             .map(|algorithm| algorithm.as_str())
             .collect();
+        metadata.introspection_encryption_alg_values_supported = vec![
+            "ECDH-ES",
+            "ECDH-ES+A128KW",
+            "ECDH-ES+A256KW",
+            "RSA-OAEP-256",
+        ];
+        metadata.introspection_encryption_enc_values_supported = vec!["A128GCM", "A256GCM"];
         self.metadata = Arc::new(metadata);
         self.signing_keys = Some(service);
         self.rebuild_metadata();
@@ -287,6 +308,13 @@ impl AppState {
                 .map(|algorithm| Arc::new(CachedJwtSigner::new(service.clone(), *algorithm))),
             _ => None,
         };
+    }
+
+    /// Serves `POST /challenge` with `challenges`. Without it the route does not exist.
+    #[must_use]
+    pub fn with_attestation_challenges(mut self, challenges: AttestationChallenges) -> Self {
+        self.attestation_challenges = Some(challenges);
+        self
     }
 
     /// Passes the registration service. The registration endpoints then work, and unless the

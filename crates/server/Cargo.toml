@@ -18,7 +18,13 @@ path = "src/main.rs"
 pg-tests = []
 
 [dependencies]
-komainu.workspace = true
+komainu = { workspace = true, features = ["vci", "mdoc", "status-list"] }
+komainu-vci = { workspace = true, features = ["status-list"] }
+komainu-vc-postgres = { workspace = true, features = ["vci", "status-list"] }
+komainu-vc-http = { workspace = true, features = ["status-list"] }
+komainu-status-list.workspace = true
+komainu-adapter-reqwest.workspace = true
+komainu-resource-server = { workspace = true, features = ["dpop"] }
 tokio = { workspace = true, features = ["full"] }
 axum.workspace = true
 clap.workspace = true
@@ -29,8 +35,15 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
-time = { workspace = true, features = ["formatting"] }
+time = { workspace = true, features = ["formatting", "parsing"] }
 anyhow.workspace = true
+base64.workspace = true
+sqlx.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+rand.workspace = true
+listenfd.workspace = true
 
 [dev-dependencies]
 figment = { workspace = true, features = ["test"] }
@@ -40,8 +53,8 @@ url.workspace = true
 reqwest = { workspace = true, features = ["cookies"] }
 testcontainers-modules.workspace = true
 komainu-testkit.workspace = true
-komainu-jose.workspace = true
-sqlx.workspace = true
+komainu-jose = { workspace = true, features = ["test-util"] }
+command-fds.workspace = true
 
 [lints]
 workspace = true

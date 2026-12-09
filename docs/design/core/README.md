@@ -1,9 +1,9 @@
 # コアの設計
 
-- 最終更新: 2026-12-01
-- 関連仕様: [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)（認可コード §4.1、クライアントクレデンシャル §4.4、リフレッシュトークン §6）、[RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)
+- 最終更新: 2026-12-08
+- 関連仕様: [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)（認可コード §4.1、クライアントクレデンシャル §4.4、リフレッシュトークン §6）、[RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（RAR）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §10.1（PAR での DPoP の Proof）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-postgres`、`komainu-adapter-std`、`komainu-testkit`、`komainu-server`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[PAR（`par.md`）](par.md)、[RAR（`rar.md`）](rar.md)
 
 ## 1. 概要
 
@@ -21,9 +21,11 @@ komainu は Rust で書く OAuth 2.0 認可サーバーである。RFC 6749 の�
 - クライアント認証 `client_secret_basic`（必須）と `client_secret_post`（クライアントごとに選ぶ）。`private_key_jwt` は後から足した拡張である（→ [clients §4.11 JWT アサーション](../clients/README.md#411-jwt-アサーション)）
 - リソースオーナーの認証を port で抽象化し、既定実装として内蔵のユーザーストア（ID とパスワード）、ログイン画面、ログインセッションを持つ
 - 同意画面と、同意の記憶（機密クライアントだけ）、クライアントごとの同意省略（`skip_consent`）
-- リフレッシュトークンのローテーションと、再利用の検知による Grant 単位の失効
+- 送信者制約のないリフレッシュトークンのローテーションと、再利用の検知による Grant 単位の失効（送信者制約のあるものはローテーションしない）
 - 認可コードの再利用を検知したときの、そのコードから発行したトークンの失効（RFC 6749 §4.1.2）
 - アクセストークンを検証するライブラリ API（`TokenService::verify_access_token`）
+- Pushed Authorization Requests（`POST /par`、RFC 9126。[§4.22](#422-pushed-authorization-requestsrfc-9126)）と Rich Authorization Requests（`authorization_details`、RFC 9396。[§4.23](#423-rich-authorization-requestsrfc-9396)）
+- ソケットの引き継ぎ（systemd のソケット起動など。[§4.24](#424-ソケットの引き継ぎ)）
 - 管理 CLI（クライアントとユーザーの作成・参照・更新・無効化、DB のマイグレーション）
 - 運用に必要な機能: 構造化ログ、DB への監査ログ、Prometheus のメトリクス、ヘルスチェック、期限切れデータの定期削除、グレースフルシャットダウン
 - PostgreSQL の adapter（`sqlx`）
@@ -85,6 +87,7 @@ flowchart TD
 | `POST /authorize/decision` | 同意の送信（`approve` か `deny`） |
 | `POST /logout` | ログアウト |
 | `POST /token` | トークンエンドポイント |
+| `POST /par` | 押し込んだ認可要求（PAR）。[§4.22](#422-pushed-authorization-requestsrfc-9126) |
 
 `router` は `/` にマウントする。プレフィックスを付けるときは、同じプレフィックスで `nest` する（`public_base_url` は `Location` の組み立てにだけ使う）。
 
@@ -112,6 +115,8 @@ flowchart TD
 7. クライアントが `authorization_code` を許されていない、または公開クライアントで `clients.allow_public = false` → `unauthorized_client`
 8. `state` がなく `oauth.require_state = true` → `invalid_request`
 9. `scope` の構文の誤り、許可されていないスコープ → `invalid_scope`
+
+`CredentialDatasets` を渡した AS では、`issuer_state`（OID4VCI）の検査がクライアントと `redirect_uri` の確認の後に加わる（→ [credential-issuer の `issuer_state`](../credential-issuer/authorization-server.md#issuer_state)）。
 
 リダイレクトのエラーには `error`、`error_description`（固定の英文）、`state` の順にクエリを付ける。DB の障害（`StoreError`）は、リダイレクトしてよい段階でも `500` のエラー画面にする（→ §6 の #96）。
 
@@ -154,7 +159,7 @@ flowchart TD
 - 発行するアクセストークンのスコープは、コードに紐づくスコープである。引換え時の `scope` は無視する。
 - リフレッシュトークンは、クライアントが `refresh_token` グラントを許されているときだけ発行する。
 
-トークンレスポンスは `200` で、`access_token`、`token_type`（`Bearer`）、`expires_in`（既定 3600）、`scope`（要求と同じでも常に付ける）、`refresh_token`（発行したときだけ）を返す。`Cache-Control: no-store` と `Pragma: no-cache` を成功にもエラーにも付ける。エラーは RFC 6749 §5.2 の JSON（`error`、`error_description`は固定の英文）である。
+トークンレスポンスは `200` で、`access_token`、`token_type`（`Bearer`。DPoP の Proof があれば `DPoP`。[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）、`expires_in`（既定 3600）、`scope`（要求と同じでも常に付ける）、`refresh_token`（発行したときだけ）を返す。`Cache-Control: no-store` と `Pragma: no-cache` を成功にもエラーにも付ける。エラーは RFC 6749 §5.2 の JSON（`error`、`error_description`は固定の英文）である。
 
 ```http
 HTTP/1.1 200 OK
@@ -181,8 +186,10 @@ Pragma: no-cache
 
 リフレッシュトークンの決定は次のとおりである。
 
-- 使うたびに新しいリフレッシュトークンを発行し、古いものを使用済みにする（ローテーション）。有効期間は `oauth.refresh_token_ttl_secs`（既定 30 日）である。
-- 使用済みのリフレッシュトークンをもう一度使うと、同じ Grant の全トークンを失効し（理由 `refresh_token_replay`）、`invalid_grant` を返す。盗まれた系列が使われた時点で、正規の持ち主の系列ごと止める。
+- 送信者制約のあるリフレッシュトークン（認証方式が `none` でないクライアントのもの、`dpop_jkt` か `instance_jkt` のあるもの）はローテーションしない。応答に `refresh_token` を含めず、トークンは発行時の期限（発行時刻 + `oauth.refresh_token_ttl_secs`、既定 30 日。最大寿命があればその早いほう）まで何度でも使える。使っても期限は延びない。それ以外（DPoP なしの公開クライアント）は使うたびに新しいトークンを発行し、古いものを使用済みにする。新しいトークンも発行から `refresh_token_ttl_secs` 生きる。
+- 送信者制約があるかどうかは、クライアントの認証方式（要求の時点のクライアントで見る）と、トークンの記録の鍵の紐付け（`dpop_jkt`、`instance_jkt`）で決める。認証方式が `none` でないものには、`client_secret_*`、`private_key_jwt`、Wallet Attestation、第三者の `ExtensionClientAuth`（インスタンス鍵を返さないものも）が入る。クライアント認証そのものがトークンを結び付けるとみなす。紐付けのない公開クライアントのトークンを DPoP の Proof つきで送ると、そのときはローテーションし、新しいトークンは Proof の鍵に結び付く。次からはローテーションしない。
+- ローテーションしないときに `refresh_token` を応答に含めないのは、DB にはハッシュだけを持ち、同じ値を返せないためである。RFC 6749 §6 は新しいリフレッシュトークンの発行を任意としており、クライアントは手元のトークンを使い続ける。ローテーションしない使用は、ローテーションと同じく監査に残さない（`token.issued` は残り、detail `refresh_token_issued` は `"false"` になる）。使用済み（ローテーション済み）のトークンは、送信者制約つきでも再利用とみなす。ローテーションしない使用の検査の順序はローテーションと同じで、ローテーション済み、クライアント、期限の順である。機密クライアントのリフレッシュトークンは DPoP の鍵に結び付けない（→ [tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。
+- 使用済みのリフレッシュトークンをもう一度使うと、送信者制約の有無によらず、同じ Grant の全トークンを失効し（理由 `refresh_token_replay`）、`invalid_grant` を返す。盗まれた系列が使われた時点で、正規の持ち主の系列ごと止める。
 - `oauth.refresh_token_max_lifetime_secs` を設定すると、Grant の作成時からの絶対的な上限になる。リフレッシュトークンの期限は「発行時刻 + ttl」と「Grant の作成 + 上限」の早いほうである。上限を過ぎた Grant からは、リフレッシュトークンを新しく発行せず `invalid_grant` にする。既定は上限なしである（→ [§4.21](#リフレッシュトークンの最大寿命)）。
 - `scope` を省くと Grant のスコープになり、指定するときは Grant のスコープの部分集合でなければならない（RFC 6749 §6）。広げようとすると `invalid_scope` である。新しいリフレッシュトークンのスコープは常に Grant のスコープである。
 - クライアントの不一致、期限切れ、Grant の失効は `invalid_grant` である。
@@ -224,7 +231,7 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 発行する値は、種類ごとに次の形である。
 
 - `client_id` は、ハイフン付きの UUIDv7 文字列（36 文字）である。ドメインは 1〜64 文字の `[A-Za-z0-9._~-]` を許し、動的に登録されるクライアントの識別子など、ほかの形も通せる。
-- 認可コード、opaque のアクセストークン、リフレッシュトークン、クライアントシークレットは、いずれも 32 バイトの OS 乱数を base64url（パディングなし）にした 43 文字である。ログインセッションのトークンと CSRF トークンも同じ形である。トークンを受け取る側は、1〜8192 バイトの印字可能文字（VSCHAR）を受け付ける。JWT 形式のアクセストークンが `/revoke` と `verify_access_token` を通れるように、上限を広くしてある。
+- 認可コード、opaque のアクセストークン、リフレッシュトークン、クライアントシークレットは、いずれも 32 バイトの OS 乱数を base64url（パディングなし）にした 43 文字である。ログインセッションのトークンと CSRF トークンも同じ形である。トークンを受け取る側は、1〜16384 バイトの印字可能文字（VSCHAR）を受け付ける。JWT 形式のアクセストークンが `/revoke` と `verify_access_token` を通れるように、上限を広くしてある。
 - 保存するのは SHA-256 のハッシュだけで、平文は DB にもログにも残さない。クライアントシークレットも同じである。
 - ほかの識別子（Grant、認可リクエスト、監査イベント、ユーザー）は UUIDv7 である。
 
@@ -357,9 +364,11 @@ PKCE はすべてのクライアントで必須で、必須を外す設定はな
 
 | 条件 | 結果 | コード |
 |---|---|---|
-| `code_verifier` がない | `400 invalid_request` | 未使用のまま |
+| `code_verifier` がない | `400 invalid_grant` | 未使用のまま |
 | 43〜128 文字の `[A-Za-z0-9-._~]` でない | `invalid_grant` | 未使用のまま |
 | `base64url(sha256(code_verifier))` が保存した challenge と一致しない | `invalid_grant` | 状態を変えない |
+
+`code` がないときは、`code_verifier` の検査より先に `invalid_request` にする（両方ないときも同じ）。値が空の `code_verifier=` は欠落と同じ扱いである（RFC 6749 §3.2）。欠落のエラー応答の `error_description` は、ほかの `invalid_grant` と同じ固定の英文で、メトリクス `komainu_token_requests_total` の `result` も `invalid_grant` に数える。`pre-authorized_code` グラントに `code_verifier` が付いていれば、ほかのグラントのパラメーターが混ざった要求として `invalid_request` である。
 
 challenge の比較は時間定数で行う。`client_credentials` と `refresh_token` のグラントは `code_verifier` を読まない。ただし重複の検査はグラントの種類で分ける前に行うので、`code_verifier` が 2 回現れればどのグラントでも `invalid_request` になる。
 
@@ -412,18 +421,18 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 
 #### ブラウザベースのアプリ（CORS）
 
-`POST /token` と `POST /revoke` に CORS を返す。返すのは、クライアントごとの `allowed_origins`（公開クライアントだけが最大 10 件持つ）に含まれる Origin からの要求に限る。
+`POST /token`、`POST /revoke`、`POST /par` に CORS を返す。返すのは、クライアントごとの `allowed_origins`（公開クライアントだけが最大 10 件持つ）に含まれる Origin からの要求に限る。
 
 - Origin は `scheme://host[:port]` で、パス、クエリ、フラグメント、末尾の `/`、ユーザー情報を含まない。スキームとホストは小文字に正規化する。既定ポート（`https` の 443 など）の明示、ゼロ始まりやポート 0、`null`、`*`、空文字、ループバック以外の `http` は登録できない。件数は 0〜10、正規化後の重複は不可で、機密クライアントに 1 つでも登録するとエラーになる。
 - 要求に `Origin` があり、`client_id` がその Origin を登録した有効な公開クライアントを指すときだけ、`Access-Control-Allow-Origin: <Origin>` を成功とエラーの両方の応答に付ける。そうでない要求（未登録の Origin、`client_id` のない要求、機密クライアント、存在しない・無効なクライアント、解析できない `Origin`）は処理を変えず、ヘッダーを付けない。
-- `Origin` が有効なら、許可の有無によらず `Vary: Origin` を付ける。`*` は `/token` と `/revoke` で返さず、`Access-Control-Allow-Credentials` も返さない（Cookie を使わない）。
-- `OPTIONS /token` と `OPTIONS /revoke` は、解析できる `Origin` があれば、DB を引かずに `204` と `Access-Control-Allow-Origin`、`Access-Control-Allow-Methods: POST`、`Access-Control-Allow-Headers: Content-Type`、`Access-Control-Max-Age: 600`、`Vary: Origin` を返す。`Origin` がない、または解析できなければ、CORS ヘッダーなしの `204` である。
+- `Origin` が有効なら、許可の有無によらず `Vary: Origin` を付ける。`*` は `/token`、`/revoke`、`/par` で返さず、`Access-Control-Allow-Credentials` も返さない（Cookie を使わない）。
+- `OPTIONS /token`、`OPTIONS /revoke`、`OPTIONS /par` は、解析できる `Origin` があれば、DB を引かずに `204` と `Access-Control-Allow-Origin`、`Access-Control-Allow-Methods: POST`、`Access-Control-Allow-Headers: Content-Type`、`Access-Control-Max-Age: 600`、`Vary: Origin` を返す。`Origin` がない、または解析できなければ、CORS ヘッダーなしの `204` である。
 - メタデータと JWKS の CORS は `Access-Control-Allow-Origin: *` である。`/authorize`、ログイン、同意の画面には付けない（ブラウザの遷移で使い、`fetch` では呼ばない）。
 - CLI は `--allowed-origin`（繰り返し可。`update` では全件を置き換える）と `--clear-allowed-origins` を持つ。
 
 #### リフレッシュトークンの最大寿命
 
-`oauth.refresh_token_max_lifetime_secs`（既定は上限なし）を設定すると、リフレッシュトークンの `expires_at` は、発行時刻に `refresh_token_ttl` を足した時刻と、Grant の作成時刻に最大寿命を足した時刻の早いほうになる。ローテーションを続けても、Grant の作成時刻に最大寿命を足した時刻を超えない（RFC 10017 §6.3.2.3）。上限を過ぎた Grant に対する `refresh_token` グラントは `invalid_grant` で、DB は何も変えない（既存の期限切れと同じ扱い）。ブラウザにリフレッシュトークンを置く構成では、この設定を勧める。値は正でなければならず、`0` 以下は設定の検証で拒否する。最大寿命はすべてのクライアントに効く。
+`oauth.refresh_token_max_lifetime_secs`（既定は上限なし）を設定すると、リフレッシュトークンの `expires_at` は、発行時刻に `refresh_token_ttl` を足した時刻と、Grant の作成時刻に最大寿命を足した時刻の早いほうになる。ローテーションを続けても、Grant の作成時刻に最大寿命を足した時刻を超えない（RFC 10017 §6.3.2.3）。ローテーションしないトークンも、発行時にこの上限で期限が決まる。上限を過ぎた Grant に対する `refresh_token` グラントは `invalid_grant` で、DB は何も変えない（既存の期限切れと同じ扱い）。ブラウザにリフレッシュトークンを置く構成では、この設定を勧める。値は正でなければならず、`0` 以下は設定の検証で拒否する。最大寿命はすべてのクライアントに効く。
 
 #### 画面の埋め込み（`frame_ancestors`）
 
@@ -442,6 +451,30 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 - 上限をすり抜けた値（たとえばライブラリに `Duration::MAX` を渡したとき）でも panic しないよう、設定値から期限を求める計算は飽和させ、`MaintenanceService::purge_expired` の引き算は checked にして、溢れたらその削除を飛ばす。
 - 未使用クライアントの TTL（`registration.unused_client_ttl_secs`、`client_metadata_document.unused_client_ttl_secs`）の `0` は通る。
 - 負の `Duration` は弾かない（ライブラリから渡した場合の振る舞いは変えない。意図して見送った）。上限は設定ごとに変えない。
+
+### 4.22 Pushed Authorization Requests（RFC 9126）
+
+クライアントが認可要求を `POST /par` へ先に送り、返された `request_uri` で `/authorize` を呼ぶ。`/par` と `/authorize` は同じ検証を通り、`request_uri` は認可の完了（認可コードの発行か拒否）で使い切る。クライアントごと、またはサーバー全体で PAR を必須にできる。クライアント認証、保存、一回限りの強制、必須化、RFC より厳しくしている点は [par.md](par.md#振る舞いの決定) にある。`DPoP` ヘッダーの Proof（RFC 9449 §10.1）の検証は [par.md](par.md#par-の-dpop-proof) にある。
+
+### 4.23 Rich Authorization Requests（RFC 9396）
+
+認可要求とトークン要求で `authorization_details` を受け付ける。`type` ごとの検証と包含の判定は port `AuthorizationDetailsPolicy` に任せ、付与した内容を同意画面、トークン応答、JWT アクセストークン、Introspection に載せる。検査の手順、エラー、同意、トークン要求の絞り込みは [rar.md](rar.md#振る舞いの決定) にある。JWT と Introspection への反映は [tokens §4.10](../tokens/README.md#410-authorization_detailsrfc-9396) が書く。VC の発行で使う `openid_credential` の型は、この port の上に載り、`CredentialDatasets` を渡したときだけ有効になる（→ [credential-issuer の認可サーバー側](../credential-issuer/authorization-server.md#openid_credential-の検査)）。
+
+### 4.24 ソケットの引き継ぎ
+
+`komainu serve` は、systemd のソケット起動などで渡されたソケットを受け取って待ち受けられる。環境変数 `LISTEN_FDS` と `LISTEN_PID` で渡され、`listenfd` が読む。
+
+| 環境 | 振る舞い |
+|---|---|
+| ソケットがない（`LISTEN_FDS` が未設定、`0`、数値として読めない値。`LISTEN_PID` があって自分の PID でない場合も） | `server.listen` と `ops.listen` に bind する。`listenfd` の振る舞いで、systemd の取り決めでも `0` はソケットなしである |
+| ソケットが 1 つ以上あり、2 つの TCP listener（既定では fd 3 がメイン、fd 4 が ops。先頭の fd は `LISTEN_FDS_FIRST_FD` で変えられる） | 渡されたソケットで待ち受ける。bind しない。`server.listen` と `ops.listen` の値は設定の検査だけに使い、待ち受けには使わない |
+| ソケットがあるが、2 つの TCP listener でない | 起動に失敗し、終了コード 1。ログと標準エラー出力に `inherited sockets: expected 2 TCP listeners (main, ops)` を出す |
+
+- `listenfd` が確かめるのはソケットの種類とアドレスファミリーだけで、`listen()` 済みかは見ない。渡されたソケットの検査は、DB への接続とマイグレーションの後に行う。そのため、`serve --migrate` では、fd の並びが間違っていても、マイグレーションは済んでから失敗する。
+- `listenfd` は、`LISTEN_FDS` が数値として読めたとき `LISTEN_FDS` と `LISTEN_PID` を環境から取り除くので、ランタイムがスレッドを起こす前に読む。
+- 起動ログ `komainu started` の `listen` と `ops_listen` は、実際に待ち受けている `local_addr`（`:0` の設定でも実ポートが出る）になる。フィールド `inherited` は、渡されたソケットで待ち受けているかを示す。
+- server は SIGTERM と SIGINT での停止に `tokio::signal::unix` を無条件に使っていて、Unix 以外ではもともとビルドできない。ソケットの引き継ぎも `#[cfg(unix)]` で分けず、Unix 以外は対象にしない。
+- server のテスト（`crates/server/tests/`）は、起動を伴うものすべてで、親が 2 つの listener を bind したまま子に渡し（`command-fds` で fd 3 と fd 4 に渡し、`LISTEN_FDS=2`）、`komainu serve` に引き継がせる。テスト自身が起動する場合も、プロセス内で待ち受ける場合も、同じ listener を使う。起動しないテストが設定の値のためだけにアドレスを使うときも、衝突しないアドレスを使う。
 
 ## 5. 設計判断の記録
 
@@ -524,10 +557,10 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 
 ### `code_verifier` の欠落と形式の誤りを、コードを探す前に弾く
 
-- 決めたこと: `code_verifier` がない、または形式が正しくないときは、認可コードを探す前に拒否する。コードの状態は変えない。
-- 理由: 再利用の検知は Grant を失効させる。コードを盗んだだけで `code_verifier` を知らない者が、コードの再送で正規の Grant を失効させられるようでは、PKCE が防ぎたい攻撃者に DoS の手段を与える。形式の正しい検証子を持つ要求だけを再利用の検知に進ませる。
+- 決めたこと: `code_verifier` がない、または形式が正しくないときは、認可コードを探す前に拒否する。どちらも `invalid_grant` を返し、コードの状態は変えない。
+- 理由: 再利用の検知は Grant を失効させる。コードを盗んだだけで `code_verifier` を知らない者が、コードの再送で正規の Grant を失効させられるようでは、PKCE が防ぎたい攻撃者に DoS の手段を与える。形式の正しい検証子を持つ要求だけを再利用の検知に進ませる。欠落も `invalid_grant` にするのは、PKCE の失敗（欠落、形式の誤り、不一致）のエラーをそろえるためと、FAPI 2.0 の適合テスト `fapi2-security-profile-final-ensure-pkce-code-verifier-required` が `invalid_grant` を期待するため（RFC 6749 §5.2 は `invalid_request` だが、RFC 7636 §4.6 の検証の失敗とみなす）。
 - 却下した案: コードの検索を先にして、再利用の検知を最初に行う。
-- 出どころ: PR #21
+- 出どころ: PR #21。欠落時のエラーを `invalid_grant` にしたのは #39
 
 ### challenge を持たない認可リクエストと認可コードを持たない
 
@@ -583,15 +616,15 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 - 決めたこと: クライアントごとの `allowed_origins` で許可 Origin を決め、CORS は自前の小さな関数（`cors.rs`）で付ける。許可しない要求は、処理を変えずに CORS ヘッダーだけを付けない。プリフライトは、解析できる Origin なら何でも許す。
 - 理由: 運用者が明示した Origin だけに絞れ、リダイレクト URI と Origin が違う構成（別ドメインのコールバック）にも対応できる。静的な設定の `tower-http` の `CorsLayer` は、要求本文の `client_id` を見て判定できないので使えない。プリフライトには本文がなく `client_id` が分からないので、実際の要求で判定する。許可しない Origin のページは応答を読めないので、それで足りる（RFC 10017 §6.3.3.4 の方式）。CORS はブラウザが応答を読めるかどうかを決めるだけで、非ブラウザの要求の拒否にはならない。拒否しないので、`Origin` を送る非ブラウザのクライアント（Electron など）を壊さない。
 - 却下した案: リダイレクト URI の Origin から導く（暗黙で、`http://localhost` のネイティブアプリ用 URI まで許してしまう）。プリフライトで全クライアントの許可 Origin を引く（DB を毎回引き、粒度が粗い）。許可しない要求を 403 で拒否する。
-- やらないこと: 機密クライアントの CORS（BFF はサーバーから呼ぶので要らない）。CORS を付けるのは `POST /token`、`POST /revoke` とそのプリフライトだけで（`crates/http/src/lib.rs` のルート）、動的クライアント登録（`/register`）と Introspection（`/introspect`）には付けない。
+- やらないこと: 機密クライアントの CORS（BFF はサーバーから呼ぶので要らない）。CORS を付けるのは `POST /token`、`POST /revoke`、`POST /par` とそのプリフライトだけで（`crates/http/src/lib.rs` のルート）、動的クライアント登録（`/register`）と Introspection（`/introspect`）には付けない。
 - 出どころ: #28（RFC 10017）、PR #60
 
-### リフレッシュトークンは、ローテーションに最大寿命を足す
+### リフレッシュトークンは、送信者制約がなければローテーションし、最大寿命を足す
 
-- 決めたこと: 全クライアント共通で、ローテーションと最大寿命（既定は無制限）を組み合わせる。DPoP などの送信者制約は使わない（#32）。
-- 理由: RFC 10017 §6.3.2.3 の「ローテーションか送信者制約」と「最大寿命か無操作期限」を最小の変更で両方満たせる（無操作期限は既存の `refresh_token_ttl`）。
-- 却下した案: 公開クライアントだけ別の TTL にする（§6.3.2.3 の MAY で、設定が増えるので後回し）。
-- 出どころ: #28（RFC 10017）、PR #60
+- 決めたこと: 送信者制約のあるトークンはローテーションせず、期限を延ばさない。送信者制約のないトークン（DPoP なしの公開クライアント）はローテーションする。最大寿命（既定は無制限）はどちらにも効く。
+- 理由: RFC 10017 §6.3.2.3 の「ローテーションか送信者制約」と「最大寿命か無操作期限」を最小の変更で両方満たせる（無操作期限は既存の `refresh_token_ttl`）。FAPI 2.0 Security Profile §5.3.2.1 の 9 項は、例外的な場合を除いてローテーションを禁じ、HAIP 1.0 §4 は FAPI 2.0 への準拠を求める。送信者制約のあるトークンの期限を延ばさないのは、漏れたトークンを使い続けて期限を延ばせないようにし、期限を発行時に決まって分かりやすくするためである。
+- 却下した案: 公開クライアントだけ別の TTL にする（§6.3.2.3 の MAY で、設定が増えるので後回し）。ローテーションしないトークンの期限を使うたびに延ばす（ローテーションしないトークンが際限なく生き続ける）。設定でローテーションの有無を切り替える（必要になったら別の Issue で足す）。ローテーションしつつ旧トークンでの再試行を一定時間認める方式（FAPI 2.0 Security Profile §5.3.2.1 NOTE 1。送信者制約のない公開クライアントは FAPI の対象外なので、今のまま即時に再利用を検知する）。
+- 出どころ: #28（RFC 10017）、PR #60、#200
 
 ### 画面の埋め込みを許すクライアントを、管理者の登録に限る
 
@@ -615,6 +648,28 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 - 却下した案: 設定ごとに別々の上限。負の `Duration` を弾くこと。設定値を使わない日時の計算（クライアントメタデータの取得キャッシュの期限など、すでに 24 時間以内に丸めている）と、std の `Duration` を使う tokio のタイマーの変更（サーバー側の上限で足りる）。
 - 出どころ: #76、PR #81
 
+### PAR の判断の記録
+
+PAR の判断（生のパラメータを保存して再検証する、サービスの置き場所、一回限りを認可の完了時に強制する）は [par.md](par.md#設計判断の記録) にある。
+
+### RAR の判断の記録
+
+RAR の判断（`type` ごとの検証の port、絞り込みの `contains`、`jsonb` での保存、`locations` を同意の記憶に入れない）は [rar.md](rar.md#設計判断の記録) にある。
+
+### ソケットの引き継ぎに `listenfd` を使い、テストは親が bind したソケットを渡す
+
+- 決めたこと: `komainu serve` は `listenfd` でソケットを引き継げるようにし、server のテストは `command-fds` で、親が bind したままのソケットを子に渡す。
+- 理由: テストが空きポートを探して閉じ、子が bind し直すまでの間に別のプロセスがそのポートを取る競合をなくす。設定の `public_base_url` にはポートが要るので、書く時点でポートが決まっている必要もある。どちらの crate も `unsafe` を中に閉じるので、ワークスペースの `unsafe_code = "forbid"` を保てる。systemd のソケット起動にもそのまま使える。
+- 却下した案: `:0` で bind して実アドレスを出す（テストの設定にポートが要り、書く時点で分からない）。起動に失敗したら再試行する（競合の窓が残る）。nextest で直列化する（遅く、`cargo test` では効かない）。
+- 出どころ: #213、PR #216
+
+### server の設定を節ごとのファイルに分ける
+
+- 決めたこと: `crates/server/src/config/` は、節ごと（全般、`[oauth]`、クライアント関連、メタデータ、Credential Issuer）のファイルと、節ごとのテストに分かれている。Credential Issuer の組み込みも 1 つのモジュールにまとめている。`komainu_server::config` の公開項目のパスは変えない。
+- 理由: ファイルが大きく、読む単位が節と合わない。分けても公開 API は変わらない。`[oauth]` の値の解釈は `config/oauth.rs` にまとめる。`access_token_parts`（`[registration]` と `[client_metadata_document]` の `access_token_format` と `access_token_signing_alg` を解釈する）は `config/clients.rs` だけが使うが、`config/oauth.rs` に置いたまま動かさない。
+- 却下した案: なし。
+- 出どころ: #213、PR #216
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
@@ -630,4 +685,8 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 | 管理用の REST API と画面を用意するかを決める | #141 |
 | PKCE の検証に失敗したことを監査に残すかを決める | #97 |
 | OIDC 対応のとき、`nonce` を使う機密クライアントの PKCE を免除するかを決める（今はすべてのクライアントに PKCE を求める） | #142 |
-| 公開クライアントと機密クライアントで別のリフレッシュトークンの方針を持たせるかを決める（RFC 10017 §6.3.2.3 の MAY。今は全クライアント共通） | #143 |
+| 公開クライアントと機密クライアントで別のリフレッシュトークンの方針を持たせるかを決める（RFC 10017 §6.3.2.3 の MAY。ローテーションの有無は送信者制約で分かれたが、TTL と最大寿命は全クライアント共通） | #143 |
+| JAR（RFC 9101 の `request`）に対応する。今は `/par` で拒否し、`/authorize` では無視する（FAPI 2.0 Message Signing の一部） | #41 |
+| `authorization_details` の `type` ごとの中身の検査を、設定で有効にできるようにする。今は共通フィールドだけを検査し、`type` ごとの検査は `AuthorizationDetailsPolicy` の実装だけが行う（RFC 9396 §5） | #172 |
+| `/par` の検証の失敗を監査に残すかを決める。今は成功と、クライアント認証の失敗、PKCE の challenge の再利用だけを残す | #219 |
+| 管理者が CLI で DCR・CIMD のクライアントに設定した `require_pushed_authorization_requests` が、クライアント自身の更新や文書の再取得で書き戻される。管理者の設定を維持するかを決める | #220 |
