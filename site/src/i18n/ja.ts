@@ -85,6 +85,7 @@ export const ja: Ui = {
     navLabel: 'はじめる',
     firstSteps: 'クイックスタート',
     guides: 'ガイド',
+    credentials: 'Credential の発行',
     reference: 'リファレンス',
     runServer: 'サーバーを起動する',
     supportedSpecs: '対応仕様',
@@ -117,8 +118,8 @@ export const ja: Ui = {
       next: [
         { title: '認可コードフロー', text: 'ユーザーのログイン、同意画面の表示、トークンのリフレッシュを行います。' },
         { title: 'MCP サーバーを保護する', text: 'komainu-resource-server で Bearer トークンを検証し、リソースメタデータを公開します。' },
+        { title: 'Credential を発行する', text: 'Credential Issuer を有効にし、ウォレットに SD-JWT VC を発行します。' },
         { title: 'axum アプリに組み込む', text: 'Komainu::builder() で、自前のストア、ログイン処理、UI を使います。' },
-        { title: '対応仕様', text: 'komainu が実装している RFC と、各要件への対応状況を確認できます。' },
       ],
       fullGuide: 'GitHub の完全版ガイド',
     },

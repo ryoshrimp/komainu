@@ -86,6 +86,7 @@ export const en = {
     navLabel: 'Get started',
     firstSteps: 'FIRST STEPS',
     guides: 'GUIDES',
+    credentials: 'ISSUING CREDENTIALS',
     reference: 'REFERENCE',
     runServer: 'Run the server',
     supportedSpecs: 'Supported specs',
@@ -118,8 +119,8 @@ export const en = {
       next: [
         { title: 'Authorization code flow', text: 'Log a user in, show the consent screen, and refresh the token.' },
         { title: 'Protect an MCP server', text: 'Validate Bearer tokens and publish the resource metadata with komainu-resource-server.' },
+        { title: 'Issue a Credential', text: 'Turn on the Credential Issuer and issue an SD-JWT VC to a wallet.' },
         { title: 'Embed in an axum app', text: 'Use your own store, login and UI with Komainu::builder().' },
-        { title: 'Supported specs', text: 'Which RFCs komainu implements, and how each requirement is met.' },
       ],
       fullGuide: 'The full guide on GitHub',
     },
