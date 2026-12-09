@@ -4,6 +4,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -57,6 +58,19 @@ def load_packages():
             if p["id"] in metadata["workspace_members"]}
 
 
+def keyword_problems(keywords):
+    """Return the crates.io rules that `keywords` break. `cargo publish --dry-run` does not check them."""
+    problems = []
+    if len(keywords) > 5:
+        problems.append(f"{len(keywords)} keywords (crates.io allows 5)")
+    for keyword in keywords:
+        if len(keyword) > 20:
+            problems.append(f"keyword {keyword!r} is longer than 20 characters")
+        elif not re.fullmatch(r"[a-z0-9][a-z0-9_+-]*", keyword):
+            problems.append(f"keyword {keyword!r} has a character crates.io refuses")
+    return problems
+
+
 def check_order(packages, order=ORDER):
     """Return the problems of `order` against the workspace `packages` (name -> cargo metadata package)."""
     problems = [f"unknown crate in ORDER: {name}" for name in order if name not in packages]
@@ -72,6 +86,9 @@ def check_order(packages, order=ORDER):
     for name in sorted(packages):
         if packages[name]["publish"] != [] and name not in first:
             problems.append(f"crate missing from ORDER: {name}")
+    for name in first:
+        if name in packages:
+            problems.extend(f"{name}: {p}" for p in keyword_problems(packages[name].get("keywords", [])))
     for name in first:
         if name not in packages:
             continue

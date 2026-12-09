@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["openid4vci", "verifiable-credentials", "axum", "oauth2", "status-list"]
+keywords = ["openid4vci", "credentials", "axum", "oauth2", "status-list"]
 categories = ["authentication", "web-programming::http-server"]
 
 [package.metadata.docs.rs]

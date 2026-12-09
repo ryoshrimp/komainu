@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["openid4vci", "verifiable-credentials", "oauth2", "sd-jwt", "mdoc"]
+keywords = ["openid4vci", "credentials", "oauth2", "sd-jwt", "mdoc"]
 categories = ["authentication", "web-programming::http-server"]
 exclude = ["tests/fixtures/"]
 
