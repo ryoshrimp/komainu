@@ -61,6 +61,14 @@ impl SecurityProfile {
     pub const FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS: bool = true;
     /// The JWS algorithm of the access tokens and introspection responses of a FAPI client.
     pub const FAPI2_SIGNING_ALG: SigningAlgorithm = SigningAlgorithm::Es256;
+    /// The longest lifetime of an authorization code issued to a FAPI client, in seconds.
+    pub const FAPI2_MAX_CODE_TTL_SECS: i64 = 60;
+    /// The longest `expires_in` of a `request_uri` pushed by a FAPI client, in seconds.
+    pub const FAPI2_MAX_REQUEST_URI_TTL_SECS: i64 = 599;
+    /// The smallest DPoP proof `iat` leeway applied to a FAPI client, in seconds.
+    pub const FAPI2_MIN_DPOP_IAT_LEEWAY_SECS: u64 = 10;
+    /// The largest DPoP proof `iat` leeway applied to a FAPI client, in seconds.
+    pub const FAPI2_MAX_DPOP_IAT_LEEWAY_SECS: u64 = 60;
 
     /// "fapi2"
     pub fn as_str(&self) -> &'static str {

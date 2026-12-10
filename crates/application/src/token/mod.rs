@@ -13,7 +13,8 @@ use komainu_domain::{
     ClientKeys, ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantOrigin,
     GrantType, IssuerId, IssuerState, Jkt, JweSettings, OpaqueToken, Origin, RedeemCodeError,
     RedeemOutcome, RedirectUri, RefreshToken, ResourceUri, RevocationReason,
-    RotateRefreshTokenError, ScopeSet, Secret, Subject, TokenEndpointAuthMethod, UserId,
+    RotateRefreshTokenError, ScopeSet, Secret, SecurityProfile, Subject, TokenEndpointAuthMethod,
+    UserId,
 };
 use komainu_jose::dpop::{DpopValidation, normalize_htu, verify_proof};
 use komainu_jose::jwe::{self, EncryptOptions};
@@ -249,6 +250,22 @@ async fn find_active_access(
     Ok(Some((access, client)))
 }
 
+/// A DPoP proof that passed the checks done before client authentication.
+pub(crate) struct CheckedDpopProof {
+    pub(crate) jkt: Jkt,
+    pub(crate) issued_at: OffsetDateTime,
+    /// The time the proof was checked at (the `now` of step 1).
+    pub(crate) checked_at: OffsetDateTime,
+}
+
+/// `configured` kept within the 10 to 60 seconds a FAPI client may have.
+fn fapi2_dpop_leeway(configured: std::time::Duration) -> std::time::Duration {
+    configured.clamp(
+        std::time::Duration::from_secs(SecurityProfile::FAPI2_MIN_DPOP_IAT_LEEWAY_SECS),
+        std::time::Duration::from_secs(SecurityProfile::FAPI2_MAX_DPOP_IAT_LEEWAY_SECS),
+    )
+}
+
 impl TokenService {
     pub fn new(mut deps: Dependencies) -> Self {
         deps.mark_credential_datasets();
@@ -300,7 +317,7 @@ impl TokenService {
         &self,
         proof: Option<&str>,
         endpoint: Endpoint,
-    ) -> Result<Option<Jkt>, TokenError> {
+    ) -> Result<Option<CheckedDpopProof>, TokenError> {
         let Some(raw) = proof else {
             return Ok(None);
         };
@@ -308,13 +325,17 @@ impl TokenService {
         let now = deps.clock.now();
         let uri =
             normalize_htu(&endpoint.url(self.own_issuer())).ok_or(TokenError::InvalidDpopProof)?;
+        // The client is not known yet: the widest leeway any client can have. The client's own
+        // leeway is checked by `check_dpop_for_client`.
+        let pre_leeway =
+            fapi2_dpop_leeway(std::time::Duration::ZERO).max(deps.config.dpop.iat_leeway());
         let proof = verify_proof(
             raw,
             &DpopValidation {
                 method: "POST",
                 uri: &uri,
                 now,
-                iat_leeway: deps.config.dpop.iat_leeway(),
+                iat_leeway: pre_leeway,
                 access_token: None,
             },
         )
@@ -333,14 +354,42 @@ impl TokenService {
             kind: AssertionKind::DpopProof,
             issuer: jkt.as_str().to_owned(),
             jti: proof.jti().to_owned(),
-            expires_at: proof.issued_at() + deps.config.dpop.iat_leeway(),
+            expires_at: proof.issued_at() + pre_leeway,
         };
         let mut uow = deps.store.begin().await?;
         if uow.used_assertions().record(&used).await? == RecordOutcome::Replayed {
             return Err(TokenError::InvalidDpopProof);
         }
         uow.commit().await?;
-        Ok(Some(jkt))
+        Ok(Some(CheckedDpopProof {
+            jkt,
+            issued_at: proof.issued_at(),
+            checked_at: now,
+        }))
+    }
+
+    /// Step 2 of the DPoP check, after client authentication: the `iat` of `proof` must be within
+    /// the leeway of `client` (`dpop.iat_leeway`, kept within 10 to 60 seconds for a FAPI
+    /// client). `Ok(())` when `proof` is `None`.
+    pub(crate) fn check_dpop_for_client(
+        &self,
+        proof: Option<&CheckedDpopProof>,
+        client: &Client,
+    ) -> Result<(), TokenError> {
+        let Some(proof) = proof else {
+            return Ok(());
+        };
+        let configured = self.deps.config.dpop.iat_leeway();
+        let leeway = if client.security_profile() == Some(SecurityProfile::Fapi2) {
+            fapi2_dpop_leeway(configured)
+        } else {
+            configured
+        };
+        let leeway = time::Duration::try_from(leeway).unwrap_or(time::Duration::MAX);
+        if (proof.issued_at - proof.checked_at).abs() > leeway {
+            return Err(TokenError::InvalidDpopProof);
+        }
+        Ok(())
     }
 
     /// Handles `POST /token`.
@@ -371,8 +420,9 @@ impl TokenService {
             client,
             instance_key,
         } = self
-            .authenticate_client(ctx, &auth, Endpoint::Token, dpop.as_ref())
+            .authenticate_client(ctx, &auth, Endpoint::Token, dpop.as_ref().map(|p| &p.jkt))
             .await?;
+        self.check_dpop_for_client(dpop.as_ref(), &client)?;
         if !client.supports_grant(&grant_type) {
             return Err(TokenError::UnauthorizedClient);
         }
@@ -387,7 +437,7 @@ impl TokenService {
                 &client,
                 &request,
                 &signers,
-                dpop.as_ref(),
+                dpop.as_ref().map(|p| &p.jkt),
                 instance_key.as_ref(),
             )
             .await?;
@@ -425,8 +475,8 @@ impl TokenService {
                 "refresh_token_issued",
                 response.refresh_token.is_some().to_string(),
             );
-        if let Some(jkt) = &dpop {
-            event = event.detail("dpop_jkt", jkt.as_str());
+        if let Some(proof) = &dpop {
+            event = event.detail("dpop_jkt", proof.jkt.as_str());
         }
         if !response.authorization_details.is_empty() {
             event = event.detail(

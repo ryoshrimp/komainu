@@ -1255,4 +1255,80 @@ mod par {
         let response = exchange(&fx, client.basic(), right).unwrap();
         assert_eq!(response.token_type, "DPoP");
     }
+    // ---- FAPI clients (fapi2-mode design 5.5, 5.6) ----
+
+    fn push_fapi2(
+        fx: &Fixture,
+        key: &komainu_jose::SigningKey,
+        id: &ClientId,
+        jti: &str,
+        proof: Option<&str>,
+    ) -> Result<PushedAuthorizationResponse, PushedAuthorizationError> {
+        let auth = assertion_auth(Some(id), assertion(fx, key, id, jti));
+        block_on(service(fx).push(&ctx(), auth, body(id, &[]), proof))
+    }
+
+    #[test]
+    fn expires_in_of_a_fapi_client_is_at_most_599() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::with_config(
+            config().with_pushed_authorization_request_ttl(Duration::seconds(600)),
+        );
+        let fapi = register_fapi2(&fx, &key);
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let response = push_fapi2(&fx, &key, &fapi, "a1", None).unwrap();
+        assert_eq!(response.expires_in, 599);
+        let response = push_with_auth(&fx, plain.basic(), body(&plain.id, &[])).unwrap();
+        assert_eq!(response.expires_in, 600);
+        // The stored request lives as long as `expires_in` says.
+        let state = fx.env.store.state();
+        let mut retain: Vec<_> = state
+            .pushed_authorization_requests
+            .values()
+            .map(|r| r.retain_until)
+            .collect();
+        retain.sort();
+        let base = fx.env.clock.now() + config().authorization_request_ttl;
+        assert_eq!(
+            retain,
+            vec![base + Duration::seconds(599), base + Duration::seconds(600)]
+        );
+    }
+
+    #[test]
+    fn a_short_ttl_is_kept_for_a_fapi_client() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let fapi = register_fapi2(&fx, &key);
+        let response = push_fapi2(&fx, &key, &fapi, "a1", None).unwrap();
+        assert_eq!(response.expires_in, 60);
+    }
+
+    #[test]
+    fn the_proof_iat_of_a_fapi_client_is_held_to_60_seconds() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let policy = komainu_application::DpopPolicy::new()
+            .with_iat_leeway(std::time::Duration::from_secs(120))
+            .unwrap();
+        let fx = Fixture::with_config(config().with_dpop(policy));
+        let fapi = register_fapi2(&fx, &key);
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let dpop = DpopKey::new();
+        let proof = |jti: &str, offset: i64| {
+            dpop.proof_for(
+                "POST",
+                &format!("{ISSUER}/par"),
+                jti,
+                now(&fx) + offset,
+                None,
+            )
+        };
+        let result = push_fapi2(&fx, &key, &fapi, "a1", Some(&proof("p1", 90)));
+        assert!(
+            matches!(result, Err(PushedAuthorizationError::InvalidDpopProof)),
+            "{result:?}"
+        );
+        push_fapi2(&fx, &key, &fapi, "a2", Some(&proof("p2", 60))).unwrap();
+        push_dpop(&fx, plain.basic(), body(&plain.id, &[]), &proof("p3", 90)).unwrap();
+    }
 }

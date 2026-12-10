@@ -494,6 +494,22 @@ pub fn register_private_key_jwt(fx: &Fixture, keys: ClientKeys) -> ClientId {
         .id
 }
 
+/// Registers a FAPI 2.0 client (`security_profile = "fapi2"`) that authenticates with `key`.
+pub fn register_fapi2(fx: &Fixture, key: &SigningKey) -> ClientId {
+    let input = RegisterClient {
+        dpop_bound_access_tokens: true,
+        require_pushed_authorization_requests: true,
+        access_token_signing_alg: SigningAlgorithm::Es256,
+        introspection_signed_response_alg: SigningAlgorithm::Es256,
+        security_profile: Some(komainu_domain::SecurityProfile::Fapi2),
+        ..private_key_jwt(jwks_keys(&[key]))
+    };
+    block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client
+        .id
+}
+
 /// A client assertion for `client` that expires `lifetime` from now.
 pub fn assertion(fx: &Fixture, key: &SigningKey, client: &ClientId, jti: &str) -> String {
     assertion_with(

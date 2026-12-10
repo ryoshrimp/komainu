@@ -77,7 +77,7 @@ impl PushedAuthorizationError {
         }
     }
 
-    /// The failures of `check_dpop_proof`.
+    /// The failures of `check_dpop_proof` and `check_dpop_for_client`.
     fn from_dpop(error: TokenError) -> Self {
         match error {
             TokenError::InvalidDpopProof => Self::InvalidDpopProof,
@@ -155,9 +155,17 @@ impl PushedAuthorizationService {
             mut uow, client, ..
         } = self
             .token
-            .authenticate_client(ctx, &auth, Endpoint::PushedAuthorization, dpop.as_ref())
+            .authenticate_client(
+                ctx,
+                &auth,
+                Endpoint::PushedAuthorization,
+                dpop.as_ref().map(|p| &p.jkt),
+            )
             .await
             .map_err(PushedAuthorizationError::from_authentication)?;
+        self.token
+            .check_dpop_for_client(dpop.as_ref(), &client)
+            .map_err(PushedAuthorizationError::from_dpop)?;
         if params.request_uri.is_some() {
             return Err(PushedAuthorizationError::invalid_request(
                 "request_uri must not be pushed",
@@ -168,7 +176,7 @@ impl PushedAuthorizationService {
                 "request objects are not supported",
             ));
         }
-        if let Some(jkt) = &dpop {
+        if let Some(jkt) = dpop.as_ref().map(|p| &p.jkt) {
             match params.dpop_jkt.as_deref().map(Jkt::parse) {
                 // Readable but not the proof's key. `uow` is not committed.
                 Some(Ok(body)) if body.as_str() != jkt.as_str() => {
@@ -214,7 +222,7 @@ impl PushedAuthorizationService {
             }
         };
 
-        let ttl = deps.config.pushed_authorization_request_ttl;
+        let ttl = super::ttl::effective_request_uri_ttl(&deps.config, &client);
         let token = new_opaque_token(deps.random.as_ref());
         let pushed = PushedAuthorizationRequest::create(
             NewPushedAuthorizationRequest {

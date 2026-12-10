@@ -1596,3 +1596,103 @@ fn private_use_redirect_uri_is_accepted_at_authorize_when_allowed() {
         AuthorizeOutcome::ConsentRequired { .. }
     ));
 }
+
+// ---- authorization code lifetime of a FAPI client (fapi2-mode design 5.5) ----
+
+mod code_ttl {
+    use super::*;
+    use komainu_application::{Clock, PushedAuthorizationService, TokenError};
+    use komainu_jose::SigningKey;
+
+    fn fixture() -> Fixture {
+        let fx = Fixture::with_config(
+            config().with_authorization_code_ttl(time::Duration::seconds(300)),
+        );
+        create_user(&fx, "alice");
+        fx
+    }
+
+    /// A code for a FAPI client, got through `/par`.
+    fn fapi2_code(fx: &Fixture, key: &SigningKey, id: &ClientId) -> String {
+        let mut input = params(id, &[("code_challenge", CODE_CHALLENGE)]);
+        input.client_id = None;
+        let auth = assertion_auth(Some(id), assertion(fx, key, id, "par"));
+        let pushed = block_on(
+            PushedAuthorizationService::new(fx.authz.clone(), fx.token.clone()).push(
+                &ctx(),
+                auth,
+                input,
+                None,
+            ),
+        )
+        .unwrap();
+        let by_uri = AuthorizeParams::from_pairs(vec![
+            ("client_id".to_owned(), id.as_inner().to_string()),
+            ("request_uri".to_owned(), pushed.request_uri),
+        ]);
+        let started = block_on(fx.authz.start(&ctx(), by_uri, None)).unwrap();
+        let rid = request_id(&started.outcome);
+        let csrf = started.csrf_token.unwrap();
+        let session = block_on(
+            fx.authz
+                .login(&ctx(), rid, &csrf, credentials("alice", PASSWORD)),
+        )
+        .unwrap()
+        .session_token;
+        let location = block_on(fx.authz.decide(&ctx(), rid, &csrf, Some(&session), true)).unwrap();
+        query_param(&location, "code").unwrap()
+    }
+
+    fn redeem_fapi2(
+        fx: &Fixture,
+        key: &SigningKey,
+        id: &ClientId,
+        code: &str,
+        jti: &str,
+    ) -> Result<(), TokenError> {
+        let dpop = DpopKey::new();
+        let now = fx.env.clock.now().unix_timestamp();
+        let request = with_dpop(unissued_code_request(code), dpop.proof(jti, now, None));
+        exchange(
+            fx,
+            assertion_auth(Some(id), assertion(fx, key, id, jti)),
+            request,
+        )
+        .map(|_| ())
+    }
+
+    #[test]
+    fn a_fapi_code_lives_60_seconds_at_most() {
+        let key = SigningKey::generate_es256().unwrap();
+        // Usable after 59 seconds.
+        let fx = fixture();
+        let id = register_fapi2(&fx, &key);
+        let code = fapi2_code(&fx, &key, &id);
+        fx.env.clock.advance(time::Duration::seconds(59));
+        redeem_fapi2(&fx, &key, &id, &code, "t1").unwrap();
+        // Expired after 60.
+        let fx = fixture();
+        let id = register_fapi2(&fx, &key);
+        let code = fapi2_code(&fx, &key, &id);
+        fx.env.clock.advance(time::Duration::seconds(60));
+        assert!(matches!(
+            redeem_fapi2(&fx, &key, &id, &code, "t2"),
+            Err(TokenError::InvalidGrant)
+        ));
+    }
+
+    #[test]
+    fn a_plain_code_keeps_the_configured_lifetime() {
+        for (secs, usable) in [(299, true), (300, false)] {
+            let fx = fixture();
+            let client = register(&fx, confidential(&ALL_GRANTS));
+            let code = obtain_code(&fx, &client.id, "alice", &[]);
+            fx.env.clock.advance(time::Duration::seconds(secs));
+            let result = exchange(&fx, client.basic(), code_request(&code));
+            assert_eq!(result.is_ok(), usable, "{secs}: {result:?}");
+            if !usable {
+                assert!(matches!(result, Err(TokenError::InvalidGrant)));
+            }
+        }
+    }
+}

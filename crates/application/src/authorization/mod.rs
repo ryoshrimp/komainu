@@ -3,6 +3,7 @@
 mod error;
 mod params;
 mod pushed;
+mod ttl;
 mod validate;
 
 use komainu_domain::{
@@ -722,7 +723,7 @@ impl AuthorizationService {
         let deps = &self.deps;
         let now = deps.clock.now();
         let mut uow = deps.store.begin().await?;
-        let (mut request, _client) = self.load_pending(uow.as_mut(), request_id, now).await?;
+        let (mut request, client) = self.load_pending(uow.as_mut(), request_id, now).await?;
         if !request.verify_csrf(csrf) {
             return Err(non_redirectable(NonRedirectableError::CsrfMismatch));
         }
@@ -751,7 +752,7 @@ impl AuthorizationService {
             uow.consents().upsert(&consent).await?;
             events.extend(consent_events(deps, ctx, &mut consent));
             request.approve(subject, now).map_err(not_found)?;
-            let (mut code, location) = self.issue_code(&request, now)?;
+            let (mut code, location) = self.issue_code(&client, &request, now)?;
             uow.authorization_requests().update(&request).await?;
             uow.authorization_codes().insert(&code).await?;
             uow.clients().mark_used(request.client_id(), now).await?;
@@ -881,6 +882,7 @@ impl AuthorizationService {
     /// Issues a code for an approved request and builds the redirect URI carrying it.
     fn issue_code(
         &self,
+        client: &Client,
         request: &AuthorizationRequest,
         now: OffsetDateTime,
     ) -> Result<(AuthorizationCode, String), AuthorizeError> {
@@ -890,7 +892,7 @@ impl AuthorizationService {
             token.hash(),
             request,
             now,
-            deps.config.authorization_code_ttl,
+            ttl::effective_code_ttl(&deps.config, client),
         )
         .map_err(|e| AuthorizeError::Store(StoreError::Other(e.to_string())))?;
         let mut params = vec![("code", token.expose())];
@@ -938,7 +940,7 @@ impl AuthorizationService {
             request
                 .approve(subject, now)
                 .map_err(|_| non_redirectable(NonRedirectableError::RequestNotFound))?;
-            let (mut code, location) = self.issue_code(&request, now)?;
+            let (mut code, location) = self.issue_code(client, &request, now)?;
             if is_new {
                 uow.authorization_requests().insert(&request).await?;
             } else {
