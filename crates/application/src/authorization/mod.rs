@@ -106,7 +106,7 @@ pub enum AuthorizeOutcome {
         request_id: AuthorizationRequestId,
         prompt: ErrorRedirectPrompt,
     },
-    /// Redirect (302 after a GET, 303 after a POST) to this absolute URI (code or error response to the client).
+    /// Redirect (`303`) to this absolute URI (code or error response to the client).
     Redirect { location: String },
 }
 

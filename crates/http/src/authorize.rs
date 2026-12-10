@@ -16,15 +16,12 @@ use crate::middleware::Ctx;
 use crate::screens::{ConsentScreen, ErrorRedirectScreen, FormTarget, ScreenCtx, internal_error};
 use crate::state::AppState;
 
-/// `status` (`302` or `303`) to `location`. After a POST it is `303` (RFC 9700 section 4.12),
-/// so the user agent follows with a GET and never replays the POST body.
-pub(crate) fn redirect(status: StatusCode, location: &str) -> Response {
-    debug_assert!(
-        matches!(status, StatusCode::FOUND | StatusCode::SEE_OTHER),
-        "redirect status must be 302 or 303"
-    );
+/// `303 See Other` to `location`, the only redirect status of the authorization flow
+/// (FAPI 2.0 Security Profile section 5.3.2.2-11, RFC 9700 section 4.12): the user agent
+/// follows with a GET and never replays a POST body.
+pub(crate) fn redirect(location: &str) -> Response {
     match HeaderValue::from_str(location) {
-        Ok(value) => (status, [(LOCATION, value)]).into_response(),
+        Ok(value) => (StatusCode::SEE_OTHER, [(LOCATION, value)]).into_response(),
         Err(_) => internal_error(),
     }
 }
@@ -63,16 +60,10 @@ pub(crate) fn authorize_failure(
             if request_id.is_some() =>
         {
             let id = request_id.expect("checked by the guard");
-            (
-                redirect(screens.redirect_status, &login_url(screens.state, id)),
-                "login_required",
-            )
+            (redirect(&login_url(screens.state, id)), "login_required")
         }
         AuthorizeError::NonRedirectable(error) => (screens.bad_request(error), "error_page"),
-        AuthorizeError::Redirect { location, .. } => (
-            redirect(screens.redirect_status, &location),
-            "redirect_error",
-        ),
+        AuthorizeError::Redirect { location, .. } => (redirect(&location), "redirect_error"),
         AuthorizeError::ClientMetadataUnavailable => (screens.metadata_unavailable(), "error_page"),
         AuthorizeError::Store(error) => {
             tracing::error!(%error, "store error");
@@ -96,10 +87,7 @@ fn outcome_response(
     };
     match outcome {
         AuthorizeOutcome::LoginRequired { request_id } => (
-            with_csrf_cookie(redirect(
-                screens.redirect_status,
-                &login_url(state, request_id),
-            )),
+            with_csrf_cookie(redirect(&login_url(state, request_id))),
             "login_required",
         ),
         AuthorizeOutcome::ConsentRequired { request_id, prompt } => {
@@ -164,9 +152,7 @@ fn outcome_response(
                 "error_redirect_confirmation",
             )
         }
-        AuthorizeOutcome::Redirect { location } => {
-            (redirect(screens.redirect_status, &location), "code")
-        }
+        AuthorizeOutcome::Redirect { location } => (redirect(&location), "code"),
     }
 }
 
@@ -175,13 +161,11 @@ async fn start(
     ctx: &komainu_application::RequestContext,
     headers: &HeaderMap,
     pairs: Vec<(String, String)>,
-    redirect_status: StatusCode,
 ) -> Response {
     let screens = ScreenCtx {
         state,
         headers,
         request_id: &ctx.request_id,
-        redirect_status,
     };
     let params = AuthorizeParams::from_pairs(pairs);
     let session = cookies::token(headers, SESSION_COOKIE);
@@ -209,7 +193,7 @@ pub(crate) async fn authorize_get(
     let pairs = form_urlencoded::parse(query.unwrap_or_default().as_bytes())
         .into_owned()
         .collect();
-    start(&state, &ctx, &headers, pairs, StatusCode::FOUND).await
+    start(&state, &ctx, &headers, pairs).await
 }
 
 pub(crate) async fn authorize_post(
@@ -219,7 +203,7 @@ pub(crate) async fn authorize_post(
     body: Bytes,
 ) -> Response {
     let pairs = form_urlencoded::parse(&body).into_owned().collect();
-    start(&state, &ctx, &headers, pairs, StatusCode::SEE_OTHER).await
+    start(&state, &ctx, &headers, pairs).await
 }
 
 #[derive(Deserialize)]
@@ -237,7 +221,6 @@ pub(crate) async fn resume(
         state: &state,
         headers: &headers,
         request_id: &ctx.request_id,
-        redirect_status: StatusCode::FOUND,
     };
     let Some(request_id) = query
         .ok()
