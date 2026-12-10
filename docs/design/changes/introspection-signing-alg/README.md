@@ -1,6 +1,6 @@
 # JWT 形式の Introspection 応答の署名アルゴリズムをそろえる 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-10
 - 関連: [#118](https://github.com/ryoshrimp/komainu/issues/118)、[#41](https://github.com/ryoshrimp/komainu/issues/41)（FAPI 2.0 Message Signing）、[tokens §4.5](../../tokens/README.md#45-jwt-形式の-introspection-応答)、[RFC 9701 チェックリスト](../../../security/rfc9701.md)、[FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html) §5.5、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) §5.4.1
 
@@ -198,10 +198,10 @@ tracing::warn!(
   コード例の `client create` からは `--introspection-signed-response-alg ES256` を外す（既定になったため）。手順 4 の「With the default `[signing].algorithms = ["ES256"]` and the default client algorithm `RS256` every request for a JWT gets this `500`, so do step 1 first.」を「A client registered before this check, or one whose algorithm was later removed from `[signing].algorithms`, still gets this `500`; `komainu serve` logs a warning for each such client at start-up.」に置き換える。暗号化の節のコード例（553 行目あたり）の `--introspection-signed-response-alg ES256` も外す。アクセストークンの節（266 行目あたりの「The client's default is RS256」）は `--access-token-signing-alg` の話なので変えない。
 - `CHANGELOG.md` の `[Unreleased]`: 今は空なので、`### Added`、`### Changed`、`### Fixed` をこの順で作る（直近の版が使う見出しと順序）。`Changed` に、CLI の既定の変更（既存のクライアントは変わらない。`RS256` を続けるなら明示する）と、署名が有効なときの登録・更新の拒否、`AdminError::IntrospectionAlgorithmNotEnabled` の追加（`AdminError` を網羅的に `match` している利用者には破壊的変更である、と明記する）。`Added` に、起動時の警告と `AdminService::introspection_clients_with_disabled_alg`。`Fixed` に「既定の設定で JWT 形式の Introspection 応答が 500 になる（#118）」。
 - `docs/security/rfc9701.md`:
-  - 「Checked on」を 2026-12-10 に更新する。
+  - 「Checked on」は最初の点検日 2026-11-30 と既存の re-checked 文を残し、後ろに「The `introspection_signed_response_alg` and Errors rows and the FAPI 2.0 Message Signing section were checked on 2026-12-10.」を足す。
   - `§5 JWT Response | Errors` の行から「The default `[signing].algorithms = ["ES256"]` with the default client algorithm `RS256` always gives this `500`」を削り、登録・更新で拒否すること、署名が無効なときと保存済みのずれは今も 500 になること、起動時に警告することを書く。
   - `§6 Client Metadata | introspection_signed_response_alg` の行: 既定を「`ES256` with `komainu client create`; RFC 9701's default `RS256` applies only when the metadata is omitted, and komainu always stores the value」の趣旨に、「It is not checked against `[signing]` when the client is registered」を F-3〜F-5 の内容に書き換える。DCR の `RS256` 固定の記述は残す。
-  - 表の後、「Using it」の前に、節 `## FAPI 2.0 Message Signing` を足す。前置きに、FAPI 2.0 Message Signing（Final）§5.5 は Introspection 応答への署名を扱い、その §5 は Security Profile の規定をすべて適用すること、他の項目（JAR、JARM、HTTP Message Signatures）は #41 で扱うことを書く。表の列と `Status` の語は上の表と同じにする。行は次のとおり。
+  - 表の後、「Using it」の前に、節 `## FAPI 2.0 Message Signing` を足す。前置きに、FAPI 2.0 Message Signing（Final）§5.5 は Introspection 応答への署名を扱い、その §5 は Security Profile の規定をすべて適用すること、他の項目は、署名付き認可要求（JAR、§5.3）と署名付き認可応答（JARM、§5.4）が #41 で扱うこと、署名付き ID トークン（§5.6）は komainu が ID トークンを発行しないので対象外であることを書く。表の列と `Status` の語は上の表と同じにする。行は次のとおり。
 
     | Section | Requirement | Status | Notes |
     |---|---|---|---|
@@ -211,6 +211,7 @@ tracing::warn!(
     | Security Profile §5.4.1 | RSA keys are at least 2048 bits, elliptic curve keys at least 224 bits | Met | komainu generates RSA keys of 2048 bits and P-256 keys (`create_key` in [signing/mod.rs](../../crates/application/src/signing/mod.rs)) |
     | Message Signing §5.5.2 | The client requests signed introspection responses and verifies them | Not applicable | The resource server's job. See [A signed JWT answer](../getting-started.md#a-signed-jwt-answer) |
     | Message Signing §6.2 | The authorization server makes sure a resource server is not confused with a regular client, and that it may see the token's information | Met | Only a client with `introspection_allowed` may call `/introspect`, and a token is active only for a caller whose `introspection_resources` meet the token's audience (the §3 and §5 rows above) |
+- `site/src/i18n/doc-headings.ts`: 新しい `##` 見出し `FAPI 2.0 Message Signing` の対訳（`'FAPI 2.0 Message Signing': 'FAPI 2.0 Message Signing'`）を足す。足りないとサイトのビルドが失敗する。
 - `docs/design/tokens/README.md`:
   - §4.5「署名アルゴリズム」の「既定は RFC 9701 §6 の `RS256`」と「登録時に `[signing]` の有無やアルゴリズムの有効性は検査しない」を、CLI の既定 `ES256` と F-3〜F-6 の内容に書き換える。
   - §4.5「署名できないとき」の「既定の `[signing].algorithms`（`["ES256"]`）と、クライアントの既定（`RS256`）の組み合わせでは ... すべて 500 になる（→ §6）」を削る。
@@ -245,7 +246,7 @@ graph LR
 ### T3. 文書を合わせ、FAPI 2.0 Message Signing の点検を載せる
 
 - 依存: T2
-- 対象: `README.md`、`docs/getting-started.md`、`CHANGELOG.md`、`docs/security/rfc9701.md`、`docs/design/tokens/README.md`、本書（状態を「実装済み」にする）
+- 対象: `README.md`、`docs/getting-started.md`、`CHANGELOG.md`、`docs/security/rfc9701.md`、`site/src/i18n/doc-headings.ts`、`docs/design/tokens/README.md`、本書（状態を「実装済み」にする）
 - 内容: §5.3。F-8
 - 完了条件: §5.3 の各項目が反映されている。`grep -nE 'introspection_signed_response_alg. is .RS256|default .RS256., so|default client algorithm .RS256|既定は RFC 9701 §6 の .RS256.|クライアントの既定（.RS256.）' README.md docs/getting-started.md docs/security/rfc9701.md docs/design/tokens/README.md` が何も出さない。表の行のリンク先（`signing/mod.rs` の関数名を含む）が実在する
 - 検証: `cd site && npm ci && npm run build && npm run check:links`

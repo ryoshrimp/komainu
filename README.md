@@ -37,9 +37,9 @@ Grants and endpoints:
   at once. A refresh token is always `active: false`. A resource server that sends `Accept: application/token-introspection+jwt`
   gets the answer as a signed JWT
   ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)), verifiable with `GET /jwks`. The
-  algorithm is the client's `introspection_signed_response_alg` (default `RS256`, so
-  `[signing].algorithms` must contain `RS256`, or register the client with
-  `--introspection-signed-response-alg ES256`; otherwise the request gets a `500`). The answer is
+  algorithm is the client's `introspection_signed_response_alg` (default `ES256`). Signing must
+  be on and `[signing].algorithms` must contain it; `komainu client create` and `client update`
+  refuse an introspection client whose algorithm is not enabled. The answer is
   encrypted (JWE) only for a client with `--introspection-encrypted-response-alg` and
   `--introspection-encrypted-response-enc`; see
   [An encrypted JWT answer](docs/getting-started.md#an-encrypted-jwt-answer). A resource server can
@@ -333,6 +333,7 @@ komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--redirect-uri URI]... [--grant-type G]... [--scope "a b"]
                       [--default-scope "a"] [--skip-consent] [--introspection-allowed]
                       [--introspection-resource URI]...
+                      [--introspection-signed-response-alg ES256|RS256]
                       [--output text|json]
                       [--access-token-format opaque|jwt] [--access-token-audience URI]...
                       [--access-token-signing-alg RS256|ES256]

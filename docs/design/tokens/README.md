@@ -255,7 +255,7 @@ JWT のハッシュも `access_tokens` に保存するので、`/revoke`、認�
 
 #### 署名アルゴリズム
 
-クライアントごとの `introspection_signed_response_alg`（`RS256` か `ES256`、既定は RFC 9701 §6 の `RS256`）で署名する。`introspection_allowed` や public client かどうかによらず、どのクライアントにも設定できる。登録時に `[signing]` の有無やアルゴリズムの有効性は検査しない。
+クライアントごとの `introspection_signed_response_alg`（`RS256` か `ES256`）で署名する。CLI の既定は `ES256` である（既定の `[signing].algorithms` で署名でき、FAPI 2.0 は `RS256` を許さない）。`introspection_allowed` や public client かどうかによらず、どのクライアントにも設定できる。署名が有効なとき、`introspection_allowed` のクライアントのアルゴリズムが `[signing].algorithms` にないと、登録・更新を `AdminError::IntrospectionAlgorithmNotEnabled` で拒否する。署名が無効なとき、`introspection_allowed` でないときは検査しない（[設計書](../changes/introspection-signing-alg/README.md)）。
 
 #### 応答
 
@@ -268,7 +268,7 @@ JWT のハッシュも `access_tokens` に保存するので、`/revoke`、認�
 
 #### 署名できないとき
 
-署名サービスがない（`[signing]` が無効）、クライアントのアルゴリズムが `[signing].algorithms` にない、そのアルゴリズムの有効な鍵がない、署名に失敗した、のどれでも 500 `server_error`（JSON）を返し、原因を `tracing::error!` で記録する。トークンが無効な場合も同じである。406 を返したり JSON に戻したりすると、設定の誤りを隠すので採らない。既定の `[signing].algorithms`（`["ES256"]`）と、クライアントの既定（`RS256`）の組み合わせでは、JWT を求める要求がすべて 500 になる（→ §6）。
+署名サービスがない（`[signing]` が無効）、クライアントのアルゴリズムが `[signing].algorithms` にない、そのアルゴリズムの有効な鍵がない、署名に失敗した、のどれでも 500 `server_error`（JSON）を返し、原因を `tracing::error!` で記録する。トークンが無効な場合も同じである。406 を返したり JSON に戻したりすると、設定の誤りを隠すので採らない。署名が無効なときと、保存済みのクライアントのアルゴリズムが（検査の導入前の登録や設定の変更で）有効でないときは 500 になる。後者は起動時に警告する（§4.8）。
 
 署名は、Introspection の作業単位を捨てた後に行う。`SigningKeyService::sign_jwt` は鍵のキャッシュが切れるとストアに接続するので、接続の入れ子を避けるためである。
 
@@ -314,7 +314,7 @@ JSON の表現は `Introspection` の `Serialize` に置き、JSON 応答と JWT
 | `--clear-introspection-resources` | 呼び出し元の resource を空にする。`update` 専用で、`--introspection-resource` と同時には指定できない |
 | `--introspection-signed-response-alg <RS256\|ES256>` | Introspection の JWT 応答の署名アルゴリズム |
 
-不変条件に反する指定と `AccessTokenAlgorithmNotEnabled` は、終了コード 2 である。`register` と `update` は、`access_token_format` が `jwt` のとき、署名のアルゴリズムが、署名サービスが有効にしているアルゴリズムに含まれるかを（更新後の値で）検査する。署名鍵が実際にあるか（`NoActiveKey`）は、登録時には確かめない。起動後のローテーションで作られるので、足りなければ発行時に 500 になる。
+不変条件に反する指定、`AccessTokenAlgorithmNotEnabled`、`IntrospectionAlgorithmNotEnabled` は、終了コード 2 である。`register` と `update` は、`access_token_format` が `jwt` のとき、署名のアルゴリズムが、署名サービスが有効にしているアルゴリズムに含まれるかを（更新後の値で）検査する。署名鍵が実際にあるか（`NoActiveKey`）は、登録時には確かめない。起動後のローテーションで作られるので、足りなければ発行時に 500 になる。
 
 #### 起動時の警告
 
@@ -322,6 +322,7 @@ JSON の表現は `Introspection` の `Serialize` に置き、JSON 応答と JWT
 
 - 署名が有効でないアルゴリズムを指す JWT クライアント（`AdminService::clients_with_disabled_access_token_alg`。1000 件ずつページ送りで調べる）
 - `introspection_allowed` が `true` で、`introspection_resources` が空のクライアント（`AdminService::introspection_clients_without_resources`）。そのクライアントへの Introspection は、すべて `active: false` になる
+- 署名が有効なとき、`introspection_signed_response_alg` が `[signing].algorithms` にない Introspection クライアント（`introspection_allowed`。`AdminService::introspection_clients_with_disabled_alg`）。そのクライアントへの JWT 形式の Introspection 応答は 500 になる
 
 #### 永続化
 
@@ -557,6 +558,13 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 - 却下した案: サーバー全体で 1 つにする（`RS256` を選べない場合がある）。`access_token_signing_alg` を流用する（意味が混ざる）。
 - 出どころ: #29（RFC 9701 の PR #65）
 
+### Introspection 応答の署名アルゴリズムの既定を ES256 にし、無効なものを拒否する
+
+- 決めたこと: CLI の既定を `ES256` にし、署名が有効なら Introspection クライアントの無効なアルゴリズムを登録・更新で拒否する。
+- 理由: 既定値どうしの不一致で 500 になり、FAPI 2.0 は `RS256` を許さない。
+- 却下した案: 既定を `[signing].algorithms` の先頭にする（設定を変えると新しいクライアントの値が変わる）。警告だけにする（誤設定が残る）。署名が無効でも拒否する（JSON だけの運用に `[signing]` を強いる）。
+- 出どころ: #118
+
 ### JWT 応答の `aud` を呼び出し元の `client_id` にする
 
 - 決めたこと: `aud` は呼び出し元の `client_id` の文字列にする。
@@ -663,7 +671,7 @@ RS の鍵を DB の登録簿に持つこと、暗号化する RS を含む audie
 | 内容 | Issue |
 |---|---|
 | Introspection 応答の `scope` を、呼び出し元の resource に関係するものだけに絞る（RFC 9701 §5 の SHOULD）。scope と resource の対応表の仕組みを決める | #67 |
-| 既定の設定（`[signing].algorithms` が `["ES256"]`、クライアントの `introspection_signed_response_alg` が `RS256`）で、JWT 形式の Introspection 応答が 500 になる。既定値をそろえるか、登録・更新・起動で弾くかを決める | #118 |
+| ~~既定の設定（`[signing].algorithms` が `["ES256"]`、クライアントの `introspection_signed_response_alg` が `RS256`）で、JWT 形式の Introspection 応答が 500 になる。既定値をそろえるか、登録・更新・起動で弾くかを決める~~ 解決: 既定を `ES256` にし、登録・更新で拒否する（[設計書](../changes/introspection-signing-alg/README.md)） | #118 |
 | `ResourceUri` が scheme と host の大文字を別の値として扱う。canonical URI の大文字を受け入れるかを決める | #104 |
 | `AdminError::AccessTokenAlgorithmNotEnabled` の doc コメントを、実際の判定（`Dependencies::signing_keys`）に合わせる | #119 |
 | `AuditKind` と `RevocationReason` を `#[non_exhaustive]` にするかを、0.1.0 の前に決める | #92 |
