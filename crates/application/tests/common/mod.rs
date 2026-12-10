@@ -117,6 +117,7 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         introspection_resources: Vec::new(),
         dpop_bound_access_tokens: false,
         require_pushed_authorization_requests: false,
+        security_profile: None,
     }
 }
 
@@ -216,6 +217,7 @@ fn insert_dynamic(
             introspection_resources: Vec::new(),
             dpop_bound_access_tokens: false,
             require_pushed_authorization_requests: false,
+            security_profile: None,
         },
         secret,
         DynamicRegistration {

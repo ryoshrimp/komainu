@@ -177,6 +177,54 @@ async fn corrupted_enum_value_is_other() {
     ));
 }
 
+#[tokio::test]
+async fn security_profile_is_stored_read_back_and_null_is_none() {
+    let db = start().await;
+    seed_client(&db, "plain").await;
+    let mut fapi2 = client_record("fapi2");
+    fapi2.security_profile = Some(SecurityProfile::Fapi2);
+    let mut uow = db.factory.begin().await.unwrap();
+    uow.clients()
+        .insert(&Client::from_record(fapi2))
+        .await
+        .unwrap();
+    uow.commit().await.unwrap();
+
+    let mut uow = db.factory.begin().await.unwrap();
+    let read = |c: Option<Client>| c.unwrap().security_profile();
+    assert_eq!(
+        read(uow.clients().find(&cid("fapi2")).await.unwrap()),
+        Some(SecurityProfile::Fapi2)
+    );
+    assert_eq!(read(uow.clients().find(&cid("plain")).await.unwrap()), None);
+    let (null,): (bool,) =
+        sqlx::query_as("SELECT security_profile IS NULL FROM clients WHERE id = 'plain'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert!(null);
+
+    // The profile is rewritten by an update, and the column accepts nothing else.
+    let mut client = uow.clients().find(&cid("fapi2")).await.unwrap().unwrap();
+    client
+        .update(
+            ClientUpdate {
+                security_profile: Some(None),
+                ..Default::default()
+            },
+            time::OffsetDateTime::now_utc(),
+        )
+        .unwrap();
+    uow.clients().update(&client).await.unwrap();
+    assert_eq!(read(uow.clients().find(&cid("fapi2")).await.unwrap()), None);
+    assert!(
+        sqlx::query("UPDATE clients SET security_profile = 'fapi3'")
+            .execute(&db.pool)
+            .await
+            .is_err()
+    );
+}
+
 fn service(db: &TestDb) -> komainu_application::TokenService {
     service_with(db, ApplicationConfig::new("https://as.example.com"))
 }
@@ -413,6 +461,7 @@ async fn tokens_are_stored_hashed_only() {
                 introspection_resources: Vec::new(),
                 dpop_bound_access_tokens: false,
                 require_pushed_authorization_requests: false,
+                security_profile: None,
             },
         )
         .await

@@ -68,6 +68,7 @@ pub(super) fn client_record(id: &str) -> ClientRecord {
         introspection_encryption: None,
         introspection_resources: Vec::new(),
         require_pushed_authorization_requests: false,
+        security_profile: None,
         status: ClientStatus::Active,
         origin: ClientOrigin::Admin,
         registration_metadata: None,

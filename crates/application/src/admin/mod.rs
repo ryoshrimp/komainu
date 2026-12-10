@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
     ClientOrigin, ClientType, ClientUpdate, GrantType, JweSettings, NewClient, NewPassword,
-    OpaqueToken, Origin, RedirectUri, ResourceUri, RevocationReason, ScopeSet, SigningAlgorithm,
-    TokenEndpointAuthMethod, User, UserId, Username,
+    OpaqueToken, Origin, RedirectUri, ResourceUri, RevocationReason, ScopeSet, SecurityProfile,
+    SigningAlgorithm, TokenEndpointAuthMethod, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -63,6 +63,8 @@ pub struct RegisterClient {
     pub dpop_bound_access_tokens: bool,
     /// The client must push its authorization requests to `/par` (RFC 9126).
     pub require_pushed_authorization_requests: bool,
+    /// FAPI mode. Not normalized here: the caller fills in the profile's values.
+    pub security_profile: Option<SecurityProfile>,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -93,6 +95,7 @@ pub struct ClientView {
     pub introspection_resources: Vec<ResourceUri>,
     pub dpop_bound_access_tokens: bool,
     pub require_pushed_authorization_requests: bool,
+    pub security_profile: Option<SecurityProfile>,
     pub active: bool,
     pub origin: ClientOrigin,
     /// Set once the client is logically deleted.
@@ -134,6 +137,7 @@ impl ClientView {
             introspection_resources: client.introspection_resources().to_vec(),
             dpop_bound_access_tokens: client.dpop_bound_access_tokens(),
             require_pushed_authorization_requests: client.require_pushed_authorization_requests(),
+            security_profile: client.security_profile(),
             active: client.is_active(),
             origin: client.origin(),
             deleted_at: client.deleted_at(),
@@ -438,6 +442,7 @@ impl AdminService {
                 introspection_resources: input.introspection_resources,
                 dpop_bound_access_tokens: input.dpop_bound_access_tokens,
                 require_pushed_authorization_requests: input.require_pushed_authorization_requests,
+                security_profile: input.security_profile,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

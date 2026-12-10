@@ -1686,3 +1686,91 @@ async fn cli_introspection_encryption_is_created_shown_updated_and_misused() {
     );
     assert_eq!(both.status.code(), Some(2));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_security_profile_fapi2_is_created_shown_and_removed() {
+    let env = env().await;
+    let dir = std::env::temp_dir().join(format!("komainu-cli-fapi2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("jwks.json");
+    std::fs::write(&file, JWKS).unwrap();
+    let path = file.to_str().unwrap();
+    let create = |extra: &[&str]| {
+        let mut args = vec![
+            "client",
+            "create",
+            "--name",
+            "x",
+            "--security-profile",
+            "fapi2",
+            "--redirect-uri",
+            "https://c.example/cb",
+        ];
+        args.extend_from_slice(extra);
+        env.run(&args)
+    };
+    let json_of = |id: &str| -> serde_json::Value {
+        let out = common::stdout(&env.run(&["client", "show", id, "--output", "json"]));
+        serde_json::from_str(&out).unwrap()
+    };
+
+    let created = create(&["--jwks-file", path]);
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    let id = field(&common::stdout(&created), "client_id").to_owned();
+    let json = json_of(&id);
+    assert_eq!(json["auth_method"], "private_key_jwt");
+    assert_eq!(json["dpop_bound_access_tokens"], true);
+    assert_eq!(json["require_pushed_authorization_requests"], true);
+    assert_eq!(json["access_token_signing_alg"], "ES256");
+    assert_eq!(json["introspection_signed_response_alg"], "ES256");
+    assert_eq!(json["security_profile"], "fapi2");
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&shown, "security_profile"), "fapi2");
+
+    // Explicit violations exit with code 2 (the domain's profile check, or the CLI's key check
+    // for client_secret_basic with a JWK Set).
+    for extra in [
+        vec!["--auth-method", "client_secret_basic"],
+        vec!["--dpop-bound-access-tokens", "false"],
+        vec!["--access-token-signing-alg", "RS256"],
+        vec!["--introspection-signed-response-alg", "RS256"],
+        vec!["--type", "public"],
+    ] {
+        let out = create(&[&["--jwks-file", path], &extra[..]].concat());
+        assert_eq!(out.status.code(), Some(2), "{extra:?}: {out:?}");
+    }
+    // The default method needs keys.
+    assert_eq!(create(&[]).status.code(), Some(2));
+
+    // Removing the profile keeps the other values.
+    let out = env.run(&["client", "update", &id, "--security-profile", "none"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let json = json_of(&id);
+    assert!(json["security_profile"].is_null(), "{json}");
+    assert_eq!(json["dpop_bound_access_tokens"], true);
+    assert_eq!(json["access_token_signing_alg"], "ES256");
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&shown, "security_profile"), "");
+
+    // Setting it again; a secret client cannot take it.
+    let out = env.run(&["client", "update", &id, "--security-profile", "fapi2"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(json_of(&id)["security_profile"], "fapi2");
+    let secret = common::stdout(&env.run(&create_args("read")));
+    let secret_id = field(&secret, "client_id").to_owned();
+    let out = env.run(&[
+        "client",
+        "update",
+        &secret_id,
+        "--security-profile",
+        "fapi2",
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+
+    // Without the option the defaults are the old ones.
+    let plain = json_of(&secret_id);
+    assert_eq!(plain["access_token_signing_alg"], "RS256");
+    assert_eq!(plain["introspection_signed_response_alg"], "ES256");
+    assert!(plain["security_profile"].is_null());
+    std::fs::remove_dir_all(dir).ok();
+}

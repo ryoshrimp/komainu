@@ -201,6 +201,7 @@ pub(super) fn validate(
         introspection_resources: Vec::new(),
         dpop_bound_access_tokens: boolean(members, "dpop_bound_access_tokens")?.unwrap_or(false),
         require_pushed_authorization_requests,
+        security_profile: None,
     };
     Ok((new, metadata))
 }
