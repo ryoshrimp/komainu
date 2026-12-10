@@ -16,13 +16,41 @@ a breaking change bumps the minor version.
   request of that client for a JWT answer gets a `500`.
   `AdminService::introspection_clients_with_disabled_alg` lists these clients.
 - FAPI 2.0 Security Profile (authorization server): a checklist of the requirements of §5.3.2 and
-  §5.4, with the status of each row. FAPI mode will come per client, not per server (#40). The gaps are
-  tracked by #266, #267 and #268. The checklist is
+  §5.4, with the status of each row. The checklist is
   [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md). The HAIP checklist
-  now refers to its rows, and its FAPI 2.0 row is a gap (#267).
+  now refers to its rows.
+- FAPI mode (#40, #266, #267, #268): a client with `security_profile = "fapi2"` gets the constraints
+  of the FAPI 2.0 Security Profile. Set it with `komainu client create --security-profile fapi2`,
+  with the `security_profile` member of Dynamic Client Registration, or in a Client ID Metadata
+  Document. The client is confidential and authenticates with `private_key_jwt`; it has
+  `dpop_bound_access_tokens` and `require_pushed_authorization_requests`; its access tokens and
+  introspection responses are signed with `ES256`; an authorization code lives 60 seconds at most
+  and a `request_uri` 599 seconds at most; the `iat` window of a DPoP proof is held within 10 to
+  60 seconds; the `aud` of a client assertion is the issuer string only; `/par` requires
+  `redirect_uri`; and every JWS (client assertion, `jwt-bearer` assertion, DPoP proof, software
+  statement) must be `ES256`. A registration that sets another value is refused. The profile can be
+  removed with `komainu client update --security-profile none`, but not by DCR, and not from a
+  client that comes from a Client ID Metadata Document (delete it instead). The PostgreSQL schema
+  needs migration 0029 (run `komainu migrate`). See
+  [docs/getting-started.md](docs/getting-started.md#fapi-20-optional).
 
 ### Changed
 
+- `/par` requires `redirect_uri` from a Wallet (`attest_jwt_client_auth`,
+  `attest_jwt_client_auth_dpop`); without it the answer is `400 invalid_request` (#267). Before, a
+  Wallet with one registered redirect URI could leave it out.
+- DPoP proofs at `/token` and `/par` are checked in two steps. Before client authentication, the
+  `iat` window is `max(dpop.iat_leeway_secs, 10)` seconds, and the client's own window is checked
+  after it. With `dpop.iat_leeway_secs` below 10, a proof of a client that is not a FAPI client with
+  an `iat` outside the window but within 10 seconds is now `400 invalid_dpop_proof` after client
+  authentication (a failed authentication is `401 invalid_client`), and its `jti` is recorded.
+- `komainu client create` takes the defaults of `--access-token-signing-alg` and
+  `--introspection-signed-response-alg` from `--security-profile`: `ES256` for `fapi2`, and the
+  same as before without it (`RS256` and `ES256`).
+- Breaking (new fields): `NewClient::security_profile`, `ClientRecord::security_profile` and
+  `ClientUpdate::security_profile` (`komainu_domain`), and `RegisterClient::security_profile` and
+  `ClientView::security_profile` (`komainu_application`). A struct literal must set them
+  (`ClientUpdate` implements `Default`).
 - `komainu client create` signs JWT introspection responses with `ES256` by default
   (`--introspection-signed-response-alg`), as the default `[signing].algorithms = ["ES256"]` can
   sign it; it was `RS256`. Existing clients do not change. To keep `RS256`, pass

@@ -166,7 +166,7 @@ export const en = {
     jose: 'Under the hood: komainu-jose',
     joseText: "Signing and verifying JWTs is done by komainu's own crate, which follows these:",
     notYet: 'Not yet',
-    notYetText: 'OpenID Connect, the rest of FAPI 2.0 (a FAPI mode per client, mutual TLS, JAR, JARM and HTTP message signatures), the device authorization grant and token exchange are planned but not here yet.',
+    notYetText: 'OpenID Connect, the rest of FAPI 2.0 (mutual TLS, JAR, JARM and HTTP message signatures), the device authorization grant and token exchange are planned but not here yet.',
     follow: 'Follow the roadmap on GitHub →',
   },
   spec: {
