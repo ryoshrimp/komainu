@@ -253,6 +253,8 @@ async fn find_active_access(
 /// A DPoP proof that passed the checks done before client authentication.
 pub(crate) struct CheckedDpopProof {
     pub(crate) jkt: Jkt,
+    /// The `alg` of the proof's key.
+    pub(crate) alg: komainu_jose::Algorithm,
     pub(crate) issued_at: OffsetDateTime,
     /// The time the proof was checked at (the `now` of step 1).
     pub(crate) checked_at: OffsetDateTime,
@@ -363,6 +365,7 @@ impl TokenService {
         uow.commit().await?;
         Ok(Some(CheckedDpopProof {
             jkt,
+            alg: proof.key().algorithm(),
             issued_at: proof.issued_at(),
             checked_at: now,
         }))
@@ -370,7 +373,8 @@ impl TokenService {
 
     /// Step 2 of the DPoP check, after client authentication: the `iat` of `proof` must be within
     /// the leeway of `client` (`dpop.iat_leeway`, kept within 10 to 60 seconds for a FAPI
-    /// client). `Ok(())` when `proof` is `None`.
+    /// client). A FAPI client's proof must also be signed with ES256. `Ok(())` when `proof` is
+    /// `None`.
     pub(crate) fn check_dpop_for_client(
         &self,
         proof: Option<&CheckedDpopProof>,
@@ -381,6 +385,9 @@ impl TokenService {
         };
         let configured = self.deps.config.dpop.iat_leeway();
         let leeway = if client.security_profile() == Some(SecurityProfile::Fapi2) {
+            if proof.alg != crate::assertion::fapi2_jws_alg() {
+                return Err(TokenError::InvalidDpopProof);
+            }
             fapi2_dpop_leeway(configured)
         } else {
             configured
@@ -1066,6 +1073,11 @@ impl TokenService {
             uow.clients().find(&id).await?
         };
         let client = check_assertion_client(client, serves_documents)?;
+        let fapi = client.security_profile() == Some(SecurityProfile::Fapi2);
+        if fapi {
+            crate::assertion::check_fapi2_assertion_alg(assertion)
+                .map_err(|e| AssertionRejected::from(e.reason()))?;
+        }
         let uri = match client.keys() {
             Some(ClientKeys::JwksUri(uri)) => Some(uri),
             _ => None,
@@ -1085,7 +1097,6 @@ impl TokenService {
         let now = deps.clock.now();
         let token_endpoint = Endpoint::Token.url(issuer);
         let this_endpoint = endpoint.url(issuer);
-        let fapi = client.security_profile() == Some(SecurityProfile::Fapi2);
         let audiences = if fapi {
             vec![issuer]
         } else {
@@ -1665,6 +1676,10 @@ impl TokenService {
         }
         if !issuer.allows_client(client.id()) {
             return Err("client_not_allowed".into());
+        }
+        if client.security_profile() == Some(SecurityProfile::Fapi2) {
+            crate::assertion::check_fapi2_assertion_alg(assertion)
+                .map_err(|e| AssertionRejected::from(e.reason()))?;
         }
         let keys = JwkSet::from_json(issuer.jwks().as_str())
             .map_err(|_| AssertionRejected::from("invalid_jwks"))?;

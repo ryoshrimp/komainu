@@ -68,7 +68,7 @@ fn statement_alg_refused(
     profile: Option<SecurityProfile>,
     statement: Option<&software_statement::Verified>,
 ) -> bool {
-    profile.is_some() && statement.is_some_and(|s| s.alg != komainu_jose::Algorithm::Es256)
+    profile.is_some() && statement.is_some_and(|s| s.alg != crate::assertion::fapi2_jws_alg())
 }
 
 impl RegistrationService {

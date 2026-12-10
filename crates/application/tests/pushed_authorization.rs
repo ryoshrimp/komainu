@@ -1358,6 +1358,24 @@ mod par {
     }
 
     #[test]
+    fn an_rs256_proof_is_refused_at_par_for_a_fapi_client_only() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let fapi = register_fapi2(&fx, &key);
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let rsa = rsa_key();
+        let proof =
+            |jti: &str| rs256_dpop_proof(&rsa, "POST", &format!("{ISSUER}/par"), jti, now(&fx));
+        let result = push_fapi2(&fx, &key, &fapi, "a1", Some(&proof("p1")));
+        assert!(
+            matches!(result, Err(PushedAuthorizationError::InvalidDpopProof)),
+            "{result:?}"
+        );
+        assert!(failure_reasons(&fx).is_empty());
+        push_dpop(&fx, plain.basic(), body(&plain.id, &[]), &proof("p2")).unwrap();
+    }
+
+    #[test]
     fn a_fapi_client_must_send_redirect_uri_to_par() {
         let key = komainu_jose::SigningKey::generate_es256().unwrap();
         let fx = Fixture::new();

@@ -41,6 +41,8 @@ pub(crate) enum AssertionError {
     SubjectMismatch,
     /// `jti` is missing, empty or longer than 255 bytes.
     MissingJti,
+    /// The `alg` header is not the one a `fapi2` client may use.
+    AlgorithmNotAllowed,
 }
 
 impl AssertionError {
@@ -58,6 +60,7 @@ impl AssertionError {
             Self::MissingSubject => "missing_sub",
             Self::SubjectMismatch => "subject_mismatch",
             Self::MissingJti => "missing_jti",
+            Self::AlgorithmNotAllowed => "algorithm_not_allowed",
         }
     }
 }

@@ -458,3 +458,41 @@ fn a_proof_outside_the_client_leeway_is_still_recorded() {
         "{recorded:?}"
     );
 }
+
+// ---- RS256 proofs (fapi2-mode design 5.6, F-10) ----
+
+#[test]
+fn an_rs256_proof_is_refused_for_a_fapi_client_only() {
+    let fx = Fixture::new();
+    let ec = SigningKey::generate_es256().unwrap();
+    let fapi = register_fapi2(&fx, &ec);
+    let mut input = confidential(&[GrantType::ClientCredentials]);
+    input.redirect_uris.clear();
+    let plain = register(&fx, input);
+    let rsa = rsa_key();
+    let request = |jti: &str| {
+        with_dpop(
+            grant_request("client_credentials", Some("read")),
+            rs256_dpop_proof(&rsa, "POST", &format!("{ISSUER}/token"), jti, now(&fx)),
+        )
+    };
+    let fapi_auth = assertion_auth(Some(&fapi), assertion(&fx, &ec, &fapi, "a1"));
+    let err = exchange(&fx, fapi_auth, request("p1")).unwrap_err();
+    assert!(matches!(err, TokenError::InvalidDpopProof), "{err:?}");
+    // The client authenticated (alg check, not a failed login), and the same proof passes a
+    // plain client.
+    assert!(failure_reasons(&fx).is_empty());
+    exchange(&fx, plain.basic(), request("p2")).unwrap();
+    // An ES256 proof still passes for the FAPI client.
+    let key = DpopKey::new();
+    let fapi_auth = assertion_auth(Some(&fapi), assertion(&fx, &ec, &fapi, "a2"));
+    exchange(
+        &fx,
+        fapi_auth,
+        with_dpop(
+            grant_request("client_credentials", Some("read")),
+            key.proof("p3", now(&fx), None),
+        ),
+    )
+    .unwrap();
+}
