@@ -657,6 +657,59 @@ fn par_takes_the_combined_mode() {
     );
 }
 
+#[test]
+fn par_needs_redirect_uri_in_both_modes() {
+    let client = ClientId::try_new(ID.to_owned()).unwrap();
+    let assert_redirect_uri_required =
+        |result: Result<_, komainu_application::PushedAuthorizationError>| match result {
+            Err(komainu_application::PushedAuthorizationError::Rejected { code, description }) => {
+                assert_eq!(code.as_str(), "invalid_request");
+                assert_eq!(description, "redirect_uri is required for this client");
+            }
+            other => panic!("expected a rejection, got {other:?}"),
+        };
+    let body = || {
+        let mut body = params(&client, &[("scope", "read")]);
+        body.client_id = None;
+        body.redirect_uri = None;
+        body
+    };
+    let s = s_normal();
+    let service = PushedAuthorizationService::new(s.fx.authz.clone(), s.fx.token.clone());
+    let pop = s.pop(|_| {});
+    assert_redirect_uri_required(block_on(service.push(
+        &ctx(),
+        present(&s.attestation(), Some(&pop)),
+        body(),
+        None,
+    )));
+    assert!(
+        s.fx.env
+            .store
+            .state()
+            .pushed_authorization_requests
+            .is_empty()
+    );
+    let s = setup(ATTEST_JWT_CLIENT_AUTH_DPOP, |c| c);
+    let service = PushedAuthorizationService::new(s.fx.authz.clone(), s.fx.token.clone());
+    let dpop = DpopKey::new();
+    let att = s.attestation_with(dpop.jwk.clone(), |_| {});
+    let proof = dpop.proof_for("POST", &format!("{ISSUER}/par"), "p1", s.now, None);
+    assert_redirect_uri_required(block_on(service.push(
+        &ctx(),
+        present(&att, None),
+        body(),
+        Some(&proof),
+    )));
+    assert!(
+        s.fx.env
+            .store
+            .state()
+            .pushed_authorization_requests
+            .is_empty()
+    );
+}
+
 /// The refresh token is bound to the instance key of the first request.
 fn bound_refresh(s: &Setup, first: ClientAuthentication, first_req: TokenRequest) -> String {
     create_user(&s.fx, "alice");

@@ -1,10 +1,14 @@
 //! `POST /par` (RFC 9126): the use case.
 
-use komainu_domain::{Jkt, NewPushedAuthorizationRequest, PushedAuthorizationRequest};
+use komainu_domain::{
+    Client, Jkt, NewPushedAuthorizationRequest, PushedAuthorizationRequest, SecurityProfile,
+    TokenEndpointAuthMethod,
+};
 
 use super::validate::{RequestEntry, RequestInvalid, validate_request};
 use super::{AuthorizationService, AuthorizeErrorCode, AuthorizeParams, NonRedirectableError};
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
+use crate::client_attestation::{ATTEST_JWT_CLIENT_AUTH, ATTEST_JWT_CLIENT_AUTH_DPOP};
 use crate::context::RequestContext;
 use crate::ids::new_opaque_token;
 use crate::port::StoreError;
@@ -127,6 +131,16 @@ fn non_redirectable_description(error: &NonRedirectableError) -> &'static str {
     }
 }
 
+/// Whether a pushed request of `client` must carry `redirect_uri`: FAPI 2.0 clients and wallets.
+fn requires_redirect_uri(client: &Client) -> bool {
+    client.security_profile() == Some(SecurityProfile::Fapi2)
+        || matches!(
+            client.auth_method(),
+            TokenEndpointAuthMethod::Extension(name)
+                if matches!(name.as_str(), ATTEST_JWT_CLIENT_AUTH | ATTEST_JWT_CLIENT_AUTH_DPOP)
+        )
+}
+
 impl PushedAuthorizationService {
     /// `authorization` and `token` must be built from the same `Dependencies`.
     pub fn new(authorization: AuthorizationService, token: TokenService) -> Self {
@@ -174,6 +188,11 @@ impl PushedAuthorizationService {
         if params.request.is_some() {
             return Err(PushedAuthorizationError::invalid_request(
                 "request objects are not supported",
+            ));
+        }
+        if params.redirect_uri.is_none() && requires_redirect_uri(&client) {
+            return Err(PushedAuthorizationError::invalid_request(
+                non_redirectable_description(&NonRedirectableError::MissingRedirectUri),
             ));
         }
         if let Some(jkt) = dpop.as_ref().map(|p| &p.jkt) {

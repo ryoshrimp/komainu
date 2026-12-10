@@ -1356,4 +1356,39 @@ mod par {
         push_fapi2(&fx, &key, &fapi, "a2", Some(&proof("p2", 60))).unwrap();
         push_dpop(&fx, plain.basic(), body(&plain.id, &[]), &proof("p3", 90)).unwrap();
     }
+
+    #[test]
+    fn a_fapi_client_must_send_redirect_uri_to_par() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let fapi = register_fapi2(&fx, &key);
+        let auth = assertion_auth(Some(&fapi), assertion(&fx, &key, &fapi, "a1"));
+        let mut without = body(&fapi, &[]);
+        without.redirect_uri = None;
+        let (code, description) =
+            rejected(block_on(service(&fx).push(&ctx(), auth, without, None)));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
+        assert_eq!(description, "redirect_uri is required for this client");
+        assert_eq!(pushed_rows(&fx), 0);
+    }
+
+    #[test]
+    fn a_client_without_attributes_may_omit_redirect_uri_with_one_registration() {
+        let fx = Fixture::new();
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let mut without = body(&plain.id, &[]);
+        without.redirect_uri = None;
+        push_with_auth(&fx, plain.basic(), without).unwrap();
+    }
+
+    #[test]
+    fn a_private_key_jwt_client_without_attributes_may_omit_redirect_uri() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let id = register_private_key_jwt(&fx, jwks_keys(&[&key]));
+        let auth = assertion_auth(Some(&id), assertion(&fx, &key, &id, "a1"));
+        let mut without = body(&id, &[]);
+        without.redirect_uri = None;
+        push_with_auth(&fx, auth, without).unwrap();
+    }
 }
