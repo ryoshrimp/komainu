@@ -17,7 +17,7 @@ a breaking change bumps the minor version.
   `AdminService::introspection_clients_with_disabled_alg` lists these clients.
 - FAPI 2.0 Security Profile (authorization server): a checklist of the requirements of §5.3.2 and
   §5.4, with the status of each row. FAPI mode will come per client, not per server (#40). The gaps are
-  tracked by #266, #267, #268 and #269. The checklist is
+  tracked by #266, #267 and #268. The checklist is
   [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md). The HAIP checklist
   now refers to its rows, and its FAPI 2.0 row is a gap (#267).
 
@@ -32,6 +32,11 @@ a breaking change bumps the minor version.
   `introspection_allowed` whose `introspection_signed_response_alg` is not in
   `[signing].algorithms`. This adds `AdminError::IntrospectionAlgorithmNotEnabled`, which breaks
   code that matches `AdminError` exhaustively. Nothing is checked when signing is off.
+- Every redirect of the authorization flow is now `303 See Other`, after a GET as well
+  ([FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html)
+  §5.3.2.2-11): `GET /authorize` and `GET /authorize/resume` answered `302 Found`. `Location` and
+  `Set-Cookie` are the same as before, and browsers follow both the same way. A client or test that
+  checks for a `302` after these GETs must accept `303`.
 
 ### Fixed
 

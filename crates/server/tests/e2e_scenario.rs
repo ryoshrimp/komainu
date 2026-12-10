@@ -497,7 +497,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     let login_url = location(&response);
     assert_eq!(login_url.path(), "/login");
     assert!(login_url.as_str().starts_with(&h.base));
@@ -521,7 +521,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
     let resume = location(&response);
     assert_eq!(resume.path(), "/authorize/resume");
     let response = fresh.get(resume.clone()).send().await.unwrap();
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     let to = location(&response);
     assert_eq!(to.as_str().split('?').next(), Some(REDIRECT_URI));
     assert_eq!(query(&to, "error").as_deref(), Some("invalid_scope"));
@@ -536,14 +536,14 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     let to = location(&response);
     assert_eq!(to.as_str().split('?').next(), Some(REDIRECT_URI));
     assert_eq!(query(&to, "error").as_deref(), Some("invalid_scope"));
 
     // F-1: authorize -> login (wrong password first) -> consent -> code.
     let response = h.authorize(&web_id, "read write").await;
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     let csrf = set_cookie(&response, "komainu_csrf").expect("csrf cookie");
     secrets.push(("csrf token", csrf));
     let login_url = location(&response);
@@ -658,7 +658,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
 
     // F-9: the consent is remembered, so the same scope goes straight to a code.
     let response = h.authorize(&web_id, "read write").await;
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     let code2 = query(&location(&response), "code").expect("code without consent screen");
     secrets.push(("code 2", code2.clone()));
     let tokens2 = h.exchange_code(web, &code2).await;
@@ -682,7 +682,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
 
     // F-9: a `skip_consent` client never shows the consent screen.
     let response = h.authorize(&quiet_id, "read").await;
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     let code = query(&location(&response), "code").expect("code for skip_consent client");
     secrets.push(("code quiet", code.clone()));
 
@@ -708,7 +708,7 @@ async fn e2e_full_scenario_and_no_secrets_in_logs() {
     assert_eq!(response.status(), 200);
     assert!(response.text().await.unwrap().contains("Signed out."));
     let response = h.authorize(&web_id, "read write").await;
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     assert_eq!(location(&response).path(), "/login");
 
     // F-5: client credentials; no refresh token. N-8: the request id is echoed and audited.

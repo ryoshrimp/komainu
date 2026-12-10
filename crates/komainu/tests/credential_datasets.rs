@@ -304,7 +304,7 @@ impl Env {
     /// Logs in and returns the cookies, the request ID, the CSRF token and the consent page.
     async fn consent(&self, client_id: &str, details: &str) -> (String, String, String, String) {
         let start = self.authorize(client_id, details, "").await;
-        assert_eq!(start.status, StatusCode::FOUND, "{}", start.body);
+        assert_eq!(start.status, StatusCode::SEE_OTHER, "{}", start.body);
         let location = start.location();
         let request_id = query_param(&location, "request_id").expect("request_id");
         let csrf = start.cookie("komainu_csrf").unwrap();
@@ -432,7 +432,7 @@ async fn f2_unknown_configuration_and_client_credentials_are_rejected() {
             &cookies,
         )
         .await;
-    assert_eq!(unknown.status, StatusCode::FOUND);
+    assert_eq!(unknown.status, StatusCode::SEE_OTHER);
     assert!(
         unknown
             .location()

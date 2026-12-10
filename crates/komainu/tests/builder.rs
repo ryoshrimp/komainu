@@ -236,7 +236,7 @@ mod flow {
         create_alice(&komainu).await;
 
         let start = send(&komainu, get(&authorize_uri(&client_id), "")).await;
-        assert_eq!(start.status, StatusCode::FOUND);
+        assert_eq!(start.status, StatusCode::SEE_OTHER);
         let request_id = query_param(start.header("location"), "request_id");
         let csrf = start.cookie_value("komainu_csrf");
         let cookies = format!("komainu_csrf={csrf}");

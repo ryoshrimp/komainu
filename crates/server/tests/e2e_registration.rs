@@ -137,7 +137,7 @@ async fn registered_public_client_runs_the_code_flow_until_it_is_deleted() {
         ])
     );
     let response = http.get(authorize).send().await.unwrap();
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     let login_url = location(&response);
     assert_eq!(login_url.path(), "/login");
     let request_id = query(&login_url, "request_id").unwrap();
@@ -312,7 +312,7 @@ async fn dynamic_client_errors_need_the_users_confirmation() {
 
     // Not signed in: deferred to the login screen, which already shows the unverified notice.
     let response = http.get(&bad_scope).send().await.unwrap();
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     let login_url = location(&response);
     assert_eq!(login_url.path(), "/login");
     let request_id = query(&login_url, "request_id").unwrap();

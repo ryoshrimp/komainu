@@ -39,7 +39,7 @@ async fn setup(h: &Harness) -> Registered {
 
 async fn start(h: &Harness, client: &Registered) -> (Reply, Started) {
     let reply = h.send(get(&authorize_uri(&client.id(), ""), "")).await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     let request_id = query_param(reply.location(), "request_id").expect("request_id");
     let csrf = reply.cookie_value("komainu_csrf").expect("csrf cookie");
     (reply, Started { request_id, csrf })
@@ -208,7 +208,7 @@ async fn unknown_scope_redirects_with_invalid_scope() {
             &cookies,
         ))
         .await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     let location = reply.location();
     assert!(location.starts_with("https://app.example/cb?"));
     assert_eq!(
@@ -465,7 +465,7 @@ async fn omitted_scope_uses_the_client_default_scopes() {
         client.id()
     );
     let reply = h.send(get(&uri, "")).await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     let s = Started {
         request_id: query_param(reply.location(), "request_id").unwrap(),
         csrf: reply.cookie_value("komainu_csrf").unwrap(),
@@ -508,7 +508,7 @@ async fn loopback_redirect_uri_ignores_the_port_for_public_clients() {
     };
 
     let started = h.send(get(&authorize("127.0.0.1%3A51234"), "")).await;
-    assert_eq!(started.status, StatusCode::FOUND);
+    assert_eq!(started.status, StatusCode::SEE_OTHER);
     let request_id = query_param(started.location(), "request_id").expect("request_id");
     let csrf = started.cookie_value("komainu_csrf").unwrap();
     let csrf_cookie = format!("komainu_csrf={csrf}");
@@ -561,6 +561,22 @@ async fn loopback_redirect_uri_ignores_the_port_for_public_clients() {
     let mismatch = h.send(get(&authorize("localhost%3A51234"), "")).await;
     assert_eq!(mismatch.status, StatusCode::BAD_REQUEST);
     assert!(mismatch.header("location").is_none());
+}
+
+/// `GET /authorize` answers `303` when it sends the user to the login screen
+/// (FAPI 2.0 Security Profile section 5.3.2.2-11).
+#[tokio::test]
+async fn get_authorize_redirects_with_303() {
+    let h = Harness::new();
+    let client = setup(&h).await;
+    let reply = h.send(get(&authorize_uri(&client.id(), ""), "")).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert!(
+        reply
+            .location()
+            .starts_with(&format!("{BASE}/login?request_id="))
+    );
+    assert!(reply.cookie_value("komainu_csrf").is_some());
 }
 
 /// F-2: every redirect `POST /authorize` returns is `303` (RFC 9700 section 4.12): to the
@@ -620,9 +636,10 @@ async fn post_authorize_redirects_with_303() {
     assert!(query_param(reply.location(), "code").is_some());
 }
 
-/// F-2: `GET /authorize/resume` keeps `302` when it sends the user to the login screen.
+/// `GET /authorize/resume` answers `303` when it sends the user to the login screen
+/// (FAPI 2.0 Security Profile section 5.3.2.2-11).
 #[tokio::test]
-async fn get_resume_redirects_to_login_with_302() {
+async fn get_resume_redirects_to_login_with_303() {
     let h = Harness::new();
     let client = setup(&h).await;
     let (_, s) = start(&h, &client).await;
@@ -632,7 +649,7 @@ async fn get_resume_redirects_to_login_with_302() {
             &format!("komainu_csrf={}", s.csrf),
         ))
         .await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     assert_eq!(
         reply.location(),
         format!("{BASE}/login?request_id={}", s.request_id)
@@ -668,7 +685,7 @@ async fn authorize_accepts_repeated_resources() {
     ];
 
     let reply = h.send(get(&authorize_uri(&client.id(), both), "")).await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     assert!(
         reply
             .location()
@@ -695,7 +712,7 @@ async fn authorize_accepts_repeated_resources() {
             &cookies,
         ))
         .await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     let location = reply.location();
     assert!(location.starts_with("https://app.example/cb?"));
     assert_eq!(
@@ -718,7 +735,7 @@ async fn error_without_session_is_deferred_until_login() {
             "",
         ))
         .await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     assert!(
         reply
             .location()
@@ -767,7 +784,7 @@ async fn error_without_session_is_deferred_until_login() {
             &cookies,
         ))
         .await;
-    assert_eq!(resume.status, StatusCode::FOUND);
+    assert_eq!(resume.status, StatusCode::SEE_OTHER);
     let location = resume.location();
     assert!(location.starts_with("https://app.example/cb?"));
     assert_eq!(
@@ -808,7 +825,7 @@ async fn reused_code_challenge_redirects_with_invalid_request() {
     let reply = h
         .send(get(&authorize_uri(&client.id(), ""), &cookies))
         .await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     let location = reply.location();
     assert!(location.starts_with("https://app.example/cb?"));
     assert_eq!(
@@ -865,7 +882,7 @@ fn details_param(json: &str) -> String {
 
 async fn consent_page(h: &Harness, client: &Registered, extra: &str) -> Reply {
     let reply = h.send(get(&authorize_uri(&client.id(), extra), "")).await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     let request_id = query_param(reply.location(), "request_id").expect("request_id");
     let csrf = reply.cookie_value("komainu_csrf").expect("csrf cookie");
     let s = Started { request_id, csrf };
@@ -924,7 +941,7 @@ async fn invalid_authorization_details_redirects_with_the_error() {
             &cookies,
         ))
         .await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     assert_eq!(
         query_param(reply.location(), "error").as_deref(),
         Some("invalid_authorization_details")
@@ -1004,7 +1021,7 @@ async fn issuer_state_is_checked_by_the_port() {
                 "",
             ))
             .await;
-        assert_eq!(reply.status, StatusCode::FOUND, "{value}");
+        assert_eq!(reply.status, StatusCode::SEE_OTHER, "{value}");
         let s = Started {
             request_id: query_param(reply.location(), "request_id").unwrap(),
             csrf: reply.cookie_value("komainu_csrf").unwrap(),
@@ -1024,7 +1041,7 @@ async fn issuer_state_is_checked_by_the_port() {
             ))
             .await;
         if expect_error {
-            assert_eq!(resume.status, StatusCode::FOUND);
+            assert_eq!(resume.status, StatusCode::SEE_OTHER);
             let location = resume.location();
             assert!(
                 location.starts_with("https://app.example/cb?"),

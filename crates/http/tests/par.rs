@@ -226,7 +226,7 @@ async fn load_authorize(
         request_uri.replace(':', "%3A")
     );
     let started = h.send(get(&uri, "")).await;
-    assert_eq!(started.status, StatusCode::FOUND, "{}", started.body);
+    assert_eq!(started.status, StatusCode::SEE_OTHER, "{}", started.body);
     let rid = query_param(started.location(), "request_id").unwrap();
     let csrf = started.cookie_value("komainu_csrf").unwrap();
     (uri, rid, csrf)
