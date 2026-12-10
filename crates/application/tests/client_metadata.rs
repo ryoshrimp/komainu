@@ -1308,8 +1308,14 @@ fn non_boolean_require_pushed_authorization_requests_makes_an_invalid_document()
 
 // ---- security_profile (FAPI mode; fapi2-mode design §5.4) ---------------------------------
 
+/// A `fapi2` document with `jwks` and, unless `extra` names a method, `private_key_jwt`.
 fn fapi2_doc(extra: Value) -> String {
     let mut members = json!({ "security_profile": "fapi2", "jwks": jwks_member() });
+    if extra.get("token_endpoint_auth_method").is_none()
+        && extra.get("token_endpoint_auth_methods_supported").is_none()
+    {
+        members["token_endpoint_auth_method"] = json!("private_key_jwt");
+    }
     members
         .as_object_mut()
         .unwrap()
@@ -1342,6 +1348,8 @@ fn invalid_fapi2_documents_are_rejected() {
     for extra in [
         json!({ "token_endpoint_auth_method": "none" }),
         json!({ "token_endpoint_auth_methods_supported": ["none"] }),
+        // No method at all is `none`.
+        json!({ "token_endpoint_auth_method": null }),
         json!({ "dpop_bound_access_tokens": false }),
         json!({ "require_pushed_authorization_requests": false }),
         json!({ "security_profile": "other" }),

@@ -274,14 +274,8 @@ fn select_auth_method(
             }
             list
         }
-        None => {
-            let default = if fapi2 {
-                SecurityProfile::FAPI2_AUTH_METHOD.as_str()
-            } else {
-                "none"
-            };
-            vec![singular.unwrap_or_else(|| default.to_owned())]
-        }
+        // No method at all means `none`, which a `fapi2` client cannot use.
+        None => vec![singular.unwrap_or_else(|| "none".to_owned())],
     };
     let mut supported = vec![TokenEndpointAuthMethod::PrivateKeyJwt];
     if allow_public_clients && !fapi2 {

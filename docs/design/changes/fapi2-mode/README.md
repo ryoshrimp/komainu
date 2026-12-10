@@ -179,7 +179,7 @@ FAPI クライアントにかける値は次のとおり。実装はドメイン
 
 - `replace_registration`（RFC 7592 の更新）: `self.security_profile == Some(Fapi2)` で `new.security_profile != Some(Fapi2)` なら `DomainError::invalid("security_profile", "cannot be removed")`（表示は `invalid security_profile: cannot be removed`。DCR の `error_description` もこの文）。検査は `id` の確認の直後、`client_type` と認証方式の系統（`family`）の確認より前に置く（`security_profile` を省いた PUT は FAPI でない既定値で `client_secret_basic` になりうるので、先に系統で失敗させない）。
 - `refresh_metadata_document`（CIMD の再取得）: 同じ条件で同じエラー（`id` の確認の直後）。呼び出し側は既存のとおり `TerminalReason::InvalidDocument` にする。
-- `update`（管理）: 外せる。ただし CIMD のクライアントは既存の `ensure_metadata_document_immutable` で管理の更新ができないので、運用者も CLI では外せない。このため CIMD のクライアントからは `fapi2` を外せない（ユーザーの決定）。文書から外すと再取得のたびに `InvalidDocument` になって使えなくなるだけで、属性は残る。使うのをやめるには削除する（論理削除なので、同じ URL は取り込み直せない）。これを §5.9 の文書に書く。
+- `update`（管理）: 外せる。ただし CIMD のクライアントは既存の `ensure_metadata_document_immutable` で管理の更新ができないので、運用者も CLI では外せない。このため CIMD のクライアントからは `fapi2` を外せない（ユーザーの決定）。文書から外すと再取得のたびに `InvalidDocument` になって使えなくなるだけで、属性は残る。使うのをやめるには削除する（論理削除なので、cleanup が `cleanup.grace_secs` の後に行ごと消すまで同じ URL は使えない。消えた後は文書から取り込み直し、文書が `security_profile` を持たなければ FAPI でないクライアントになる）。これを §5.9 の文書に書く。
 
 #### 保存
 
@@ -276,15 +276,15 @@ FAPI クライアントにかける値は次のとおり。実装はドメイン
 `document::interpret` を次のように変える。
 
 - 最初（手順 4 の前）に `security_profile` を読む。文字列でない、または `"fapi2"` 以外なら `TerminalReason::InvalidDocument`。
-- 手順 5（認証方式）: `fapi2` のとき、`token_endpoint_auth_method` と `token_endpoint_auth_methods_supported` の両方がなければ `private_key_jwt` を選ぶ（`fapi2` でなければ今のとおり `none`）。どちらかがあるときは、候補に `private_key_jwt` があればそれを選び、なければ `InvalidDocument`（`none` は選ばない）。
+- 手順 5（認証方式）: `fapi2` のとき、`token_endpoint_auth_method` と `token_endpoint_auth_methods_supported` の両方がなければ、既存どおり `none` とみなし（CIMD の MUST に従うため。`private_key_jwt` を補わない）、`fapi2` の規則に反するので `InvalidDocument`。どちらかがあるときは、候補に `private_key_jwt` があればそれを選び、なければ `InvalidDocument`（`none` は選ばない）。
 - 手順 12（固定する値）: `fapi2` のとき、`dpop_bound_access_tokens` と `require_pushed_authorization_requests` は省略なら `true`（明示の `false` はそのまま。不変条件で失敗）、2 つの署名アルゴリズムはポリシー（`client_metadata_document.access_token_signing_alg`）によらず `ES256`、`security_profile` は `Some(Fapi2)`。
 - `fapi2` のとき、§5.3 の `check_profile_signing(config, ...)` を `client_metadata_document.access_token_format` で呼び、失敗は `InvalidDocument`。
 - 外せない規則はドメインの `refresh_metadata_document`（§5.1）。`fetch_and_store` の既存の `Err` の分岐で `InvalidDocument` になる。
 
 #### 受け入れ条件
 
-- `security_profile = "fapi2"` と `jwks` だけを持つ文書（`token_endpoint_auth_method` なし）から作られたクライアントは、`private_key_jwt`、DPoP・PAR が `true`、2 つの署名が `ES256`、`security_profile = fapi2`。
-- `security_profile = "fapi2"`、`token_endpoint_auth_method = "none"` の文書は InvalidDocument。`dpop_bound_access_tokens = false` でも InvalidDocument。`security_profile = "other"` でも InvalidDocument。
+- `security_profile = "fapi2"`、`token_endpoint_auth_method = "private_key_jwt"`、`jwks` を持つ文書から作られたクライアントは、`private_key_jwt`、DPoP・PAR が `true`、2 つの署名が `ES256`、`security_profile = fapi2`。
+- `security_profile = "fapi2"`、`token_endpoint_auth_method = "none"` の文書は InvalidDocument。認証方式のメンバーが両方ない文書（`none` とみなされる）も InvalidDocument。`dpop_bound_access_tokens = false` でも InvalidDocument。`security_profile = "other"` でも InvalidDocument。
 - `fapi2` で取り込んだクライアントの文書から `security_profile` が消えて再取得されると InvalidDocument（既存の扱いで、グラントは取り消され、`/authorize`・`/par`・`/token` の応答は既存の文書の失敗と同じ）。
 
 ### 5.5 認可コードと `request_uri` の有効期間
@@ -392,7 +392,7 @@ F-8、F-10 のとおり。加えて、FAPI クライアントの `/par`、`/revo
   - §5.3.2.2-6: `Gap (#267)` → `Met when configured`。FAPI クライアントは属性で、Wallet（`attest_jwt_client_auth`、`attest_jwt_client_auth_dpop`）は常に必須と書く。T5 のテスト名。
   - §5.4.1-1.2: `Gap (#268)` → `Met when configured`。FAPI クライアントにかかわる JWT（クライアントアサーション、jwt-bearer、DPoP の Proof、ソフトウェアステートメント、アクセストークン、Introspection の応答）は ES256 だけ。T6・T2 のテスト名。
   - FAPI モードで満たされる `Met when configured` の行（§5.3.2.1-3、-4、-6、-11、-13、§5.3.2.2-3、-4、-12）の `Notes` に、`security_profile = "fapi2"` で満たされることを書き、「will cap」などの未来の言い方を直す。テスト名に T1〜T3 のものを足してよい（1 行 3 つまで）。
-  - `### Per-client profile` を、FAPI モードがあることと中身（§4.2 の表の要約、付け方、外せない規則、CIMD のクライアントからは外せず、やめるには削除するしかない（同じ URL は取り込み直せない）こと（§5.1））に書き直す。
+  - `### Per-client profile` を、FAPI モードがあることと中身（§4.2 の表の要約、付け方、外せない規則、CIMD のクライアントからは外せず、やめるには削除するしかない（cleanup が行を消すまで同じ URL は使えず、消えた後は文書から取り込み直す）こと（§5.1））に書き直す。
   - `Gap` は §5.3.2.2-11（#269）で使い続けるので、`Status` の定義に残す。
 - `docs/security/haip.md`
   - §4 の FAPI 2.0 の行: `Status` を `Gap (#267)` から `Gap (#269)`（HAIP が採る行の最も弱いもの。#269 の SHOULD の行）にする。`Notes` の「Two of those rows are gaps: §5.3.2.2-6 (..., #267) and §5.3.2.2-11 (...)」を、§5.3.2.2-11 の 1 行だけが gap で、§5.3.2.2-6 は Wallet に常にかかる、という文にする。
