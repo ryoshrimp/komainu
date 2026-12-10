@@ -11,11 +11,32 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu serve` logs a warning at start-up for each introspection client whose
+  `introspection_signed_response_alg` is not in `[signing].algorithms` (signing on), because every
+  request of that client for a JWT answer gets a `500`.
+  `AdminService::introspection_clients_with_disabled_alg` lists these clients.
 - FAPI 2.0 Security Profile (authorization server): a checklist of the requirements of §5.3.2 and
   §5.4, with the status of each row. FAPI mode will come per client, not per server (#40). The gaps are
   tracked by #266, #267, #268 and #269. The checklist is
   [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md). The HAIP checklist
   now refers to its rows, and its FAPI 2.0 row is a gap (#267).
+
+### Changed
+
+- `komainu client create` signs JWT introspection responses with `ES256` by default
+  (`--introspection-signed-response-alg`), as the default `[signing].algorithms = ["ES256"]` can
+  sign it; it was `RS256`. Existing clients do not change. To keep `RS256`, pass
+  `--introspection-signed-response-alg RS256` and add `RS256` to `[signing].algorithms`.
+- While signing is on, `AdminService::register_client` and `update_client` (so
+  `komainu client create` and `client update`, exit code 2) refuse a client with
+  `introspection_allowed` whose `introspection_signed_response_alg` is not in
+  `[signing].algorithms`. This adds `AdminError::IntrospectionAlgorithmNotEnabled`, which breaks
+  code that matches `AdminError` exhaustively. Nothing is checked when signing is off.
+
+### Fixed
+
+- A JWT introspection response (`Accept: application/token-introspection+jwt`) no longer gets a
+  `500` with the default configuration (#118).
 
 ## [0.1.0-alpha.5] - 2026-12-09
 

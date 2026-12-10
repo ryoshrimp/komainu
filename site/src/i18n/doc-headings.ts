@@ -52,6 +52,9 @@ const ja: Record<string, string> = {
   'Combined Issuance': 'Combined Issuance',
   'FAPI 2.0': 'FAPI 2.0',
 
+  // docs/security/rfc9701.md
+  'FAPI 2.0 Message Signing': 'FAPI 2.0 Message Signing',
+
   // docs/security/fapi2-security-profile.md
   'Per-client profile': 'クライアント単位のプロファイル',
   'Mutual TLS': 'mTLS（相互 TLS）',

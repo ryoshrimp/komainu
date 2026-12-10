@@ -260,6 +260,59 @@ impl AdminService {
         }
     }
 
+    /// Whether the client's JWT introspection responses can be signed: true when signing is
+    /// not configured, when the client cannot introspect, or when its algorithm is enabled.
+    /// Unlike `access_token_alg_enabled`, a missing `signing_keys` is not a mismatch: signing
+    /// may be off on purpose when nobody asks for JWT responses.
+    fn introspection_alg_enabled(&self, client: &Client) -> bool {
+        !client.introspection_allowed()
+            || self.deps.signing_keys.as_ref().is_none_or(|s| {
+                s.config()
+                    .algorithms()
+                    .contains(&client.introspection_signed_response_alg())
+            })
+    }
+
+    fn check_introspection_alg(&self, client: &Client) -> Result<(), AdminError> {
+        if self.introspection_alg_enabled(client) {
+            Ok(())
+        } else {
+            Err(AdminError::IntrospectionAlgorithmNotEnabled(
+                client.introspection_signed_response_alg(),
+            ))
+        }
+    }
+
+    /// Introspection clients (`introspection_allowed`) whose
+    /// `introspection_signed_response_alg` is not enabled by `Dependencies::signing_keys`.
+    /// Empty when signing is not configured. Pages through `clients().list` 1000 at a time,
+    /// in client id order.
+    pub async fn introspection_clients_with_disabled_alg(
+        &self,
+        _ctx: &RequestContext,
+    ) -> Result<Vec<(ClientId, SigningAlgorithm)>, AdminError> {
+        if self.deps.signing_keys.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut uow = self.deps.store.begin().await?;
+        let mut found = Vec::new();
+        let mut after = None;
+        loop {
+            let page = ListPage { after, limit: 1000 };
+            let clients = uow.clients().list(&page).await?;
+            found.extend(
+                clients
+                    .iter()
+                    .filter(|c| !self.introspection_alg_enabled(c))
+                    .map(|c| (c.id().clone(), c.introspection_signed_response_alg())),
+            );
+            match clients.last() {
+                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
+                _ => return Ok(found),
+            }
+        }
+    }
+
     /// Introspection clients (`introspection_allowed`) whose
     /// `introspection_resources` is empty, such as ones registered before the
     /// field existed (F-17). Pages through `clients().list` 1000 at a time, in
@@ -390,6 +443,7 @@ impl AdminService {
             deps.clock.now(),
         )?;
         self.check_access_token_alg(&client)?;
+        self.check_introspection_alg(&client)?;
         let mut uow = deps.store.begin().await?;
         uow.clients().insert(&client).await?;
         append_all(
@@ -448,6 +502,7 @@ impl AdminService {
             .map_err(AdminError::Invalid)?;
         }
         self.check_access_token_alg(&client)?;
+        self.check_introspection_alg(&client)?;
         uow.clients().update(&client).await?;
         append_all(
             uow.as_mut(),

@@ -8,8 +8,8 @@ use komainu_application::{
     UnitOfWorkFactory,
 };
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientName, ClientType, ClientUpdate, DomainError, GrantType,
-    NewPassword, Origin, RedirectUri, ResourceUri, ScopeSet, Secret, SigningAlgorithm,
+    AccessTokenFormat, Client, ClientId, ClientName, ClientType, ClientUpdate, DomainError,
+    GrantType, NewPassword, Origin, RedirectUri, ResourceUri, ScopeSet, Secret, SigningAlgorithm,
     SigningPolicy, TokenEndpointAuthMethod, Username,
 };
 use komainu_testkit::TestEnv;
@@ -1059,6 +1059,231 @@ fn disabled_algorithm_listing_returns_only_jwt_clients_with_a_disabled_algorithm
         .map(|(id, alg)| (id.as_inner().to_string(), alg))
         .collect();
     assert_eq!(found, vec![("c-es".to_owned(), SigningAlgorithm::Es256)]);
+}
+
+fn introspection_input(
+    alg: SigningAlgorithm,
+    allowed: bool,
+) -> komainu_application::RegisterClient {
+    let mut input = confidential(&ALL_GRANTS);
+    input.introspection_allowed = allowed;
+    input.introspection_signed_response_alg = alg;
+    if allowed {
+        input.introspection_resources = vec![resource("https://api.example")];
+    }
+    input
+}
+
+fn is_introspection_alg_error(err: &AdminError, alg: SigningAlgorithm) -> bool {
+    matches!(err, AdminError::IntrospectionAlgorithmNotEnabled(a) if *a == alg)
+}
+
+fn register_introspection(fx: &Fixture, alg: SigningAlgorithm, allowed: bool) -> ClientId {
+    block_on(
+        fx.admin
+            .register_client(&ctx(), introspection_input(alg, allowed)),
+    )
+    .unwrap()
+    .client
+    .id
+}
+
+/// Stores several clients directly, as if registered before the check existed. Side effect:
+/// it first registers one base client (`ES256`, introspection not allowed) to copy from.
+fn store_introspection_clients(fx: &Fixture, specs: &[(&str, SigningAlgorithm, bool)]) {
+    let base_id = register_introspection(fx, SigningAlgorithm::Es256, false);
+    let base = fx.env.store.state().clients[&base_id].clone();
+    block_on(async {
+        let mut uow = fx.env.store.begin().await.unwrap();
+        for (id, alg, allowed) in specs {
+            let mut r = base.clone();
+            r.id = ClientId::try_new((*id).to_owned()).unwrap();
+            r.introspection_allowed = *allowed;
+            r.introspection_signed_response_alg = *alg;
+            r.introspection_resources = if *allowed {
+                vec![resource("https://api.example")]
+            } else {
+                Vec::new()
+            };
+            uow.clients().insert(&Client::from_record(r)).await.unwrap();
+        }
+        uow.commit().await.unwrap();
+    });
+}
+
+#[test]
+fn introspection_client_with_a_disabled_algorithm_is_rejected_at_registration() {
+    let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
+    let before = fx.env.store.audit_events().len();
+    let err = block_on(
+        fx.admin
+            .register_client(&ctx(), introspection_input(SigningAlgorithm::Rs256, true)),
+    )
+    .unwrap_err();
+    assert!(
+        is_introspection_alg_error(&err, SigningAlgorithm::Rs256),
+        "{err:?}"
+    );
+    assert!(
+        block_on(fx.admin.list_clients(
+            &ctx(),
+            ListPage {
+                after: None,
+                limit: 10
+            }
+        ))
+        .unwrap()
+        .is_empty()
+    );
+    assert_eq!(fx.env.store.audit_events().len(), before);
+
+    register_introspection(&fx, SigningAlgorithm::Es256, true);
+}
+
+#[test]
+fn updating_an_introspection_client_to_a_disabled_algorithm_is_rejected() {
+    let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
+    let id = register_introspection(&fx, SigningAlgorithm::Es256, true);
+    let err = block_on(fx.admin.update_client(
+        &ctx(),
+        &id,
+        ClientUpdate {
+            introspection_signed_response_alg: Some(SigningAlgorithm::Rs256),
+            ..ClientUpdate::default()
+        },
+    ))
+    .unwrap_err();
+    assert!(
+        is_introspection_alg_error(&err, SigningAlgorithm::Rs256),
+        "{err:?}"
+    );
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(
+        view.introspection_signed_response_alg,
+        SigningAlgorithm::Es256
+    );
+}
+
+#[test]
+fn allowing_introspection_checks_the_algorithm() {
+    let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
+    let id = register_introspection(&fx, SigningAlgorithm::Rs256, false);
+    let allow = ClientUpdate {
+        introspection_allowed: Some(true),
+        introspection_resources: Some(vec![resource("https://api.example")]),
+        ..ClientUpdate::default()
+    };
+    let err = block_on(fx.admin.update_client(&ctx(), &id, allow.clone())).unwrap_err();
+    assert!(
+        is_introspection_alg_error(&err, SigningAlgorithm::Rs256),
+        "{err:?}"
+    );
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert!(!view.introspection_allowed);
+
+    let fixed = ClientUpdate {
+        introspection_signed_response_alg: Some(SigningAlgorithm::Es256),
+        ..allow
+    };
+    let view = block_on(fx.admin.update_client(&ctx(), &id, fixed)).unwrap();
+    assert!(view.introspection_allowed);
+    assert_eq!(
+        view.introspection_signed_response_alg,
+        SigningAlgorithm::Es256
+    );
+}
+
+#[test]
+fn a_stored_mismatch_blocks_unrelated_updates_until_fixed() {
+    let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
+    store_introspection_clients(&fx, &[("c-rs", SigningAlgorithm::Rs256, true)]);
+    let id = ClientId::try_new("c-rs".to_owned()).unwrap();
+    let rename = ClientUpdate {
+        name: Some(ClientName::try_new("Renamed".to_owned()).unwrap()),
+        ..ClientUpdate::default()
+    };
+    let err = block_on(fx.admin.update_client(&ctx(), &id, rename.clone())).unwrap_err();
+    assert!(
+        is_introspection_alg_error(&err, SigningAlgorithm::Rs256),
+        "{err:?}"
+    );
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(view.name.as_inner(), "Example App");
+
+    let fix_alg = ClientUpdate {
+        introspection_signed_response_alg: Some(SigningAlgorithm::Es256),
+        ..rename.clone()
+    };
+    block_on(fx.admin.update_client(&ctx(), &id, fix_alg)).unwrap();
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(view.name.as_inner(), "Renamed");
+    assert_eq!(
+        view.introspection_signed_response_alg,
+        SigningAlgorithm::Es256
+    );
+
+    store_introspection_clients(&fx, &[("c-rs2", SigningAlgorithm::Rs256, true)]);
+    let id = ClientId::try_new("c-rs2".to_owned()).unwrap();
+    let turn_off = ClientUpdate {
+        introspection_allowed: Some(false),
+        introspection_resources: Some(Vec::new()),
+        ..rename
+    };
+    block_on(fx.admin.update_client(&ctx(), &id, turn_off)).unwrap();
+}
+
+#[test]
+fn introspection_algorithm_is_not_checked_without_signing() {
+    let fx = Fixture::new();
+    let id = register_introspection(&fx, SigningAlgorithm::Rs256, true);
+    let set = |alg| ClientUpdate {
+        introspection_signed_response_alg: Some(alg),
+        ..ClientUpdate::default()
+    };
+    block_on(
+        fx.admin
+            .update_client(&ctx(), &id, set(SigningAlgorithm::Es256)),
+    )
+    .unwrap();
+    block_on(
+        fx.admin
+            .update_client(&ctx(), &id, set(SigningAlgorithm::Rs256)),
+    )
+    .unwrap();
+    register_introspection(&fx, SigningAlgorithm::Es256, true);
+}
+
+#[test]
+fn introspection_algorithm_is_not_checked_for_a_client_that_cannot_introspect() {
+    let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
+    let id = register_introspection(&fx, SigningAlgorithm::Rs256, false);
+    let rename = ClientUpdate {
+        name: Some(ClientName::try_new("Renamed".to_owned()).unwrap()),
+        ..ClientUpdate::default()
+    };
+    block_on(fx.admin.update_client(&ctx(), &id, rename)).unwrap();
+}
+
+#[test]
+fn introspection_disabled_algorithm_listing_returns_only_introspection_clients() {
+    let specs = [
+        ("c-es", SigningAlgorithm::Es256, true),
+        ("c-rs", SigningAlgorithm::Rs256, true),
+        ("c-off", SigningAlgorithm::Rs256, false),
+    ];
+    let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
+    store_introspection_clients(&fx, &specs);
+    let found = block_on(fx.admin.introspection_clients_with_disabled_alg(&ctx())).unwrap();
+    let found: Vec<_> = found
+        .into_iter()
+        .map(|(id, alg)| (id.as_inner().to_string(), alg))
+        .collect();
+    assert_eq!(found, vec![("c-rs".to_owned(), SigningAlgorithm::Rs256)]);
+
+    let fx = Fixture::new();
+    store_introspection_clients(&fx, &specs);
+    let found = block_on(fx.admin.introspection_clients_with_disabled_alg(&ctx())).unwrap();
+    assert!(found.is_empty());
 }
 
 fn private_use() -> RedirectUri {

@@ -500,18 +500,19 @@ see before `exp`.
 A resource server that wants to know the answer comes from komainu, and is meant for it, can ask
 for a JWT ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)):
 
-1. Make sure signing is on (`[signing]`, see [Enable signing keys](#7-enable-signing-keys-optional))
-   and komainu can sign with the client's algorithm. The client's
-   `introspection_signed_response_alg` is `RS256` unless you say otherwise, and the default
-   `[signing].algorithms` is only `["ES256"]`. Either add `"RS256"` to `[signing].algorithms`, or
-   register the resource server with another algorithm:
+1. Make sure signing is on (`[signing]`, see [Enable signing keys](#7-enable-signing-keys-optional)).
+   The client's `introspection_signed_response_alg` is `ES256` unless you say otherwise, which the
+   default `[signing].algorithms = ["ES256"]` can sign. To sign with RS256, add `"RS256"` to
+   `[signing].algorithms` first, then register the resource server with
+   `--introspection-signed-response-alg RS256` (or change it later with
+   `komainu client update CLIENT_ID --introspection-signed-response-alg RS256`). While signing is
+   on, `client create` and `client update` refuse an introspection client whose algorithm is not
+   in `[signing].algorithms` (exit code 2).
 
    ```sh
    komainu client create --name api --grant-type client_credentials --introspection-allowed \
-     --introspection-resource https://api.example --introspection-signed-response-alg ES256
+     --introspection-resource https://api.example
    ```
-
-   `komainu client update CLIENT_ID --introspection-signed-response-alg RS256` changes it later.
 
 2. Add `Accept: application/token-introspection+jwt`:
 
@@ -532,8 +533,9 @@ for a JWT ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)):
 
 4. If komainu cannot sign, the answer is `500 server_error` (JSON), and the cause is in the log:
    `[signing]` is off, the client's algorithm is not in `[signing].algorithms`, there is no active
-   key for it, or signing failed. With the default `[signing].algorithms = ["ES256"]` and the
-   default client algorithm `RS256` every request for a JWT gets this `500`, so do step 1 first.
+   key for it, or signing failed. A client registered before this check, or one whose algorithm
+   was later removed from `[signing].algorithms`, still gets this `500`; `komainu serve` logs a
+   warning for each such client at start-up.
    The answer is encrypted only for a client with an encryption setting (next section). See the
    [RFC 9701 checklist](security/rfc9701.md).
 
@@ -550,7 +552,7 @@ only for this purpose:
 
 ```sh
 komainu client create --name api --grant-type client_credentials --introspection-allowed \
-  --introspection-resource https://api.example --introspection-signed-response-alg ES256 \
+  --introspection-resource https://api.example \
   --jwks-file api-jwks.json \
   --introspection-encrypted-response-alg ECDH-ES --introspection-encrypted-response-enc A256GCM
 komainu client update CLIENT_ID --introspection-encrypted-response-alg ECDH-ES+A256KW \

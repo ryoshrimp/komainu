@@ -122,8 +122,9 @@ pub struct CreateArgs {
     /// (required with --introspection-allowed).
     #[arg(long = "introspection-resource", value_name = "URI")]
     introspection_resources: Vec<String>,
-    /// Algorithm for signing JWT introspection responses (RFC 9701).
-    #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "RS256")]
+    /// Algorithm for signing JWT introspection responses (RFC 9701). Must be in
+    /// `[signing].algorithms` when signing is on.
+    #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "ES256")]
     introspection_signed_response_alg: String,
     /// Encrypt JWT introspection responses with this JWE `alg` (RFC 9701 §5). Needs
     /// --introspection-encrypted-response-enc and --jwks-file or --jwks-uri.
