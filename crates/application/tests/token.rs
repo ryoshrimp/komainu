@@ -1121,6 +1121,57 @@ fn revocation_endpoint_audience_is_accepted_only_at_revoke() {
 }
 
 #[test]
+fn a_fapi_client_assertion_audience_is_the_issuer_string_only() {
+    let (fx, _) = assertion_fixture();
+    let key = komainu_jose::SigningKey::generate_es256().unwrap();
+    let fapi = register_fapi2(&fx, &key);
+    let cid = fapi.as_inner();
+    for (jti, aud) in [
+        ("a", format!("{ISSUER}/token")),
+        ("b", "https://x".to_owned()),
+    ] {
+        let jwt = assertion_with(&fx, &key, cid, cid, jti, &aud, 60);
+        let err = token_with(&fx, assertion_auth(None, jwt)).unwrap_err();
+        assert!(matches!(err, TokenError::InvalidClient { .. }), "{aud}");
+    }
+    assert_eq!(failure_reasons(&fx), ["audience", "audience"]);
+    // `aud = [issuer]` is an array, not the issuer string.
+    let jwt = komainu_jose::jwt::encode(
+        &komainu_jose::jwt::Claims {
+            registered: komainu_jose::jwt::RegisteredClaims {
+                iss: Some(cid.to_owned()),
+                sub: Some(cid.to_owned()),
+                aud: Some(komainu_jose::jwt::Audience::Many(vec![ISSUER.to_owned()])),
+                exp: Some(fx.env.clock.now() + Duration::seconds(60)),
+                nbf: None,
+                iat: None,
+                jti: Some("arr".to_owned()),
+            },
+            custom: komainu_jose::jwt::NoCustomClaims,
+        },
+        &key,
+        &komainu_jose::jws::SignOptions::new(),
+    )
+    .unwrap();
+    let err = token_with(&fx, assertion_auth(None, jwt)).unwrap_err();
+    assert!(matches!(err, TokenError::InvalidClient { .. }), "{err:?}");
+    assert_eq!(failure_reasons(&fx), ["audience"; 3]);
+    // The issuer passes client authentication (the request fails later, on DPoP).
+    let jwt = assertion_with(&fx, &key, cid, cid, "c", ISSUER, 60);
+    let err = token_with(&fx, assertion_auth(None, jwt)).unwrap_err();
+    assert!(!matches!(err, TokenError::InvalidClient { .. }), "{err:?}");
+    assert_eq!(failure_reasons(&fx).len(), 3);
+
+    // A plain client still takes the issuer, `/token` and the endpoint URL.
+    let plain = register_private_key_jwt(&fx, jwks_keys(&[&key]));
+    let pid = plain.as_inner();
+    for (jti, aud) in [("d", ISSUER.to_owned()), ("e", format!("{ISSUER}/token"))] {
+        let jwt = assertion_with(&fx, &key, pid, pid, jti, &aud, 60);
+        token_with(&fx, assertion_auth(None, jwt)).unwrap();
+    }
+}
+
+#[test]
 fn assertion_debug_never_shows_the_body() {
     let body = "eyJhbGciOiJFUzI1NiJ9.SECRET-BODY.sig";
     let req = TokenRequest {

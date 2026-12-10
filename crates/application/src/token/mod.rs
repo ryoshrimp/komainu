@@ -1085,14 +1085,20 @@ impl TokenService {
         let now = deps.clock.now();
         let token_endpoint = Endpoint::Token.url(issuer);
         let this_endpoint = endpoint.url(issuer);
-        let audiences = match endpoint {
-            Endpoint::Token => vec![issuer, &token_endpoint],
-            _ => vec![issuer, &token_endpoint, &this_endpoint],
+        let fapi = client.security_profile() == Some(SecurityProfile::Fapi2);
+        let audiences = if fapi {
+            vec![issuer]
+        } else {
+            match endpoint {
+                Endpoint::Token => vec![issuer, &token_endpoint],
+                _ => vec![issuer, &token_endpoint, &this_endpoint],
+            }
         };
         let expected = Expected {
             issuer: &iss,
             subject: Some(&iss),
             audiences: &audiences,
+            single_audience: fapi,
         };
         let verified = match verify_assertion(assertion, keys.keys(), &expected, now) {
             Err(AssertionError::KeyNotFound) if let Some(uri) = uri => {
@@ -1668,6 +1674,7 @@ impl TokenService {
             issuer: &iss,
             subject: None,
             audiences: &[own_issuer, &token_endpoint],
+            single_audience: false,
         };
         let verified = verify_assertion(assertion, keys.keys(), &expected, now)
             .map_err(|e| AssertionRejected::from(e.reason()))?;

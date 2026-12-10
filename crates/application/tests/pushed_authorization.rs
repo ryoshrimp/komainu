@@ -823,6 +823,31 @@ mod par {
     }
 
     #[test]
+    fn a_fapi_client_assertion_for_par_needs_the_issuer_as_aud() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let id = register_fapi2(&fx, &key);
+        let cid = id.as_inner();
+        for (jti, aud) in [
+            ("p1", format!("{ISSUER}/par")),
+            ("p2", format!("{ISSUER}/token")),
+        ] {
+            let jwt = assertion_with(&fx, &key, cid, cid, jti, &aud, 60);
+            let result = push_with_auth(&fx, assertion_auth(Some(&id), jwt), body(&id, &[]));
+            assert!(
+                matches!(result, Err(PushedAuthorizationError::InvalidClient { .. })),
+                "{aud}: {result:?}"
+            );
+        }
+        let jwt = assertion_with(&fx, &key, cid, cid, "p3", ISSUER, 60);
+        let result = push_with_auth(&fx, assertion_auth(Some(&id), jwt), body(&id, &[]));
+        assert!(
+            !matches!(result, Err(PushedAuthorizationError::InvalidClient { .. })),
+            "{result:?}"
+        );
+    }
+
+    #[test]
     fn a_confirmation_pending_dynamic_client_can_push_and_gets_an_immediate_error() {
         let fx = Fixture::with_config(
             config()
