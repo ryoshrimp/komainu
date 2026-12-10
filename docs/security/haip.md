@@ -4,15 +4,18 @@
 (*HAIP*) narrows OpenID4VCI and OpenID4VP, for
 SD-JWT VC and mdoc, to the features that scenarios with a high level of security need. This page lists
 the requirements that concern a **Credential Issuer** and its **authorization server** and says
-whether komainu meets them. The requirements of OpenID4VP, of a Wallet or a Verifier, and the whole of
-FAPI 2.0 are out of it.
+whether komainu meets them. The requirements of OpenID4VP and of a Wallet or a Verifier are out of it.
+FAPI 2.0 Security Profile has its own table: the
+[FAPI 2.0 Security Profile checklist](fapi2-security-profile.md).
 
-- Checked on: 2026-12-07, against the code at the commit that adds this file.
+- Checked on: 2026-12-07, against the code at the commit that adds this file. The FAPI 2.0 rows were
+  re-checked on 2026-12-10.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
 - Design notes: [Combined Issuance design](../design/credential-issuer/server.md#combined-issuance) and
   [how a compliance table is written](README.md#compliance-tables-for-a-profile).
-- See also: the [Wallet Attestation checklist](wallet-attestation.md), the [OpenID4VCI checklist](oid4vci.md),
+- See also: the [FAPI 2.0 Security Profile checklist](fapi2-security-profile.md), the
+  [Wallet Attestation checklist](wallet-attestation.md), the [OpenID4VCI checklist](oid4vci.md),
   the [RFC 9126 checklist](rfc9126.md), the [RFC 9449 checklist](rfc9449.md), the
   [RFC 7636 checklist](rfc7636.md), the [RFC 9207 checklist](rfc9207.md), the
   [RFC 8414 checklist](rfc8414.md), the [SD-JWT VC checklist](sd-jwt-vc.md), the
@@ -30,13 +33,13 @@ FAPI 2.0 are out of it.
 
 | Section | Requirement | Status | Notes |
 |---|---|---|---|
-| §3 | MUST: comply with all the requirements of every flow that is implemented, and with the requirements of the sections that are not specific to a flow | Partially met | The result of the rows below. Signed Credential Issuer Metadata (§4.1) is not supported, and the rest of FAPI 2.0 Security Profile is not checked (§4). The rest is tracked by #203 and #40. |
+| §3 | MUST: comply with all the requirements of every flow that is implemented, and with the requirements of the sections that are not specific to a flow | Partially met | The result of the rows below. Signed Credential Issuer Metadata (§4.1) is not supported, and FAPI 2.0 Security Profile has gaps (§4). The rest is tracked by #203, #267 and #269. |
 | §3 | MUST: support at least one of the Credential Format Profiles of §6 (SD-JWT VC, ISO mdoc) for each flow | Met | `komainu-vci` issues both: `CredentialConfiguration::sd_jwt_vc` (`dc+sd-jwt`) and `mso_mdoc` ([configuration.rs](../../crates/vci/src/configuration.rs)). See the Appendix A.2 and A.3 rows of the [OpenID4VCI checklist](oid4vci.md) |
 | §3.2 | Scenario (no keyword): Combined Issuance of IETF SD-JWT VC and ISO mdoc | Met | A `dc+sd-jwt` and an `mso_mdoc` Credential come from one authorization. Test: `combined_issuance_issues_sd_jwt_vc_and_mdoc_from_one_authorization` in [credential_issuer.rs](../../crates/server/tests/credential_issuer.rs). See `### Combined Issuance` below |
 | §4 | MUST: support the authorization code flow | Met | See §4.1.1 and §4.1.3 (the authorization code grant) of the [RFC 6749 checklist](rfc6749.md). The Credential Offer, the `scope` and `authorization_details` of OpenID4VCI ride on it |
 | §4 | MUST: support at least one of SD-JWT VC and mdoc | Met | Both are supported (see the §3 row). A configuration lists `dc+sd-jwt` or `mso_mdoc` in `[[credential_issuer.configurations]]` |
 | §4 | SHOULD (ecosystems): say clearly which of SD-JWT VC, mdoc or both are required | Not applicable | The ecosystem's decision. The operator's `format` in each `[[credential_issuer.configurations]]` follows it |
-| §4 | MUST: comply with the provisions of FAPI 2.0 Security Profile that apply, such as PKCE with `S256`, PAR (where applicable) and `iss` in the authorization response | Partially met | See §4.2 and §4.3 (PKCE with `S256`) of the [RFC 7636 checklist](rfc7636.md), §2 (`iss` in the response) of the [RFC 9207 checklist](rfc9207.md) and §2 (the PAR endpoint) of the [RFC 9126 checklist](rfc9126.md). PKCE accepts only `S256`, `iss` is always in the response, and PAR is offered. A server that makes PAR mandatory sets `oauth.require_pushed_authorization_requests`. There is no checklist for the rest of FAPI 2.0 Security Profile; see `### FAPI 2.0` below. The rest is tracked by #40. |
+| §4 | MUST: comply with the provisions of FAPI 2.0 Security Profile that apply, such as PKCE with `S256`, PAR (where applicable) and `iss` in the authorization response | Gap (#267) | See HAIP (the rows that HAIP takes) of the [FAPI 2.0 Security Profile checklist](fapi2-security-profile.md#haip). Two of those rows are gaps: §5.3.2.2-6 (`redirect_uri` in the pushed authorization request, #267) and §5.3.2.2-11 (303 redirects, a SHOULD, #269). See also §4.2 and §4.3 (PKCE with `S256`) of the [RFC 7636 checklist](rfc7636.md), §2 (`iss` in the response) of the [RFC 9207 checklist](rfc9207.md) and §2 (the PAR endpoint) of the [RFC 9126 checklist](rfc9126.md). PKCE accepts only `S256`, `iss` is always in the response, and PAR is offered. A server that makes PAR mandatory sets `oauth.require_pushed_authorization_requests`. |
 | §4 | MUST: support DPoP; Wallets handle the `DPoP-Nonce` header of the Nonce Endpoint and of other endpoints | Met | See §5 (DPoP at the token endpoint) and §8 (the nonce) of the [RFC 9449 checklist](rfc9449.md). The Credential Endpoint of `komainu-server` requires a DPoP-bound access token (`DpopMode::Required` in [credential_issuer/mod.rs](../../crates/server/src/credential_issuer/mod.rs)). `DPoP-Nonce` comes from `/token`, `/par` and the Credential Endpoint when `[dpop] nonce_secret` is set; the Nonce Endpoint response has no `DPoP-Nonce` header, and handling it is the Wallet's job |
 | §4 | MUST: if Issuer-initiated flows are supported, use the Credential Offer of OpenID4VCI §4.1 | Met | See §4 and §4.1 (the Credential Offer) of the [OpenID4VCI checklist](oid4vci.md). `komainu credential-offer create` makes an offer for the authorization code grant ([credential_offer.rs](../../crates/server/src/cli/credential_offer.rs)) |
 | §4 | MUST: say whether batch issuance is supported by including or omitting `batch_credential_issuance` | Met | `CredentialIssuerMetadataBuilder::batch_size` publishes the member, and without the call it is left out ([metadata.rs](../../crates/vci/src/metadata.rs)). `komainu-server` has `[credential_issuer] batch_size` (0, the default, omits it). See also §12.2.4 (`batch_credential_issuance`) of the [OpenID4VCI checklist](oid4vci.md) |
@@ -123,5 +126,7 @@ parts that need MTLS or OpenID Connect, replaces the client authentication with 
 §4.4.1, requires PAR only for the Authorization Endpoint of OpenID4VCI §5, requires DPoP as the
 sender constraint, and lets §7 override clause 1 of FAPI 2.0 Security Profile §5.4.1 (cryptography and
 secrets). This page treats PKCE, PAR, `iss`, DPoP, client authentication and refresh tokens in its rows
-and points to the checklists for them. There is no checklist for the whole of FAPI 2.0 Security Profile:
-#40 tracks it.
+and points to the checklists for them. The [FAPI 2.0 Security Profile checklist](fapi2-security-profile.md)
+has all the rows. The rows that HAIP takes are described under [HAIP](fapi2-security-profile.md#haip) there:
+the rows of §5.3.2 and §5.4 except those that HAIP replaces (the client authentication, clause 1 of §5.4.1)
+or that need OpenID Connect.
