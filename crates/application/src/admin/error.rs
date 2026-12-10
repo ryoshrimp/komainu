@@ -33,6 +33,11 @@ pub enum AdminError {
     /// (or signing is not configured).
     #[error("access token signing algorithm is not enabled: {}", .0.as_str())]
     AccessTokenAlgorithmNotEnabled(SigningAlgorithm),
+    /// An introspection client (`introspection_allowed`) names an
+    /// `introspection_signed_response_alg` that `Dependencies::signing_keys` does not enable.
+    /// Not raised when signing is not configured.
+    #[error("introspection response signing algorithm is not enabled: {}", .0.as_str())]
+    IntrospectionAlgorithmNotEnabled(SigningAlgorithm),
     #[error("not found")]
     NotFound,
     /// The client is logically deleted and cannot be changed.

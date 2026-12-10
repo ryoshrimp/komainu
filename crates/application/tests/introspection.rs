@@ -661,7 +661,18 @@ fn jwt_response_for_an_unissued_token_is_inactive() {
 #[test]
 fn jwt_response_with_a_disabled_algorithm_is_a_server_error() {
     let fx = response_env(&[SigningAlgorithm::Es256]);
-    let rs = register(&fx, introspector_with(SigningAlgorithm::Rs256));
+    let rs = register(&fx, introspector_with(SigningAlgorithm::Es256));
+    // A stored mismatch, as left by a signing config that later dropped the algorithm.
+    let mut record = fx.env.store.state().clients[&rs.id].clone();
+    record.introspection_signed_response_alg = SigningAlgorithm::Rs256;
+    block_on(async {
+        let mut uow = fx.env.store.begin().await.unwrap();
+        uow.clients()
+            .update(&Client::from_record(record))
+            .await
+            .unwrap();
+        uow.commit().await.unwrap();
+    });
     let client = register(&fx, target());
     create_user(&fx, "alice");
     let code = obtain_code(&fx, &client.id, "alice", &[("scope", "read")]);
