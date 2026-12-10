@@ -9,6 +9,14 @@ a breaking change bumps the minor version.
 
 ## [Unreleased]
 
+### Added
+
+- FAPI 2.0 Security Profile (authorization server): a checklist of the requirements of §5.3.2 and
+  §5.4, with the status of each row. FAPI mode will come per client, not per server (#40). The gaps are
+  tracked by #266, #267, #268 and #269. The checklist is
+  [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md). The HAIP checklist
+  now refers to its rows, and its FAPI 2.0 row is a gap (#267).
+
 ## [0.1.0-alpha.5] - 2026-12-09
 
 ### Added
