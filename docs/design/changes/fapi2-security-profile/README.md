@@ -102,7 +102,7 @@ FAPI 2.0 Security Profile（Final、2025-02-22）の認可サーバーの要件�
 
 `| Section | Requirement | Status | Notes |`。各列の書き方は README の「Columns」に従う。
 
-- `Section`: FAPI 2.0 の節と項目の番号をハイフンでつなぐ。§5.3.2.1 の 8 項目めは `§5.3.2.1-8`、§5.4.1 の 1.2 は `§5.4.1-1.2`、NOTE は `§5.3.2.2 Note 3`、項目のない §5.3.2.3 は `§5.3.2.3`、§5.4.3 の冒頭の文は `§5.4.3`、例の手順 1〜3 をまとめた行は `§5.4.3-1 to -3`。適合テストのモジュール名（`5.3.2.1-9`）と同じ形にそろえる。
+- `Section`: FAPI 2.0 の節と項目の番号をハイフンでつなぐ。§5.3.2.1 の 8 項目めは `§5.3.2.1-8`、§5.4.1 の 1.2 は `§5.4.1-1.2`、NOTE は `§5.3.2.2 Note 3`、項目のない §5.3.2.3 は `§5.3.2.3`、§5.4.3 の文（should not と shall）は `§5.4.3`、例の手順 3 は `§5.4.3-3`。適合テストのモジュール名（`5.3.2.1-9`）と同じ形にそろえる。
 - `Requirement`: キーワードを先頭に、FAPI の語を BCP 14 の大文字にして書く（`shall` は `MUST`、`shall not` は `MUST NOT`、`should` は `SHOULD`、`may` は `MAY`）。条件付きは `MUST (if DPoP is used): ...` の形。1 項目に 2 つの要件があるもの（§5.3.2.1-13 の「10 秒先までは受け入れ、60 秒より先は拒む」、§5.3.2.2-8、§5.3.2.2-14）は 1 行にまとめ、`Requirement` に両方を書く。
 - 行の順序: 節と項目の順。NOTE はその節の項目の後に、番号順に置く。
 - 末尾の 1 行: `| — | Client and resource server requirements not listed above | Not applicable | ... |`。`Notes` に、含めた節（§5.3.3 のクライアントの要件、§5.3.4 のリソースサーバーの要件、§5.2 のネットワーク層の要件、§5.3.2.1 Note 2 と §5.3.2.2 Note 4・Note 5 のように要件のない NOTE、§5.4.1 の Note（EdDSA の完全指定のアルゴリズムが登録されたら、それも認める）、§5.4.2 の冒頭の文（AS は `jwks_uri` で公開鍵を出すことを強く勧める。komainu は `GET /jwks` を出す））を一文で書く。リソースサーバーの要件は [RFC 9449 checklist](rfc9449.md) と [RFC 6750 checklist](rfc6750.md) が扱うことを添える。
@@ -145,12 +145,12 @@ FAPI 2.0 Security Profile（Final、2025-02-22）の認可サーバーの要件�
 | §5.3.2.2-5 | shall | PKCE を `S256` で必須にする | rfc7636.md の §4.3 | Met |
 | §5.3.2.2-6 | shall | PAR で `redirect_uri` を必須にする | `Client::resolve_redirect_uri` は、登録が 1 つなら省略を許す（`NonRedirectableError::MissingRedirectUri` は登録が複数のときだけ） | Gap（G-2） |
 | §5.3.2.2-7 | shall | 認可応答に `iss` を返す | rfc9207.md | Met |
-| §5.3.2.2-8 | shall not | 暗号化されていない接続で認可応答を送らない。ネイティブアプリのループバック以外の `http` のリダイレクト URI を許さない | rfc9700.md の §2.6、rfc8252.md の §7.3。`server.allow_insecure_http` | Met |
+| §5.3.2.2-8 | shall not | 暗号化されていない接続で認可応答を送らない。ネイティブアプリのループバック以外の `http` のリダイレクト URI を許さない | rfc9700.md の §2.6、rfc8252.md の §7.3。`server.allow_insecure_http` | Met when configured（`server.allow_insecure_http = false` と運用者の TLS の終端。T2 のレビューで変更） |
 | §5.3.2.2-9 | shall | 使用済みの認可コードを拒む | rfc9700.md の `§4.2.4, §4.3.1, §4.5; RFC 6749 §4.1.2` の行 | Met |
 | §5.3.2.2-10 | shall not | 資格情報を含む要求のリダイレクトに 307 を使わない | rfc9700.md の §4.12 | Met |
 | §5.3.2.2-11 | should | 状態コードでリダイレクトするときは 303 を使う | GET の `/authorize`（`start`、`resume`）と GET の `/login`（`login_get`）は 302、POST は 303（`authorize.rs`、`login.rs`） | Gap（G-4） |
 | §5.3.2.2-12 | shall | PAR の `request_uri` の `expires_in` を 600 秒未満にする | `oauth.pushed_authorization_request_ttl_secs`（既定 60、1〜600。600 は違反） | Met when configured |
-| §5.3.2.2-13 | should | 同意の判断に要る情報（クライアントの身元と認可の範囲）をユーザーに示す | 同意画面の `client_name` と `scopes`（`screens.rs`） | Met |
+| §5.3.2.2-13 | should | 同意の判断に要る情報（クライアントの身元と認可の範囲）をユーザーに示す | 同意画面の `client_name` と `scopes`（`screens.rs`） | Met when configured（`skip_consent` を付けない。保存済みの同意があれば画面を出さない。T2 のレビューで変更） |
 | §5.3.2.2-14 | shall / may（OIDC なら） | 64 文字までの `nonce` を受け付ける。より長いものは拒んでよい | OIDC がない | Not applicable |
 | §5.3.2.2 Note 1 | なし（説明） | 再利用を見分けられないなら、コードの有効期間を 1 分程度にする | §5.3.2.1-11 と同じ。再利用は見分けている | Met |
 | §5.3.2.2 Note 2 | なし（説明） | `expires_in` は、利用者がリンクを開くまでの時間を見込む | 既定 60 秒。運用者の判断 | Not applicable |
@@ -166,7 +166,8 @@ FAPI 2.0 Security Profile（Final、2025-02-22）の認可サーバーの要件�
 | §5.4.2-2 | should not | JOSE の `x5u` と `jku` を使わない | komainu が作る JWT に付けない。受け取ったものは信頼しない（keys/README.md） | Met |
 | §5.4.2-3 | should not | 同じ `kid` の鍵を複数持つ JWK Set を提供しない | `kid` は JWK Thumbprint（keys/README.md） | Met |
 | §5.4.3 | should not | JWK Set に同じ `kid` の鍵を複数入れない | §5.4.2-3 と同じ根拠（komainu が公開する JWK Set） | Met |
-| §5.4.3-1 to -3 | should | 検証者は `kid` 以外の属性（`kty`、`use`、`alg`、`crv`）も見て鍵を選ぶ。同じ `kid` が複数あれば、合うものを順に試す | クライアントの JWK Set（`jwks`、`jwks_uri`）では `kid` の最初の一致を使い、`alg` が違えば `AlgorithmMismatch`（keys/README.md §4.14） | Gap（G-5） |
+| §5.4.3 | shall | 同じ `kid` の鍵が複数あるとき、検証者は `kid` 以外の属性（`kty`、`use`、`alg` など）も見て鍵を選ぶ | `JwkSet::from_json`（`jwk.rs`）が `kty`・`crv`・`use`・`alg` を見て検証に使えない鍵を読み飛ばす（`set_member_rules`）。重複を拒むのは使える署名鍵どうしの場合だけ（`set_rejects_duplicate_kid_in_json`） | Met |
+| §5.4.3-3 | should | （例の手順 3）同じ `kid` の鍵が複数残れば、合うものを順に試す | 使える署名鍵どうしの重複はセットごと拒むので、この場面は起きない。T2 で分かり、ユーザーの判断で意図的に従わない。#270 は not planned で閉じた | Not implemented（Not followed on purpose、#270, closed） |
 
 ### 4.5 Status の決め方
 
@@ -183,7 +184,7 @@ README の「Status」と「Compliance tables for a profile」に従う。この
 
 #### 4.6.1 ギャップの Issue
 
-T1 で作る。番号は作ったときにこの表の「Issue」列に書き込む。本文は README の規約（背景、やること、参考。末尾に `- トラッキング: #40`）で、日本語で書く。ラベルは README の規約（MUST のギャップは `bug`、SHOULD のギャップは `enhancement`）に従う。G-1 と G-3 は FAPI クライアント（§5）だけに課すので、本文の「やること」に「前提: クライアント単位の FAPI モード（#40、設計書 §5）」と書く。G-2 は FAPI クライアントと Wallet のクライアントに課す（Wallet の分は FAPI モードを待たない）。G-4 と G-5 はすべてのクライアントに効く変更で、FAPI モードを待たない。
+T1 で作る。番号は作ったときにこの表の「Issue」列に書き込む。本文は README の規約（背景、やること、参考。末尾に `- トラッキング: #40`）で、日本語で書く。ラベルは README の規約（MUST のギャップは `bug`、SHOULD のギャップは `enhancement`）に従う。G-1 と G-3 は FAPI クライアント（§5）だけに課すので、本文の「やること」に「前提: クライアント単位の FAPI モード（#40、設計書 §5）」と書く。G-2 は FAPI クライアントと Wallet のクライアントに課す（Wallet の分は FAPI モードを待たない）。G-4 はすべてのクライアントに効く変更で、FAPI モードを待たない。G-5 は T2 で従わないことに決めた。
 
 | ID | 行 | タイトル | ラベル | 直し方の要点 | Issue |
 |---|---|---|---|---|---|
@@ -191,7 +192,7 @@ T1 で作る。番号は作ったときにこの表の「Issue」列に書き込
 | G-2 | §5.3.2.2-6 | FAPI クライアントと Wallet の PAR で `redirect_uri` を必須にする（FAPI 2.0 SP 5.3.2.2-6、HAIP 1.0 §4） | `bug` | `security_profile = fapi2` のクライアントと、`token_endpoint_auth_method` が `attest_jwt_client_auth` か `attest_jwt_client_auth_dpop` のクライアントの `/par` で、`redirect_uri` がなければ `400 invalid_request`。文は既存の `NonRedirectableError::MissingRedirectUri` の `redirect_uri is required for this client` を使う。他のクライアントは今のまま（登録が 1 つなら省略可）。HAIP の準拠表の §4 の行もこの Issue で追う | #267 |
 | G-3 | §5.4.1-1.2 | FAPI クライアントで RS256 の署名を拒む（FAPI 2.0 SP 5.4.1-1.2） | `bug` | §5.3 の「署名は ES256 だけ」の行のとおり。メタデータの `*_signing_alg_values_supported` はサーバー全体の値のまま | #268 |
 | G-4 | §5.3.2.2-11 | 認可の流れのリダイレクトをすべて 303 にする（FAPI 2.0 SP 5.3.2.2-11 SHOULD） | `enhancement` | `StatusCode::FOUND` を渡している `start`（GET の `/authorize`）、`resume`（`authorize.rs`）、`login_get`（`login.rs`）を `StatusCode::SEE_OTHER` にする。`redirect`（`authorize.rs`）の `debug_assert!` は `SEE_OTHER` だけを許す形にする。302 を確かめているテストを 303 に直す。RFC 9700 §4.12 の行は `Met` のまま、`Notes` の「`302` or `303`」を直す | #269 |
-| G-5 | §5.4.3-1 to -3 | 同じ `kid` の鍵が複数あるとき、`kty`・`alg`・`use`・`crv` も見て検証の鍵を選ぶ（FAPI 2.0 SP 5.4.3 SHOULD） | `enhancement` | クライアントの JWK Set（`jwks`、`jwks_uri`）で `kid` が重複するとき、最初の一致で止めず、JWS の `alg` に合う `kty`・`crv`（と、あれば `use = sig`・`alg`）の鍵を順に試す。keys/README.md §4.14 の鍵の選択を直す | #270 |
+| G-5 | §5.4.3-3 | 同じ kid の署名鍵が複数あるとき、順に試して検証の鍵を選ぶ（FAPI 2.0 SP 5.4.3 手順 3 SHOULD） | `enhancement` | **従わない（T2 で決定）**。`JwkSet::from_json` は `kty`・`crv`・`use`・`alg` で使えない鍵を読み飛ばしたうえで、使える署名鍵どうしの `kid` の重複をセットごと拒むので、手順 3 の場面がない。§5.4.3 の shall（属性も見て選ぶ）は満たす。#270 は T2 の後にタイトルを直し、理由をコメントして not planned で閉じた | #270（closed） |
 
 既存の Issue を先に探し（`gh issue list --state all --search "<キーワード>"`）、同じ内容の開いた Issue があればそれを使う。
 
@@ -201,30 +202,30 @@ T2 で、§4.3 のとおり `No test.` と書いた行をここに足す（節�
 
 | 行 | 足すべきテスト |
 |---|---|
-| （T2 で記入） | |
+| なし | |
 
 #### 4.6.3 次の PR
 
 1. FAPI モード（§5）を実装する。G-1、G-2、G-3 を同じ PR で閉じる。PR 本文は `Refs #40` と各 Issue の番号。G-2 の Wallet の分だけを先に別の PR で直してもよい。
-2. G-4、G-5 は FAPI モードと独立に、それぞれの PR で直す。
+2. G-4 は FAPI モードと独立に直す。G-5（#270）は従わないことにし、not planned で閉じた。
 3. §4.6.2 のテストを、該当する PR で足す。
 4. 準拠表の行を、それぞれの PR で直す（README の `Keep it current`）。
 
 ### 4.7 他の文書の更新
 
 - `docs/security/README.md`
-  - 一覧表に行を足す。`| FAPI 2.0 Security Profile | [fapi2-security-profile.md](fapi2-security-profile.md) | Authorization server | <G-1〜G-5 の番号>, #137 |`。位置は HAIP の行の後。
-  - HAIP の行の `Open gaps`（`#40, #203`）を `#203, <G-2>, <G-4>, <G-5>` にする（haip.md の §3 と §4 の行が挙げる番号と一致させる）。RFC 9700 の行の `#40` は mTLS（RFC 8705）の行のものなので変えない。
+  - 一覧表に行を足す。`| FAPI 2.0 Security Profile | [fapi2-security-profile.md](fapi2-security-profile.md) | Authorization server | <G-1〜G-4 の番号>, #137 |`。位置は HAIP の行の後。
+  - HAIP の行の `Open gaps`（`#40, #203`）を `#203, <G-2>, <G-4>` にする（haip.md の §3 と §4 の行が挙げる番号と一致させる）。RFC 9700 の行の `#40` は mTLS（RFC 8705）の行のものなので変えない。
   - 「Compliance tables for a profile」の Decisions の「The table does not cover the whole of FAPI 2.0 Security Profile. The parts that HAIP takes from it are rows that point to the checklists for PKCE, PAR, `iss`, DPoP and the others.」を、「FAPI 2.0 Security Profile は別の準拠表（fapi2-security-profile.md）にあり、HAIP の表はその表の HAIP が採る行を参照する」という文に直す。
 - `docs/security/haip.md`
   - 導入の「and the whole of FAPI 2.0 are out of it」を、FAPI 2.0 は別の準拠表にあるという文に直す（リンクを付ける）。
   - `See also` に FAPI 2.0 Security Profile のチェックリストを足す。
-  - §4 の FAPI 2.0 の行: `Notes` を `See HAIP (the rows that HAIP takes) of the [FAPI 2.0 Security Profile checklist](fapi2-security-profile.md#haip).` で始め、既存の PKCE・`iss`・PAR の説明は残す。`Status` は README の規則どおり HAIP が採る行の最も弱いものとし、G-2 の行が `Gap` なので `Gap (#<G-2>)` にする。`Notes` の最後に `The SHOULD rows that HAIP takes are tracked by #<G-4> and #<G-5>.` を足す。
-  - §3 の行: 「the rest of FAPI 2.0 Security Profile is not checked (§4)」を「FAPI 2.0 Security Profile has gaps (§4)」に直し、`The rest is tracked by #203 and #40.` を `The rest is tracked by #203, #<G-2>, #<G-4> and #<G-5>.` にする。
+  - §4 の FAPI 2.0 の行: `Notes` を `See HAIP (the rows that HAIP takes) of the [FAPI 2.0 Security Profile checklist](fapi2-security-profile.md#haip).` で始め、既存の PKCE・`iss`・PAR の説明は残す。`Status` は README の規則どおり HAIP が採る行の最も弱いものとし、G-2 の行が `Gap` なので `Gap (#<G-2>)` にする。`Notes` の最後に `The SHOULD row that HAIP takes is tracked by #<G-4>.` を足す。
+  - §3 の行: 「the rest of FAPI 2.0 Security Profile is not checked (§4)」を「FAPI 2.0 Security Profile has gaps (§4)」に直し、`The rest is tracked by #203 and #40.` を `The rest is tracked by #203, #<G-2> and #<G-4>.` にする。
   - `### FAPI 2.0` の最後の文「There is no checklist for the whole of FAPI 2.0 Security Profile: #40 tracks it.」を、新しい準拠表へのリンクと、HAIP が採る行の定義（§4.5）を述べる文に置き換える。その前の文は残す。
   - `Checked on` の日付はそのままにし、`The FAPI 2.0 rows were re-checked on 2026-12-10.` を足す。
 - ルートの `README.md`
-  - HAIP の項目の「the FAPI 2.0 Security Profile provisions are partially met: the rest of FAPI 2.0 (#40) is not done yet」を、「FAPI 2.0 の規定のうち PAR の `redirect_uri` が gap（#<G-2>）、303 のリダイレクトと `kid` の重複の扱いの SHOULD が gap（#<G-4>、#<G-5>）。FAPI 2.0 Security Profile のチェックリストを参照」という形に直す（haip.md の §3 の行と番号をそろえる）。
+  - HAIP の項目の「the FAPI 2.0 Security Profile provisions are partially met: the rest of FAPI 2.0 (#40) is not done yet」を、「FAPI 2.0 の規定のうち PAR の `redirect_uri` が gap（#<G-2>）、303 のリダイレクトの SHOULD が gap（#<G-4>）。FAPI 2.0 Security Profile のチェックリストを参照」という形に直す（haip.md の §3 の行と番号をそろえる）。
   - その後に、HAIP の項目と同じ形で FAPI 2.0 Security Profile のチェックリストの項目を足す。FAPI モード（クライアント単位）はまだないこと（#40）を一文で書く。
 - `CHANGELOG.md` の `[Unreleased]` に `### Added` で 1 項目: 準拠表を足したこと、FAPI モードはクライアント単位で入る予定であること（#40）、ギャップの Issue 番号。
 - サイト
@@ -313,7 +314,7 @@ graph LR
 - 依存: なし
 - 対象: GitHub Issues、`docs/design/changes/fapi2-security-profile/README.md`（§4.6.1 の「Issue」列）
 - 内容: §4.6.1 の G-1〜G-5 について、既存の Issue を探し、なければ README の規約で作る（タイトルは表のとおり、ラベルは表のとおり、マイルストーンなし、本文の末尾に `- トラッキング: #40`）。番号を §4.6.1 の「Issue」列に書く。F-5
-- 完了条件: G-1〜G-5 のそれぞれに開いた Issue があり、§4.6.1 に番号が書かれている。同じタイトルの Issue が 2 つない。
+- 完了条件: G-1〜G-5 のそれぞれに開いた Issue があり、§4.6.1 に番号が書かれている（G-5 の #270 は、T2 で従わないと決めて not planned で閉じた）。同じタイトルの Issue が 2 つない。
 - 検証: §4.6.1 の各番号について `gh issue view <n> --json state,title,labels` が `OPEN` で、タイトルとラベルが表のとおり。`gh issue list --state all --search "FAPI 2.0 SP in:title" --json number,title` で同じタイトルが 2 件ない。
 
 ### T2. 準拠表を書く
@@ -337,7 +338,7 @@ graph LR
     §5.3.2.3             ^\| §5\.3\.2\.3 \|                      1
     §5.4.1               ^\| §5\.4\.1-[0-9.]+ \|                 6（1.1、1.2、1.3、2、3、4）
     §5.4.2               ^\| §5\.4\.2-[0-9]+ \|                  3
-    §5.4.3               ^\| §5\.4\.3( \||-1 to -3 \|)           2
+    §5.4.3               ^\| §5\.4\.3( \||-3 \|)                 3
     末尾の行             ^\| — \| Client and resource server requirements not listed above   1
     ```
 
