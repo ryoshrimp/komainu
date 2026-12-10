@@ -165,7 +165,7 @@ export const ja: Ui = {
     jose: '基盤: komainu-jose',
     joseText: 'JWT の署名と検証は、komainu 独自のクレートで実装しています。このクレートは次の仕様に準拠します。',
     notYet: '未対応の仕様',
-    notYetText: 'OpenID Connect、FAPI 2.0 の残りの機能（mTLS、JAR、JARM、HTTP メッセージ署名）、デバイス認可グラント、トークン交換は対応予定で、まだ実装していません。',
+    notYetText: 'OpenID Connect、FAPI 2.0 の残りの機能（クライアント単位の FAPI モード、mTLS、JAR、JARM、HTTP メッセージ署名）、デバイス認可グラント、トークン交換は対応予定で、まだ実装していません。',
     follow: 'ロードマップを GitHub で見る →',
   },
   spec: {

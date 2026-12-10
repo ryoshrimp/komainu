@@ -158,9 +158,16 @@ Grants and endpoints:
 - [OpenID4VC High Assurance Interoperability Profile 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html)
   (HAIP, issuer side): a checklist of the requirements that concern a Credential Issuer and its
   authorization server, with the status of each. Issuing SD-JWT VC and mdoc from one authorization
-  is met. Signed Credential Issuer Metadata is a gap (#203); the FAPI 2.0 Security Profile provisions
-  are partially met: the rest of FAPI 2.0 (#40) is not done yet. See
-  [docs/security/haip.md](docs/security/haip.md)
+  is met. Signed Credential Issuer Metadata is a gap (#203); of the FAPI 2.0 Security Profile provisions,
+  `redirect_uri` in the pushed authorization request is a gap (#267), and so is the SHOULD for `303`
+  redirects (#269). See [docs/security/haip.md](docs/security/haip.md) and
+  [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md)
+- [FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html)
+  (authorization server): a checklist of the requirements of §5.3.2 and §5.4, with the status of each.
+  Most are met as shipped; the others are met by registering the client (DPoP-bound tokens, PAR,
+  `private_key_jwt`) and by server settings (lifetimes, TLS). The gaps are tracked by #266, #267, #268
+  and #269. The per-client FAPI mode that applies them all to one client does not exist yet (#40). See
+  [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md)
 - JWT bearer authorization grant ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) §2.1,
   [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)): a client exchanges an assertion signed by a
   trusted external issuer (`komainu issuer`) for an access token. The assertion's `sub` is mapped

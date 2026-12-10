@@ -178,6 +178,28 @@ export const specGroups: SpecGroup[] = [
         related: ['rfc6749', 'rfc7636', 'rfc8707', 'rfc6750'],
         guides: [],
       },
+      {
+        id: 'fapi2-security-profile',
+        numbers: ['FAPI 2.0 SP'],
+        urls: ['https://openid.net/specs/fapi-security-profile-2_0-final.html'],
+        title: { en: 'FAPI 2.0 Security Profile', ja: 'FAPI 2.0 Security Profile' },
+        summary: {
+          en: 'A profile that narrows OAuth 2.0 to the choices that APIs with a high level of security need.',
+          ja: '高い安全性が求められる API のために、OAuth 2.0 の選択肢を絞り込んだプロファイルです。',
+        },
+        plain: {
+          en: [
+            'OAuth 2.0 leaves many choices open, and some of them are unsafe for APIs that guard money or personal data. This profile closes them: authorization requests go through PAR, PKCE is mandatory, tokens are bound to the sender, and clients authenticate with an asymmetric key instead of a shared secret.',
+            'komainu has a checklist of the requirements that concern an authorization server, with the status of each. Most are met as shipped; the others are met by registering the client and by server settings. A FAPI mode per client, which applies all of them to one client, and mutual TLS are not there yet.',
+          ],
+          ja: [
+            'OAuth 2.0 は選択の余地が多く残っており、お金や個人情報を守る API にとっては安全でない選び方もあります。このプロファイルはそれを絞ります。認可リクエストは PAR で送り、PKCE を必須にし、トークンには送信者制約をかけ、クライアントは共有シークレットではなく非対称鍵で認証します。',
+            'komainu には、認可サーバーに関わる要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。多くの要件はそのままで満たし、残りはクライアントの登録とサーバーの設定で満たせます。1 つのクライアントにすべてを適用するクライアント単位の FAPI モードと mTLS には、まだ対応していません。',
+          ],
+        },
+        related: ['rfc9700', 'rfc9126', 'rfc9449', 'haip'],
+        guides: [],
+      },
     ],
   },
   {
@@ -671,15 +693,15 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'OpenID4VCI (issuing) and OpenID4VP (presenting) leave many choices open, so two products that both follow them may still not work together. HAIP closes most of them for SD-JWT VC and mdoc credentials: which key proofs, which signature algorithms, how the wallet authenticates, which sender constraint to use. Wallets, issuers and verifiers that follow HAIP can be expected to work together.',
-            'komainu has a checklist of the HAIP requirements that concern a credential issuer and its authorization server, with the status of each. SD-JWT VC and mdoc can both be issued from one authorization. komainu covers the issuing side only: the requirements of wallets, verifiers and OpenID4VP are out of the checklist. Signed Credential Issuer Metadata is a gap. The FAPI 2.0 Security Profile provisions are partially met: the rest of FAPI 2.0 is not done yet.',
+            'komainu has a checklist of the HAIP requirements that concern a credential issuer and its authorization server, with the status of each. SD-JWT VC and mdoc can both be issued from one authorization. komainu covers the issuing side only: the requirements of wallets, verifiers and OpenID4VP are out of the checklist. Signed Credential Issuer Metadata is a gap. Of the FAPI 2.0 Security Profile provisions that HAIP takes, two are gaps; the FAPI 2.0 Security Profile page has the status.',
           ],
           ja: [
             'OpenID4VCI（発行）と OpenID4VP（提示）は選択の余地が多く残っているため、どちらも仕様に従う製品同士でも、そのままでは連携できないことがあります。HAIP は SD-JWT VC と mdoc の Credential について、その多くを決めます。使える鍵の証明（key proof）、署名アルゴリズム、ウォレットの認証方法、使う送信者制約などです。HAIP に従うウォレット、Credential Issuer、Verifier は、連携できることが期待できます。',
-            'komainu には、Credential Issuer とその認可サーバーに関わる HAIP の要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。SD-JWT VC と mdoc は、1 回の認可でどちらも発行できます。komainu が扱うのは発行側だけで、ウォレット、Verifier、OpenID4VP の要件はチェックリストの対象外です。署名付き Credential Issuer Metadata は未対応です。FAPI 2.0 Security Profile の規定は一部だけ満たしています。FAPI 2.0 の残りは、まだ対応していません。',
+            'komainu には、Credential Issuer とその認可サーバーに関わる HAIP の要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。SD-JWT VC と mdoc は、1 回の認可でどちらも発行できます。komainu が扱うのは発行側だけで、ウォレット、Verifier、OpenID4VP の要件はチェックリストの対象外です。署名付き Credential Issuer Metadata は未対応です。HAIP が採る FAPI 2.0 Security Profile の規定のうち 2 つは未対応です。状態は FAPI 2.0 Security Profile のページにあります。',
           ],
         },
         vc: true,
-        related: ['oid4vci', 'wallet-attestation', 'sd-jwt-vc', 'iso18013-5'],
+        related: ['oid4vci', 'wallet-attestation', 'sd-jwt-vc', 'fapi2-security-profile'],
         guides: ['haip', 'wallet-attestation'],
       },
       {

@@ -36,7 +36,8 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | MCP authorization (version 2026-07-28) | [mcp-authorization.md](mcp-authorization.md) | Authorization server and resource server | #104, #105, #127 |
 | Attestation-Based Client Authentication (draft-ietf-oauth-attestation-based-client-auth-12) and HAIP 1.0 §4.4.1 | [wallet-attestation.md](wallet-attestation.md) | Authorization server | #205, #206 |
 | OpenID for Verifiable Credential Issuance 1.0 | [oid4vci.md](oid4vci.md) | Credential issuer | #247, #248, #249 |
-| OpenID4VC High Assurance Interoperability Profile 1.0 (HAIP) | [haip.md](haip.md) | Credential issuer and authorization server | #40, #203 |
+| OpenID4VC High Assurance Interoperability Profile 1.0 (HAIP) | [haip.md](haip.md) | Credential issuer and authorization server | #203, #267, #269 |
+| FAPI 2.0 Security Profile | [fapi2-security-profile.md](fapi2-security-profile.md) | Authorization server | #266, #267, #268, #269, #137 |
 | ISO/IEC 18013-5, mdoc (issuer side) | [iso18013-5.md](iso18013-5.md) | Issuer | — |
 
 Not covered: the JOSE specifications (RFC 7515 to RFC 7519) and the JWT BCP (RFC 8725), which
@@ -185,8 +186,8 @@ written like any checklist above, with these differences.
 
 - A gap is not fixed in the change that writes the table. It gets an issue, as in the
   [Decisions](#decisions) of the review below.
-- The table does not cover the whole of FAPI 2.0 Security Profile. The parts that HAIP takes from it
-  are rows that point to the checklists for PKCE, PAR, `iss`, DPoP and the others.
+- FAPI 2.0 Security Profile has its own table ([fapi2-security-profile.md](fapi2-security-profile.md)),
+  and the HAIP table refers to the rows of that table that HAIP takes.
 - OpenID4VP, and the requirements of a Wallet and of a Verifier, are one row at the end.
 - komainu follows the newer drafts of SD-JWT VC and Token Status List, not the drafts that HAIP
   pins. The rows are judged against komainu's versions, and the differences are in `## Notes`.
