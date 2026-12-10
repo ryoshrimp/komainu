@@ -547,19 +547,22 @@ async fn cli_introspection_signed_response_alg_is_created_shown_and_updated() {
         serde_json::from_str::<serde_json::Value>(&common::stdout(&out)).unwrap()
     };
     let default = json_of(&[]);
-    assert_eq!(default["introspection_signed_response_alg"], "RS256");
-    let es = json_of(&["--introspection-signed-response-alg", "ES256"]);
-    assert_eq!(es["introspection_signed_response_alg"], "ES256");
-    let id = es["client_id"].as_str().unwrap().to_owned();
-    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(default["introspection_signed_response_alg"], "ES256");
+    let default_id = default["client_id"].as_str().unwrap();
+    let shown = common::stdout(&env.run(&["client", "show", default_id]));
     assert_eq!(field(&shown, "introspection_signed_response_alg"), "ES256");
+    let rs = json_of(&["--introspection-signed-response-alg", "RS256"]);
+    assert_eq!(rs["introspection_signed_response_alg"], "RS256");
+    let id = rs["client_id"].as_str().unwrap().to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&shown, "introspection_signed_response_alg"), "RS256");
 
     let updated = env.run(&[
         "client",
         "update",
         &id,
         "--introspection-signed-response-alg",
-        "RS256",
+        "ES256",
     ]);
     assert_eq!(updated.status.code(), Some(0), "{updated:?}");
     assert_eq!(
@@ -567,7 +570,7 @@ async fn cli_introspection_signed_response_alg_is_created_shown_and_updated() {
             &common::stdout(&updated),
             "introspection_signed_response_alg"
         ),
-        "RS256"
+        "ES256"
     );
 
     let mut args = base.to_vec();

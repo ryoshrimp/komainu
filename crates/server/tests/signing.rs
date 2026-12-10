@@ -188,3 +188,137 @@ async fn serve_warns_about_jwt_clients_with_a_disabled_algorithm_and_starts() {
     });
     assert!(warned, "{log}");
 }
+
+const INTROSPECTION_CLIENT: [&str; 9] = [
+    "client",
+    "create",
+    "--name",
+    "rs",
+    "--grant-type",
+    "client_credentials",
+    "--introspection-allowed",
+    "--introspection-resource",
+    "https://api.example",
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn client_create_and_update_reject_a_disabled_introspection_algorithm() {
+    let db = common::start_db().await;
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
+    let config = common::write_config(&db.url, listen, ops);
+    let base = std::fs::read_to_string(&config).unwrap();
+    let with = |alg: &str| {
+        format!("{base}\n[signing]\nencryption_key = \"{KEY}\"\nalgorithms = [\"{alg}\"]\n")
+    };
+    std::fs::write(&config, with("ES256")).unwrap();
+    let message = "introspection response signing algorithm is not enabled: RS256";
+
+    let mut args = INTROSPECTION_CLIENT.to_vec();
+    args.extend_from_slice(&["--introspection-signed-response-alg", "RS256"]);
+    let output = common::run(&config, &args, None);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(message),
+        "{output:?}"
+    );
+
+    let output = common::run(&config, &INTROSPECTION_CLIENT, None);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let id = common::stdout(&output)
+        .lines()
+        .find_map(|l| l.strip_prefix("client_id: "))
+        .expect("client_id")
+        .trim()
+        .to_owned();
+    let output = common::run(
+        &config,
+        &[
+            "client",
+            "update",
+            &id,
+            "--introspection-signed-response-alg",
+            "RS256",
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(message),
+        "{output:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_warns_about_introspection_clients_with_a_disabled_algorithm_and_starts() {
+    let db = common::start_db().await;
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
+    let config = common::write_config(&db.url, listen, ops);
+    let base = std::fs::read_to_string(&config).unwrap();
+    let with = |alg: &str| {
+        format!("{base}\n[signing]\nencryption_key = \"{KEY}\"\nalgorithms = [\"{alg}\"]\n")
+    };
+    std::fs::write(&config, with("ES256")).unwrap();
+    let output = common::run(&config, &INTROSPECTION_CLIENT, None);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let id = common::stdout(&output)
+        .lines()
+        .find_map(|l| l.strip_prefix("client_id: "))
+        .expect("client_id")
+        .trim()
+        .to_owned();
+
+    std::fs::write(&config, with("RS256")).unwrap();
+    let mut child = common::ServeProcess::spawn(&config, listeners);
+    wait_ready(ops, &mut child).await;
+
+    let log = std::fs::read_to_string(config.with_file_name("serve.log")).unwrap();
+    let warned = log.lines().any(|line| {
+        line.contains("introspection client uses a signing algorithm that is not enabled")
+            && line.contains(&id)
+            && line.contains("ES256")
+    });
+    assert!(warned, "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn default_signing_config_returns_a_jwt_introspection_response() {
+    let db = common::start_db().await;
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
+    let config = common::write_config(&db.url, listen, ops);
+    append(
+        &config,
+        &format!("\n[signing]\nencryption_key = \"{KEY}\"\n"),
+    );
+    let mut args = INTROSPECTION_CLIENT.to_vec();
+    args.extend_from_slice(&["--output", "json"]);
+    let output = common::run(&config, &args, None);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let client: serde_json::Value = serde_json::from_str(&common::stdout(&output)).unwrap();
+
+    let mut child = common::ServeProcess::spawn(&config, listeners);
+    wait_ready(ops, &mut child).await;
+
+    let response = reqwest::Client::new()
+        .post(format!("http://{listen}/introspect"))
+        .basic_auth(
+            client["client_id"].as_str().unwrap(),
+            client["client_secret"].as_str(),
+        )
+        .header("Accept", "application/token-introspection+jwt")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("token=x")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/token-introspection+jwt"
+    );
+    let jwt = response.text().await.unwrap();
+    let header = komainu_jose::jws::peek_header(&jwt, 64 * 1024).expect("jws header");
+    assert_eq!(header.algorithm().as_str(), "ES256");
+}
