@@ -1,6 +1,6 @@
 # 認可の流れのリダイレクトをすべて 303 にする 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-10
 - 関連: [#269](https://github.com/ryoshrimp/komainu/issues/269)、[#40](https://github.com/ryoshrimp/komainu/issues/40)（FAPI 2.0 のトラッキング）、[FAPI 2.0 Security Profile 設計書](../fapi2-security-profile/README.md)（§4.6.1 の G-4）、[core「リダイレクトの状態コード」](../../core/README.md#リダイレクトの状態コード)、[FAPI 2.0 Security Profile チェックリスト](../../../security/fapi2-security-profile.md)、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) §5.3.2.2-11、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.12
 
@@ -223,7 +223,7 @@ CHANGELOG の `### Changed` に足す項目（英語）:
 
 #### 受け入れ条件
 
-- F-5。`grep -rn "#269" docs/security README.md CHANGELOG.md site/src` が何も出さない。`grep -rnE "\b302\b" docs/security docs/design/core` が出す行は、core の決定の記録「認可の流れのリダイレクトは `303` を返す」の `- 却下した案:` の行だけである。
+- F-5。`grep -rn "#269" docs/security README.md CHANGELOG.md site/src` が何も出さない。`grep -rnE "\b302\b" docs/security docs/design/core` が出す行は、core の「#### リダイレクトの状態コード」の本文（「`302`、`307`、`308` は使わない」）と、決定の記録「認可の流れのリダイレクトは `303` を返す」の `- 却下した案:` の行だけである。
 - サイトのビルドとリンク検査が通る。
 
 ## 6. タスク計画
@@ -253,7 +253,7 @@ graph LR
 - 完了条件: §5.3 の受け入れ条件を満たす。文書が参照するテスト名がすべて `crates/http/tests/authorize.rs` にある
 - 検証:
   - `grep -rn "#269" docs/security README.md CHANGELOG.md site/src`（何も出ない）
-  - `grep -rnE "\b302\b" docs/security docs/design/core`（core の決定の記録の `- 却下した案:` の行だけが出る）
+  - `grep -rnE "\b302\b" docs/security docs/design/core`（core の「リダイレクトの状態コード」の本文と、決定の記録の `- 却下した案:` の行だけが出る）
   - `cd site && npm ci && npm run build && npm run check:links`
 
 ## 7. 未決事項
