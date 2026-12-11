@@ -56,7 +56,7 @@
 | F-5 | `Content-Digest` を照合する | `Content-Digest` ヘッダーの `sha-256` が本文の SHA-256 と違うと `DigestMismatch`。`sha-256` のメンバーがなく、`content-digest` が署名に含まれていると `UnsupportedDigest`（含まれていなければ無視する） |
 | F-6 | クライアントの鍵を引く | `StaticClientKeys` は登録した client_id の鍵だけを返す。`JwksUriClientKeys` は client_id から引いた `jwks_uri` を取得してキャッシュし、未知の `keyid` では 1 回だけ取り直す（`min_refetch_interval` の間は取り直さない） |
 | F-7 | `nonce` の再送を拒む | `SignatureNonceCache` を設定したとき、同じ client_id と `nonce` の 2 回目のリクエストは `Replay`。`nonce` のない署名は確認しない |
-| F-8 | 応答に署名する | `ResponseSigner` は応答に `Content-Digest`（本文があるとき）、`Signature-Input`、`Signature` を付け、§5.4 の順でコンポーネントとパラメータを並べる。リクエストが署名されていれば、その `signature` と `signature-input` を `req` で含める |
+| F-8 | 応答に署名する | `ResponseSigner` は応答に `Content-Digest`（本文があるとき）、`Signature-Input`、`Signature` を付け、§5.4 の順でコンポーネントとパラメータを並べる。リクエストが署名されていれば、その署名のコンポーネントをすべて `req` で含める。FAPI のプロファイルでは、リクエストの `signature` と `signature-input` も `req` で含める |
 | F-9 | 層として組み込める | `BearerLayer` の内側に置いた `HttpSignatureLayer` が、検証に失敗したリクエストを 401 で拒み、成功したリクエストのハンドラーに `VerifiedSignature` を渡し、ハンドラーの応答に署名する |
 | F-10 | 応答の鍵を公開できる | `ProtectedResourceMetadata::with_jwks_uri` で PRM に `jwks_uri` が出る。`jwks_router` が、その URL のパスで `ResponseSigner` の公開鍵の JWK Set を返す |
 | F-11 | 文書が実装に合う | §5.7 の更新がされ、リンクチェックとサイトのビルドが通る |
@@ -725,7 +725,7 @@ pub const FAPI2_RESPONSE_TAG: &str = "fapi-2-response";
 
 /// Signs responses with an ES256 key.
 #[derive(Clone)]
-pub struct ResponseSigner { /* key, label, tag, clock */ }
+pub struct ResponseSigner { /* key, label, tag, include_request_signature, clock */ }
 impl fmt::Debug for ResponseSigner; // kid、label、tag だけを出す
 impl ResponseSigner {
     /// No tag, label `sig1`.
@@ -733,7 +733,8 @@ impl ResponseSigner {
     /// `ConfigError::UnsupportedKey` unless `key.algorithm()` is `Es256`;
     /// `ConfigError::MissingKid` when `key.kid()` is `None`.
     pub fn new(key: SigningKey) -> Result<Self, ConfigError>;
-    /// `new` with the tag `fapi-2-response` (FAPI 2.0 Http Signatures §5.3.2.1).
+    /// `new` with the tag `fapi-2-response` and `with_request_signature(true)`
+    /// (FAPI 2.0 Http Signatures §5.3.2.1).
     pub fn fapi2(key: SigningKey) -> Result<Self, ConfigError>;
     /// # Errors
     /// `ConfigError::InvalidLabel` unless an sf-key.
@@ -741,6 +742,9 @@ impl ResponseSigner {
     /// # Errors
     /// `ConfigError::InvalidTag`, as `RequestPolicy::with_tag`.
     pub fn with_tag(self, tag: &str) -> Result<Self, ConfigError>;
+    /// Whether the response signature covers the request's `Signature-Input` and `Signature`
+    /// (`req`). Default `false` (RFC 9421 §2.4 does not recommend it); `true` for `fapi2`.
+    pub fn with_request_signature(self, include: bool) -> Self;
     /// Default `SystemClock`.
     pub fn with_clock(self, clock: Arc<dyn Clock>) -> Self;
     /// The public key, with its kid, to publish (see `jwks_router`).
@@ -792,7 +796,8 @@ impl RequestSigner {
 3. `"@method";req`
 4. `"@target-uri";req`
 5. `"content-digest";req`（リクエストに `Content-Digest` ヘッダーがあるとき）
-6. `"signature-input";req;key="<L>"` と `"signature";req;key="<L>"`（`request_signature` が `Some` のとき。`<L>` はその `label`）
+6. `request_signature` が `Some` のとき、その `components` の各要素に `req` を足したもの（その順。1〜5 と等しいものは重ねない）。RFC 9421 §2.4 の SHOULD（リクエストの署名のコンポーネントをすべて署名する）
+7. `"signature-input";req;key="<L>"` と `"signature";req;key="<L>"`（`with_request_signature(true)` で、`request_signature` が `Some` のとき。`<L>` はその `label`）。RFC 9421 §2.4 は NOT RECOMMENDED とするが、FAPI 2.0 Http Signatures §5.3.2.1 が求めるので、`fapi2` だけが既定で含める
 
 パラメータはこの順: `created`（`clock` の今の Unix 秒）、`keyid`（鍵の kid）、`tag`（設定したとき）。`alg`・`expires`・`nonce` は付けない。
 
@@ -815,7 +820,9 @@ impl RequestSigner {
 #### 受け入れ条件
 
 - `ResponseSigner::fapi2` が付けた署名の `Signature-Input` が、本文ありで署名付きのリクエストへの 200 の応答について、次と一致する（`created` は固定の時計、kid `rs1`、リクエストのラベル `sig1`）:
-  `sig1=("@status" "content-digest" "@method";req "@target-uri";req "content-digest";req "signature-input";req;key="sig1" "signature";req;key="sig1");created=1800000000;keyid="rs1";tag="fapi-2-response"`
+  `sig1=("@status" "content-digest" "@method";req "@target-uri";req "content-digest";req "authorization";req "signature-input";req;key="sig1" "signature";req;key="sig1");created=1800000000;keyid="rs1";tag="fapi-2-response"`
+  （リクエストの署名は `("@method" "@target-uri" "authorization" "content-digest")`）
+- `ResponseSigner::new` で同じ応答に署名すると、`"authorization";req` は含み、`"signature-input";req` と `"signature";req` は含まない。`with_request_signature(true)` にすると含む。
 - その応答の署名ベースを組み立てて `verifying_key()` で検証すると通る（テストの中で §5.1 の公開しない関数を使う）。
 - 本文が空の応答には `Content-Digest` が付かず、`"content-digest"` が署名にない。
 - 応答にすでに `Signature-Input: sig1=...` があると `LabelInUse("sig1")`。`sig0` があれば、`sig0` を残して `sig1` を足す。

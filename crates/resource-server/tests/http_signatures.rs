@@ -190,7 +190,7 @@ async fn fapi_end_to_end_signs_the_response() {
         header_str(&headers, "signature-input"),
         format!(
             "sig1=(\"@status\" \"content-digest\" \"@method\";req \"@target-uri\";req \
-             \"content-digest\";req \"signature-input\";req;key=\"sig1\" \
+             \"content-digest\";req \"authorization\";req \"signature-input\";req;key=\"sig1\" \
              \"signature\";req;key=\"sig1\");created={NOW};keyid=\"rs1\";tag=\"fapi-2-response\""
         )
     );
@@ -208,6 +208,7 @@ async fn fapi_end_to_end_signs_the_response() {
          \"@method\";req: POST\n\
          \"@target-uri\";req: https://api.example/orders\n\
          \"content-digest\";req: {}\n\
+         \"authorization\";req: Bearer t\n\
          \"signature-input\";req;key=\"sig1\": {}\n\
          \"signature\";req;key=\"sig1\": {}\n\
          \"@signature-params\": {params}",

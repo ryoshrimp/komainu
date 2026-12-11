@@ -187,6 +187,7 @@ fn component(name: &str) -> ComponentId {
 #[derive(Clone)]
 pub struct ResponseSigner {
     core: Core,
+    include_request_signature: bool,
 }
 
 impl fmt::Debug for ResponseSigner {
@@ -208,16 +209,20 @@ impl ResponseSigner {
     pub fn new(key: SigningKey) -> Result<Self, ConfigError> {
         Ok(Self {
             core: Core::new(key, None)?,
+            include_request_signature: false,
         })
     }
 
-    /// `new` with the tag `fapi-2-response` (FAPI 2.0 Http Signatures §5.3.2.1).
+    /// `new` with the tag `fapi-2-response` and
+    /// [`with_request_signature(true)`](Self::with_request_signature)
+    /// (FAPI 2.0 Http Signatures §5.3.2.1).
     ///
     /// # Errors
     /// As [`new`](Self::new).
     pub fn fapi2(key: SigningKey) -> Result<Self, ConfigError> {
         Ok(Self {
             core: Core::new(key, Some(FAPI2_RESPONSE_TAG))?,
+            include_request_signature: true,
         })
     }
 
@@ -226,6 +231,7 @@ impl ResponseSigner {
     pub fn with_label(self, label: &str) -> Result<Self, ConfigError> {
         Ok(Self {
             core: self.core.with_label(label)?,
+            ..self
         })
     }
 
@@ -235,7 +241,18 @@ impl ResponseSigner {
     pub fn with_tag(self, tag: &str) -> Result<Self, ConfigError> {
         Ok(Self {
             core: self.core.with_tag(tag)?,
+            ..self
         })
+    }
+
+    /// Whether the response signature covers the request's `Signature-Input` and `Signature`
+    /// (`"signature-input";req;key` and `"signature";req;key`). The default is `false`: RFC 9421
+    /// §2.4 does not recommend it. [`fapi2`](Self::fapi2) sets `true`, which FAPI 2.0 Http
+    /// Signatures §5.3.2.1 requires.
+    #[must_use]
+    pub fn with_request_signature(mut self, include: bool) -> Self {
+        self.include_request_signature = include;
+        self
     }
 
     /// Default `SystemClock`.
@@ -280,13 +297,22 @@ impl ResponseSigner {
             components.push(component("content-digest").req());
         }
         if let Some(signature) = request_signature {
-            for name in ["signature-input", "signature"] {
-                components.push(
-                    component(name)
-                        .req()
-                        .key(&signature.label)
-                        .map_err(|_| SigningError::Signing)?,
-                );
+            // RFC 9421 §2.4: sign every component of the request's signature.
+            for covered in &signature.components {
+                let covered = covered.clone().req();
+                if !components.contains(&covered) {
+                    components.push(covered);
+                }
+            }
+            if self.include_request_signature {
+                for name in ["signature-input", "signature"] {
+                    components.push(
+                        component(name)
+                            .req()
+                            .key(&signature.label)
+                            .map_err(|_| SigningError::Signing)?,
+                    );
+                }
             }
         }
         let message = MessageView::Response {
@@ -477,7 +503,7 @@ mod tests {
         (method, uri, headers, verified)
     }
 
-    const RESPONSE_INPUT: &str = "sig1=(\"@status\" \"content-digest\" \"@method\";req \"@target-uri\";req \"content-digest\";req \"signature-input\";req;key=\"sig1\" \"signature\";req;key=\"sig1\");created=1800000000;keyid=\"rs1\";tag=\"fapi-2-response\"";
+    const RESPONSE_INPUT: &str = "sig1=(\"@status\" \"content-digest\" \"@method\";req \"@target-uri\";req \"content-digest\";req \"authorization\";req \"signature-input\";req;key=\"sig1\" \"signature\";req;key=\"sig1\");created=1800000000;keyid=\"rs1\";tag=\"fapi-2-response\"";
 
     #[test]
     fn response_signature_input_and_verification() {
@@ -611,9 +637,11 @@ mod tests {
     #[test]
     fn missing_request_signature_label_is_not_found() {
         let (method, uri, _, verified) = signed_request();
-        let no_headers = HeaderMap::new();
-        let request = RequestView::new(&method, &uri, &no_headers).unwrap();
-        let signer = ResponseSigner::new(key("rs1")).unwrap();
+        let mut no_signature = HeaderMap::new();
+        no_signature.insert("authorization", HeaderValue::from_static("DPoP at"));
+        no_signature.insert("content-digest", HeaderValue::from_static("sha-256=:AQ==:"));
+        let request = RequestView::new(&method, &uri, &no_signature).unwrap();
+        let signer = ResponseSigner::fapi2(key("rs1")).unwrap();
         let mut headers = HeaderMap::new();
         assert_eq!(
             signer.sign(&request, Some(&verified), StatusCode::OK, &mut headers, b""),
@@ -621,6 +649,78 @@ mod tests {
                 "\"signature-input\";req;key=\"sig1\"".to_owned()
             ))
         );
+    }
+
+    #[test]
+    fn request_signature_components_are_covered_and_signature_only_on_request() {
+        let (method, uri, request_headers, verified) = signed_request();
+        let request = RequestView::new(&method, &uri, &request_headers).unwrap();
+        let sign = |signer: ResponseSigner| {
+            let mut headers = HeaderMap::new();
+            signer
+                .sign(
+                    &request,
+                    Some(&verified),
+                    StatusCode::OK,
+                    &mut headers,
+                    b"x",
+                )
+                .unwrap();
+            header(&headers, "signature-input")
+        };
+        let new = sign(ResponseSigner::new(key("rs1")).unwrap());
+        assert!(new.contains("\"authorization\";req"));
+        assert!(!new.contains("\"signature-input\";req"));
+        assert!(!new.contains("\"signature\";req"));
+        let on = sign(
+            ResponseSigner::new(key("rs1"))
+                .unwrap()
+                .with_request_signature(true),
+        );
+        assert!(on.contains("\"signature-input\";req;key=\"sig1\""));
+        assert!(on.contains("\"signature\";req;key=\"sig1\""));
+    }
+
+    #[test]
+    fn req_on_sf_key_and_bs_components_serializes() {
+        let (method, uri, mut request_headers, mut verified) = signed_request();
+        request_headers.insert("repr-digest", HeaderValue::from_static("sha-256=:AQ==:"));
+        request_headers.insert("x-b", HeaderValue::from_static("abc"));
+        verified
+            .components
+            .push(component("repr-digest").key("sha-256").unwrap());
+        verified.components.push(component("x-b").bs().unwrap());
+        let request = RequestView::new(&method, &uri, &request_headers).unwrap();
+        let signer = ResponseSigner::new(key("rs1"))
+            .unwrap()
+            .with_clock(Arc::new(FixedClock));
+        let mut headers = HeaderMap::new();
+        signer
+            .sign(
+                &request,
+                Some(&verified),
+                StatusCode::OK,
+                &mut headers,
+                b"x",
+            )
+            .unwrap();
+        let input = header(&headers, "signature-input");
+        assert!(
+            input.contains("\"repr-digest\";key=\"sha-256\";req"),
+            "{input}"
+        );
+        assert!(input.contains("\"x-b\";bs;req"), "{input}");
+        let (components, inner) = input_list(&headers, "sig1");
+        let message = MessageView::Response {
+            status: StatusCode::OK,
+            headers: &headers,
+            request: Some(request),
+        };
+        let base = signature_base(&message, &components, &inner).unwrap();
+        signer
+            .verifying_key()
+            .verify_message(base.as_bytes(), &signature_bytes(&headers, "sig1"))
+            .unwrap();
     }
 
     #[test]
