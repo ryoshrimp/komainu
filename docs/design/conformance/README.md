@@ -55,7 +55,7 @@ graph LR
 
 スイートは `localhost.emobix.co.uk`、komainu は `komainu.test`（`public_base_url`）の名前で、どちらも compose のネットワークの中だけで引ける。ホストにポートを公開しないのは、ホストの 8443 を他のプロセスが使っていても動くようにするため。
 
-`conformance/vci/` に、入口の `run.sh`、compose と Caddy の構成、適合テスト用の komainu の設定、テストユーザーのクレーム、スイートの設定 JSON のひな形（共通のブラウザ設定とモジュールごとの `override`）、補助スクリプトとテスト用 PKI の `lib/`、想定する結果の 2 つの JSON、スイートのバージョンを固定する `versions.env` がある。ファイルごとの役割と使い方は [conformance/vci/README.md](../../../conformance/vci/README.md) と[手順書](../../conformance/oid4vci.md)が正である。
+`conformance/vci/` に、入口の `run.sh`、compose と Caddy の構成、適合テスト用の komainu の設定、テストユーザーのクレーム、スイートの設定 JSON のひな形（共通のブラウザ設定とモジュールごとの `override`）、補助スクリプトとテスト用 PKI の `lib/`、想定する結果の 2 つの JSON がある。スイートのバージョンを固定する `versions.env`、runtime イメージの `Dockerfile.runtime`、`render.py`、`jwk.py`、`conditions.py` は `conformance/common/` にある。ファイルごとの役割と使い方は [conformance/vci/README.md](../../../conformance/vci/README.md) と[手順書](../../conformance/oid4vci.md)が正である。
 
 実行の順は次のとおりである。
 
