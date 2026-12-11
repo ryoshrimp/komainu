@@ -44,6 +44,21 @@ a breaking change bumps the minor version.
   audit `client_ip` is taken from that header, read from the right. Library:
   `HttpConfig::with_trusted_proxies` and `TrustedProxies` (`komainu_http`). See
   [docs/getting-started.md](docs/getting-started.md#operations-notes).
+- Signed Request Objects ([RFC 9101](https://www.rfc-editor.org/rfc/rfc9101), JAR; #41).
+  `POST /par` takes a Request Object in `request` (RFC 9126 §3), signed with `RS256` or `ES256`
+  (`ES256` only for a FAPI client) with a key of the client (`jwks` or `jwks_uri`). `iss` and
+  `client_id` must be the client, `aud` the issuer, and `nbf` and `exp` are required (`nbf` at most
+  60 minutes in the past and `exp` at most 60 minutes after `nbf`, as FAPI 2.0 Message Signing
+  §5.3.1 says). Only the claims are used, never the other parameters of the body. A bad object
+  is `400 invalid_request_object`. Encrypted Request Objects and a `request_uri` that the server
+  fetches are not supported.
+  `require_signed_request_object` makes a client (`komainu client create
+  --require-signed-request-object`, `client update --require-signed-request-object true|false`,
+  DCR and CIMD) or all clients (`oauth.require_signed_request_object`) use it: a request without
+  one is `invalid_request`, "signed request object is required", at `/par` and at `/authorize`.
+  The server metadata has `request_object_signing_alg_values_supported` and
+  `require_signed_request_object`. The PostgreSQL schema needs migration 0030 (run
+  `komainu migrate`). The checklist is [docs/security/rfc9101.md](docs/security/rfc9101.md).
 
 ### Changed
 
@@ -81,6 +96,17 @@ a breaking change bumps the minor version.
   checks for a `302` after these GETs must accept `303`.
 - The audit `client_ip` records an IPv4-mapped IPv6 peer address (`::ffff:198.51.100.7`) as the
   IPv4 address (`198.51.100.7`) (#3).
+- `/authorize` no longer ignores `request`: without a `request_uri`, it redirects with
+  `request_not_supported`, "request objects are only accepted at the pushed authorization request
+  endpoint" (#41). A request object is accepted at `/par` only. `/par` used to answer
+  `400 invalid_request` to `request`.
+- Breaking (new fields): `NewClient::require_signed_request_object`,
+  `ClientRecord::require_signed_request_object` and `ClientUpdate::require_signed_request_object`
+  (`komainu_domain`), and `RegisterClient::require_signed_request_object` and
+  `ClientView::require_signed_request_object` (`komainu_application`), and
+  `komainu_server::config::OauthConfig::require_signed_request_object`. A struct literal must set
+  them (`ClientUpdate` implements `Default`). `AuthorizeErrorCode` has two new values,
+  `InvalidRequestObject` and `RequestNotSupported`, which breaks code that matches it exhaustively.
 
 ### Fixed
 

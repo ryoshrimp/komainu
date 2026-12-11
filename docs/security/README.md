@@ -20,6 +20,7 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | RFC 8949, CBOR | [rfc8949.md](rfc8949.md) | Library (`komainu-cose`) | — |
 | RFC 9052 and RFC 9053, COSE | [rfc9052.md](rfc9052.md) | Library (`komainu-cose`) | — |
 | RFC 9068, JWT Profile for Access Tokens | [rfc9068.md](rfc9068.md) | Authorization server | — |
+| RFC 9101, JWT-Secured Authorization Request (JAR) | [rfc9101.md](rfc9101.md) | Authorization server | — |
 | RFC 9126, Pushed Authorization Requests | [rfc9126.md](rfc9126.md) | Authorization server | — |
 | RFC 9207, Issuer Identification | [rfc9207.md](rfc9207.md) | Authorization server | — |
 | RFC 9278, JWK Thumbprint URI | [rfc9278.md](rfc9278.md) | Library (`komainu-jose`) | — |

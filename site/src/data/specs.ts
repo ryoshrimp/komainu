@@ -119,16 +119,41 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'Normally a client starts sign-in by sending the user\'s browser to the authorization server with every request parameter in the URL. The URL can be seen in the browser history and in a referrer, and anyone who can read or change it can read or change the request. PAR takes the parameters out of the browser: the client POSTs them to the server directly, the server checks them and answers with a request_uri, and the client puts only that reference on the URL. The client authenticates when it pushes, so the server knows who sent the request.',
-            'komainu has a PAR endpoint at {issuer}/par and lists it in the server metadata. It authenticates the client the way the token endpoint does and checks a pushed request like any authorization request (redirect URI, scope, PKCE). A request_uri must be one that /par issued, is used up when the authorization completes, and lives for 60 seconds by default (600 at most). To make PAR mandatory, set require_pushed_authorization_requests for all clients, or require it for one client.',
+            'komainu has a PAR endpoint at {issuer}/par and lists it in the server metadata. It authenticates the client the way the token endpoint does and checks a pushed request like any authorization request (redirect URI, scope, PKCE). A request_uri must be one that /par issued, is used up when the authorization completes, and lives for 60 seconds by default (600 at most). To make PAR mandatory, set require_pushed_authorization_requests for all clients, or require it for one client. A client can also push a signed Request Object (JAR) in the request parameter; see RFC 9101.',
           ],
           ja: [
             '通常、クライアントは、すべてのリクエストパラメーターを URL に入れて、ユーザーのブラウザーを認可サーバーに向かわせることでサインインを始めます。URL はブラウザーの履歴や Referer に残り、それを読める、または書き換えられる人がいれば、リクエストを読まれたり書き換えられたりします。PAR は、パラメーターをブラウザーの外に出します。クライアントがパラメーターを認可サーバーに直接 POST し、認可サーバーはそれを検証して request_uri を返し、クライアントは URL にその参照だけを載せます。クライアントは送るときに認証するので、認可サーバーはリクエストの送り主を確かめられます。',
-            'komainu は {issuer}/par に PAR エンドポイントを持ち、サーバーメタデータにも載せています。クライアントの認証はトークンエンドポイントと同じ方法で行い、送られたリクエストは、通常の認可リクエストと同じように（リダイレクト URI、スコープ、PKCE）検証します。request_uri は /par が発行したものに限り、認可が完了すると使用済みになり、有効期間はデフォルトで 60 秒（最大 600 秒）です。PAR を必須にするには、require_pushed_authorization_requests ですべてのクライアントに要求するか、特定のクライアントにだけ要求します。',
+            'komainu は {issuer}/par に PAR エンドポイントを持ち、サーバーメタデータにも載せています。クライアントの認証はトークンエンドポイントと同じ方法で行い、送られたリクエストは、通常の認可リクエストと同じように（リダイレクト URI、スコープ、PKCE）検証します。request_uri は /par が発行したものに限り、認可が完了すると使用済みになり、有効期間はデフォルトで 60 秒（最大 600 秒）です。PAR を必須にするには、require_pushed_authorization_requests ですべてのクライアントに要求するか、特定のクライアントにだけ要求します。クライアントは request パラメーターで署名付き Request Object（JAR）を送ることもできます（RFC 9101 を参照）。',
           ],
         },
         vc: true,
-        related: ['rfc9449', 'haip', 'rfc6749', 'rfc8414'],
+        related: ['rfc9449', 'haip', 'rfc6749', 'rfc9101'],
         guides: ['haip'],
+      },
+      {
+        id: 'rfc9101',
+        numbers: ['RFC 9101'],
+        urls: [rfc(9101)],
+        title: {
+          en: 'JWT-Secured Authorization Request (JAR)',
+          ja: 'JWT-Secured Authorization Request (JAR)',
+        },
+        summary: {
+          en: 'Lets a client send its authorization request as a signed JWT, so the server can check who sent it and that nobody changed it.',
+          ja: 'クライアントが認可リクエストを署名付き JWT として送れるようにし、認可サーバーが送り主と改ざんの有無を確かめられるようにする仕組みです。',
+        },
+        plain: {
+          en: [
+            'An ordinary authorization request is a list of parameters in a URL, and nothing proves who made it or that it is unchanged. JAR puts the parameters into the claims of a JWT, called a Request Object, that the client signs with its own key. The server verifies the signature, so it knows the request came from that client and was not altered on the way.',
+            'komainu accepts a signed Request Object at POST /par, in the request parameter, signed with RS256 or ES256 (ES256 only for a FAPI client) by a key of the client. Only its claims are used, and it must follow the rules of FAPI 2.0 Message Signing: aud is the issuer, and nbf and exp are required, nbf at most 60 minutes in the past and exp at most 60 minutes after nbf. A bad one is refused with invalid_request_object. The operator can require a signed Request Object for all clients (require_signed_request_object in the server settings) or for one client. A request parameter at /authorize, encrypted Request Objects and a request_uri that the server fetches are not supported.',
+          ],
+          ja: [
+            '通常の認可リクエストは URL に並べたパラメーターで、誰が作ったか、書き換えられていないかを確かめる手段がありません。JAR は、パラメーターを JWT のクレームに入れた Request Object をクライアントが自分の鍵で署名して送る仕組みです。認可サーバーは署名を検証するので、リクエストがそのクライアントから来たこと、途中で変えられていないことを確かめられます。',
+            'komainu は POST /par の request パラメーターで署名付き Request Object を受け取ります。署名はクライアントの鍵による RS256 または ES256（FAPI クライアントは ES256 のみ）で、使うのはクレームだけです。FAPI 2.0 Message Signing の規則に従い、aud は issuer、nbf と exp は必須で、nbf は 60 分以内の過去、exp は nbf から 60 分以内です。不正なものは invalid_request_object で拒みます。運用者は、すべてのクライアント（サーバー設定の require_signed_request_object）または特定のクライアントに署名付き Request Object を必須にできます。/authorize の request パラメーター、暗号化された Request Object、サーバーが取得する request_uri には対応していません。',
+          ],
+        },
+        related: ['rfc9126', 'fapi2-security-profile'],
+        guides: [],
       },
       {
         id: 'rfc9396',

@@ -58,6 +58,16 @@ Grants and endpoints:
   (`oauth.require_pushed_authorization_requests`) or for one client
   (`--require-pushed-authorization-requests`). See the checklist
   [docs/security/rfc9126.md](docs/security/rfc9126.md).
+- Signed request objects ([RFC 9101](https://www.rfc-editor.org/rfc/rfc9101), JAR):
+  `POST /par` takes a Request Object in `request`, signed with `RS256` or `ES256` (`ES256` only
+  for a FAPI client) by a key of the client (`jwks` or `jwks_uri`). Only its claims are used. It
+  follows FAPI 2.0 Message Signing §5.3.1: `aud` is the issuer, and `nbf` and `exp` are required
+  (`nbf` at most 60 minutes in the past, `exp` at most 60 minutes after `nbf`). A bad one is
+  `400 invalid_request_object`. Requiring one for all clients (`oauth.require_signed_request_object`)
+  or for one client (`--require-signed-request-object`) makes `/par` and `/authorize` refuse a
+  request without it. `request` at `/authorize`, encrypted Request Objects and a fetched
+  `request_uri` are not supported. See the checklist
+  [docs/security/rfc9101.md](docs/security/rfc9101.md).
 - Rich Authorization Requests ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)):
   `authorization_details` on `/authorize` and `/token`. The server defines the types it supports
   (`[[authorization_details_types]]`), and each client may use only the types in its
