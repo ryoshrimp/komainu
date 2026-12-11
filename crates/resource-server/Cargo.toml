@@ -93,5 +93,9 @@ required-features = ["introspection"]
 name = "http_signatures_keys"
 required-features = ["http-signatures"]
 
+[[test]]
+name = "http_signatures"
+required-features = ["http-signatures"]
+
 [lints]
 workspace = true

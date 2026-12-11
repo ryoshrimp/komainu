@@ -247,6 +247,22 @@ impl Challenge {
     }
 }
 
+/// Why `origin` is not acceptable as the origin clients see, `None` when it is.
+#[cfg(any(feature = "dpop", feature = "http-signatures"))]
+pub(crate) fn origin_problem(origin: &Url) -> Option<&'static str> {
+    if !is_https_or_loopback_http(origin) {
+        Some("must be https (http only for loopback)")
+    } else if origin.path() != "/" {
+        Some("must not have a path")
+    } else if origin.query().is_some() || origin.fragment().is_some() {
+        Some("must not have a query or a fragment")
+    } else if !origin.username().is_empty() || origin.password().is_some() {
+        Some("must not have user information")
+    } else {
+        None
+    }
+}
+
 /// `https`, or `http` with a loopback host (`localhost`, `127.0.0.1`, `[::1]`).
 pub(crate) fn is_https_or_loopback_http(url: &Url) -> bool {
     match url.scheme() {

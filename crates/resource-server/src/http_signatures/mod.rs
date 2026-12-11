@@ -13,6 +13,7 @@ mod fields;
 mod jwks_router;
 mod jwks_uri;
 mod keys;
+mod layer;
 mod nonce;
 mod policy;
 mod sign;
@@ -26,6 +27,7 @@ pub use jwks_router::jwks_router;
 pub use jwks_uri::{JwksUriClientKeys, JwksUriClientKeysBuilder};
 pub use keys::{ClientKeyResolver, KeyLookup, StaticClientKeys};
 pub use komainu_jose::{JwkSet, Kid, SigningKey, VerifyingKey};
+pub use layer::{HttpSignatureConfig, HttpSignatureLayer, HttpSignatureService};
 pub use nonce::{InMemorySignatureNonceCache, SignatureNonceCache};
 pub use policy::RequestPolicy;
 pub use sign::{

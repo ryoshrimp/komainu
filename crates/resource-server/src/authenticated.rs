@@ -43,6 +43,12 @@ impl Authenticated {
         self.scheme
     }
 
+    /// The challenge of the resource, for responses built outside the handler.
+    #[cfg(feature = "http-signatures")]
+    pub(crate) fn challenge(&self) -> &Challenge {
+        &self.challenge
+    }
+
     /// The verified token.
     pub fn token(&self) -> &VerifiedToken {
         &self.token
