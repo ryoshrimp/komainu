@@ -21,6 +21,8 @@ mod scope;
 mod server_url;
 mod verifier;
 
+#[cfg(feature = "http-signatures")]
+pub mod http_signatures;
 #[cfg(feature = "introspection")]
 pub mod introspection;
 #[cfg(feature = "jwt")]

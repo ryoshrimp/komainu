@@ -17,6 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 jwt = ["dep:komainu-jose", "dep:reqwest"]
 introspection = ["dep:reqwest"]
 dpop = ["dep:komainu-jose"]
+http-signatures = ["dep:komainu-jose", "dep:reqwest", "dep:sfv", "dep:sha2"]
 
 [dependencies]
 # Required by the root (the former bearer crate)
@@ -33,6 +34,8 @@ serde_json.workspace = true
 # Per verification method
 komainu-jose = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
+sfv = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }
