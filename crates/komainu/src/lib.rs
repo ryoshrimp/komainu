@@ -32,7 +32,7 @@
 //! use komainu::application::RequestContext;
 //!
 //! if let Some(signing_keys) = komainu.signing_keys() {
-//!     let ctx = RequestContext { request_id: "rotation".to_owned(), client_ip: None };
+//!     let ctx = RequestContext { request_id: "rotation".to_owned(), client_ip: None, client_certificate: None };
 //!     let report = signing_keys.rotate_due(&ctx).await?;
 //! # let _ = report;
 //! }

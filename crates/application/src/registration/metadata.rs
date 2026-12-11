@@ -176,6 +176,9 @@ pub(super) fn client_information(
             json!(modes.iter().map(|m| m.as_str()).collect::<Vec<_>>()),
         );
     }
+    if let Some(subject) = client.tls_client_auth_subject() {
+        body.insert(subject.member().to_owned(), json!(subject.value()));
+    }
     match client.keys() {
         Some(ClientKeys::Jwks(doc)) => {
             if let Ok(jwks) = serde_json::from_str::<Value>(doc.as_str()) {

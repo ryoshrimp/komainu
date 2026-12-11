@@ -39,8 +39,9 @@ pub(crate) trait ClientAuthMethod: Send + Sync {
     /// The method this handler serves.
     fn method(&self) -> TokenEndpointAuthMethod;
     /// Whether to list it, from the configuration: `none` follows
-    /// `config.allow_public_clients`; `client_secret_basic`, `client_secret_post` and
-    /// `private_key_jwt` are always available (the issuer is always set), unless
+    /// `config.allow_public_clients`; the mutual TLS methods follow `config.client_certificates`
+    /// (and, for `tls_client_auth`, the trust anchors); `client_secret_basic`,
+    /// `client_secret_post` and `private_key_jwt` are always available (the issuer is always set), unless
     /// `config.disabled_auth_methods` removes them from the registry. Whether
     /// authentication succeeds is decided in `authenticate`.
     fn is_available(&self, config: &ApplicationConfig) -> bool;
@@ -65,12 +66,15 @@ pub(crate) struct AuthMethodRegistry {
 
 impl AuthMethodRegistry {
     /// Registers every built-in method in the order client_secret_basic,
-    /// client_secret_post, private_key_jwt, none, except `config.disabled_auth_methods`.
+    /// client_secret_post, private_key_jwt, tls_client_auth, self_signed_tls_client_auth, none,
+    /// except `config.disabled_auth_methods`.
     pub(crate) fn builtin(config: &ApplicationConfig) -> Self {
         let methods: Vec<Box<dyn ClientAuthMethod>> = vec![
             Box::new(ClientSecretBasic),
             Box::new(ClientSecretPost),
             Box::new(PrivateKeyJwt),
+            Box::new(TlsClientAuth),
+            Box::new(SelfSignedTlsClientAuth),
             Box::new(PublicNone),
         ];
         Self {
@@ -140,6 +144,8 @@ impl AuthMethodRegistry {
 struct ClientSecretBasic;
 struct ClientSecretPost;
 struct PrivateKeyJwt;
+struct TlsClientAuth;
+struct SelfSignedTlsClientAuth;
 struct PublicNone;
 
 impl ClientAuthMethod for ClientSecretBasic {
@@ -233,6 +239,58 @@ impl ClientAuthMethod for PrivateKeyJwt {
             service
                 .authenticate_assertion(ctx, client_id.as_deref(), assertion, endpoint)
                 .await
+        })
+    }
+}
+
+impl ClientAuthMethod for TlsClientAuth {
+    fn method(&self) -> TokenEndpointAuthMethod {
+        TokenEndpointAuthMethod::TlsClientAuth
+    }
+    fn is_available(&self, config: &ApplicationConfig) -> bool {
+        config.tls_client_auth_available()
+    }
+    fn signing_algs(&self) -> &'static [Algorithm] {
+        &[]
+    }
+    fn authenticate<'a>(
+        &'a self,
+        _service: &'a TokenService,
+        _ctx: &'a RequestContext,
+        _auth: &'a ClientAuthentication,
+        _endpoint: Endpoint,
+    ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
+        // Placeholder until the certificate check lands.
+        Box::pin(async {
+            Err(TokenError::InvalidClient {
+                basic_attempted: false,
+            })
+        })
+    }
+}
+
+impl ClientAuthMethod for SelfSignedTlsClientAuth {
+    fn method(&self) -> TokenEndpointAuthMethod {
+        TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+    }
+    fn is_available(&self, config: &ApplicationConfig) -> bool {
+        config.self_signed_tls_client_auth_available()
+    }
+    fn signing_algs(&self) -> &'static [Algorithm] {
+        &[]
+    }
+    fn authenticate<'a>(
+        &'a self,
+        _service: &'a TokenService,
+        _ctx: &'a RequestContext,
+        _auth: &'a ClientAuthentication,
+        _endpoint: Endpoint,
+    ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
+        // Placeholder until the certificate check lands.
+        Box::pin(async {
+            Err(TokenError::InvalidClient {
+                basic_attempted: false,
+            })
         })
     }
 }

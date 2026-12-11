@@ -373,6 +373,7 @@ pub fn background_context() -> RequestContext {
     RequestContext {
         request_id: new_uuid_v7(&SystemClock, &OsSecureRandom).to_string(),
         client_ip: None,
+        client_certificate: None,
     }
 }
 

@@ -491,6 +491,7 @@ fn ctx() -> RequestContext {
     RequestContext {
         request_id: "r".to_owned(),
         client_ip: None,
+        client_certificate: None,
     }
 }
 
@@ -632,6 +633,7 @@ async fn tokens_are_stored_hashed_only() {
                 require_signed_request_object: false,
                 response_modes: None,
                 authorization_signed_response_alg: SigningAlgorithm::Es256,
+                tls_client_auth_subject: None,
                 security_profile: None,
             },
         )

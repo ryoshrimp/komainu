@@ -472,6 +472,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     Some(value) => parse::<SigningAlgorithm>(value)?,
                     None => SigningAlgorithm::Es256,
                 },
+                tls_client_auth_subject: None,
             };
             let registered = admin
                 .register_client(&ctx, input)

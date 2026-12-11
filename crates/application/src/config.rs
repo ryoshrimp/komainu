@@ -4,6 +4,7 @@ use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, Client, GrantType, ResourceUri, ScopeToken, Secret,
     SigningAlgorithm, SigningPolicy, TokenEndpointAuthMethod,
 };
+use komainu_jose::x509::TrustAnchors;
 use time::Duration;
 
 use crate::port::AuthorizationDetailTypeDefinition;
@@ -360,6 +361,12 @@ pub struct ApplicationConfig {
     pub disabled_grant_types: BTreeSet<GrantType>,
     /// Client authentication methods turned off. Defaults to empty.
     pub disabled_auth_methods: BTreeSet<TokenEndpointAuthMethod>,
+    /// Client certificates reach the use cases (RFC 8705). Default `false`: the mutual TLS
+    /// methods are unavailable. `KomainuBuilder` overwrites it with
+    /// `HttpConfig::trusted_proxies().client_certificates()`.
+    pub client_certificates: bool,
+    /// Trust anchors of `tls_client_auth`. Default `None`: `tls_client_auth` is unavailable.
+    pub tls_client_auth_trust_anchors: Option<TrustAnchors>,
     /// Dynamic client registration. Defaults to [`RegistrationMode::Disabled`].
     pub registration: RegistrationPolicy,
     /// Client ID metadata documents. Defaults to disabled.
@@ -510,6 +517,32 @@ impl ApplicationConfig {
     pub fn with_disabled_grant_types(mut self, value: BTreeSet<GrantType>) -> Self {
         self.disabled_grant_types = value;
         self
+    }
+
+    /// Sets `client_certificates`.
+    #[must_use]
+    pub fn with_client_certificates(mut self, value: bool) -> Self {
+        self.client_certificates = value;
+        self
+    }
+
+    /// Sets `tls_client_auth_trust_anchors`.
+    #[must_use]
+    pub fn with_tls_client_auth_trust_anchors(mut self, value: Option<TrustAnchors>) -> Self {
+        self.tls_client_auth_trust_anchors = value;
+        self
+    }
+
+    /// Whether `self_signed_tls_client_auth` can be used: client certificates reach the use
+    /// cases.
+    pub(crate) fn self_signed_tls_client_auth_available(&self) -> bool {
+        self.client_certificates
+    }
+
+    /// Whether `tls_client_auth` can be used: client certificates reach the use cases and
+    /// there are trust anchors.
+    pub(crate) fn tls_client_auth_available(&self) -> bool {
+        self.client_certificates && self.tls_client_auth_trust_anchors.is_some()
     }
 
     /// Sets `disabled_auth_methods`.
@@ -754,6 +787,8 @@ impl ApplicationConfig {
             signing: None,
             disabled_grant_types: BTreeSet::new(),
             disabled_auth_methods: BTreeSet::new(),
+            client_certificates: false,
+            tls_client_auth_trust_anchors: None,
             registration: RegistrationPolicy::default(),
             client_metadata_document: ClientMetadataDocumentPolicy::default(),
             dpop: DpopPolicy::new(),

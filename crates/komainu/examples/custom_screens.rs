@@ -103,6 +103,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = RequestContext {
         request_id: new_uuid_v7(&SystemClock, &OsSecureRandom).to_string(),
         client_ip: None,
+        client_certificate: None,
     };
     let registered = komainu
         .admin()
@@ -138,6 +139,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 require_signed_request_object: false,
                 response_modes: None,
                 authorization_signed_response_alg: SigningAlgorithm::Es256,
+                tls_client_auth_subject: None,
                 security_profile: None,
             },
         )

@@ -17,7 +17,8 @@ pub enum AdminError {
     /// `client_type=public` while `allow_public_clients=false`.
     #[error("public clients are disabled")]
     PublicClientsDisabled,
-    /// The client's `auth_method` is in `ApplicationConfig::disabled_auth_methods`.
+    /// The client's `auth_method` is in `ApplicationConfig::disabled_auth_methods`, or the
+    /// configuration cannot use it (a mutual TLS method).
     #[error("client authentication method is disabled: {}", .0.as_str())]
     AuthMethodDisabled(TokenEndpointAuthMethod),
     /// The client's `grant_types` has one in `ApplicationConfig::disabled_grant_types`.

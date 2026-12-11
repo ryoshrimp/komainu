@@ -1868,3 +1868,96 @@ fn response_modes_and_authorization_signed_response_alg_are_registered_and_retur
     ));
     register(&service, with(json!({ "response_modes": ["query"] }))).unwrap();
 }
+
+mod mtls {
+    use super::*;
+
+    fn mtls_fixture() -> (Fixture, RegistrationService) {
+        fixture_with(
+            RegistrationPolicy::new(RegistrationMode::Open),
+            mtls_config(),
+        )
+    }
+
+    fn x5c_jwks() -> Value {
+        serde_json::from_str(&jwks_with_x5c()).unwrap()
+    }
+
+    #[test]
+    fn tls_client_auth_registers_with_its_attribute() {
+        let (fx, service) = mtls_fixture();
+        let info = register(
+            &service,
+            json!({
+                "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "tls_client_auth",
+                "tls_client_auth_san_dns": "client.example.com"
+            }),
+        )
+        .unwrap();
+        assert_eq!(info.body["token_endpoint_auth_method"], "tls_client_auth");
+        assert_eq!(info.body["tls_client_auth_san_dns"], "client.example.com");
+        let id = ClientId::try_new(client_id(&info)).unwrap();
+        assert!(
+            fx.env.store.state().clients[&id]
+                .tls_client_auth_subject
+                .is_some()
+        );
+        let read = read(&service, &client_id(&info), &token(&info)).unwrap();
+        assert_eq!(read.body["tls_client_auth_san_dns"], "client.example.com");
+    }
+
+    #[test]
+    fn bad_attributes_and_keys_are_invalid_client_metadata() {
+        let (_fx, service) = mtls_fixture();
+        let tls = |extra: Value| {
+            let mut v = json!({
+                "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "tls_client_auth",
+            });
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+        for body in [
+            // Two attributes.
+            tls(
+                json!({"tls_client_auth_san_dns": "a.example", "tls_client_auth_san_uri": "https://a.example"}),
+            ),
+            // No attribute.
+            tls(json!({})),
+            // An attribute that does not match the method.
+            json!({
+                "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "private_key_jwt",
+                "jwks": x5c_jwks(),
+                "tls_client_auth_san_dns": "a.example"
+            }),
+            tls(json!({"tls_client_auth_san_ip": "x"})),
+            tls(json!({"tls_client_auth_subject_dn": "CN"})),
+            // No keys.
+            json!({"redirect_uris": [REDIRECT], "token_endpoint_auth_method": "self_signed_tls_client_auth"}),
+        ] {
+            assert_metadata_error(register(&service, body));
+        }
+    }
+
+    #[test]
+    fn fapi2_accepts_self_signed_tls_client_auth() {
+        let (fx, service) = mtls_fixture();
+        let info = register(
+            &service,
+            fapi2_request(json!({
+                "token_endpoint_auth_method": "self_signed_tls_client_auth",
+                "jwks": x5c_jwks(),
+            })),
+        )
+        .unwrap();
+        let id = ClientId::try_new(client_id(&info)).unwrap();
+        assert_eq!(
+            fx.env.store.state().clients[&id].auth_method,
+            TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+        );
+    }
+}

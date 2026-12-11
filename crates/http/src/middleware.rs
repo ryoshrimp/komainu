@@ -110,6 +110,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Ctx {
         Ok(Ctx(RequestContext {
             request_id,
             client_ip,
+            client_certificate: None,
         }))
     }
 }

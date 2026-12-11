@@ -41,6 +41,7 @@ pub fn ctx() -> RequestContext {
     RequestContext {
         request_id: "req-1".to_owned(),
         client_ip: None,
+        client_certificate: None,
     }
 }
 
@@ -120,6 +121,7 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         require_signed_request_object: false,
         response_modes: None,
         authorization_signed_response_alg: SigningAlgorithm::Es256,
+        tls_client_auth_subject: None,
         security_profile: None,
     }
 }
@@ -514,6 +516,7 @@ pub fn register_fapi2_with(fx: &Fixture, keys: &[&SigningKey]) -> ClientId {
         require_signed_request_object: false,
         response_modes: None,
         authorization_signed_response_alg: SigningAlgorithm::Es256,
+        tls_client_auth_subject: None,
         access_token_signing_alg: SigningAlgorithm::Es256,
         introspection_signed_response_alg: SigningAlgorithm::Es256,
         security_profile: Some(komainu_domain::SecurityProfile::Fapi2),
@@ -809,4 +812,29 @@ pub fn public_client_flow(mut cfg: ApplicationConfig, scope: &str) -> (Fixture, 
     create_user(&fx, "alice");
     let code = obtain_code(&fx, &id, "alice", &[("scope", scope)]);
     (fx, id.as_inner().to_string(), code)
+}
+
+/// A JWK Set of one ES256 key whose `x5c` holds a self-signed certificate of that key.
+pub fn jwks_with_x5c() -> String {
+    use base64::Engine;
+    use komainu_jose::x509::test_util::{ClientCertOptions, self_signed_client};
+    let key = key_with_kid("k1");
+    let cert = self_signed_client(
+        &key,
+        &ClientCertOptions::new("CN=client-1"),
+        time::OffsetDateTime::now_utc(),
+    );
+    let mut set: serde_json::Value = serde_json::from_str(&jwks_json(&[&key])).unwrap();
+    set["keys"][0]["x5c"] =
+        serde_json::json!([base64::engine::general_purpose::STANDARD.encode(cert)]);
+    set.to_string()
+}
+
+/// A configuration that can use both mutual TLS methods.
+pub fn mtls_config() -> ApplicationConfig {
+    use komainu_jose::x509::test_util::{TestCa, TestCurve};
+    let ca = TestCa::iaca(TestCurve::P256, time::OffsetDateTime::now_utc());
+    config()
+        .with_client_certificates(true)
+        .with_tls_client_auth_trust_anchors(Some(ca.trust_anchors()))
 }
