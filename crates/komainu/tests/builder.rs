@@ -452,6 +452,32 @@ mod flow {
     }
 
     #[tokio::test]
+    async fn trusted_proxies_switch_overrides_application_client_certificates() {
+        let methods = |komainu: &Komainu| {
+            serde_json::to_value(komainu.metadata()).unwrap()["token_endpoint_auth_methods_supported"]
+                .to_string()
+        };
+        let proxies = komainu::http::TrustedProxies::new(
+            ["10.0.0.0/8"],
+            komainu::http::ClientIpHeader::default(),
+        )
+        .unwrap();
+        let on = HttpConfig::new(BASE)
+            .unwrap()
+            .with_trusted_proxies(proxies.clone().with_client_certificates(true));
+        let komainu = builder().http_config(on).build().unwrap();
+        assert!(methods(&komainu).contains("self_signed_tls_client_auth"));
+        // The HTTP side wins even when the application configuration says otherwise.
+        let off = HttpConfig::new(BASE).unwrap().with_trusted_proxies(proxies);
+        let komainu = builder()
+            .application_config(config().with_client_certificates(true))
+            .http_config(off)
+            .build()
+            .unwrap();
+        assert!(!methods(&komainu).contains("self_signed_tls_client_auth"));
+    }
+
+    #[tokio::test]
     async fn default_application_config_enables_private_key_jwt_in_the_metadata() {
         let komainu = Komainu::builder()
             .store(InMemoryUnitOfWorkFactory::new())

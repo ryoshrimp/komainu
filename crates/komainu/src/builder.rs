@@ -213,6 +213,9 @@ impl KomainuBuilder {
 
     /// Default with `http`: `ApplicationConfig::new(http_config.public_base_url())`. Required
     /// without `http`.
+    ///
+    /// With `http`, `client_certificates` is overwritten by the value of the `HttpConfig`
+    /// trusted proxies.
     pub fn application_config(mut self, config: ApplicationConfig) -> Self {
         self.application_config = Some(config);
         self
@@ -434,7 +437,9 @@ impl KomainuBuilder {
         #[cfg(feature = "http")]
         let application_config = self
             .application_config
-            .unwrap_or_else(|| ApplicationConfig::new(http_config.public_base_url()));
+            .unwrap_or_else(|| ApplicationConfig::new(http_config.public_base_url()))
+            // One switch, on the HTTP side, so that the two configurations cannot disagree.
+            .with_client_certificates(http_config.trusted_proxies().client_certificates());
         #[cfg(not(feature = "http"))]
         let application_config = self
             .application_config

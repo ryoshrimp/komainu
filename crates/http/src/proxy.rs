@@ -24,6 +24,7 @@ pub enum ClientIpHeader {
 pub struct TrustedProxies {
     nets: Vec<IpNet>,
     header: ClientIpHeader,
+    client_certificates: bool,
 }
 
 /// Why an entry of [`TrustedProxies::new`] was rejected.
@@ -80,7 +81,11 @@ impl TrustedProxies {
             }
             nets.push(canonical_net(net));
         }
-        Ok(Self { nets, header })
+        Ok(Self {
+            nets,
+            header,
+            client_certificates: false,
+        })
     }
 
     /// Whether no proxy is trusted.
@@ -98,8 +103,23 @@ impl TrustedProxies {
         self.header
     }
 
-    fn trusts(&self, ip: IpAddr) -> bool {
-        self.nets.iter().any(|net| net.contains(&ip))
+    /// Reads `Client-Cert` and `Client-Cert-Chain` (RFC 9440) from a trusted proxy. Default
+    /// `false`: the headers are always removed and never read.
+    #[must_use]
+    pub fn with_client_certificates(mut self, value: bool) -> Self {
+        self.client_certificates = value;
+        self
+    }
+
+    /// Whether client certificates are read.
+    pub fn client_certificates(&self) -> bool {
+        self.client_certificates
+    }
+
+    /// Whether `peer` (normalized with `IpAddr::to_canonical`) is in a trusted range.
+    pub fn trusts(&self, peer: IpAddr) -> bool {
+        let peer = peer.to_canonical();
+        self.nets.iter().any(|net| net.contains(&peer))
     }
 
     /// The client address of a request from `peer` with `headers`.

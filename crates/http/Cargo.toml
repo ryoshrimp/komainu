@@ -32,7 +32,7 @@ ipnet.workspace = true
 
 [dev-dependencies]
 komainu-testkit.workspace = true
-komainu-jose.workspace = true
+komainu-jose = { workspace = true, features = ["test-util"] }
 komainu-resource-server = { workspace = true, features = ["jwt", "introspection"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 http-body-util.workspace = true
