@@ -97,8 +97,9 @@ const ja: Record<string, string> = {
   // docs/security/status-list.md
   'Compressing the response (§8.2)': 'レスポンスの圧縮（§8.2）',
 
-  // docs/security/rfc9101.md、rfc9126.md、rfc9396.md、rfc9449.md
+  // docs/security/jarm.md、rfc9101.md、rfc9126.md、rfc9396.md、rfc9449.md
   'Where komainu is stricter than the RFC': 'komainu が RFC より厳密な点',
+  'Where komainu is stricter than the specification': 'komainu が仕様より厳密な点',
   'Single use': '1 回限りの使用',
   'Requiring PAR': 'PAR を必須にする',
   'Numbers and key order': '数値とキーの順序',

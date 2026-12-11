@@ -59,9 +59,37 @@ a breaking change bumps the minor version.
   The server metadata has `request_object_signing_alg_values_supported` and
   `require_signed_request_object`. The PostgreSQL schema needs migration 0030 (run
   `komainu migrate`). The checklist is [docs/security/rfc9101.md](docs/security/rfc9101.md).
+- Signed authorization responses ([JARM](https://openid.net/specs/oauth-v2-jarm-final.html); #41).
+  `response_mode=jwt` or `query.jwt` at `/authorize` (also in a pushed request and in a Request
+  Object) returns `response`, a JWT signed with `[signing]` keys that has `iss`, `aud`, `exp` (300
+  seconds) and `code` and `state`, or `error`, `error_description` and `state`; no `iss` query
+  parameter is added. Every error that `/authorize` sends by redirect, a consent denial and an
+  error that waited for the login are signed too. The client attributes `response_modes`
+  (`query`, `query.jwt`, `jwt`; a list without `query` requires JARM) and
+  `authorization_signed_response_alg` (`ES256` or `RS256`; `ES256` only for a FAPI client) are set
+  with `komainu client create` and `client update` (`--response-mode`, `--clear-response-modes`,
+  `--authorization-signed-response-alg`), in DCR and in Client ID Metadata Documents. An omitted
+  algorithm is `ES256` for the CLI, and `RS256` (`ES256` for `fapi2`) for DCR and CIMD. A client
+  whose `response_modes` has `jwt` is refused when signing is off or the algorithm is not in
+  `[signing].algorithms`, and `komainu serve` logs a warning for each stored client in that state
+  (`AdminService::clients_with_disabled_authorization_response_alg`). The server metadata adds
+  `query.jwt` and `jwt` to `response_modes_supported` and publishes
+  `authorization_signing_alg_values_supported` while signing is on. Encrypted responses,
+  `fragment` and `form_post` are not supported. The PostgreSQL schema needs migrations 0031 and
+  0032 (run `komainu migrate`). The checklist is [docs/security/jarm.md](docs/security/jarm.md).
 
 ### Changed
 
+- `/authorize` reads `response_mode` (also from `/par` and from a Request Object). A value other
+  than `query`, `jwt` and `query.jwt` is `invalid_request`, "response_mode is not supported";
+  before, it was ignored.
+- Breaking (new fields): `NewClient`, `ClientRecord` and `ClientUpdate` (`response_modes`,
+  `authorization_signed_response_alg`), `NewAuthorizationRequest`, `AuthorizationRequestRecord`,
+  `NewDeferredAuthorizationError` and `DeferredAuthorizationErrorRecord` (`signed_response`)
+  (`komainu_domain`), and `RegisterClient`, `ClientView` and `AuthorizeParams`
+  (`komainu_application`). A struct literal must set them. `AuthorizeError::ResponseSigning` and
+  `AdminError::AuthorizationResponseAlgorithmNotEnabled` are new variants, which break code that
+  matches these enums exhaustively.
 - `conformance/vci/`: the files shared with `conformance/fapi2/` (`versions.env`,
   `Dockerfile.runtime`, `lib/render.py`, `lib/jwk.py`, `lib/conditions.py`) moved to
   `conformance/common/`. `lib/jwk.py` prints the public key only when `JWK_PUBLIC=1` is set.
