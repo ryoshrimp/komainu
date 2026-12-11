@@ -3,11 +3,12 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, AuthorizationDetailType, ClientKeys, ClientType, GrantType, JweSettings,
-    JwksDocument, ResponseMode, ScopeSet, SecurityProfile, SigningAlgorithm,
-    TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, ClientKeys, ClientType, DomainError, GrantType,
+    JweSettings, JwksDocument, ResponseMode, ScopeSet, SecurityProfile, SigningAlgorithm,
+    TlsClientAuthSubject, TokenEndpointAuthMethod,
 };
 use komainu_jose::JwkSet;
+use komainu_jose::x509::DistinguishedName;
 
 use super::AdminError;
 use crate::config::ApplicationConfig;
@@ -51,6 +52,17 @@ pub(crate) fn check_enabled(
     }
     if let Some(method) = auth_method
         && config.disabled_auth_methods.contains(method)
+    {
+        return Err(AdminError::AuthMethodDisabled(method.clone()));
+    }
+    if let Some(method) = auth_method
+        && !match method {
+            TokenEndpointAuthMethod::TlsClientAuth => config.tls_client_auth_available(),
+            TokenEndpointAuthMethod::SelfSignedTlsClientAuth => {
+                config.self_signed_tls_client_auth_available()
+            }
+            _ => true,
+        }
     {
         return Err(AdminError::AuthMethodDisabled(method.clone()));
     }
@@ -146,7 +158,10 @@ pub(crate) fn check_keys(
     if let Some(ClientKeys::Jwks(doc)) = keys {
         let signs = matches!(
             auth_method,
-            TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
+            TokenEndpointAuthMethod::PrivateKeyJwt
+                | TokenEndpointAuthMethod::TlsClientAuth
+                | TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+                | TokenEndpointAuthMethod::Extension(_)
         );
         if signs || introspection_encryption.is_none() {
             check_jwks(doc)?;
@@ -155,6 +170,30 @@ pub(crate) fn check_keys(
             select_key(doc.as_str(), settings.alg)
                 .map_err(|e| AdminError::InvalidJwks(e.to_string()))?;
         }
+        if *auth_method == TokenEndpointAuthMethod::SelfSignedTlsClientAuth {
+            let set = JwkSet::from_json(doc.as_str())
+                .map_err(|e| AdminError::InvalidJwks(e.to_string()))?;
+            if set.certificates().is_empty() {
+                return Err(AdminError::InvalidJwks(
+                    "self_signed_tls_client_auth needs a key with x5c".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A `tls_client_auth_subject_dn` must be an RFC 4514 name.
+pub(crate) fn check_tls_client_auth_subject(
+    subject: Option<&TlsClientAuthSubject>,
+) -> Result<(), AdminError> {
+    if let Some(TlsClientAuthSubject::SubjectDn(dn)) = subject
+        && DistinguishedName::parse(dn).is_err()
+    {
+        return Err(AdminError::Invalid(DomainError::InvalidValue {
+            field: "tls_client_auth_subject_dn",
+            reason: "not an RFC 4514 name",
+        }));
     }
     Ok(())
 }

@@ -4,7 +4,8 @@
 //! [`validate_chain`] checks a [`CertificateChain`](crate::CertificateChain) against
 //! [`TrustAnchors`]: signatures, names, validity at a given time, CA constraints and critical
 //! extensions (the main points of RFC 5280 §6), and for [`CertificateProfile::MdocDocumentSigner`]
-//! the Document Signer profile of ISO/IEC 18013-5 Annex B.1.4.
+//! the Document Signer profile of ISO/IEC 18013-5 Annex B.1.4. [`CertificateProfile::TlsClient`]
+//! adds that an `extKeyUsage`, when present, allows `clientAuth`.
 //!
 //! Revocation (CRL, OCSP) is not checked and nothing here does I/O.
 //!
@@ -19,6 +20,7 @@ use x509_cert::time::Time;
 use x509_cert::{Certificate, certificate::CertificateInner};
 
 mod csr;
+mod identity;
 mod profile;
 mod signature;
 mod validate;
@@ -27,6 +29,7 @@ mod validate;
 pub mod test_util;
 
 pub use csr::{Csr, certificate_signing_request};
+pub use identity::{CertificateIdentity, DistinguishedName};
 pub use validate::{ValidatedChain, validate_chain};
 
 /// An error from this module.
@@ -131,6 +134,9 @@ pub enum CertificateProfile {
     Basic,
     /// A Document Signer certificate of ISO/IEC 18013-5 Annex B.1.4, issued by the IACA.
     MdocDocumentSigner,
+    /// RFC 5280 checks, and an `extKeyUsage`, when present, must contain `id-kp-clientAuth`
+    /// (1.3.6.1.5.5.7.3.2) or `anyExtendedKeyUsage` (2.5.29.37.0).
+    TlsClient,
 }
 
 pub(crate) fn pem_encode(label: &str, der: &[u8]) -> String {

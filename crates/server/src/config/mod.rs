@@ -34,7 +34,7 @@ pub use credential_issuer::{
 pub use metadata::{AuthorizationDetailsTypeConfig, MetadataSection, ScopeConfig, metadata_config};
 pub use oauth::{
     CredentialKeysSection, DpopSection, OauthConfig, SigningSection, WalletAttestationSection,
-    dpop_policy, wallet_attestation_config,
+    dpop_policy, tls_client_auth_trust_anchors, wallet_attestation_config,
 };
 
 /// Defaults of every item that has one. `server.public_base_url` and `database.url` have
@@ -51,6 +51,7 @@ listen = "127.0.0.1:9090"
 [proxy]
 trusted = []
 client_ip_header = "x-forwarded-for"
+client_cert = false
 
 [database]
 max_connections = 10
@@ -71,6 +72,7 @@ require_signed_request_object = false
 require_state = false
 disabled_grant_types = []
 disabled_auth_methods = []
+tls_client_auth_trust_anchors = ""
 
 [signing]
 # Empty disables signing. Generate with `komainu key generate-encryption-key`.
@@ -200,6 +202,8 @@ pub struct OpsConfig {
 pub struct ProxyConfig {
     pub trusted: Vec<String>,
     pub client_ip_header: ClientIpHeaderSetting,
+    /// Read RFC 9440 `Client-Cert` and `Client-Cert-Chain` from the trusted proxies.
+    pub client_cert: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -221,6 +225,7 @@ impl From<ClientIpHeaderSetting> for ClientIpHeader {
 /// The `TrustedProxies` of `komainu-http`. Errors are prefixed with `proxy.trusted: `.
 pub fn trusted_proxies(proxy: &ProxyConfig) -> Result<TrustedProxies, ConfigError> {
     TrustedProxies::new(&proxy.trusted, proxy.client_ip_header.into())
+        .map(|proxies| proxies.with_client_certificates(proxy.client_cert))
         .map_err(|e| invalid(format!("proxy.trusted: {e}")))
 }
 
@@ -434,12 +439,26 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
         return Err(invalid("server.listen and ops.listen must differ"));
     }
 
-    if trusted_proxies(&config.proxy)?.trusts_every_address() {
+    let proxies = trusted_proxies(&config.proxy)?;
+    if config.proxy.client_cert && config.proxy.trusted.is_empty() {
+        return Err(invalid("proxy.client_cert requires proxy.trusted"));
+    }
+    if config.proxy.client_cert && proxies.trusts_every_address() {
+        return Err(invalid(
+            "proxy.client_cert cannot be used with a /0 range in proxy.trusted",
+        ));
+    }
+    if proxies.trusts_every_address() {
         tracing::warn!(
             "proxy.trusted contains a /0 range; any peer of that address family can set the client address"
         );
     }
 
+    if tls_client_auth_trust_anchors(&config.oauth)?.is_some() && !config.proxy.client_cert {
+        tracing::warn!(
+            "oauth.tls_client_auth_trust_anchors is set but proxy.client_cert is false; tls_client_auth is unavailable"
+        );
+    }
     oauth::validate_extension_points(&config.oauth)?;
     oauth::validate_signing(&config.signing)?;
     dpop_policy(&config.dpop)?;

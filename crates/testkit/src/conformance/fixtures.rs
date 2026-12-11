@@ -71,6 +71,7 @@ pub(super) fn client_record(id: &str) -> ClientRecord {
         require_signed_request_object: false,
         response_modes: None,
         authorization_signed_response_alg: SigningAlgorithm::Es256,
+        tls_client_auth_subject: None,
         security_profile: None,
         status: ClientStatus::Active,
         origin: ClientOrigin::Admin,

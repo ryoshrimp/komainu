@@ -332,3 +332,56 @@ fn max_duration_matches_the_application_limit() {
         komainu::application::ApplicationConfig::MAX_DURATION.whole_seconds() as u64
     );
 }
+
+fn load_in(jail: &Jail, file: &str) -> Result<Config, ConfigError> {
+    jail.create_file("komainu.toml", file).expect("write");
+    load_validated(jail)
+}
+
+#[test]
+fn tls_client_auth_trust_anchors_are_read() {
+    Jail::expect_with(|jail| {
+        let value = |path: &std::path::Path| {
+            EXAMPLE.replace(
+                "# tls_client_auth_trust_anchors = \"\"",
+                &format!("tls_client_auth_trust_anchors = \"{}\"", path.display()),
+            )
+        };
+        let missing = jail.directory().join("missing.pem");
+        let error = load_in(jail, &value(&missing))
+            .expect_err("rejected")
+            .to_string();
+        assert!(
+            error.contains("oauth.tls_client_auth_trust_anchors"),
+            "{error}"
+        );
+        let text = jail.directory().join("text.pem");
+        std::fs::write(&text, "not pem").expect("write");
+        let error = load_in(jail, &value(&text))
+            .expect_err("rejected")
+            .to_string();
+        assert!(
+            error.contains("oauth.tls_client_auth_trust_anchors"),
+            "{error}"
+        );
+        let pem = jail.directory().join("ca.pem");
+        let ca = komainu::jose::x509::test_util::TestCa::iaca(
+            komainu::jose::x509::test_util::TestCurve::P256,
+            time::OffsetDateTime::now_utc(),
+        );
+        std::fs::write(&pem, ca.certificate_pem()).expect("pem");
+        let config = load_in(jail, &value(&pem)).expect("valid");
+        assert!(
+            tls_client_auth_trust_anchors(&config.oauth)
+                .expect("read")
+                .is_some()
+        );
+        let none = load_in(jail, EXAMPLE).expect("valid");
+        assert!(
+            tls_client_auth_trust_anchors(&none.oauth)
+                .expect("read")
+                .is_none()
+        );
+        Ok(())
+    });
+}

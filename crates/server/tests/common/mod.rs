@@ -204,6 +204,21 @@ pub fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// Adds `[proxy]` with `client_cert = true` and `[oauth]` with the trust anchors of
+/// `tls_client_auth` to a configuration file that has neither section.
+pub fn append_mtls(config: &std::path::Path) {
+    use komainu_jose::x509::test_util::{TestCa, TestCurve};
+    let ca = TestCa::iaca(TestCurve::P256, time::OffsetDateTime::now_utc());
+    let anchors = config.with_file_name("client-anchors.pem");
+    std::fs::write(&anchors, ca.certificate_pem()).expect("write anchors");
+    let mut body = std::fs::read_to_string(config).expect("read config");
+    body.push_str(&format!(
+        "\n[proxy]\ntrusted = [\"10.0.0.0/8\"]\nclient_cert = true\n\n[oauth]\ntls_client_auth_trust_anchors = \"{}\"\n",
+        anchors.display()
+    ));
+    std::fs::write(config, body).expect("write config");
+}
+
 /// Adds `[signing]`, `[credential_keys]` and a `[credential_issuer]` with the configuration
 /// `pid` (SD-JWT VC) to a configuration file.
 pub fn append_issuer(config: &std::path::Path) {

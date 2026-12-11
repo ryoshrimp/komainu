@@ -313,6 +313,86 @@ async fn response_modes_and_authorization_signed_response_alg_round_trip() {
     }
 }
 
+#[tokio::test]
+async fn tls_client_auth_subject_is_stored_and_defaults_to_none() {
+    let db = start().await;
+    seed_client(&db, "plain").await;
+    let subjects = [
+        ("tls_client_auth_subject_dn", "CN=app,O=Example"),
+        ("tls_client_auth_san_dns", "app.example.com"),
+        ("tls_client_auth_san_uri", "spiffe://example.org/app"),
+        ("tls_client_auth_san_ip", "2001:db8::1"),
+        ("tls_client_auth_san_email", "app@example.com"),
+    ];
+    let mut uow = db.factory.begin().await.unwrap();
+    for (i, (member, value)) in subjects.iter().enumerate() {
+        let mut record = client_record(&format!("mtls{i}"));
+        record.auth_method = TokenEndpointAuthMethod::TlsClientAuth;
+        record.secret_hash = None;
+        record.tls_client_auth_subject = Some(TlsClientAuthSubject::new(member, value).unwrap());
+        uow.clients()
+            .insert(&Client::from_record(record))
+            .await
+            .unwrap();
+    }
+    uow.commit().await.unwrap();
+
+    let mut uow = db.factory.begin().await.unwrap();
+    for (i, (member, value)) in subjects.iter().enumerate() {
+        let client = uow
+            .clients()
+            .find(&cid(&format!("mtls{i}")))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            client.tls_client_auth_subject(),
+            Some(&TlsClientAuthSubject::new(member, value).unwrap())
+        );
+    }
+    let plain = uow.clients().find(&cid("plain")).await.unwrap().unwrap();
+    assert_eq!(plain.tls_client_auth_subject(), None);
+
+    // Update: switching to private_key_jwt drops the subject.
+    let mut client = uow.clients().find(&cid("mtls0")).await.unwrap().unwrap();
+    client
+        .update(
+            ClientUpdate {
+                auth_method: Some(TokenEndpointAuthMethod::PrivateKeyJwt),
+                keys: Some(ClientKeys::Jwks(
+                    JwksDocument::try_new("{\"keys\":[]}".to_owned()).unwrap(),
+                )),
+                ..Default::default()
+            },
+            time::OffsetDateTime::now_utc(),
+        )
+        .unwrap();
+    uow.clients().update(&client).await.unwrap();
+    let read = uow.clients().find(&cid("mtls0")).await.unwrap().unwrap();
+    assert_eq!(read.tls_client_auth_subject(), None);
+    uow.commit().await.unwrap();
+
+    // The pair CHECK: a kind without a value.
+    assert!(
+        sqlx::query(
+            "UPDATE clients SET tls_client_auth_subject_kind = 'san_dns' WHERE id = 'plain'"
+        )
+        .execute(&db.pool)
+        .await
+        .is_err()
+    );
+    // The kind CHECK: an unknown kind with a value.
+    assert!(
+        sqlx::query(
+            "UPDATE clients SET tls_client_auth_subject_kind = 'bogus', \
+             tls_client_auth_subject_value = 'x' WHERE id = 'plain'"
+        )
+        .execute(&db.pool)
+        .await
+        .is_err()
+    );
+}
+
 fn service(db: &TestDb) -> komainu_application::TokenService {
     service_with(db, ApplicationConfig::new("https://as.example.com"))
 }
@@ -411,6 +491,7 @@ fn ctx() -> RequestContext {
     RequestContext {
         request_id: "r".to_owned(),
         client_ip: None,
+        client_certificate: None,
     }
 }
 
@@ -552,6 +633,7 @@ async fn tokens_are_stored_hashed_only() {
                 require_signed_request_object: false,
                 response_modes: None,
                 authorization_signed_response_alg: SigningAlgorithm::Es256,
+                tls_client_auth_subject: None,
                 security_profile: None,
             },
         )

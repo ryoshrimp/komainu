@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -55,6 +56,12 @@ pub enum SecurityProfile {
 impl SecurityProfile {
     /// The authentication method of a FAPI client.
     pub const FAPI2_AUTH_METHOD: TokenEndpointAuthMethod = TokenEndpointAuthMethod::PrivateKeyJwt;
+    /// The authentication methods a FAPI client may use; `FAPI2_AUTH_METHOD` is the default.
+    pub const FAPI2_AUTH_METHODS: [TokenEndpointAuthMethod; 3] = [
+        TokenEndpointAuthMethod::PrivateKeyJwt,
+        TokenEndpointAuthMethod::TlsClientAuth,
+        TokenEndpointAuthMethod::SelfSignedTlsClientAuth,
+    ];
     /// `dpop_bound_access_tokens` of a FAPI client.
     pub const FAPI2_DPOP_BOUND_ACCESS_TOKENS: bool = true;
     /// `require_pushed_authorization_requests` of a FAPI client.
@@ -199,6 +206,10 @@ pub enum TokenEndpointAuthMethod {
     None,
     /// RFC 7523 §2.2.
     PrivateKeyJwt,
+    /// RFC 8705 §2.1: PKI mutual TLS.
+    TlsClientAuth,
+    /// RFC 8705 §2.2: self-signed certificate mutual TLS.
+    SelfSignedTlsClientAuth,
     /// A method added through `ExtensionClientAuth`.
     Extension(ExtensionName),
 }
@@ -210,6 +221,8 @@ impl TokenEndpointAuthMethod {
             Self::ClientSecretPost => "client_secret_post",
             Self::None => "none",
             Self::PrivateKeyJwt => "private_key_jwt",
+            Self::TlsClientAuth => "tls_client_auth",
+            Self::SelfSignedTlsClientAuth => "self_signed_tls_client_auth",
             Self::Extension(name) => name.as_str(),
         }
     }
@@ -237,9 +250,159 @@ impl FromStr for TokenEndpointAuthMethod {
             "client_secret_post" => Ok(Self::ClientSecretPost),
             "none" => Ok(Self::None),
             "private_key_jwt" => Ok(Self::PrivateKeyJwt),
+            "tls_client_auth" => Ok(Self::TlsClientAuth),
+            "self_signed_tls_client_auth" => Ok(Self::SelfSignedTlsClientAuth),
             _ => ExtensionName::new(s)
                 .map(Self::Extension)
                 .map_err(|_| DomainError::invalid("token_endpoint_auth_method", "unknown value")),
+        }
+    }
+}
+
+/// The certificate field a `tls_client_auth` client is identified by (RFC 8705 §2.1.2).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TlsClientAuthSubject {
+    /// `tls_client_auth_subject_dn`: the expected subject DN (RFC 4514 string).
+    SubjectDn(String),
+    /// `tls_client_auth_san_dns`: a dNSName SAN.
+    SanDns(String),
+    /// `tls_client_auth_san_uri`: a uniformResourceIdentifier SAN.
+    SanUri(String),
+    /// `tls_client_auth_san_ip`: an iPAddress SAN.
+    SanIp(IpAddr),
+    /// `tls_client_auth_san_email`: an rfc822Name SAN.
+    SanEmail(String),
+}
+
+impl TlsClientAuthSubject {
+    /// The client metadata member, such as `tls_client_auth_subject_dn`.
+    pub const MEMBERS: [&'static str; 5] = [
+        "tls_client_auth_subject_dn",
+        "tls_client_auth_san_dns",
+        "tls_client_auth_san_uri",
+        "tls_client_auth_san_ip",
+        "tls_client_auth_san_email",
+    ];
+
+    /// Builds one from a member name of `MEMBERS` and its value.
+    pub fn new(member: &str, value: &str) -> Result<Self, DomainError> {
+        let index = Self::MEMBERS
+            .iter()
+            .position(|m| *m == member)
+            .ok_or(DomainError::invalid(
+                "tls_client_auth_subject",
+                "unknown member",
+            ))?;
+        Self::build(index, value)
+    }
+
+    fn build(index: usize, value: &str) -> Result<Self, DomainError> {
+        let member = Self::MEMBERS[index];
+        let bad = |reason: &'static str| DomainError::InvalidValue {
+            field: member,
+            reason,
+        };
+        let printable = |v: &str| v.bytes().all(|b| (0x21..=0x7e).contains(&b));
+        match index {
+            0 => {
+                if value.is_empty() || value.len() > 1024 {
+                    return Err(bad("must be 1 to 1024 bytes"));
+                }
+                if value.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}') {
+                    return Err(bad("must not contain control characters"));
+                }
+                Ok(Self::SubjectDn(value.to_owned()))
+            }
+            1 => {
+                let label_ok = |l: &str| {
+                    (1..=63).contains(&l.len())
+                        && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                        && !l.starts_with('-')
+                        && !l.ends_with('-')
+                };
+                if value.is_empty()
+                    || value.len() > 253
+                    || !value.is_ascii()
+                    || !value.split('.').all(label_ok)
+                {
+                    return Err(bad("must be a DNS name without wildcard"));
+                }
+                Ok(Self::SanDns(value.to_owned()))
+            }
+            2 => {
+                let scheme_ok = value.split_once(':').is_some_and(|(scheme, _)| {
+                    let mut chars = scheme.chars();
+                    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+                        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+                });
+                if value.len() > 2048 || !printable(value) || !scheme_ok {
+                    return Err(bad("must be a URI"));
+                }
+                Ok(Self::SanUri(value.to_owned()))
+            }
+            3 => value
+                .parse::<IpAddr>()
+                .map(Self::SanIp)
+                .map_err(|_| bad("must be an IP address")),
+            _ => {
+                let mut parts = value.split('@');
+                let valid = value.len() <= 320
+                    && printable(value)
+                    && matches!(
+                        (parts.next(), parts.next(), parts.next()),
+                        (Some(l), Some(d), None) if !l.is_empty() && !d.is_empty()
+                    );
+                if !valid {
+                    return Err(bad("must be an email address"));
+                }
+                Ok(Self::SanEmail(value.to_owned()))
+            }
+        }
+    }
+
+    fn index(&self) -> usize {
+        match self {
+            Self::SubjectDn(_) => 0,
+            Self::SanDns(_) => 1,
+            Self::SanUri(_) => 2,
+            Self::SanIp(_) => 3,
+            Self::SanEmail(_) => 4,
+        }
+    }
+
+    /// The member name.
+    pub fn member(&self) -> &'static str {
+        Self::MEMBERS[self.index()]
+    }
+
+    /// The stored kind: "subject_dn", "san_dns", "san_uri", "san_ip", "san_email".
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::SubjectDn(_) => "subject_dn",
+            Self::SanDns(_) => "san_dns",
+            Self::SanUri(_) => "san_uri",
+            Self::SanIp(_) => "san_ip",
+            Self::SanEmail(_) => "san_email",
+        }
+    }
+
+    /// Builds one from a stored kind and value.
+    pub fn from_stored(kind: &str, value: &str) -> Result<Self, DomainError> {
+        let index = ["subject_dn", "san_dns", "san_uri", "san_ip", "san_email"]
+            .iter()
+            .position(|k| *k == kind)
+            .ok_or(DomainError::invalid(
+                "tls_client_auth_subject",
+                "unknown kind",
+            ))?;
+        Self::build(index, value)
+    }
+
+    /// The value as a string (an IP address in `IpAddr`'s `Display` form).
+    pub fn value(&self) -> String {
+        match self {
+            Self::SubjectDn(v) | Self::SanDns(v) | Self::SanUri(v) | Self::SanEmail(v) => v.clone(),
+            Self::SanIp(ip) => ip.to_string(),
         }
     }
 }
@@ -554,6 +717,8 @@ pub struct NewClient {
     pub response_modes: Option<Vec<ResponseMode>>,
     /// JARM §3 `authorization_signed_response_alg`.
     pub authorization_signed_response_alg: SigningAlgorithm,
+    /// How a `tls_client_auth` client is identified (RFC 8705 §2.1.2); `None` for other methods.
+    pub tls_client_auth_subject: Option<TlsClientAuthSubject>,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -586,7 +751,7 @@ pub struct ClientUpdate {
     pub introspection_signed_response_alg: Option<SigningAlgorithm>,
     /// `Some(Some(..))` replaces the introspection response encryption, `Some(None)` removes it.
     /// Removing it also removes the `keys` of a client whose authentication method has none of
-    /// its own (a secret-authenticated client); `private_key_jwt` and extension clients keep them.
+    /// its own (a secret-authenticated client); `private_key_jwt`, mutual TLS and extension clients keep them.
     pub introspection_encryption: Option<Option<JweSettings>>,
     /// `Some` replaces the resources an introspection client may introspect tokens for.
     pub introspection_resources: Option<Vec<ResourceUri>>,
@@ -603,6 +768,9 @@ pub struct ClientUpdate {
     pub response_modes: Option<Option<Vec<ResponseMode>>>,
     /// `Some` replaces the authorization response signing algorithm.
     pub authorization_signed_response_alg: Option<SigningAlgorithm>,
+    /// `Some` replaces the `tls_client_auth` subject. `None` keeps it while the method is
+    /// `tls_client_auth` and removes it otherwise.
+    pub tls_client_auth_subject: Option<TlsClientAuthSubject>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -648,6 +816,7 @@ pub struct Client {
     require_signed_request_object: bool,
     response_modes: Option<Vec<ResponseMode>>,
     authorization_signed_response_alg: SigningAlgorithm,
+    tls_client_auth_subject: Option<TlsClientAuthSubject>,
     status: ClientStatus,
     origin: ClientOrigin,
     registration_metadata: Option<RegistrationMetadata>,
@@ -699,6 +868,8 @@ pub struct ClientRecord {
     pub response_modes: Option<Vec<ResponseMode>>,
     /// JARM §3 `authorization_signed_response_alg`.
     pub authorization_signed_response_alg: SigningAlgorithm,
+    /// How a `tls_client_auth` client is identified (RFC 8705 §2.1.2); `None` for other methods.
+    pub tls_client_auth_subject: Option<TlsClientAuthSubject>,
     pub status: ClientStatus,
     pub origin: ClientOrigin,
     /// `Some` exactly when `origin` is `Dynamic` (enforced by storage, not by `from_record`).
@@ -807,6 +978,7 @@ impl Client {
             require_signed_request_object: new.require_signed_request_object,
             response_modes: new.response_modes,
             authorization_signed_response_alg: new.authorization_signed_response_alg,
+            tls_client_auth_subject: new.tls_client_auth_subject,
             status: ClientStatus::Active,
             origin,
             registration_metadata,
@@ -852,7 +1024,9 @@ impl Client {
             TokenEndpointAuthMethod::ClientSecretBasic
             | TokenEndpointAuthMethod::ClientSecretPost => 0,
             TokenEndpointAuthMethod::None => 1,
-            TokenEndpointAuthMethod::PrivateKeyJwt => 2,
+            TokenEndpointAuthMethod::PrivateKeyJwt
+            | TokenEndpointAuthMethod::TlsClientAuth
+            | TokenEndpointAuthMethod::SelfSignedTlsClientAuth => 2,
             TokenEndpointAuthMethod::Extension(_) => 3,
         };
         if family(&new.auth_method) != family(&self.auth_method) {
@@ -889,6 +1063,7 @@ impl Client {
             require_signed_request_object: new.require_signed_request_object,
             response_modes: new.response_modes,
             authorization_signed_response_alg: new.authorization_signed_response_alg,
+            tls_client_auth_subject: new.tls_client_auth_subject,
             status: self.status,
             origin: self.origin,
             registration_metadata: Some(registration.metadata),
@@ -959,6 +1134,7 @@ impl Client {
             require_signed_request_object: new.require_signed_request_object,
             response_modes: new.response_modes,
             authorization_signed_response_alg: new.authorization_signed_response_alg,
+            tls_client_auth_subject: new.tls_client_auth_subject,
             status: self.status,
             origin: self.origin,
             registration_metadata: None,
@@ -1050,10 +1226,32 @@ impl Client {
                 && matches!(self.auth_method, ClientSecretBasic | ClientSecretPost);
             let involves_jwt = *method == TokenEndpointAuthMethod::PrivateKeyJwt
                 || self.auth_method == TokenEndpointAuthMethod::PrivateKeyJwt;
-            if *method != self.auth_method && involves_jwt && !secret_pair {
+            let is_mtls = |m: &TokenEndpointAuthMethod| {
+                matches!(
+                    m,
+                    TokenEndpointAuthMethod::TlsClientAuth
+                        | TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+                )
+            };
+            if *method != self.auth_method
+                && involves_jwt
+                && !secret_pair
+                && !is_mtls(method)
+                && !is_mtls(&self.auth_method)
+            {
                 return Err(DomainError::invalid(
                     "auth_method",
                     "cannot switch between secret and private_key_jwt",
+                ));
+            }
+            let is_secret =
+                |m: &TokenEndpointAuthMethod| matches!(m, ClientSecretBasic | ClientSecretPost);
+            if (is_secret(method) && is_mtls(&self.auth_method))
+                || (is_mtls(method) && is_secret(&self.auth_method))
+            {
+                return Err(DomainError::invalid(
+                    "auth_method",
+                    "cannot switch between secret and mutual TLS methods",
                 ));
             }
         }
@@ -1064,12 +1262,15 @@ impl Client {
             && encryption.is_none()
             && !matches!(
                 self.auth_method,
-                TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
+                TokenEndpointAuthMethod::PrivateKeyJwt
+                    | TokenEndpointAuthMethod::TlsClientAuth
+                    | TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+                    | TokenEndpointAuthMethod::Extension(_)
             )
         {
             return Err(DomainError::invalid(
                 "keys",
-                "only private_key_jwt, extension and introspection-encrypting clients have keys",
+                "only private_key_jwt, mutual TLS, extension and introspection-encrypting clients have keys",
             ));
         }
         if encryption.is_some() && update.keys.is_none() && self.keys.is_none() {
@@ -1081,12 +1282,24 @@ impl Client {
         // Keys that were kept only for the introspection encryption go away with it.
         let auth_method_has_keys = matches!(
             update.auth_method.as_ref().unwrap_or(&self.auth_method),
-            TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
+            TokenEndpointAuthMethod::PrivateKeyJwt
+                | TokenEndpointAuthMethod::TlsClientAuth
+                | TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+                | TokenEndpointAuthMethod::Extension(_)
         );
         let keys_after_update = match update.keys {
             Some(keys) => Some(keys),
             None if encryption.is_none() && !auth_method_has_keys => None,
             None => self.keys.clone(),
+        };
+        let tls_client_auth_subject = match update.tls_client_auth_subject {
+            Some(subject) => Some(subject),
+            None if *update.auth_method.as_ref().unwrap_or(&self.auth_method)
+                == TokenEndpointAuthMethod::TlsClientAuth =>
+            {
+                self.tls_client_auth_subject.clone()
+            }
+            None => None,
         };
         let security_profile = update.security_profile.unwrap_or(self.security_profile);
         let fapi2 = security_profile == Some(SecurityProfile::Fapi2);
@@ -1174,6 +1387,7 @@ impl Client {
                     self.authorization_signed_response_alg
                 },
             ),
+            tls_client_auth_subject,
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1207,7 +1421,10 @@ impl Client {
         if self.client_type == ClientType::Public
             || matches!(
                 self.auth_method,
-                TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
+                TokenEndpointAuthMethod::PrivateKeyJwt
+                    | TokenEndpointAuthMethod::TlsClientAuth
+                    | TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+                    | TokenEndpointAuthMethod::Extension(_)
             )
         {
             return Err(DomainError::InvalidState("client has no secret"));
@@ -1409,6 +1626,10 @@ impl Client {
             .is_some_and(|modes| modes.iter().any(ResponseMode::is_jwt))
     }
 
+    pub fn tls_client_auth_subject(&self) -> Option<&TlsClientAuthSubject> {
+        self.tls_client_auth_subject.as_ref()
+    }
+
     pub fn security_profile(&self) -> Option<SecurityProfile> {
         self.security_profile
     }
@@ -1513,6 +1734,7 @@ impl Client {
             require_signed_request_object: self.require_signed_request_object,
             response_modes: self.response_modes.clone(),
             authorization_signed_response_alg: self.authorization_signed_response_alg,
+            tls_client_auth_subject: self.tls_client_auth_subject.clone(),
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1555,6 +1777,7 @@ impl Client {
             require_signed_request_object: record.require_signed_request_object,
             response_modes: record.response_modes,
             authorization_signed_response_alg: record.authorization_signed_response_alg,
+            tls_client_auth_subject: record.tls_client_auth_subject,
             status: record.status,
             origin: record.origin,
             registration_metadata: record.registration_metadata,
@@ -1689,6 +1912,17 @@ impl Client {
                 return Err(violation("response_modes must not contain duplicates"));
             }
         }
+        let is_tls_client_auth = self.auth_method == TokenEndpointAuthMethod::TlsClientAuth;
+        if is_tls_client_auth && self.tls_client_auth_subject.is_none() {
+            return Err(violation(
+                "tls_client_auth client requires a tls_client_auth subject",
+            ));
+        }
+        if !is_tls_client_auth && self.tls_client_auth_subject.is_some() {
+            return Err(violation(
+                "a tls_client_auth subject is only for tls_client_auth clients",
+            ));
+        }
         match self.client_type {
             ClientType::Confidential => match &self.auth_method {
                 TokenEndpointAuthMethod::ClientSecretBasic
@@ -1706,6 +1940,23 @@ impl Client {
                     }
                     if self.keys.is_none() {
                         return Err(violation("private_key_jwt client requires keys"));
+                    }
+                }
+                TokenEndpointAuthMethod::TlsClientAuth => {
+                    if self.secret_hash.is_some() {
+                        return Err(violation("tls_client_auth client must not have a secret"));
+                    }
+                }
+                TokenEndpointAuthMethod::SelfSignedTlsClientAuth => {
+                    if self.secret_hash.is_some() {
+                        return Err(violation(
+                            "self_signed_tls_client_auth client must not have a secret",
+                        ));
+                    }
+                    if self.keys.is_none() {
+                        return Err(violation(
+                            "self_signed_tls_client_auth client requires keys",
+                        ));
                     }
                 }
                 TokenEndpointAuthMethod::Extension(_) => {
@@ -1826,8 +2077,10 @@ impl Client {
             ));
         }
         if self.security_profile == Some(SecurityProfile::Fapi2) {
-            if self.auth_method != SecurityProfile::FAPI2_AUTH_METHOD {
-                return Err(violation("fapi2 client must use private_key_jwt"));
+            if !SecurityProfile::FAPI2_AUTH_METHODS.contains(&self.auth_method) {
+                return Err(violation(
+                    "fapi2 client must use private_key_jwt, tls_client_auth or self_signed_tls_client_auth",
+                ));
             }
             if self.dpop_bound_access_tokens != SecurityProfile::FAPI2_DPOP_BOUND_ACCESS_TOKENS {
                 return Err(violation("fapi2 client must have dpop_bound_access_tokens"));
@@ -1916,6 +2169,7 @@ mod tests {
             require_signed_request_object: false,
             response_modes: None,
             authorization_signed_response_alg: SigningAlgorithm::Es256,
+            tls_client_auth_subject: None,
         }
     }
 
@@ -3816,7 +4070,7 @@ mod tests {
                 n.auth_method = TokenEndpointAuthMethod::ClientSecretBasic;
                 n.keys = None;
             },
-            "fapi2 client must use private_key_jwt",
+            "fapi2 client must use private_key_jwt, tls_client_auth or self_signed_tls_client_auth",
         );
         violation(
             |n| {
@@ -3824,7 +4078,7 @@ mod tests {
                 n.auth_method = TokenEndpointAuthMethod::None;
                 n.keys = None;
             },
-            "fapi2 client must use private_key_jwt",
+            "fapi2 client must use private_key_jwt, tls_client_auth or self_signed_tls_client_auth",
         );
         violation(
             |n| n.dpop_bound_access_tokens = false,
@@ -4011,7 +4265,7 @@ mod tests {
         assert_eq!(
             secret_client.update(set(), now()),
             Err(DomainError::ClientInvariant(
-                "fapi2 client must use private_key_jwt"
+                "fapi2 client must use private_key_jwt, tls_client_auth or self_signed_tls_client_auth"
             ))
         );
         assert_eq!(secret_client.security_profile(), None);
@@ -4078,5 +4332,234 @@ mod tests {
             md.update(remove, now()),
             Err(DomainError::InvalidState(_))
         ));
+    }
+
+    // ---- mutual TLS (RFC 8705) ----
+
+    fn mtls_input(method: TokenEndpointAuthMethod) -> NewClient {
+        let mut new = jwt_client_input();
+        new.auth_method = method;
+        new.tls_client_auth_subject = None;
+        new
+    }
+
+    fn dn() -> TlsClientAuthSubject {
+        TlsClientAuthSubject::new("tls_client_auth_subject_dn", "CN=app,O=Example").unwrap()
+    }
+
+    #[test]
+    fn tls_client_auth_needs_a_subject_and_others_must_not_have_one() {
+        let mut new = mtls_input(TokenEndpointAuthMethod::TlsClientAuth);
+        assert_eq!(
+            Client::register(new.clone(), None, now()).unwrap_err(),
+            DomainError::ClientInvariant(
+                "tls_client_auth client requires a tls_client_auth subject"
+            )
+        );
+        new.tls_client_auth_subject = Some(dn());
+        let client = Client::register(new.clone(), None, now()).unwrap();
+        assert_eq!(client.tls_client_auth_subject(), Some(&dn()));
+        assert_eq!(
+            Client::from_record(client.to_record()).tls_client_auth_subject(),
+            Some(&dn())
+        );
+        // No keys is fine for tls_client_auth.
+        new.keys = None;
+        assert!(Client::register(new.clone(), None, now()).is_ok());
+        // A secret is not.
+        assert_eq!(
+            Client::register(new, Some(secret("x").hash()), now()).unwrap_err(),
+            DomainError::ClientInvariant("tls_client_auth client must not have a secret")
+        );
+        let mut pkjwt = jwt_client_input();
+        pkjwt.tls_client_auth_subject = Some(dn());
+        assert_eq!(
+            Client::register(pkjwt, None, now()).unwrap_err(),
+            DomainError::ClientInvariant(
+                "a tls_client_auth subject is only for tls_client_auth clients"
+            )
+        );
+    }
+
+    #[test]
+    fn self_signed_tls_client_auth_needs_keys() {
+        let mut new = mtls_input(TokenEndpointAuthMethod::SelfSignedTlsClientAuth);
+        assert!(Client::register(new.clone(), None, now()).is_ok());
+        new.keys = None;
+        assert_eq!(
+            Client::register(new, None, now()).unwrap_err(),
+            DomainError::ClientInvariant("self_signed_tls_client_auth client requires keys")
+        );
+    }
+
+    #[test]
+    fn fapi2_accepts_the_mutual_tls_methods() {
+        for method in [
+            TokenEndpointAuthMethod::TlsClientAuth,
+            TokenEndpointAuthMethod::SelfSignedTlsClientAuth,
+        ] {
+            let mut new = fapi2_input();
+            new.tls_client_auth_subject =
+                (method == TokenEndpointAuthMethod::TlsClientAuth).then(dn);
+            new.auth_method = method;
+            assert!(Client::register(new, None, now()).is_ok());
+        }
+    }
+
+    #[test]
+    fn update_to_and_from_tls_client_auth() {
+        let mut client = Client::register(jwt_client_input(), None, now()).unwrap();
+        client
+            .update(
+                ClientUpdate {
+                    auth_method: Some(TokenEndpointAuthMethod::TlsClientAuth),
+                    tls_client_auth_subject: Some(dn()),
+                    ..Default::default()
+                },
+                now(),
+            )
+            .unwrap();
+        assert_eq!(client.tls_client_auth_subject(), Some(&dn()));
+        // Unrelated updates keep the subject.
+        client
+            .update(
+                ClientUpdate {
+                    skip_consent: Some(true),
+                    ..Default::default()
+                },
+                now(),
+            )
+            .unwrap();
+        assert_eq!(client.tls_client_auth_subject(), Some(&dn()));
+        client
+            .update(
+                ClientUpdate {
+                    auth_method: Some(TokenEndpointAuthMethod::PrivateKeyJwt),
+                    ..Default::default()
+                },
+                now(),
+            )
+            .unwrap();
+        assert_eq!(client.tls_client_auth_subject(), None);
+
+        let mut basic = confidential();
+        let err = basic
+            .update(
+                ClientUpdate {
+                    auth_method: Some(TokenEndpointAuthMethod::TlsClientAuth),
+                    tls_client_auth_subject: Some(dn()),
+                    ..Default::default()
+                },
+                now(),
+            )
+            .unwrap_err();
+        assert_eq!(
+            err,
+            DomainError::invalid(
+                "auth_method",
+                "cannot switch between secret and mutual TLS methods"
+            )
+        );
+        let mut mtls = Client::register(
+            mtls_input(TokenEndpointAuthMethod::SelfSignedTlsClientAuth),
+            None,
+            now(),
+        )
+        .unwrap();
+        let to = |method| ClientUpdate {
+            auth_method: Some(method),
+            ..Default::default()
+        };
+        assert_eq!(
+            mtls.update(to(TokenEndpointAuthMethod::ClientSecretBasic), now())
+                .unwrap_err(),
+            DomainError::invalid(
+                "auth_method",
+                "cannot switch between secret and mutual TLS methods"
+            )
+        );
+        // none <-> mtls is an invariant violation (public clients use none only).
+        assert!(matches!(
+            mtls.update(to(TokenEndpointAuthMethod::None), now()),
+            Err(DomainError::ClientInvariant(_))
+        ));
+        let mut public = Client::register(new_client(ClientType::Public), None, now()).unwrap();
+        assert!(matches!(
+            public.update(to(TokenEndpointAuthMethod::SelfSignedTlsClientAuth), now()),
+            Err(DomainError::ClientInvariant(_))
+        ));
+        // pkjwt <-> self_signed and tls_client_auth <-> self_signed pass.
+        mtls.update(to(TokenEndpointAuthMethod::PrivateKeyJwt), now())
+            .unwrap();
+        mtls.update(to(TokenEndpointAuthMethod::SelfSignedTlsClientAuth), now())
+            .unwrap();
+        mtls.update(
+            ClientUpdate {
+                tls_client_auth_subject: Some(dn()),
+                ..to(TokenEndpointAuthMethod::TlsClientAuth)
+            },
+            now(),
+        )
+        .unwrap();
+        mtls.update(to(TokenEndpointAuthMethod::SelfSignedTlsClientAuth), now())
+            .unwrap();
+        assert_eq!(mtls.tls_client_auth_subject(), None);
+    }
+
+    #[test]
+    fn tls_client_auth_subject_values() {
+        let ok = [
+            ("tls_client_auth_subject_dn", "CN=a,O=b"),
+            ("tls_client_auth_san_dns", "app.example.com"),
+            ("tls_client_auth_san_uri", "spiffe://example.org/app"),
+            ("tls_client_auth_san_ip", "2001:db8::1"),
+            ("tls_client_auth_san_email", "app@example.com"),
+        ];
+        for (member, value) in ok {
+            let subject = TlsClientAuthSubject::new(member, value).unwrap();
+            assert_eq!(subject.member(), member);
+            assert_eq!(subject.value(), value);
+            assert_eq!(
+                TlsClientAuthSubject::from_stored(subject.kind(), &subject.value()),
+                Ok(subject)
+            );
+        }
+        let bad = [
+            ("tls_client_auth_subject_dn", ""),
+            ("tls_client_auth_subject_dn", "CN=a\nb"),
+            ("tls_client_auth_san_dns", "*.example.com"),
+            ("tls_client_auth_san_dns", "example.com."),
+            ("tls_client_auth_san_dns", "-a.example.com"),
+            ("tls_client_auth_san_dns", "a_b.example.com"),
+            ("tls_client_auth_san_uri", "no-scheme"),
+            ("tls_client_auth_san_uri", "1x://a"),
+            ("tls_client_auth_san_ip", "999.1.1.1"),
+            ("tls_client_auth_san_email", "a@@b"),
+            ("tls_client_auth_san_email", "@b"),
+            ("tls_client_auth_san_email", "a@"),
+            ("unknown", "x"),
+        ];
+        for (member, value) in bad {
+            assert!(
+                TlsClientAuthSubject::new(member, value).is_err(),
+                "{member} {value}"
+            );
+        }
+        assert!(
+            TlsClientAuthSubject::new("tls_client_auth_subject_dn", &"a".repeat(1025)).is_err()
+        );
+        assert!(TlsClientAuthSubject::from_stored("nope", "x").is_err());
+    }
+
+    #[test]
+    fn mutual_tls_method_names_parse() {
+        assert_eq!(
+            "tls_client_auth".parse::<TokenEndpointAuthMethod>(),
+            Ok(TokenEndpointAuthMethod::TlsClientAuth)
+        );
+        assert_eq!(
+            TokenEndpointAuthMethod::parse_builtin("self_signed_tls_client_auth"),
+            Ok(TokenEndpointAuthMethod::SelfSignedTlsClientAuth)
+        );
     }
 }

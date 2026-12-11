@@ -204,6 +204,10 @@ impl Settings {
             .with_require_signed_request_object(oauth.require_signed_request_object)
             .with_login_session_ttl(secs(session.ttl_secs))
             .with_require_state(oauth.require_state)
+            .with_client_certificates(proxy.client_cert)
+            .with_tls_client_auth_trust_anchors(crate::config::tls_client_auth_trust_anchors(
+                &oauth,
+            )?)
             .with_allow_public_clients(clients.allow_public)
             .with_allow_private_use_redirect_schemes(clients.allow_private_use_redirect_schemes)
             .with_scopes(scopes)
@@ -373,6 +377,7 @@ pub fn background_context() -> RequestContext {
     RequestContext {
         request_id: new_uuid_v7(&SystemClock, &OsSecureRandom).to_string(),
         client_ip: None,
+        client_certificate: None,
     }
 }
 
@@ -444,6 +449,36 @@ mod tests {
             some.application.refresh_token_max_lifetime,
             Some(time::Duration::seconds(3_888_000))
         );
+    }
+
+    #[test]
+    fn client_certificate_settings_reach_the_application() {
+        Jail::expect_with(|jail| {
+            let pem = jail.directory().join("ca.pem");
+            let ca = komainu::jose::x509::test_util::TestCa::iaca(
+                komainu::jose::x509::test_util::TestCurve::P256,
+                time::OffsetDateTime::now_utc(),
+            );
+            std::fs::write(&pem, ca.certificate_pem()).expect("pem");
+            let file = EXAMPLE
+                .replace("trusted = []", "trusted = [\"10.0.0.0/8\"]")
+                .replace("client_cert = false", "client_cert = true")
+                .replace(
+                    "# tls_client_auth_trust_anchors = \"\"",
+                    &format!("tls_client_auth_trust_anchors = \"{}\"", pem.display()),
+                );
+            jail.create_file("komainu.toml", &file)?;
+            let mut config = config::load(None).expect("load");
+            config::validate(&mut config).expect("validate");
+            let set = Settings::from_config(config).expect("settings");
+            assert!(set.application.client_certificates);
+            assert!(set.application.tls_client_auth_trust_anchors.is_some());
+            assert!(set.http.trusted_proxies().client_certificates());
+            Ok(())
+        });
+        let default = settings("", "").expect("ok");
+        assert!(!default.application.client_certificates);
+        assert!(default.application.tls_client_auth_trust_anchors.is_none());
     }
 
     #[test]

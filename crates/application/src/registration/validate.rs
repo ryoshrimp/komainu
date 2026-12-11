@@ -7,7 +7,7 @@ use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
     ClientType, DomainError, GrantType, HttpsUrl, JwksDocument, JwksUri, NewClient, RedirectUri,
     RegistrationMetadata, ResponseMode, ScopeSet, ScopeToken, SecurityProfile, SigningAlgorithm,
-    TokenEndpointAuthMethod,
+    TlsClientAuthSubject, TokenEndpointAuthMethod,
 };
 use serde_json::Value;
 
@@ -204,6 +204,26 @@ pub(super) fn validate(
         ));
     }
 
+    if auth_method == TokenEndpointAuthMethod::SelfSignedTlsClientAuth && keys.is_none() {
+        return Err(RegistrationError::metadata(
+            "self_signed_tls_client_auth requires jwks or jwks_uri",
+        ));
+    }
+
+    let mut subjects = Vec::new();
+    for member in TlsClientAuthSubject::MEMBERS {
+        if let Some(value) = string(members, member)? {
+            subjects.push(TlsClientAuthSubject::new(member, &value).map_err(domain_error)?);
+        }
+    }
+    if subjects.len() > 1 {
+        return Err(RegistrationError::metadata(format!(
+            "only one of {} is allowed",
+            TlsClientAuthSubject::MEMBERS.join(", ")
+        )));
+    }
+    let tls_client_auth_subject = subjects.pop();
+
     let (name_column, metadata) = display_metadata(members, id.as_inner().to_string())?;
 
     let new = NewClient {
@@ -245,6 +265,7 @@ pub(super) fn validate(
         require_signed_request_object,
         response_modes,
         authorization_signed_response_alg,
+        tls_client_auth_subject,
     };
     Ok((new, metadata))
 }

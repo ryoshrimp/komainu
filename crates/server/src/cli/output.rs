@@ -1,5 +1,7 @@
 //! Rendering of views as text or JSON.
 
+use std::collections::BTreeMap;
+
 use clap::ValueEnum;
 use komainu::application::{
     ClientView, InitialAccessTokenView, IssuedInitialAccessToken, IssuerView, ResourceServerView,
@@ -109,6 +111,8 @@ struct ClientJson<'a> {
     require_signed_request_object: bool,
     response_modes: Option<Vec<&'static str>>,
     authorization_signed_response_alg: &'static str,
+    #[serde(flatten)]
+    tls_client_auth_subject: Option<BTreeMap<&'static str, String>>,
     security_profile: Option<&'static str>,
     keys: Option<KeysJson>,
     active: bool,
@@ -170,6 +174,10 @@ impl<'a> ClientJson<'a> {
                 .as_ref()
                 .map(|modes| modes.iter().map(|m| m.as_str()).collect()),
             authorization_signed_response_alg: view.authorization_signed_response_alg.as_str(),
+            tls_client_auth_subject: view
+                .tls_client_auth_subject
+                .as_ref()
+                .map(|s| BTreeMap::from([(s.member(), s.value())])),
             security_profile: view.security_profile.map(|p| p.as_str()),
             keys: view.keys.as_ref().map(KeysJson::new),
             active: view.active,
@@ -447,6 +455,9 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
                 "require_signed_request_object: {}",
                 view.require_signed_request_object
             );
+            if let Some(subject) = &view.tls_client_auth_subject {
+                println!("{}: {}", subject.member(), subject.value());
+            }
             println!(
                 "response_modes: {}",
                 join(

@@ -58,6 +58,10 @@ const ja: Record<string, string> = {
   // docs/security/fapi2-security-profile.md
   'Per-client profile': 'クライアント単位のプロファイル',
   'Mutual TLS': 'mTLS（相互 TLS）',
+
+  // docs/security/rfc8705.md
+  'Receiving the certificate': '証明書の受け取り',
+  'Certificate checks': '証明書の検査',
   HAIP: 'HAIP',
 
   // docs/security/mcp-authorization.md

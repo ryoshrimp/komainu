@@ -12,7 +12,7 @@ use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
     ClientOrigin, ClientType, ClientUpdate, GrantType, JweSettings, NewClient, NewPassword,
     OpaqueToken, Origin, RedirectUri, ResourceUri, RevocationReason, ScopeSet, SecurityProfile,
-    SigningAlgorithm, TokenEndpointAuthMethod, User, UserId, Username,
+    SigningAlgorithm, TlsClientAuthSubject, TokenEndpointAuthMethod, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -71,6 +71,9 @@ pub struct RegisterClient {
     pub response_modes: Option<Vec<komainu_domain::ResponseMode>>,
     /// JARM §3. Must be enabled by `[signing]` when `response_modes` names `jwt`.
     pub authorization_signed_response_alg: SigningAlgorithm,
+    /// The certificate field a `tls_client_auth` client is identified by. Required for
+    /// `tls_client_auth` and forbidden otherwise.
+    pub tls_client_auth_subject: Option<TlsClientAuthSubject>,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -105,6 +108,7 @@ pub struct ClientView {
     pub require_signed_request_object: bool,
     pub response_modes: Option<Vec<komainu_domain::ResponseMode>>,
     pub authorization_signed_response_alg: SigningAlgorithm,
+    pub tls_client_auth_subject: Option<TlsClientAuthSubject>,
     pub active: bool,
     pub origin: ClientOrigin,
     /// Set once the client is logically deleted.
@@ -150,6 +154,7 @@ impl ClientView {
             require_signed_request_object: client.require_signed_request_object(),
             response_modes: client.response_modes().map(<[_]>::to_vec),
             authorization_signed_response_alg: client.authorization_signed_response_alg(),
+            tls_client_auth_subject: client.tls_client_auth_subject().cloned(),
             active: client.is_active(),
             origin: client.origin(),
             deleted_at: client.deleted_at(),
@@ -461,6 +466,7 @@ impl AdminService {
             input.keys.as_ref(),
             input.introspection_encryption,
         )?;
+        checks::check_tls_client_auth_subject(input.tls_client_auth_subject.as_ref())?;
         let secret = matches!(
             input.auth_method,
             TokenEndpointAuthMethod::ClientSecretBasic | TokenEndpointAuthMethod::ClientSecretPost
@@ -500,6 +506,7 @@ impl AdminService {
                 require_signed_request_object: input.require_signed_request_object,
                 response_modes: input.response_modes,
                 authorization_signed_response_alg: input.authorization_signed_response_alg,
+                tls_client_auth_subject: input.tls_client_auth_subject,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),
@@ -543,8 +550,10 @@ impl AdminService {
         let mut uow = deps.store.begin().await?;
         let mut client = Self::load_client_for_edit(uow.as_mut(), id).await?;
         let checks_redirects = update.redirect_uris.is_some();
-        let rechecks_keys =
-            update.keys.is_some() || matches!(update.introspection_encryption, Some(Some(_)));
+        let rechecks_keys = update.keys.is_some()
+            || update.auth_method.is_some()
+            || matches!(update.introspection_encryption, Some(Some(_)));
+        let checks_subject = update.tls_client_auth_subject.is_some();
         client.update(update, deps.clock.now())?;
         if rechecks_keys {
             checks::check_keys(
@@ -553,6 +562,9 @@ impl AdminService {
                 client.keys(),
                 client.introspection_encryption(),
             )?;
+        }
+        if checks_subject {
+            checks::check_tls_client_auth_subject(client.tls_client_auth_subject())?;
         }
         if checks_redirects {
             let grants: Vec<GrantType> = client.grant_types().iter().cloned().collect();

@@ -615,6 +615,7 @@ mod keys {
             require_signed_request_object: false,
             response_modes: None,
             authorization_signed_response_alg: SigningAlgorithm::Es256,
+            tls_client_auth_subject: None,
             access_token_signing_alg: SigningAlgorithm::Es256,
             introspection_signed_response_alg: SigningAlgorithm::Es256,
             security_profile: Some(SecurityProfile::Fapi2),
@@ -1694,4 +1695,137 @@ fn clients_with_disabled_authorization_response_alg_lists_declared_jwt_clients()
             ("c-rs".to_owned(), SigningAlgorithm::Rs256)
         ]
     );
+}
+
+mod mtls {
+    use super::*;
+    use komainu_application::RegisterClient;
+    use komainu_domain::{ClientKeys, JwksDocument, TlsClientAuthSubject};
+
+    fn tls_input(subject: &str) -> RegisterClient {
+        RegisterClient {
+            auth_method: TokenEndpointAuthMethod::TlsClientAuth,
+            tls_client_auth_subject: Some(
+                TlsClientAuthSubject::new("tls_client_auth_san_dns", subject).unwrap(),
+            ),
+            ..confidential(&ALL_GRANTS)
+        }
+    }
+
+    fn self_signed_input(jwks: String) -> RegisterClient {
+        RegisterClient {
+            auth_method: TokenEndpointAuthMethod::SelfSignedTlsClientAuth,
+            keys: Some(ClientKeys::Jwks(JwksDocument::try_new(jwks).unwrap())),
+            ..confidential(&ALL_GRANTS)
+        }
+    }
+
+    fn disabled(err: AdminError, method: TokenEndpointAuthMethod) -> bool {
+        matches!(err, AdminError::AuthMethodDisabled(m) if m == method)
+    }
+
+    #[test]
+    fn tls_client_auth_is_registered_and_read_back() {
+        let fx = Fixture::with_config(mtls_config());
+        let registered = block_on(
+            fx.admin
+                .register_client(&ctx(), tls_input("client.example.com")),
+        )
+        .unwrap();
+        assert!(registered.secret.is_none());
+        assert_eq!(
+            registered.client.tls_client_auth_subject,
+            Some(TlsClientAuthSubject::SanDns(
+                "client.example.com".to_owned()
+            ))
+        );
+        let view = block_on(fx.admin.get_client(&ctx(), &registered.client.id)).unwrap();
+        assert_eq!(
+            view.tls_client_auth_subject,
+            registered.client.tls_client_auth_subject
+        );
+    }
+
+    #[test]
+    fn methods_the_configuration_cannot_use_are_refused() {
+        let no_anchors = Fixture::with_config(config().with_client_certificates(true));
+        let err = block_on(
+            no_anchors
+                .admin
+                .register_client(&ctx(), tls_input("a.example")),
+        )
+        .unwrap_err();
+        assert!(disabled(err, TokenEndpointAuthMethod::TlsClientAuth));
+        // Self-signed needs no anchors.
+        block_on(
+            no_anchors
+                .admin
+                .register_client(&ctx(), self_signed_input(jwks_with_x5c())),
+        )
+        .unwrap();
+
+        let off = Fixture::with_config(mtls_config().with_client_certificates(false));
+        let err = block_on(off.admin.register_client(&ctx(), tls_input("a.example"))).unwrap_err();
+        assert!(disabled(err, TokenEndpointAuthMethod::TlsClientAuth));
+        let err = block_on(
+            off.admin
+                .register_client(&ctx(), self_signed_input(jwks_with_x5c())),
+        )
+        .unwrap_err();
+        assert!(disabled(
+            err,
+            TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+        ));
+    }
+
+    #[test]
+    fn a_subject_dn_must_be_an_rfc_4514_name() {
+        let fx = Fixture::with_config(mtls_config());
+        let input = RegisterClient {
+            tls_client_auth_subject: Some(
+                TlsClientAuthSubject::new("tls_client_auth_subject_dn", "CN").unwrap(),
+            ),
+            ..tls_input("unused.example")
+        };
+        let err = block_on(fx.admin.register_client(&ctx(), input)).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                AdminError::Invalid(DomainError::InvalidValue {
+                    field: "tls_client_auth_subject_dn",
+                    ..
+                })
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn self_signed_needs_a_key_with_x5c() {
+        let fx = Fixture::with_config(mtls_config());
+        let key = key_with_kid("k1");
+        let err = block_on(
+            fx.admin
+                .register_client(&ctx(), self_signed_input(jwks_json(&[&key]))),
+        )
+        .unwrap_err();
+        assert!(matches!(err, AdminError::InvalidJwks(_)), "{err:?}");
+    }
+
+    #[test]
+    fn changing_only_the_method_rechecks_the_keys() {
+        let fx = Fixture::with_config(mtls_config());
+        let key = key_with_kid("k1");
+        let id = register_private_key_jwt(&fx, jwks_keys(&[&key]));
+        let err = block_on(fx.admin.update_client(
+            &ctx(),
+            &id,
+            ClientUpdate {
+                auth_method: Some(TokenEndpointAuthMethod::SelfSignedTlsClientAuth),
+                ..ClientUpdate::default()
+            },
+        ))
+        .unwrap_err();
+        assert!(matches!(err, AdminError::InvalidJwks(_)), "{err:?}");
+    }
 }

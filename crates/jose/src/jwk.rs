@@ -208,6 +208,7 @@ impl Serialize for VerifyingKey {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JwkSet {
     keys: Vec<VerifyingKey>,
+    certificates: Vec<Vec<u8>>,
 }
 
 impl JwkSet {
@@ -220,12 +221,21 @@ impl JwkSet {
                 return Err(JoseError::InvalidKey("duplicate kid"));
             }
         }
-        Ok(Self { keys })
+        Ok(Self {
+            keys,
+            certificates: Vec::new(),
+        })
     }
 
     /// The keys, in order.
     pub fn keys(&self) -> &[VerifyingKey] {
         &self.keys
+    }
+
+    /// The DER of the first `x5c` entry of each member key that has one, in member order.
+    /// Only keys that are kept in `keys()` are considered.
+    pub fn certificates(&self) -> &[Vec<u8>] {
+        &self.certificates
     }
 
     /// The key with this kid.
@@ -240,15 +250,19 @@ impl JwkSet {
             return Err(JoseError::Malformed("jwks: keys"));
         };
         let mut keys = Vec::new();
+        let mut certificates = Vec::new();
         for item in items {
             let Value::Object(item) = item else {
                 return Err(JoseError::Malformed("jwks: keys"));
             };
             if let Some(key) = Self::read_member(item)? {
                 keys.push(key);
+                certificates.extend(first_x5c(item));
             }
         }
-        Self::new(keys)
+        let mut set = Self::new(keys)?;
+        set.certificates = certificates;
+        Ok(set)
     }
 
     /// `None` means the member is skipped.
@@ -278,6 +292,23 @@ impl JwkSet {
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()
     }
+}
+
+/// The first `x5c` entry as DER. `None` unless `x5c` is a non-empty array whose first entry is
+/// a string in standard base64 with padding (RFC 7517 §4.7) that is not empty once decoded, and
+/// every entry is a string.
+fn first_x5c(item: &Map<String, Value>) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let Some(Value::Array(chain)) = item.get("x5c") else {
+        return None;
+    };
+    if !chain.iter().all(Value::is_string) {
+        return None;
+    }
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(chain.first()?.as_str()?)
+        .ok()?;
+    (!der.is_empty()).then_some(der)
 }
 
 impl Serialize for JwkSet {
@@ -682,6 +713,47 @@ mod tests {
         // Good keys survive next to skipped ones.
         let mixed = set_json(&[skipped[0].clone(), rsa().with_kid(kid("a")).to_jwk()]);
         assert_eq!(JwkSet::from_json(&mixed).unwrap().keys().len(), 1);
+    }
+
+    #[test]
+    fn set_collects_first_x5c_of_kept_keys() {
+        let x5c = |value: Value| set_member("x5c", value);
+        let json = set_json(&[
+            jwk_with(&rsa(), x5c(serde_json::json!(["AQID", "BAUG"]))),
+            rsa().to_jwk(),
+            jwk_with(&ec(), x5c(serde_json::json!(["BAUG"]))),
+            // Skipped keys do not count.
+            jwk_with(&ec(), |m| {
+                m.insert("use".to_owned(), "enc".into());
+                m.insert("x5c".to_owned(), serde_json::json!(["AQID"]));
+            }),
+        ]);
+        let set = JwkSet::from_json(&json).unwrap();
+        assert_eq!(set.keys().len(), 3);
+        assert_eq!(set.certificates(), [vec![1, 2, 3], vec![4, 5, 6]]);
+        assert!(JwkSet::default().certificates().is_empty());
+        assert!(JwkSet::new(vec![rsa()]).unwrap().certificates().is_empty());
+        assert_ne!(
+            set,
+            JwkSet::from_json(&set_json(&[rsa().to_jwk()])).unwrap()
+        );
+        // `x5c` is not written.
+        assert!(!set.to_json().contains("x5c"));
+
+        for bad in [
+            serde_json::json!([1]),
+            serde_json::json!([]),
+            serde_json::json!(["!!"]),
+            serde_json::json!(["AQI"]),
+            serde_json::json!("AQID"),
+            serde_json::json!(["AQID", 1]),
+            serde_json::json!([""]),
+        ] {
+            let json = set_json(&[jwk_with(&rsa(), x5c(bad.clone()))]);
+            let set = JwkSet::from_json(&json).unwrap();
+            assert_eq!(set.keys().len(), 1, "{bad}");
+            assert!(set.certificates().is_empty(), "{bad}");
+        }
     }
 
     #[test]

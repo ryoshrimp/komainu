@@ -101,6 +101,7 @@ mod flow {
         RequestContext {
             request_id: "test".to_owned(),
             client_ip: None,
+            client_certificate: None,
         }
     }
 
@@ -135,6 +136,7 @@ mod flow {
                     require_signed_request_object: false,
                     response_modes: None,
                     authorization_signed_response_alg: SigningAlgorithm::Es256,
+                    tls_client_auth_subject: None,
                     security_profile: None,
                 },
             )
@@ -447,6 +449,32 @@ mod flow {
         let served: serde_json::Value = serde_json::from_slice(reply.body.as_bytes()).unwrap();
         assert_eq!(served, serde_json::to_value(komainu.metadata()).unwrap());
         assert_eq!(served["issuer"], BASE);
+    }
+
+    #[tokio::test]
+    async fn trusted_proxies_switch_overrides_application_client_certificates() {
+        let methods = |komainu: &Komainu| {
+            serde_json::to_value(komainu.metadata()).unwrap()["token_endpoint_auth_methods_supported"]
+                .to_string()
+        };
+        let proxies = komainu::http::TrustedProxies::new(
+            ["10.0.0.0/8"],
+            komainu::http::ClientIpHeader::default(),
+        )
+        .unwrap();
+        let on = HttpConfig::new(BASE)
+            .unwrap()
+            .with_trusted_proxies(proxies.clone().with_client_certificates(true));
+        let komainu = builder().http_config(on).build().unwrap();
+        assert!(methods(&komainu).contains("self_signed_tls_client_auth"));
+        // The HTTP side wins even when the application configuration says otherwise.
+        let off = HttpConfig::new(BASE).unwrap().with_trusted_proxies(proxies);
+        let komainu = builder()
+            .application_config(config().with_client_certificates(true))
+            .http_config(off)
+            .build()
+            .unwrap();
+        assert!(!methods(&komainu).contains("self_signed_tls_client_auth"));
     }
 
     #[tokio::test]

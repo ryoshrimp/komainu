@@ -302,6 +302,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0032_signed_authorization_response.sql").into_sql_str(),
         false,
     );
+    let client_tls_client_auth = Migration::new(
+        33,
+        Cow::Borrowed("client_tls_client_auth"),
+        MigrationType::Simple,
+        include_str!("../migrations/0033_client_tls_client_auth.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -335,6 +342,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         client_require_signed_request_object,
         client_authorization_response,
         signed_authorization_response,
+        client_tls_client_auth,
     ])
     .run(pool)
     .await

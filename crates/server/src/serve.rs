@@ -212,7 +212,9 @@ pub(crate) async fn run_serve(
         })?;
         // The body limit of these routes is set by the issuer router (`DefaultBodyLimit` of
         // 256 KiB and the `MAX_REQUEST_BYTES` of komainu-vci), not by the layers of the AS router.
-        router = router.merge(built.router);
+        router = router.merge(built.router.layer(axum::middleware::from_fn(
+            komainu::http::strip_client_certificate_headers,
+        )));
         issuance_store = built.issuance_store;
         offer_store = Some(built.offer_store);
     }

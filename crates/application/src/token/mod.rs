@@ -5,6 +5,7 @@ mod auth;
 mod error;
 mod extension;
 mod grant;
+mod mtls;
 mod request;
 mod target;
 
@@ -153,9 +154,14 @@ impl From<StoreError> for AssertionRejected {
 
 /// The audit reason of a failed `jwks_uri` resolution.
 fn key_failure(error: KeyResolveError) -> AssertionRejected {
+    key_failure_reason(&error).into()
+}
+
+/// The audit reason name of a failed `jwks_uri` resolution.
+fn key_failure_reason(error: &KeyResolveError) -> &'static str {
     match error {
-        KeyResolveError::InvalidJwks => "invalid_jwks".into(),
-        KeyResolveError::Fetch(_) | KeyResolveError::RefetchTooSoon => "key_fetch_failed".into(),
+        KeyResolveError::InvalidJwks => "invalid_jwks",
+        KeyResolveError::Fetch(_) | KeyResolveError::RefetchTooSoon => "key_fetch_failed",
     }
 }
 
@@ -841,12 +847,17 @@ impl TokenService {
                 .authenticate_extension(ctx, presented, endpoint, dpop_jkt)
                 .await;
         }
-        let Some(method) = presented_method(auth) else {
+        let Some(mut method) = presented_method(auth) else {
             self.fail_authentication(ctx, "missing", None, None).await?;
             return Err(TokenError::InvalidClient {
                 basic_attempted: false,
             });
         };
+        if let ClientAuthentication::PublicId { client_id } = auth {
+            // A client id alone is also how a mutual TLS client presents itself: its
+            // registered method decides.
+            method = self.registered_certificate_method(client_id).await?;
+        }
         let Some(handler) = self.auth_methods.find(&method) else {
             let presented = match auth {
                 ClientAuthentication::Basic { client_id, .. }
@@ -866,6 +877,33 @@ impl TokenService {
             uow,
             client,
             instance_key: None,
+        })
+    }
+
+    /// `none`, unless the client is registered with a mutual TLS method (RFC 8705 §2).
+    async fn registered_certificate_method(
+        &self,
+        client_id: &str,
+    ) -> Result<TokenEndpointAuthMethod, StoreError> {
+        let Ok(id) = ClientId::try_new(client_id.to_owned()) else {
+            return Ok(TokenEndpointAuthMethod::None);
+        };
+        if id.is_metadata_document_url() {
+            return Ok(TokenEndpointAuthMethod::None);
+        }
+        // Read only: dropped (rolled back) right away.
+        let mut uow = self.deps.store.begin().await?;
+        Ok(match uow.clients().find(&id).await? {
+            Some(client)
+                if matches!(
+                    client.auth_method(),
+                    TokenEndpointAuthMethod::TlsClientAuth
+                        | TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+                ) =>
+            {
+                client.auth_method()
+            }
+            _ => TokenEndpointAuthMethod::None,
         })
     }
 

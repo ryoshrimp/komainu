@@ -109,6 +109,7 @@ async fn register_wallet(komainu: &Komainu, method: TokenEndpointAuthMethod) {
             &RequestContext {
                 request_id: "t".to_owned(),
                 client_ip: None,
+                client_certificate: None,
             },
             RegisterClient {
                 client_id: Some(ClientId::try_new(WALLET.to_owned()).unwrap()),
@@ -140,6 +141,7 @@ async fn register_wallet(komainu: &Komainu, method: TokenEndpointAuthMethod) {
                 require_signed_request_object: false,
                 response_modes: None,
                 authorization_signed_response_alg: SigningAlgorithm::Es256,
+                tls_client_auth_subject: None,
                 security_profile: None,
             },
         )

@@ -155,6 +155,7 @@ pub fn ctx() -> RequestContext {
     RequestContext {
         request_id: "test".to_owned(),
         client_ip: None,
+        client_certificate: None,
     }
 }
 
@@ -185,6 +186,7 @@ pub fn confidential(grants: &[GrantType]) -> RegisterClient {
         require_signed_request_object: false,
         response_modes: None,
         authorization_signed_response_alg: SigningAlgorithm::Es256,
+        tls_client_auth_subject: None,
         security_profile: None,
     }
 }

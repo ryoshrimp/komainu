@@ -182,6 +182,14 @@ Grants and endpoints:
   (RS256 or ES256) with its private key, and komainu verifies it with the public keys registered
   for the client, either as an inline JWK Set (`--jwks-file`) or as a `jwks_uri` that komainu
   fetches and caches (`--jwks-uri`). Used on `/token`, `/revoke` and `/introspect`
+- Client authentication with a TLS client certificate
+  ([RFC 8705](https://www.rfc-editor.org/rfc/rfc8705) §2): `tls_client_auth` (the certificate chain
+  is checked against the CAs in `oauth.tls_client_auth_trust_anchors`, and its subject DN or SAN
+  must match the one registered) and `self_signed_tls_client_auth` (the certificate must be one of
+  the `x5c` certificates in the client's `jwks` or `jwks_uri`). A reverse proxy that terminates TLS
+  forwards the certificate in the RFC 9440 `Client-Cert` header (`[proxy] client_cert`).
+  Certificate-bound access tokens (§3) are not supported yet. See
+  [docs/security/rfc8705.md](docs/security/rfc8705.md)
 - Wallet Attestation client authentication
   ([draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-attestation-based-client-auth-12),
   HAIP 1.0 §4.4.1): a wallet authenticates with an attestation signed by its wallet provider and a
@@ -199,7 +207,8 @@ Grants and endpoints:
 - [FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html)
   (authorization server): a checklist of the requirements of §5.3.2 and §5.4, with the status of each.
   Most are met as shipped; the others are met by registering the client (DPoP-bound tokens, PAR,
-  `private_key_jwt`) and by server settings (lifetimes, TLS). A client with
+  `private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`) and by server settings
+  (lifetimes, TLS). A client with
   `security_profile = "fapi2"` (FAPI mode) gets the client-side constraints and the lifetimes at
   once. See
   [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md)
@@ -385,6 +394,10 @@ komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--dpop-bound-access-tokens true|false] [--security-profile fapi2]
 komainu client create --name NAME --auth-method private_key_jwt --grant-type client_credentials
                       (--jwks-file PATH | --jwks-uri URL) [--scope "a b"]
+komainu client create --name NAME --auth-method tls_client_auth --grant-type client_credentials
+                      (--tls-client-auth-subject-dn DN | --tls-client-auth-san-dns NAME |
+                       --tls-client-auth-san-uri URI | --tls-client-auth-san-ip IP |
+                       --tls-client-auth-san-email EMAIL)
 komainu client create --name NAME --auth-method client_secret_basic --grant-type client_credentials
                       --introspection-allowed --introspection-resource URI (--jwks-file PATH | --jwks-uri URL)
                       --introspection-encrypted-response-alg ALG --introspection-encrypted-response-enc ENC

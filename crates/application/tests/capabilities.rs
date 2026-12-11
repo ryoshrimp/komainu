@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Fixture, caps_of, config};
+use common::{Fixture, caps_of, config, mtls_config};
 use komainu_application::{ApplicationConfig, ResponseMode, ResponseType, ServerCapabilities};
 use komainu_domain::{CodeChallengeMethod, GrantType, TokenEndpointAuthMethod};
 
@@ -169,4 +169,46 @@ fn authorization_details_types_are_the_ones_of_the_policy() {
     let policy = ConfiguredAuthorizationDetailsPolicy::new(vec![definition("c")]);
     let caps = ServerCapabilities::new(&cfg, &policy);
     assert_eq!(caps.authorization_details_types, ["c"]);
+}
+
+#[test]
+fn mutual_tls_methods_follow_certificates_and_anchors() {
+    use TokenEndpointAuthMethod::*;
+    let base = [ClientSecretBasic, ClientSecretPost, PrivateKeyJwt];
+    let with = |methods: &[TokenEndpointAuthMethod]| {
+        let mut all = base.to_vec();
+        all.extend_from_slice(methods);
+        all
+    };
+    // No client certificates: neither.
+    assert_eq!(caps_of(&config()).token_endpoint_auth_methods, with(&[]));
+    // Certificates without anchors: only self-signed.
+    let certs = config().with_client_certificates(true);
+    assert_eq!(
+        caps_of(&certs).token_endpoint_auth_methods,
+        with(&[SelfSignedTlsClientAuth])
+    );
+    // Certificates and anchors: both, before none.
+    let both = caps_of(&mtls_config().with_allow_public_clients(true));
+    assert_eq!(
+        both.token_endpoint_auth_methods,
+        with(&[TlsClientAuth, SelfSignedTlsClientAuth, None])
+    );
+    assert_eq!(
+        both.introspection_endpoint_auth_methods,
+        with(&[TlsClientAuth, SelfSignedTlsClientAuth])
+    );
+    // No algorithm is advertised for them.
+    assert_eq!(
+        both.token_endpoint_auth_signing_algs,
+        caps_of(&config()).token_endpoint_auth_signing_algs
+    );
+    // Disabling wins over the anchors.
+    let disabled_config = mtls_config().with_disabled_auth_methods([TlsClientAuth].into());
+    assert!(disabled_config.validate().is_ok());
+    let disabled = caps_of(&disabled_config);
+    assert_eq!(
+        disabled.token_endpoint_auth_methods,
+        with(&[SelfSignedTlsClientAuth])
+    );
 }

@@ -442,7 +442,8 @@ A value that breaks one of these (`--auth-method client_secret_basic`, `--type p
 `--dpop-bound-access-tokens false`, `--access-token-signing-alg RS256`) is refused with exit code 2.
 To add the profile to a client that exists, run
 `komainu client update <client_id> --security-profile fapi2`; it fills the omitted values and fails
-when the client uses another authentication method.
+when the client uses an authentication method other than `private_key_jwt`, `tls_client_auth` and
+`self_signed_tls_client_auth`.
 To remove it, run `komainu client update <client_id> --security-profile none`. The values that the
 profile set stay as they are.
 
@@ -720,11 +721,13 @@ see the [checklist](security/rfc10017.md)).
 - `oauth.disabled_grant_types` and `oauth.disabled_auth_methods` (arrays, empty by default) turn off
   grants and client authentication methods. Grants: `client_credentials`, `refresh_token`,
   `urn:ietf:params:oauth:grant-type:jwt-bearer` (`authorization_code` cannot be disabled). Methods:
-  `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `none`. For example,
+  `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `tls_client_auth`,
+  `self_signed_tls_client_auth`, `none`. For example,
   `disabled_grant_types = ["client_credentials"]` removes that grant from the metadata and from
   `/token`. `komainu client create` and update refuse (exit code 2) a client that uses a disabled
   grant or method. If no authentication method is left (for example, `client_secret_basic`,
-  `client_secret_post` and `private_key_jwt` are all disabled and public clients are not allowed),
+  `client_secret_post` and `private_key_jwt` are all disabled and public clients are not allowed, and
+  `proxy.client_cert` is off, so the two mutual TLS methods are unavailable),
   every command except `komainu key generate-encryption-key` then fails with a configuration error
   (exit code 2).
 - `GET /metrics` on the ops listener serves Prometheus metrics.
@@ -743,6 +746,21 @@ see the [checklist](security/rfc10017.md)).
   $proxy_add_x_forwarded_for;` does this, and so does the default of Caddy's `reverse_proxy`; both
   are examples for `x-forwarded-for`. If you choose `forwarded`, configure the proxy to add
   `Forwarded: for=`, which neither does by default; otherwise the proxy's address is logged.
+- `proxy.client_cert = true` (needs `proxy.trusted`; a `/0` range is refused) makes komainu read the
+  client certificate that a trusted proxy forwards in the two headers of RFC 9440, `Client-Cert`
+  (the leaf) and `Client-Cert-Chain` (the intermediate CAs, optional). It turns on mutual TLS client
+  authentication (RFC 8705): `self_signed_tls_client_auth` with it, and `tls_client_auth` also with
+  `oauth.tls_client_auth_trust_anchors`, the path of a PEM file of the CA certificates that issue
+  your clients' certificates. The proxy must ask for a certificate but not verify it (Caddy
+  `client_auth { mode request }`, nginx `ssl_verify_client optional_no_ca`), because komainu checks
+  the chain, and it must delete or overwrite any `Client-Cert` and `Client-Cert-Chain` that comes
+  from the outside. With Caddy: `header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"`.
+  Register a client with `komainu client create --auth-method tls_client_auth
+  --tls-client-auth-san-dns client.example.com` (one of `--tls-client-auth-subject-dn`,
+  `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and
+  `--tls-client-auth-san-email`), or with `--auth-method self_signed_tls_client_auth` and a
+  `--jwks-file` or `--jwks-uri` whose keys have an `x5c` certificate. Certificate-bound access
+  tokens are not supported yet. See [docs/security/rfc8705.md](security/rfc8705.md).
 - In production, set `server.public_base_url` to an `https` URL, keep `session.cookie_secure = true`,
   and terminate TLS in a reverse proxy.
 
