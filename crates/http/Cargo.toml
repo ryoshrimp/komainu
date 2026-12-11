@@ -28,6 +28,7 @@ tracing.workspace = true
 metrics.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
+ipnet.workspace = true
 
 [dev-dependencies]
 komainu-testkit.workspace = true

@@ -1,14 +1,17 @@
 use std::convert::Infallible;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{ConnectInfo, FromRequestParts, Request};
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::header::HeaderName;
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Response};
 use axum::middleware::Next;
 use komainu_application::RequestContext;
 use tracing::Span;
+
+use crate::state::HttpConfig;
 
 const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
@@ -60,8 +63,32 @@ pub(crate) fn on_response<B>(response: &Response<B>, latency: Duration, _span: &
     );
 }
 
-/// The `RequestContext` of the use cases. `client_ip` is the peer address (never
-/// `X-Forwarded-For`).
+/// The client address of the current request, stored as a request extension. `None` when the
+/// peer address is unknown.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ClientIp(pub Option<IpAddr>);
+
+/// Decides the client address once per request, following the trusted proxies of the config.
+/// Without `ConnectInfo` the headers are not read.
+pub(crate) async fn client_ip(
+    State(config): State<Arc<HttpConfig>>,
+    mut request: Request,
+    next: Next,
+) -> axum::response::Response {
+    let ip = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| {
+            config
+                .trusted_proxies()
+                .client_ip(addr.ip(), request.headers())
+        });
+    request.extensions_mut().insert(ClientIp(ip));
+    next.run(request).await
+}
+
+/// The `RequestContext` of the use cases. `client_ip` follows the trusted proxies of the
+/// `HttpConfig` (the peer address when none is trusted).
 pub(crate) struct Ctx(pub RequestContext);
 
 impl<S: Send + Sync> FromRequestParts<S> for Ctx {
@@ -72,10 +99,14 @@ impl<S: Send + Sync> FromRequestParts<S> for Ctx {
             .extensions
             .get::<RequestId>()
             .map_or_else(|| uuid::Uuid::now_v7().to_string(), |id| id.0.clone());
-        let client_ip = parts
-            .extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ConnectInfo(addr)| addr.ip());
+        let client_ip = match parts.extensions.get::<ClientIp>() {
+            Some(ClientIp(ip)) => *ip,
+            // Not behind `router()`: fall back to the peer address.
+            None => parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ConnectInfo(addr)| addr.ip().to_canonical()),
+        };
         Ok(Ctx(RequestContext {
             request_id,
             client_ip,

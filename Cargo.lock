@@ -2290,6 +2290,7 @@ dependencies = [
  "base64 0.23.1",
  "form_urlencoded",
  "http-body-util",
+ "ipnet",
  "komainu-application",
  "komainu-domain",
  "komainu-jose",
