@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
     ClientType, DomainError, GrantType, HttpsUrl, JwksDocument, JwksUri, NewClient, RedirectUri,
-    RegistrationMetadata, ScopeSet, ScopeToken, SecurityProfile, SigningAlgorithm,
+    RegistrationMetadata, ResponseMode, ScopeSet, ScopeToken, SecurityProfile, SigningAlgorithm,
     TokenEndpointAuthMethod,
 };
 use serde_json::Value;
@@ -160,6 +160,25 @@ pub(super) fn validate(
     let require_signed_request_object =
         boolean(members, "require_signed_request_object")?.unwrap_or(false);
 
+    let response_modes = string_array(members, "response_modes", RegistrationError::metadata)?
+        .map(|modes| {
+            modes
+                .iter()
+                .map(|m| m.parse::<ResponseMode>())
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()
+        .map_err(domain_error)?;
+    let authorization_signed_response_alg = string(members, "authorization_signed_response_alg")?
+        .map(|s| s.parse::<SigningAlgorithm>())
+        .transpose()
+        .map_err(domain_error)?
+        .unwrap_or(if fapi2 {
+            SecurityProfile::FAPI2_SIGNING_ALG
+        } else {
+            SigningAlgorithm::Rs256
+        });
+
     let jwks = members.get("jwks");
     let jwks_uri = string(members, "jwks_uri")?;
     let keys = match (jwks, jwks_uri) {
@@ -224,6 +243,8 @@ pub(super) fn validate(
         require_pushed_authorization_requests,
         security_profile,
         require_signed_request_object,
+        response_modes,
+        authorization_signed_response_alg,
     };
     Ok((new, metadata))
 }

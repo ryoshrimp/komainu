@@ -59,6 +59,9 @@ pub struct AuthorizationServerMetadata {
     /// RFC 9701 §7. The `enc` values of an encrypted introspection response.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub introspection_encryption_enc_values_supported: Vec<&'static str>,
+    /// JARM §4. The `[signing]` algorithms; empty (and omitted) when signing is off.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub authorization_signing_alg_values_supported: Vec<&'static str>,
     pub code_challenge_methods_supported: Vec<&'static str>,
     /// Always `true` (RFC 9207). Serialized after `code_challenge_methods_supported`.
     pub authorization_response_iss_parameter_supported: bool,
@@ -168,6 +171,7 @@ impl AuthorizationServerMetadata {
             introspection_signing_alg_values_supported: Vec::new(),
             introspection_encryption_alg_values_supported: Vec::new(),
             introspection_encryption_enc_values_supported: Vec::new(),
+            authorization_signing_alg_values_supported: Vec::new(),
             code_challenge_methods_supported: capabilities
                 .code_challenge_methods
                 .iter()
@@ -488,6 +492,7 @@ mod reserved_members {
         m.revocation_endpoint_auth_signing_alg_values_supported = vec![text()];
         m.introspection_endpoint_auth_signing_alg_values_supported = vec![text()];
         m.introspection_signing_alg_values_supported = vec!["x"];
+        m.authorization_signing_alg_values_supported = vec!["x"];
         m.code_challenge_methods_supported = vec!["x"];
         m.dpop_signing_alg_values_supported = vec!["x"];
         m.request_object_signing_alg_values_supported = vec!["x"];

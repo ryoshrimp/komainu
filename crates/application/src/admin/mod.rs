@@ -67,6 +67,10 @@ pub struct RegisterClient {
     pub security_profile: Option<SecurityProfile>,
     /// The client must push a signed request object to `/par` (RFC 9101 §10.5). Needs keys.
     pub require_signed_request_object: bool,
+    /// `None`: any mode. Not the same type as `capabilities::ResponseMode`.
+    pub response_modes: Option<Vec<komainu_domain::ResponseMode>>,
+    /// JARM §3. Must be enabled by `[signing]` when `response_modes` names `jwt`.
+    pub authorization_signed_response_alg: SigningAlgorithm,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -99,6 +103,8 @@ pub struct ClientView {
     pub require_pushed_authorization_requests: bool,
     pub security_profile: Option<SecurityProfile>,
     pub require_signed_request_object: bool,
+    pub response_modes: Option<Vec<komainu_domain::ResponseMode>>,
+    pub authorization_signed_response_alg: SigningAlgorithm,
     pub active: bool,
     pub origin: ClientOrigin,
     /// Set once the client is logically deleted.
@@ -142,6 +148,8 @@ impl ClientView {
             require_pushed_authorization_requests: client.require_pushed_authorization_requests(),
             security_profile: client.security_profile(),
             require_signed_request_object: client.require_signed_request_object(),
+            response_modes: client.response_modes().map(<[_]>::to_vec),
+            authorization_signed_response_alg: client.authorization_signed_response_alg(),
             active: client.is_active(),
             origin: client.origin(),
             deleted_at: client.deleted_at(),
@@ -288,6 +296,48 @@ impl AdminService {
             Err(AdminError::IntrospectionAlgorithmNotEnabled(
                 client.introspection_signed_response_alg(),
             ))
+        }
+    }
+
+    fn check_authorization_response_alg(&self, client: &Client) -> Result<(), AdminError> {
+        checks::check_authorization_response_signing(
+            &self.deps.config,
+            client.response_modes(),
+            client.authorization_signed_response_alg(),
+        )
+    }
+
+    /// Clients that declare a signed response (`Client::declares_signed_response`) whose
+    /// `authorization_signed_response_alg` is not enabled by `Dependencies::signing_keys`
+    /// (all such clients when it is `None`). Pages through `clients().list` 1000 at a time,
+    /// in client id order.
+    pub async fn clients_with_disabled_authorization_response_alg(
+        &self,
+        _ctx: &RequestContext,
+    ) -> Result<Vec<(ClientId, SigningAlgorithm)>, AdminError> {
+        let mut uow = self.deps.store.begin().await?;
+        let mut found = Vec::new();
+        let mut after = None;
+        loop {
+            let page = ListPage { after, limit: 1000 };
+            let clients = uow.clients().list(&page).await?;
+            found.extend(
+                clients
+                    .iter()
+                    .filter(|c| {
+                        c.declares_signed_response()
+                            && self.deps.signing_keys.as_ref().is_none_or(|s| {
+                                !s.config()
+                                    .algorithms()
+                                    .contains(&c.authorization_signed_response_alg())
+                            })
+                    })
+                    .map(|c| (c.id().clone(), c.authorization_signed_response_alg())),
+            );
+            match clients.last() {
+                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
+                _ => return Ok(found),
+            }
         }
     }
 
@@ -448,12 +498,15 @@ impl AdminService {
                 require_pushed_authorization_requests: input.require_pushed_authorization_requests,
                 security_profile: input.security_profile,
                 require_signed_request_object: input.require_signed_request_object,
+                response_modes: input.response_modes,
+                authorization_signed_response_alg: input.authorization_signed_response_alg,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),
         )?;
         self.check_access_token_alg(&client)?;
         self.check_introspection_alg(&client)?;
+        self.check_authorization_response_alg(&client)?;
         let mut uow = deps.store.begin().await?;
         uow.clients().insert(&client).await?;
         append_all(
@@ -513,6 +566,7 @@ impl AdminService {
         }
         self.check_access_token_alg(&client)?;
         self.check_introspection_alg(&client)?;
+        self.check_authorization_response_alg(&client)?;
         uow.clients().update(&client).await?;
         append_all(
             uow.as_mut(),

@@ -257,6 +257,62 @@ async fn require_signed_request_object_is_stored_and_defaults_to_false() {
     assert!(!read(uow.clients().find(&cid("on")).await.unwrap()));
 }
 
+#[tokio::test]
+async fn response_modes_and_authorization_signed_response_alg_round_trip() {
+    use komainu_domain::ResponseMode::{Jwt, Query};
+    let db = start().await;
+    seed_client(&db, "plain").await;
+    let mut signed = client_record("signed");
+    signed.response_modes = Some(vec![Query, Jwt]);
+    signed.authorization_signed_response_alg = SigningAlgorithm::Rs256;
+    let mut uow = db.factory.begin().await.unwrap();
+    uow.clients()
+        .insert(&Client::from_record(signed))
+        .await
+        .unwrap();
+    uow.commit().await.unwrap();
+
+    let mut uow = db.factory.begin().await.unwrap();
+    let signed = uow.clients().find(&cid("signed")).await.unwrap().unwrap();
+    assert_eq!(signed.response_modes(), Some(&[Query, Jwt][..]));
+    assert_eq!(
+        signed.authorization_signed_response_alg(),
+        SigningAlgorithm::Rs256
+    );
+    let plain = uow.clients().find(&cid("plain")).await.unwrap().unwrap();
+    assert_eq!(plain.response_modes(), None);
+    assert_eq!(
+        plain.authorization_signed_response_alg(),
+        SigningAlgorithm::Es256
+    );
+
+    // An update rewrites both, and the columns accept nothing else.
+    let mut client = signed;
+    client
+        .update(
+            ClientUpdate {
+                response_modes: Some(None),
+                authorization_signed_response_alg: Some(SigningAlgorithm::Es256),
+                ..Default::default()
+            },
+            time::OffsetDateTime::now_utc(),
+        )
+        .unwrap();
+    uow.clients().update(&client).await.unwrap();
+    let client = uow.clients().find(&cid("signed")).await.unwrap().unwrap();
+    assert_eq!(client.response_modes(), None);
+    assert_eq!(
+        client.authorization_signed_response_alg(),
+        SigningAlgorithm::Es256
+    );
+    for bad in [
+        "UPDATE clients SET response_modes = '{fragment}'",
+        "UPDATE clients SET authorization_signed_response_alg = 'none'",
+    ] {
+        assert!(sqlx::query(bad).execute(&db.pool).await.is_err(), "{bad}");
+    }
+}
+
 fn service(db: &TestDb) -> komainu_application::TokenService {
     service_with(db, ApplicationConfig::new("https://as.example.com"))
 }
@@ -494,6 +550,8 @@ async fn tokens_are_stored_hashed_only() {
                 dpop_bound_access_tokens: false,
                 require_pushed_authorization_requests: false,
                 require_signed_request_object: false,
+                response_modes: None,
+                authorization_signed_response_alg: SigningAlgorithm::Es256,
                 security_profile: None,
             },
         )

@@ -154,6 +154,25 @@ pub(crate) async fn run_serve(
     match services
         .komainu
         .admin()
+        .clients_with_disabled_authorization_response_alg(&background_context())
+        .await
+    {
+        Ok(clients) => {
+            for (id, alg) in clients {
+                tracing::warn!(
+                    client_id = %id.as_inner(),
+                    alg = alg.as_str(),
+                    "client uses the jwt response mode with a signing algorithm that is not enabled; its jwt authorization responses will fail"
+                );
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "cannot check authorization response signing algorithms")
+        }
+    }
+    match services
+        .komainu
+        .admin()
         .introspection_clients_without_resources(&background_context())
         .await
     {

@@ -68,6 +68,21 @@ Grants and endpoints:
   request without it. `request` at `/authorize`, encrypted Request Objects and a fetched
   `request_uri` are not supported. See the checklist
   [docs/security/rfc9101.md](docs/security/rfc9101.md).
+- Signed authorization responses ([JARM](https://openid.net/specs/oauth-v2-jarm-final.html)):
+  `response_mode=jwt` or `query.jwt` returns the answer of `/authorize` as one `response`
+  parameter, a JWT with `iss`, `aud` (the `client_id`) and `exp` (5 minutes) and the parameters of
+  the response (`code` and `state`, or `error`, `error_description` and `state`) as claims. There
+  is no `iss` query parameter then (FAPI 2.0 Message Signing §5.4.1). It signs every redirect error
+  too. The algorithm is the client's `authorization_signed_response_alg`, set with
+  `--authorization-signed-response-alg` (`ES256` by default for `komainu client create`, and
+  `ES256` only for a FAPI client).
+  `--response-mode jwt` makes a client use it. It needs signing (`[signing]`), and registering a
+  client whose `response_modes` has `jwt` is refused when signing cannot use the algorithm. With
+  DCR and CIMD, an omitted `authorization_signed_response_alg` is `RS256` (`ES256` for `fapi2`), so
+  with the default `[signing]` (`["ES256"]`) a registration with `response_modes: ["jwt"]` must set
+  `ES256`. The metadata has `query.jwt` and `jwt` in `response_modes_supported` and
+  `authorization_signing_alg_values_supported`. Responses are not encrypted, and `fragment` and
+  `form_post` modes are not supported. See the checklist [docs/security/jarm.md](docs/security/jarm.md).
 - Rich Authorization Requests ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)):
   `authorization_details` on `/authorize` and `/token`. The server defines the types it supports
   (`[[authorization_details_types]]`), and each client may use only the types in its
@@ -361,6 +376,8 @@ komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--default-scope "a"] [--skip-consent] [--introspection-allowed]
                       [--introspection-resource URI]...
                       [--introspection-signed-response-alg ES256|RS256]
+                      [--response-mode query|query.jwt|jwt]...
+                      [--authorization-signed-response-alg ES256|RS256]
                       [--output text|json]
                       [--access-token-format opaque|jwt] [--access-token-audience URI]...
                       [--access-token-signing-alg RS256|ES256]

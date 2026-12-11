@@ -1,8 +1,10 @@
 //! The checks of `/authorize` after the client is found, shared by `/authorize` and `/par`.
 
+use std::str::FromStr;
+
 use komainu_domain::{
     AuthorizationDetails, Client, ClientType, CodeChallenge, CodeChallengeMethod, GrantType,
-    IssuerState, Jkt, PkceChallenge, RedirectUri, ResourceUri, ScopeSet, State,
+    IssuerState, Jkt, PkceChallenge, RedirectUri, ResourceUri, ResponseMode, ScopeSet, State,
 };
 
 use super::{AuthorizeErrorCode, AuthorizeParams, NonRedirectableError};
@@ -43,6 +45,8 @@ pub(crate) struct ValidatedRequest {
     pub dpop_jkt: Option<Jkt>,
     pub issuer_state: Option<IssuerState>,
     pub pkce: PkceChallenge,
+    /// The response goes back as a signed JWT (JARM).
+    pub signed_response: bool,
 }
 
 #[allow(clippy::large_enum_variant)] // built once per request, so boxing buys nothing
@@ -55,7 +59,19 @@ pub(crate) enum RequestInvalid {
         redirect_uri: RedirectUri,
         state: Option<State>,
         rejection: Rejection,
+        /// The error goes back as a signed JWT (JARM).
+        signed_response: bool,
     },
+}
+
+/// Whether `client` can get a signed response now: `Dependencies::signing_keys` is set and
+/// its algorithms include `client.authorization_signed_response_alg()`.
+fn can_sign(deps: &Dependencies, client: &Client) -> bool {
+    deps.signing_keys.as_ref().is_some_and(|keys| {
+        keys.config()
+            .algorithms()
+            .contains(&client.authorization_signed_response_alg())
+    })
 }
 
 fn fail(code: AuthorizeErrorCode, description: &str) -> Rejection {
@@ -103,12 +119,26 @@ pub(crate) async fn validate_request(
         return non_redirectable(NonRedirectableError::RedirectUriSchemeNotAllowed);
     }
 
+    // How an error is delivered: signed when the client asks for a JWT response it accepts, or
+    // requires one. An unknown or repeated `response_mode` counts as `query`.
+    let requested = match (has("response_mode"), params.response_mode.as_deref()) {
+        (true, _) => None,
+        (false, None) => Some(ResponseMode::Query),
+        (false, Some(raw)) => ResponseMode::from_str(raw).ok(),
+    };
+    let signed = can_sign(deps, client)
+        && match requested {
+            Some(mode) if mode.is_jwt() => client.allows_response_mode(mode),
+            _ => client.requires_signed_response(),
+        };
+
     // 4: state must be valid before it can be echoed.
     let rejected = |state: Option<State>, rejection: Rejection| {
         Ok(Err(RequestInvalid::Rejected {
             redirect_uri: redirect_uri.clone(),
             state,
             rejection,
+            signed_response: signed,
         }))
     };
     let state = match params.state.as_deref() {
@@ -162,6 +192,27 @@ pub(crate) async fn validate_request(
             return Err(fail(
                 AuthorizeErrorCode::InvalidRequest,
                 "signed request object is required",
+            ));
+        }
+        let mode = match params.response_mode.as_deref() {
+            None => ResponseMode::Query,
+            Some(raw) => ResponseMode::from_str(raw).map_err(|_| {
+                fail(
+                    AuthorizeErrorCode::InvalidRequest,
+                    "response_mode is not supported",
+                )
+            })?,
+        };
+        if mode.is_jwt() && !can_sign(deps, client) {
+            return Err(fail(
+                AuthorizeErrorCode::InvalidRequest,
+                "response_mode jwt is not available",
+            ));
+        }
+        if !client.allows_response_mode(mode) {
+            return Err(fail(
+                AuthorizeErrorCode::InvalidRequest,
+                "response_mode is not allowed for this client",
             ));
         }
         match params.response_type.as_deref() {
@@ -290,6 +341,7 @@ pub(crate) async fn validate_request(
             )
         })?;
         Ok((
+            mode.is_jwt(),
             scope,
             resources,
             authorization_details,
@@ -299,11 +351,19 @@ pub(crate) async fn validate_request(
             method,
         ))
     })();
-    let (scope, resources, authorization_details, dpop_jkt, issuer_state, challenge, method) =
-        match checked {
-            Ok(checked) => checked,
-            Err(rejection) => return rejected(echo, rejection),
-        };
+    let (
+        signed_response,
+        scope,
+        resources,
+        authorization_details,
+        dpop_jkt,
+        issuer_state,
+        challenge,
+        method,
+    ) = match checked {
+        Ok(checked) => checked,
+        Err(rejection) => return rejected(echo, rejection),
+    };
 
     // 10b: a challenge of an issued code must not be reused (RFC 9700 §2.1.1).
     if uow
@@ -377,5 +437,6 @@ pub(crate) async fn validate_request(
         dpop_jkt,
         issuer_state,
         pkce: PkceChallenge::new(challenge, method),
+        signed_response,
     }))
 }

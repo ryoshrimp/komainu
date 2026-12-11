@@ -71,6 +71,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dpop_bound_access_tokens: false,
                 require_pushed_authorization_requests: false,
                 require_signed_request_object: false,
+                response_modes: None,
+                authorization_signed_response_alg: SigningAlgorithm::Es256,
                 security_profile: None,
             },
         )

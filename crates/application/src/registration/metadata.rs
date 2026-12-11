@@ -166,6 +166,16 @@ pub(super) fn client_information(
         "require_signed_request_object".to_owned(),
         json!(client.require_signed_request_object()),
     );
+    body.insert(
+        "authorization_signed_response_alg".to_owned(),
+        json!(client.authorization_signed_response_alg().as_str()),
+    );
+    if let Some(modes) = client.response_modes() {
+        body.insert(
+            "response_modes".to_owned(),
+            json!(modes.iter().map(|m| m.as_str()).collect::<Vec<_>>()),
+        );
+    }
     match client.keys() {
         Some(ClientKeys::Jwks(doc)) => {
             if let Ok(jwks) = serde_json::from_str::<Value>(doc.as_str()) {

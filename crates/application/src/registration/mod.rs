@@ -196,6 +196,11 @@ impl RegistrationService {
                 .await);
         }
         checks::check_profile_signing(&deps.config, new.security_profile, new.access_token_format)?;
+        checks::check_authorization_response_signing(
+            &deps.config,
+            new.response_modes.as_deref(),
+            new.authorization_signed_response_alg,
+        )?;
         set_statement(&mut metadata, statement);
         checks::check_enabled(deps, Some(&new.auth_method), Some(&new.grant_types))?;
         checks::check_public_allowed(deps, new.client_type)?;
@@ -324,6 +329,11 @@ impl RegistrationService {
                 .await);
         }
         checks::check_profile_signing(&deps.config, new.security_profile, new.access_token_format)?;
+        checks::check_authorization_response_signing(
+            &deps.config,
+            new.response_modes.as_deref(),
+            new.authorization_signed_response_alg,
+        )?;
         set_statement(&mut metadata, statement);
         checks::check_enabled(deps, Some(&new.auth_method), Some(&new.grant_types))?;
         checks::check_public_allowed(deps, new.client_type)?;

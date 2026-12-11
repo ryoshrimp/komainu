@@ -152,7 +152,32 @@ export const specGroups: SpecGroup[] = [
             'komainu は POST /par の request パラメーターで署名付き Request Object を受け取ります。署名はクライアントの鍵による RS256 または ES256（FAPI クライアントは ES256 のみ）で、使うのはクレームだけです。FAPI 2.0 Message Signing の規則に従い、aud は issuer、nbf と exp は必須で、nbf は 60 分以内の過去、exp は nbf から 60 分以内です。不正なものは invalid_request_object で拒みます。運用者は、すべてのクライアント（サーバー設定の require_signed_request_object）または特定のクライアントに署名付き Request Object を必須にできます。/authorize の request パラメーター、暗号化された Request Object、サーバーが取得する request_uri には対応していません。',
           ],
         },
-        related: ['rfc9126', 'fapi2-security-profile'],
+        related: ['jarm', 'rfc9126', 'fapi2-security-profile'],
+        guides: [],
+      },
+      {
+        id: 'jarm',
+        numbers: ['JARM'],
+        urls: ['https://openid.net/specs/oauth-v2-jarm-final.html'],
+        title: {
+          en: 'JWT Secured Authorization Response Mode (JARM)',
+          ja: 'JWT Secured Authorization Response Mode (JARM)',
+        },
+        summary: {
+          en: 'Lets the authorization server return its answer as a signed JWT, so the client can check who sent it and that nobody changed it.',
+          ja: '認可サーバーが認可レスポンスを署名付き JWT で返せるようにし、クライアントが送り主と改ざんの有無を確かめられるようにする仕組みです。',
+        },
+        plain: {
+          en: [
+            'An ordinary authorization response is a few parameters in the redirect URL, such as code and state, and nothing proves who sent them or that they are unchanged. JARM puts them into the claims of a JWT that the server signs, together with the issuer (iss), the audience (aud, the client) and an expiry time (exp). The client verifies the signature, so it knows the answer came from that server and was meant for it.',
+            'komainu returns it when the client asks for response_mode=jwt (or query.jwt): the redirect has one parameter, response, and no separate iss. The JWT carries code and state, or error, error_description and state, and lives 5 minutes. The algorithm is the client\'s authorization_signed_response_alg (ES256 or RS256, ES256 only for a FAPI client), and signing must be on. The operator can require it for a client with response_modes. The server metadata lists query.jwt and jwt in response_modes_supported and authorization_signing_alg_values_supported. Encrypted responses, fragment and form_post are not supported.',
+          ],
+          ja: [
+            '通常の認可レスポンスは、リダイレクト URL に並んだ code や state などのパラメーターで、誰が送ったか、書き換えられていないかを確かめる手段がありません。JARM は、それらを issuer（iss）、audience（aud、クライアント）、有効期限（exp）とともに JWT のクレームに入れ、サーバーが署名して返す仕組みです。クライアントは署名を検証するので、レスポンスがそのサーバーから来て、自分宛てであることを確かめられます。',
+            'komainu は、クライアントが response_mode=jwt（または query.jwt）を指定したときに返します。リダイレクトのパラメーターは response だけで、別の iss は付きません。JWT のクレームは code と state、または error、error_description、state で、有効期間は 5 分です。署名アルゴリズムはクライアントの authorization_signed_response_alg（ES256 または RS256、FAPI クライアントは ES256 のみ）で、署名が有効である必要があります。運用者は response_modes でクライアントに必須にできます。サーバーメタデータの response_modes_supported に query.jwt と jwt を、authorization_signing_alg_values_supported に署名アルゴリズムを載せます。暗号化したレスポンス、fragment、form_post には対応していません。',
+          ],
+        },
+        related: ['rfc9101', 'rfc9207', 'fapi2-security-profile'],
         guides: [],
       },
       {
