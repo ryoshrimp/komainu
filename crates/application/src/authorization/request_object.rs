@@ -210,6 +210,7 @@ fn to_params(claims: &Map<String, Value>) -> Result<AuthorizeParams, RequestObje
         code_challenge_method: string_claim(claims, "code_challenge_method")?,
         authorization_details,
         dpop_jkt: string_claim(claims, "dpop_jkt")?,
+        response_mode: string_claim(claims, "response_mode")?,
         issuer_state: string_claim(claims, "issuer_state")?,
         resources,
         ..AuthorizeParams::default()

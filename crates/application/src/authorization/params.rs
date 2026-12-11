@@ -21,6 +21,8 @@ pub struct AuthorizeParams {
     pub request_uri: Option<String>,
     /// `request` (RFC 9101). `/par` verifies it as a request object; `/authorize` refuses it.
     pub request: Option<String>,
+    /// `response_mode` (OAuth 2.0 Multiple Response Types §2.1, JARM §2.3).
+    pub response_mode: Option<String>,
     /// `issuer_state` (OID4VCI 1.0 §5.1.3). Read only when `CredentialDatasets` is set; never
     /// part of [`to_pairs`](Self::to_pairs), because `/par` stores the accepted value apart.
     pub issuer_state: Option<String>,
@@ -49,6 +51,7 @@ impl AuthorizeParams {
                 dpop_jkt,
                 request_uri,
                 request,
+                response_mode,
                 issuer_state,
             ],
             duplicated,
@@ -66,6 +69,7 @@ impl AuthorizeParams {
                 "dpop_jkt",
                 "request_uri",
                 "request",
+                "response_mode",
                 "issuer_state",
             ],
         );
@@ -81,6 +85,7 @@ impl AuthorizeParams {
             dpop_jkt,
             request_uri,
             request,
+            response_mode,
             issuer_state,
             resources,
             duplicated,
@@ -88,9 +93,9 @@ impl AuthorizeParams {
     }
 
     /// The parameters to store for a pushed request: `response_type`, `redirect_uri`,
-    /// `scope`, `state`, `code_challenge`, `code_challenge_method`, `authorization_details`
-    /// (each when present, in this order), then every `resource` in order. Never
-    /// `client_id`, `request_uri` or `request`.
+    /// `scope`, `state`, `code_challenge`, `code_challenge_method`, `authorization_details`,
+    /// `dpop_jkt`, `response_mode` (each when present, in this order), then every `resource` in
+    /// order. Never `client_id`, `request_uri` or `request`.
     pub fn to_pairs(&self) -> Vec<(String, String)> {
         let singles = [
             ("response_type", &self.response_type),
@@ -101,6 +106,7 @@ impl AuthorizeParams {
             ("code_challenge_method", &self.code_challenge_method),
             ("authorization_details", &self.authorization_details),
             ("dpop_jkt", &self.dpop_jkt),
+            ("response_mode", &self.response_mode),
         ];
         singles
             .into_iter()
@@ -143,6 +149,7 @@ impl fmt::Debug for AuthorizeParams {
             .field("dpop_jkt", &self.dpop_jkt)
             .field("request_uri", &Redacted(&self.request_uri))
             .field("request", &Redacted(&self.request))
+            .field("response_mode", &self.response_mode)
             .field("issuer_state", &Redacted(&self.issuer_state))
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
@@ -186,6 +193,7 @@ mod tests {
             ("code_challenge", "abc"),
             ("code_challenge_method", "S256"),
             ("authorization_details", "[]"),
+            ("response_mode", "jwt"),
             ("resource", "https://b.example"),
             ("resource", "https://a.example"),
         ]

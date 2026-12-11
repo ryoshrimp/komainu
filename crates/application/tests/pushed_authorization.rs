@@ -1977,6 +1977,13 @@ mod par {
                 }),
                 "request object claim has the wrong type",
             ),
+            (
+                "response_mode type",
+                Box::new(|o| {
+                    o.custom.insert("response_mode".into(), json!(1));
+                }),
+                "request object claim has the wrong type",
+            ),
         ];
         for (i, (name, change, description)) in cases.iter().enumerate() {
             let mut object = object(&fx, &id);
@@ -2020,6 +2027,77 @@ mod par {
         }
         assert_eq!(pushed_rows(&fx), 0);
         assert_eq!(pushed_audits(&fx), 0);
+    }
+
+    #[test]
+    fn response_mode_is_pushed_and_used_by_authorize() {
+        let fx = Fixture::with_env(signing_env(
+            config(),
+            &[komainu_domain::SigningAlgorithm::Es256],
+        ));
+        let mut input = confidential(&ALL_GRANTS);
+        input.skip_consent = true;
+        let client = register(&fx, input);
+        create_user(&fx, "alice");
+        let response = push_with_auth(
+            &fx,
+            client.basic(),
+            body(&client.id, &[("response_mode", "jwt")]),
+        )
+        .unwrap();
+        let started = start(&fx, by_uri(&client.id, &response.request_uri, &[])).unwrap();
+        let rid = request_id(&started.outcome);
+        let session = block_on(fx.authz.login(
+            &ctx(),
+            rid,
+            &started.csrf_token.unwrap(),
+            credentials("alice", PASSWORD),
+        ))
+        .unwrap()
+        .session_token;
+        let outcome = block_on(fx.authz.resume(&ctx(), rid, Some(&session))).unwrap();
+        let AuthorizeOutcome::Redirect { location } = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert!(
+            location.starts_with(&format!("{REDIRECT}?response=")) && !location.contains('&'),
+            "{location}"
+        );
+    }
+
+    #[test]
+    fn an_unsupported_response_mode_is_refused_at_par() {
+        let (fx, client) = setup();
+        let (code, description) = rejected(push_with_auth(
+            &fx,
+            client.basic(),
+            body(&client.id, &[("response_mode", "fragment")]),
+        ));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
+        assert_eq!(description, "response_mode is not supported");
+        assert_eq!(pushed_rows(&fx), 0);
+    }
+
+    #[test]
+    fn the_response_mode_claim_of_a_request_object_is_checked() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        for (i, (mode, description)) in [
+            ("fragment", "response_mode is not supported"),
+            ("jwt", "response_mode jwt is not available"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut object = object(&fx, &id);
+            object.custom.insert("response_mode".into(), json!(mode));
+            let jti = format!("m{i}");
+            let result = push_object(&fx, &id, &key, &jti, &sign_object(&object, &key), &[]);
+            let (code, got) = rejected(result);
+            assert_eq!(code, AuthorizeErrorCode::InvalidRequest, "{mode}");
+            assert_eq!(got, description, "{mode}");
+        }
     }
 
     #[test]

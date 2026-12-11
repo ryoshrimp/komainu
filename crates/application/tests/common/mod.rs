@@ -588,8 +588,13 @@ pub fn failure_reasons(fx: &Fixture) -> Vec<String> {
 
 /// An env whose signing keys (ES256 and RS256) are already created.
 pub fn rotated_signing_env(config: ApplicationConfig) -> TestEnv {
+    signing_env(config, &[SigningAlgorithm::Es256, SigningAlgorithm::Rs256])
+}
+
+/// An env with signing enabled for `algorithms`, whose keys are already created.
+pub fn signing_env(config: ApplicationConfig, algorithms: &[SigningAlgorithm]) -> TestEnv {
     let signing = komainu_application::SigningConfig::new(
-        vec![SigningAlgorithm::Es256, SigningAlgorithm::Rs256],
+        algorithms.to_vec(),
         komainu_domain::SigningPolicy::default(),
     )
     .unwrap();

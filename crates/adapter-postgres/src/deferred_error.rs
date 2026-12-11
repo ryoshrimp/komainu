@@ -30,6 +30,7 @@ fn from_row(row: &PgRow) -> Result<DeferredAuthorizationError, StoreError> {
                 col(row, "csrf_token_hash")?,
                 "deferred_authorization_errors.csrf_token_hash",
             )?,
+            signed_response: col(row, "signed_response")?,
             created_at: col(row, "created_at")?,
             expires_at: col(row, "expires_at")?,
         },
@@ -44,7 +45,7 @@ impl DeferredAuthorizationErrorRepository for PgUnitOfWork {
         Box::pin(async move {
             let row = sqlx::query(
                 "SELECT id, client_id, redirect_uri, state, error, error_description, \
-                 csrf_token_hash, created_at, expires_at \
+                 csrf_token_hash, signed_response, created_at, expires_at \
                  FROM deferred_authorization_errors WHERE id = $1",
             )
             .bind(id.as_inner())
@@ -63,8 +64,8 @@ impl DeferredAuthorizationErrorRepository for PgUnitOfWork {
         Box::pin(async move {
             sqlx::query(
                 "INSERT INTO deferred_authorization_errors (id, client_id, redirect_uri, state, \
-                 error, error_description, csrf_token_hash, created_at, expires_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 error, error_description, csrf_token_hash, signed_response, created_at, expires_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             )
             .bind(r.id.as_inner())
             .bind(r.client_id.as_inner())
@@ -73,6 +74,7 @@ impl DeferredAuthorizationErrorRepository for PgUnitOfWork {
             .bind(r.error)
             .bind(r.error_description)
             .bind(hash_to_db(&r.csrf_token_hash))
+            .bind(r.signed_response)
             .bind(r.created_at)
             .bind(r.expires_at)
             .execute(&mut *self.tx)

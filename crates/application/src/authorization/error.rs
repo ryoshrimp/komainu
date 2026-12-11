@@ -6,7 +6,8 @@ pub enum AuthorizeError {
     /// Must not redirect to the client. Show an error page.
     #[error("non-redirectable authorization error: {0}")]
     NonRedirectable(NonRedirectableError),
-    /// Redirect the user agent to `location`, which carries error/error_description/state/iss.
+    /// Redirect the user agent to `location`, which carries error/error_description/state/iss,
+    /// or a single `response` JWT (JARM).
     #[error("authorization error redirected to the client: {}", .error.as_str())]
     Redirect {
         location: String,
@@ -16,6 +17,11 @@ pub enum AuthorizeError {
     /// never redirected.
     #[error("client metadata document temporarily unavailable")]
     ClientMetadataUnavailable,
+    /// The signed authorization response (JARM) could not be produced: signing is off, the
+    /// client's algorithm is not enabled, there is no active key, or signing failed. Show an
+    /// error page (500); never redirected. Holds the cause for the log.
+    #[error("authorization response could not be signed: {0}")]
+    ResponseSigning(String),
     /// Store failure at any stage. Never redirected.
     #[error("store error: {0}")]
     Store(StoreError),
