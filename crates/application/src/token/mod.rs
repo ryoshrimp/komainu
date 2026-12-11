@@ -979,7 +979,7 @@ impl TokenService {
 
     /// The configured issuer without a trailing `/`, so that `"{issuer}/token"` is the
     /// token endpoint that the metadata advertises.
-    fn own_issuer(&self) -> &str {
+    pub(crate) fn own_issuer(&self) -> &str {
         self.deps.config.issuer.trim_end_matches('/')
     }
 

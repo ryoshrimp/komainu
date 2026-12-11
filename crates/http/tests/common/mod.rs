@@ -187,6 +187,18 @@ pub fn confidential(grants: &[GrantType]) -> RegisterClient {
     }
 }
 
+/// A `private_key_jwt` client whose `jwks` holds the public parts of `keys`.
+pub fn private_key_jwt(grants: &[GrantType], keys: &[&komainu_jose::SigningKey]) -> RegisterClient {
+    let set = komainu_jose::JwkSet::new(keys.iter().map(|k| k.verifying_key()).collect()).unwrap();
+    RegisterClient {
+        auth_method: TokenEndpointAuthMethod::PrivateKeyJwt,
+        keys: Some(komainu_domain::ClientKeys::Jwks(
+            komainu_domain::JwksDocument::try_new(set.to_json()).unwrap(),
+        )),
+        ..confidential(grants)
+    }
+}
+
 /// A public client that has `redirect_uri` registered.
 pub fn public(grants: &[GrantType], redirect_uri: &str) -> RegisterClient {
     RegisterClient {

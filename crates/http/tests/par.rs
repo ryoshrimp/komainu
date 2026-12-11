@@ -7,7 +7,13 @@ use axum::http::{HeaderValue, Request, StatusCode, header};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::*;
+use komainu_application::Clock;
 use komainu_domain::{GrantType, Origin};
+use komainu_jose::jws::SignOptions;
+use komainu_jose::jwt::{self, Audience, Claims, RegisteredClaims};
+use komainu_jose::{Kid, SigningKey};
+use serde_json::{Map, Value, json};
+use time::Duration;
 
 const APP: &str = "https://app.example";
 const EVIL: &str = "https://evil.example";
@@ -574,4 +580,150 @@ async fn the_nonce_header_is_on_every_response_only_when_configured() {
             );
         }
     }
+}
+
+// ---- request objects (RFC 9101) ----
+
+const ASSERTION_TYPE: &str = "urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer";
+
+fn signed(h: &Harness, key: &SigningKey, iss: &str, aud: &str, claims: Value, typ: &str) -> String {
+    let now = h.env.clock.now();
+    let Value::Object(custom) = claims else {
+        panic!("claims must be an object")
+    };
+    jwt::encode(
+        &Claims {
+            registered: RegisteredClaims {
+                iss: Some(iss.to_owned()),
+                sub: None,
+                aud: Some(Audience::One(aud.to_owned())),
+                exp: Some(now + Duration::seconds(300)),
+                nbf: Some(now),
+                iat: None,
+                jti: Some("obj".to_owned()),
+            },
+            custom,
+        },
+        key,
+        &SignOptions::new().typ(typ),
+    )
+    .unwrap()
+}
+
+/// A `/par` request that authenticates with a client assertion and sends `request`.
+fn par_with_request(
+    h: &Harness,
+    key: &SigningKey,
+    id: &str,
+    request: &str,
+    extra: &str,
+) -> Request<Body> {
+    let now = h.env.clock.now();
+    let assertion = jwt::encode(
+        &Claims {
+            registered: RegisteredClaims {
+                iss: Some(id.to_owned()),
+                sub: Some(id.to_owned()),
+                aud: Some(Audience::One(BASE.to_owned())),
+                exp: Some(now + Duration::seconds(60)),
+                nbf: None,
+                iat: None,
+                jti: Some(format!("a-{}", request.len())),
+            },
+            custom: Map::new(),
+        },
+        key,
+        &SignOptions::new(),
+    )
+    .unwrap();
+    let body = format!(
+        "client_assertion_type={ASSERTION_TYPE}&client_assertion={assertion}&request={request}{extra}"
+    );
+    form(None, &body)
+}
+
+fn object_claims(id: &str) -> Value {
+    json!({
+        "client_id": id,
+        "response_type": "code",
+        "redirect_uri": REDIRECT,
+        "scope": "read",
+        "state": "xyz",
+        "code_challenge": CODE_CHALLENGE,
+        "code_challenge_method": "S256",
+    })
+}
+
+async fn jwks_client(h: &Harness) -> (Registered, SigningKey) {
+    let key = SigningKey::generate_es256()
+        .unwrap()
+        .with_kid(Kid::try_new("k1".to_owned()).unwrap());
+    let c = h
+        .register(private_key_jwt(&[GrantType::AuthorizationCode], &[&key]))
+        .await;
+    (c, key)
+}
+
+#[tokio::test]
+async fn a_signed_request_object_alone_is_pushed() {
+    let h = Harness::new();
+    let (c, key) = jwks_client(&h).await;
+    let object = signed(
+        &h,
+        &key,
+        &c.id(),
+        BASE,
+        object_claims(&c.id()),
+        "oauth-authz-req+jwt",
+    );
+    // The body's other parameters are not used, so a bad one does not matter.
+    let request = par_with_request(&h, &key, &c.id(), &object, "&scope=admin");
+    let reply = h.send(request).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+    let body = json(&reply.body);
+    assert!(body["request_uri"].as_str().unwrap().starts_with(PREFIX));
+    let state = h.env.store.state();
+    let row = state.pushed_authorization_requests.values().next().unwrap();
+    assert!(
+        row.parameters
+            .contains(&("scope".to_owned(), "read".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_bad_request_object_is_400_invalid_request_object() {
+    let h = Harness::new();
+    let (c, key) = jwks_client(&h).await;
+    let object = signed(&h, &key, &c.id(), BASE, object_claims(&c.id()), "JWT");
+    let reply = h
+        .send(par_with_request(&h, &key, &c.id(), &object, ""))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    assert_eq!(
+        json(&reply.body),
+        json!({
+            "error": "invalid_request_object",
+            "error_description": "request object typ is not allowed",
+        })
+    );
+    assert_eq!(h.env.store.state().pushed_authorization_requests.len(), 0);
+}
+
+#[tokio::test]
+async fn a_signed_request_object_can_be_required_for_a_client() {
+    let h = Harness::new();
+    let key = SigningKey::generate_es256().unwrap();
+    let mut input = private_key_jwt(&[GrantType::AuthorizationCode], &[&key]);
+    input.require_signed_request_object = true;
+    let c = h.register(input).await;
+    let reply = h.send(par_with_request(&h, &key, &c.id(), "", "")).await;
+    // `request=` is empty, so it is absent.
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let body = json(&reply.body);
+    assert_eq!(body["error"], "invalid_request");
+    assert_eq!(
+        body["error_description"],
+        "signed request object is required"
+    );
 }

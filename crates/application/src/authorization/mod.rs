@@ -3,6 +3,7 @@
 mod error;
 mod params;
 mod pushed;
+mod request_object;
 mod ttl;
 mod validate;
 

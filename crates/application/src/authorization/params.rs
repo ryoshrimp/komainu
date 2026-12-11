@@ -19,7 +19,7 @@ pub struct AuthorizeParams {
     pub dpop_jkt: Option<String>,
     /// `request_uri` (RFC 9126 §4).
     pub request_uri: Option<String>,
-    /// `request` (RFC 9101). Only detected: `/par` rejects it, `/authorize` ignores it.
+    /// `request` (RFC 9101). `/par` verifies it as a request object; `/authorize` refuses it.
     pub request: Option<String>,
     /// `issuer_state` (OID4VCI 1.0 §5.1.3). Read only when `CredentialDatasets` is set; never
     /// part of [`to_pairs`](Self::to_pairs), because `/par` stores the accepted value apart.
