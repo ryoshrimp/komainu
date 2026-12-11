@@ -13,6 +13,10 @@ shutdown_timeout_secs = 30
 [ops]
 listen = "127.0.0.1:9090"
 
+[proxy]
+trusted = []                          # CIDRs or addresses of trusted reverse proxies, which append the peer address to the right of the header; empty: log the peer address
+client_ip_header = "x-forwarded-for"  # or "forwarded" (RFC 7239)
+
 [database]
 url = "postgres://komainu:komainu@localhost:5432/komainu"  # required
 max_connections = 10

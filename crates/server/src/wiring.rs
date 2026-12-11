@@ -22,7 +22,7 @@ use komainu::{
 use crate::config::{
     CleanupConfig, ClientMetadataDocumentConfig, ClientMetadataDocumentParts, Config, LogConfig,
     RegistrationConfig, RegistrationParts, client_metadata_document_parts, metadata_config,
-    registration_parts,
+    registration_parts, trusted_proxies,
 };
 
 /// Request body limit of the form endpoints (server.md: fixed, not configurable).
@@ -139,6 +139,7 @@ impl Settings {
         let Config {
             server,
             ops,
+            proxy,
             database,
             session,
             oauth,
@@ -181,7 +182,8 @@ impl Settings {
         }
         .map_err(|e| anyhow::anyhow!("server.public_base_url: {e}"))?
         .with_cookie_secure(session.cookie_secure)
-        .with_max_body_bytes(MAX_BODY_BYTES);
+        .with_max_body_bytes(MAX_BODY_BYTES)
+        .with_trusted_proxies(trusted_proxies(&proxy)?);
         let http = match &server.content_security_policy {
             Some(policy) => http.with_content_security_policy(
                 ContentSecurityPolicy::custom(policy)

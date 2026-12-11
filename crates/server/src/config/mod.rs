@@ -7,7 +7,9 @@ use std::path::Path;
 use figment::Figment;
 use figment::providers::{Env, Format, Toml};
 use komainu::domain::Secret;
-use komainu::http::{ContentSecurityPolicy, HttpConfig, HttpConfigError};
+use komainu::http::{
+    ClientIpHeader, ContentSecurityPolicy, HttpConfig, HttpConfigError, TrustedProxies,
+};
 use serde::Deserialize;
 
 mod clients;
@@ -45,6 +47,10 @@ shutdown_timeout_secs = 30
 
 [ops]
 listen = "127.0.0.1:9090"
+
+[proxy]
+trusted = []
+client_ip_header = "x-forwarded-for"
 
 [database]
 max_connections = 10
@@ -149,6 +155,7 @@ fn invalid(message: impl Into<String>) -> ConfigError {
 pub struct Config {
     pub server: ServerConfig,
     pub ops: OpsConfig,
+    pub proxy: ProxyConfig,
     pub database: DatabaseConfig,
     pub session: SessionConfig,
     pub oauth: OauthConfig,
@@ -186,6 +193,34 @@ pub struct ServerConfig {
 #[derive(Debug, Deserialize)]
 pub struct OpsConfig {
     pub listen: SocketAddr,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProxyConfig {
+    pub trusted: Vec<String>,
+    pub client_ip_header: ClientIpHeaderSetting,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClientIpHeaderSetting {
+    XForwardedFor,
+    Forwarded,
+}
+
+impl From<ClientIpHeaderSetting> for ClientIpHeader {
+    fn from(setting: ClientIpHeaderSetting) -> Self {
+        match setting {
+            ClientIpHeaderSetting::XForwardedFor => Self::XForwardedFor,
+            ClientIpHeaderSetting::Forwarded => Self::Forwarded,
+        }
+    }
+}
+
+/// The `TrustedProxies` of `komainu-http`. Errors are prefixed with `proxy.trusted: `.
+pub fn trusted_proxies(proxy: &ProxyConfig) -> Result<TrustedProxies, ConfigError> {
+    TrustedProxies::new(&proxy.trusted, proxy.client_ip_header.into())
+        .map_err(|e| invalid(format!("proxy.trusted: {e}")))
 }
 
 #[derive(Debug, Deserialize)]
@@ -396,6 +431,12 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
 
     if config.server.listen == config.ops.listen {
         return Err(invalid("server.listen and ops.listen must differ"));
+    }
+
+    if trusted_proxies(&config.proxy)?.trusts_every_address() {
+        tracing::warn!(
+            "proxy.trusted contains a /0 range; any peer of that address family can set the client address"
+        );
     }
 
     oauth::validate_extension_points(&config.oauth)?;
