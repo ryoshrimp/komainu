@@ -8,8 +8,8 @@ use komainu_application::{
     NonRedirectableError, UnitOfWorkFactory,
 };
 use komainu_domain::{
-    Client, ClientId, NewPushedAuthorizationRequest, OpaqueToken, PushedAuthorizationRequest,
-    ResourceUri, Secret,
+    Client, ClientId, ClientRecord, NewPushedAuthorizationRequest, OpaqueToken,
+    PushedAuthorizationRequest, ResourceUri, Secret,
 };
 use time::Duration;
 
@@ -466,6 +466,42 @@ fn request_uri_needs_a_single_client_id() {
 }
 
 fn require_flag(fx: &Fixture, client: &ClientId) {
+    set_flags(fx, client, |record| {
+        record.require_pushed_authorization_requests = true;
+    });
+}
+
+/// Gives a dynamic client keys and the attribute, as a client that may have the attribute
+/// would have them.
+fn make_signed_required(fx: &Fixture, client: &ClientId) {
+    let key = key_with_kid("k1");
+    set_flags(fx, client, |record| {
+        record.auth_method = komainu_domain::TokenEndpointAuthMethod::PrivateKeyJwt;
+        record.secret_hash = None;
+        record.keys = Some(jwks_keys(&[&key]));
+        record.require_signed_request_object = true;
+    });
+}
+
+/// A private_key_jwt client with the attribute (and `require_pushed_authorization_requests`
+/// when `par` is set), and a user `alice`.
+fn signed_required_setup(par: bool) -> (Fixture, ClientId) {
+    let (fx, _fetcher) = assertion_fixture();
+    let key = key_with_kid("k1");
+    let input = komainu_application::RegisterClient {
+        require_signed_request_object: true,
+        require_pushed_authorization_requests: par,
+        ..private_key_jwt(jwks_keys(&[&key]))
+    };
+    let id = block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client
+        .id;
+    create_user(&fx, "alice");
+    (fx, id)
+}
+
+fn set_flags(fx: &Fixture, client: &ClientId, change: impl FnOnce(&mut ClientRecord)) {
     block_on(async {
         let mut uow = fx.env.store.begin().await.unwrap();
         let mut record = uow
@@ -475,7 +511,7 @@ fn require_flag(fx: &Fixture, client: &ClientId) {
             .unwrap()
             .unwrap()
             .to_record();
-        record.require_pushed_authorization_requests = true;
+        change(&mut record);
         uow.clients()
             .update(&Client::from_record(record))
             .await
@@ -560,6 +596,122 @@ fn server_setting_requires_a_request_uri() {
             .outcome,
         AuthorizeOutcome::ConsentRequired { .. }
     ));
+}
+
+/// Any `request` value: `/authorize` refuses it before reading it.
+const REQUEST_JWT: &str = "eyJhbGciOiJFUzI1NiJ9.e30.c2ln";
+const SIGNED_REQUIRED: &str = "signed+request+object+is+required";
+const REQUEST_REFUSED: &str =
+    "request+objects+are+only+accepted+at+the+pushed+authorization+request+endpoint";
+
+fn assert_error(location: &str, error: &str, description: &str) {
+    assert_eq!(query_param(location, "error").as_deref(), Some(error));
+    assert_eq!(
+        query_param(location, "error_description").as_deref(),
+        Some(description)
+    );
+}
+
+#[test]
+fn request_at_authorize_is_not_supported() {
+    let (fx, client) = setup();
+    let session = session_for(&fx, &client.id);
+    let location = redirected(
+        &fx,
+        params(&client.id, &[("request", REQUEST_JWT)]),
+        &session,
+    );
+    assert_error(&location, "request_not_supported", REQUEST_REFUSED);
+    // The same request without `request` goes on.
+    let result = start_with(&fx, params(&client.id, &[]), Some(&session)).unwrap();
+    assert!(matches!(
+        result.outcome,
+        AuthorizeOutcome::ConsentRequired { .. }
+    ));
+}
+
+#[test]
+fn request_beside_a_request_uri_is_ignored() {
+    let (fx, client) = setup();
+    let session = session_for(&fx, &client.id);
+    let uri = push(&fx, &client.id, &[]);
+    let result = start_with(
+        &fx,
+        by_uri(&client.id, &uri, &[("request", REQUEST_JWT)]),
+        Some(&session),
+    )
+    .unwrap();
+    assert!(matches!(
+        result.outcome,
+        AuthorizeOutcome::ConsentRequired { .. }
+    ));
+}
+
+#[test]
+fn client_attribute_requires_a_signed_request_object() {
+    let (fx, id) = signed_required_setup(false);
+    let session = session_for(&fx, &id);
+    let location = redirected(&fx, params(&id, &[]), &session);
+    assert_error(&location, "invalid_request", SIGNED_REQUIRED);
+    // `request` is refused first.
+    let location = redirected(&fx, params(&id, &[("request", REQUEST_JWT)]), &session);
+    assert_error(&location, "request_not_supported", REQUEST_REFUSED);
+}
+
+#[test]
+fn server_setting_requires_a_signed_request_object() {
+    let fx = Fixture::with_config(config().with_require_signed_request_object(true));
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    let session = session_for(&fx, &client.id);
+    let location = redirected(&fx, params(&client.id, &[]), &session);
+    assert_error(&location, "invalid_request", SIGNED_REQUIRED);
+}
+
+#[test]
+fn par_required_comes_before_signed_required() {
+    let (fx, id) = signed_required_setup(true);
+    let session = session_for(&fx, &id);
+    assert_par_required(&redirected(&fx, params(&id, &[]), &session));
+}
+
+#[test]
+fn dynamic_client_is_held_for_the_signed_request_errors() {
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let admin_client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    let session = session_for(&fx, &admin_client.id);
+    let dynamic = insert_dynamic_client(&fx, "dyn", REDIRECT);
+    make_signed_required(&fx, &dynamic);
+    let location = held_location_of(&fx, params(&dynamic, &[]), &session, "invalid_request");
+    assert_error(&location, "invalid_request", SIGNED_REQUIRED);
+    let with_request = params(&dynamic, &[("request", REQUEST_JWT)]);
+    let location = held_location_of(&fx, with_request, &session, "request_not_supported");
+    assert_error(&location, "request_not_supported", REQUEST_REFUSED);
+}
+
+/// The confirmation a dynamic client's error waits for, then the redirect it ends in.
+fn held_location_of(
+    fx: &Fixture,
+    params: AuthorizeParams,
+    session: &OpaqueToken,
+    error: &str,
+) -> String {
+    let result = start_with(fx, params, Some(session)).unwrap();
+    let AuthorizeOutcome::ErrorRedirectConfirmation { request_id, prompt } = result.outcome else {
+        panic!("expected a confirmation, got {:?}", result.outcome);
+    };
+    assert_eq!(prompt.error, error);
+    let csrf = result.csrf_token.unwrap();
+    match block_on(
+        fx.authz
+            .confirm_error_redirect(&ctx(), request_id, &csrf, Some(session)),
+    )
+    .unwrap()
+    {
+        AuthorizeOutcome::Redirect { location } => location,
+        other => panic!("expected a redirect, got {other:?}"),
+    }
 }
 
 /// Starts without `request_uri` as a dynamic client; returns the redirect the user confirms.
@@ -1567,6 +1719,35 @@ mod par {
             token.audiences,
             [ResourceUri::try_new("https://b.example").unwrap()]
         );
+    }
+
+    #[test]
+    fn a_request_uri_pushed_with_request_passes_when_the_attribute_is_set() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let input = RegisterClient {
+            require_signed_request_object: true,
+            ..private_key_jwt(jwks_keys(&[&key]))
+        };
+        let id = block_on(fx.admin.register_client(&ctx(), input))
+            .unwrap()
+            .client
+            .id;
+        create_user(&fx, "alice");
+        let response = push_object(
+            &fx,
+            &id,
+            &key,
+            "a1",
+            &sign_object(&object(&fx, &id), &key),
+            &[],
+        )
+        .unwrap();
+        let started = start(&fx, by_uri(&id, &response.request_uri, &[])).unwrap();
+        assert!(matches!(
+            started.outcome,
+            AuthorizeOutcome::LoginRequired { .. }
+        ));
     }
 
     #[test]
