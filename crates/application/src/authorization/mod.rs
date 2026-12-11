@@ -4,6 +4,7 @@ mod error;
 mod params;
 mod pushed;
 mod request_object;
+mod response;
 mod ttl;
 mod validate;
 
@@ -20,6 +21,7 @@ pub use params::AuthorizeParams;
 pub use pushed::{
     PushedAuthorizationError, PushedAuthorizationResponse, PushedAuthorizationService,
 };
+use response::{ResponseSigners, ResponseTarget, location};
 use validate::{Rejection, RequestEntry, RequestInvalid, ValidatedRequest, validate_request};
 
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
@@ -108,7 +110,8 @@ pub enum AuthorizeOutcome {
         request_id: AuthorizationRequestId,
         prompt: ErrorRedirectPrompt,
     },
-    /// Redirect (`303`) to this absolute URI (code or error response to the client).
+    /// Redirect (`303`) to this absolute URI (code or error response to the client, or a single
+    /// `response` JWT (JARM)).
     Redirect { location: String },
 }
 
@@ -154,20 +157,17 @@ fn non_redirectable(error: NonRedirectableError) -> AuthorizeError {
     AuthorizeError::NonRedirectable(error)
 }
 
-/// Builds the error redirect location. `state` is echoed only when valid.
-fn error_location(
-    redirect_uri: &RedirectUri,
-    code: &str,
-    description: &str,
-    state: Option<&State>,
-    issuer: &str,
-) -> String {
+/// The response parameters of an error, without `iss`. `state` is echoed only when valid.
+fn error_params<'a>(
+    code: &'a str,
+    description: &'a str,
+    state: Option<&'a State>,
+) -> Vec<(&'a str, &'a str)> {
     let mut params = vec![("error", code), ("error_description", description)];
     if let Some(state) = state {
         params.push(("state", state.as_inner()));
     }
-    params.push(("iss", issuer));
-    redirect_uri.with_query_params(&params)
+    params
 }
 
 /// The host shown to the user for `uri`: the host, with `:port` when the port is not the
@@ -217,20 +217,6 @@ fn is_request_not_found(error: &AuthorizeError) -> bool {
     )
 }
 
-/// Builds an error redirect to the client.
-fn redirect_error(
-    redirect_uri: &RedirectUri,
-    code: AuthorizeErrorCode,
-    description: &str,
-    state: Option<&State>,
-    issuer: &str,
-) -> AuthorizeError {
-    AuthorizeError::Redirect {
-        location: error_location(redirect_uri, code.as_str(), description, state, issuer),
-        error: code,
-    }
-}
-
 impl AuthorizationService {
     pub fn new(mut deps: Dependencies) -> Self {
         deps.mark_credential_datasets();
@@ -251,6 +237,7 @@ impl AuthorizationService {
     ) -> Result<StartResult, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
+        let signers = ResponseSigners::prepare(deps.signing_keys.as_deref()).await;
 
         // A: the stored parameters of a pushed request (RFC 9126) replace the query.
         let pushed_params;
@@ -310,6 +297,7 @@ impl AuthorizationService {
             dpop_jkt,
             issuer_state,
             pkce,
+            signed_response,
         } = match validate_request(deps, ctx, uow.as_mut(), &client, params, entry).await? {
             Ok(validated) => validated,
             Err(RequestInvalid::NonRedirectable(error)) => return Err(non_redirectable(error)),
@@ -317,9 +305,19 @@ impl AuthorizationService {
                 redirect_uri,
                 state,
                 rejection,
+                signed_response,
             }) => {
                 return self
-                    .reject(uow, client, redirect_uri, state, rejection, session)
+                    .reject(
+                        uow,
+                        client,
+                        redirect_uri,
+                        state,
+                        signed_response,
+                        rejection,
+                        session,
+                        &signers,
+                    )
                     .await;
             }
         };
@@ -344,6 +342,7 @@ impl AuthorizationService {
                 state,
                 csrf_token_hash: csrf.hash(),
                 pkce,
+                signed_response,
             },
             now,
             deps.config.authorization_request_ttl,
@@ -352,7 +351,7 @@ impl AuthorizationService {
         // 12
         let subject = self.session_subject(uow.as_mut(), session, now).await?;
         let outcome = self
-            .proceed(ctx, uow, &client, request, subject, true)
+            .proceed(ctx, uow, &client, request, subject, true, &signers)
             .await?;
         let csrf_token = (!matches!(outcome, AuthorizeOutcome::Redirect { .. })).then_some(csrf);
         Ok(StartResult {
@@ -433,14 +432,17 @@ impl AuthorizationService {
     /// With a valid login session the error is redirected to the client at once. Without one,
     /// the error is stored and the user is sent to the login screen first, so that an
     /// unauthenticated request cannot bounce the user agent to an arbitrary registered URI.
+    #[allow(clippy::too_many_arguments)] // the keys are one more input of the same decision
     async fn reject(
         &self,
         mut uow: Box<dyn UnitOfWork>,
         client: Client,
         redirect_uri: RedirectUri,
         state: Option<State>,
+        signed_response: bool,
         rejection: Rejection,
         session: Option<&OpaqueToken>,
+        signers: &ResponseSigners,
     ) -> Result<StartResult, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
@@ -451,15 +453,31 @@ impl AuthorizationService {
         // A dynamic or metadata document client's redirect URI is self-asserted, so even a
         // signed-in user is asked first.
         if signed_in && !is_unverified(&client) {
-            // Persists audit events appended by the caller.
+            let located = location(
+                signers,
+                &ResponseTarget {
+                    issuer: &deps.config.issuer,
+                    client_id: client.id(),
+                    alg: client.authorization_signed_response_alg(),
+                    redirect_uri: &redirect_uri,
+                    signed: signed_response,
+                },
+                &error_params(
+                    rejection.code.as_str(),
+                    &rejection.description,
+                    state.as_ref(),
+                ),
+                now,
+            );
+            // Persists audit events appended by the caller, even when signing failed.
             uow.commit().await?;
-            return Err(redirect_error(
-                &redirect_uri,
-                rejection.code,
-                &rejection.description,
-                state.as_ref(),
-                &deps.config.issuer,
-            ));
+            return Err(match located {
+                Ok(location) => AuthorizeError::Redirect {
+                    location,
+                    error: rejection.code,
+                },
+                Err(error) => error,
+            });
         }
         let csrf = new_opaque_token(deps.random.as_ref());
         let id =
@@ -485,6 +503,7 @@ impl AuthorizationService {
                 error: rejection.code.as_str().to_owned(),
                 error_description: rejection.description,
                 csrf_token_hash: csrf.hash(),
+                signed_response,
             },
             now,
             deps.config.authorization_request_ttl,
@@ -619,6 +638,7 @@ impl AuthorizationService {
         session: Option<&OpaqueToken>,
     ) -> Result<AuthorizeOutcome, AuthorizeError> {
         let now = self.deps.clock.now();
+        let signers = ResponseSigners::prepare(self.deps.signing_keys.as_deref()).await;
         let mut uow = self.deps.store.begin().await?;
         let (request, client) = match self.load_pending(uow.as_mut(), request_id, now).await {
             Ok(found) => found,
@@ -643,6 +663,7 @@ impl AuthorizationService {
                         },
                     });
                 }
+                let location = self.deferred_location(&signers, &deferred, &client, now)?;
                 // Already consumed by a concurrent resume: usable only once.
                 if !uow
                     .deferred_authorization_errors()
@@ -652,20 +673,12 @@ impl AuthorizationService {
                     return Err(non_redirectable(NonRedirectableError::RequestNotFound));
                 }
                 uow.commit().await?;
-                return Ok(AuthorizeOutcome::Redirect {
-                    location: error_location(
-                        deferred.redirect_uri(),
-                        deferred.error(),
-                        deferred.error_description(),
-                        deferred.state(),
-                        &self.deps.config.issuer,
-                    ),
-                });
+                return Ok(AuthorizeOutcome::Redirect { location });
             }
             Err(e) => return Err(e),
         };
         let subject = self.session_subject(uow.as_mut(), session, now).await?;
-        self.proceed(ctx, uow, &client, request, subject, false)
+        self.proceed(ctx, uow, &client, request, subject, false, &signers)
             .await
     }
 
@@ -678,10 +691,11 @@ impl AuthorizationService {
         session: Option<&OpaqueToken>,
     ) -> Result<AuthorizeOutcome, AuthorizeError> {
         let now = self.deps.clock.now();
+        let signers = ResponseSigners::prepare(self.deps.signing_keys.as_deref()).await;
         let mut uow = self.deps.store.begin().await?;
         // Intentionally no dynamic-client check: an admin client's deferred error is redirected
         // by `resume` anyway.
-        let (deferred, _) = self.load_deferred(uow.as_mut(), request_id, now).await?;
+        let (deferred, client) = self.load_deferred(uow.as_mut(), request_id, now).await?;
         if !deferred.verify_csrf(csrf) {
             return Err(non_redirectable(NonRedirectableError::CsrfMismatch));
         }
@@ -692,6 +706,7 @@ impl AuthorizationService {
         {
             return Err(non_redirectable(NonRedirectableError::LoginRequired));
         }
+        let location = self.deferred_location(&signers, &deferred, &client, now)?;
         // Already consumed by a concurrent request: usable only once.
         if !uow
             .deferred_authorization_errors()
@@ -701,15 +716,33 @@ impl AuthorizationService {
             return Err(non_redirectable(NonRedirectableError::RequestNotFound));
         }
         uow.commit().await?;
-        Ok(AuthorizeOutcome::Redirect {
-            location: error_location(
-                deferred.redirect_uri(),
+        Ok(AuthorizeOutcome::Redirect { location })
+    }
+
+    /// The `Location` of a deferred error. No store access.
+    fn deferred_location(
+        &self,
+        signers: &ResponseSigners,
+        deferred: &DeferredAuthorizationError,
+        client: &Client,
+        now: OffsetDateTime,
+    ) -> Result<String, AuthorizeError> {
+        location(
+            signers,
+            &ResponseTarget {
+                issuer: &self.deps.config.issuer,
+                client_id: client.id(),
+                alg: client.authorization_signed_response_alg(),
+                redirect_uri: deferred.redirect_uri(),
+                signed: deferred.signed_response(),
+            },
+            &error_params(
                 deferred.error(),
                 deferred.error_description(),
                 deferred.state(),
-                &self.deps.config.issuer,
             ),
-        })
+            now,
+        )
     }
 
     /// Records the user's consent decision and returns the redirect target.
@@ -723,6 +756,7 @@ impl AuthorizationService {
     ) -> Result<String, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
+        let signers = ResponseSigners::prepare(deps.signing_keys.as_deref()).await;
         let mut uow = deps.store.begin().await?;
         let (mut request, client) = self.load_pending(uow.as_mut(), request_id, now).await?;
         if !request.verify_csrf(csrf) {
@@ -753,7 +787,7 @@ impl AuthorizationService {
             uow.consents().upsert(&consent).await?;
             events.extend(consent_events(deps, ctx, &mut consent));
             request.approve(subject, now).map_err(not_found)?;
-            let (mut code, location) = self.issue_code(&client, &request, now)?;
+            let (mut code, location) = self.issue_code(&signers, &client, &request, now)?;
             uow.authorization_requests().update(&request).await?;
             uow.authorization_codes().insert(&code).await?;
             uow.clients().mark_used(request.client_id(), now).await?;
@@ -765,13 +799,22 @@ impl AuthorizationService {
             request.deny(subject, now).map_err(not_found)?;
             uow.authorization_requests().update(&request).await?;
             events.extend(request_events(deps, ctx, &mut request));
-            error_location(
-                request.redirect_uri(),
-                AuthorizeErrorCode::AccessDenied.as_str(),
-                "the resource owner denied the request",
-                request.state(),
-                &deps.config.issuer,
-            )
+            location(
+                &signers,
+                &ResponseTarget {
+                    issuer: &deps.config.issuer,
+                    client_id: client.id(),
+                    alg: client.authorization_signed_response_alg(),
+                    redirect_uri: request.redirect_uri(),
+                    signed: request.signed_response(),
+                },
+                &error_params(
+                    AuthorizeErrorCode::AccessDenied.as_str(),
+                    "the resource owner denied the request",
+                    request.state(),
+                ),
+                now,
+            )?
         };
         append_all(uow.as_mut(), events).await?;
         uow.commit().await?;
@@ -883,6 +926,7 @@ impl AuthorizationService {
     /// Issues a code for an approved request and builds the redirect URI carrying it.
     fn issue_code(
         &self,
+        signers: &ResponseSigners,
         client: &Client,
         request: &AuthorizationRequest,
         now: OffsetDateTime,
@@ -900,12 +944,23 @@ impl AuthorizationService {
         if let Some(state) = request.state() {
             params.push(("state", state.as_inner()));
         }
-        params.push(("iss", &deps.config.issuer));
-        let location = request.redirect_uri().with_query_params(&params);
+        let location = location(
+            signers,
+            &ResponseTarget {
+                issuer: &deps.config.issuer,
+                client_id: client.id(),
+                alg: client.authorization_signed_response_alg(),
+                redirect_uri: request.redirect_uri(),
+                signed: request.signed_response(),
+            },
+            &params,
+            now,
+        )?;
         Ok((code, location))
     }
 
     /// Step 12 of `start`: decides login / consent / code issuance and commits.
+    #[allow(clippy::too_many_arguments)] // the keys are one more input of the same decision
     async fn proceed(
         &self,
         ctx: &RequestContext,
@@ -914,6 +969,7 @@ impl AuthorizationService {
         mut request: AuthorizationRequest,
         subject: Option<Subject>,
         is_new: bool,
+        signers: &ResponseSigners,
     ) -> Result<AuthorizeOutcome, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
@@ -941,7 +997,7 @@ impl AuthorizationService {
             request
                 .approve(subject, now)
                 .map_err(|_| non_redirectable(NonRedirectableError::RequestNotFound))?;
-            let (mut code, location) = self.issue_code(client, &request, now)?;
+            let (mut code, location) = self.issue_code(signers, client, &request, now)?;
             if is_new {
                 uow.authorization_requests().insert(&request).await?;
             } else {

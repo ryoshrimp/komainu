@@ -1411,6 +1411,87 @@ async fn cli_require_signed_request_object_is_created_updated_and_needs_keys() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn cli_response_modes_and_authorization_signed_response_alg_are_created_updated_and_shown() {
+    let env = env().await;
+    let mut body = std::fs::read_to_string(&env.config).unwrap();
+    body.push_str(
+        "\n[signing]\nencryption_key = \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"\nalgorithms = [\"ES256\"]\n",
+    );
+    std::fs::write(&env.config, body).unwrap();
+
+    let plain = env.run(&create_args("read"));
+    let plain = field(&common::stdout(&plain), "client_id").to_owned();
+    let show_json = |id: &str| -> serde_json::Value {
+        let out = common::stdout(&env.run(&["client", "show", id, "--output", "json"]));
+        serde_json::from_str(&out).unwrap()
+    };
+    // The defaults: any mode, ES256.
+    assert_eq!(show_json(&plain)["response_modes"], serde_json::Value::Null);
+    assert_eq!(
+        show_json(&plain)["authorization_signed_response_alg"],
+        "ES256"
+    );
+
+    let created = env.run(
+        &[
+            create_args("read"),
+            vec![
+                "--response-mode",
+                "jwt",
+                "--authorization-signed-response-alg",
+                "ES256",
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    let id = field(&common::stdout(&created), "client_id").to_owned();
+    assert_eq!(show_json(&id)["response_modes"], serde_json::json!(["jwt"]));
+    assert_eq!(show_json(&id)["authorization_signed_response_alg"], "ES256");
+    let text = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&text, "response_modes"), "jwt");
+    assert_eq!(field(&text, "authorization_signed_response_alg"), "ES256");
+    let list = common::stdout(&env.run(&["client", "list", "--output", "json"]));
+    assert!(list.contains("\"response_modes\""), "{list}");
+
+    let ok = |args: &[&str]| {
+        let out = env.run(args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    };
+    ok(&["client", "update", &id, "--clear-response-modes"]);
+    assert_eq!(show_json(&id)["response_modes"], serde_json::Value::Null);
+    ok(&[
+        "client",
+        "update",
+        &id,
+        "--response-mode",
+        "query",
+        "--response-mode",
+        "jwt",
+    ]);
+    assert_eq!(
+        show_json(&id)["response_modes"],
+        serde_json::json!(["query", "jwt"])
+    );
+
+    // Bad values are refused: an unknown mode (clap) and both flags.
+    for args in [
+        vec!["client", "update", &id, "--response-mode", "fragment"],
+        vec![
+            "client",
+            "update",
+            &id,
+            "--response-mode",
+            "jwt",
+            "--clear-response-modes",
+        ],
+    ] {
+        let out = env.run(&args);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cli_require_pushed_authorization_requests_is_created_updated_and_shown() {
     let env = env().await;
     let id_of = |args: &[&str]| {

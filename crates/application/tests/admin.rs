@@ -613,6 +613,8 @@ mod keys {
             dpop_bound_access_tokens: true,
             require_pushed_authorization_requests: true,
             require_signed_request_object: false,
+            response_modes: None,
+            authorization_signed_response_alg: SigningAlgorithm::Es256,
             access_token_signing_alg: SigningAlgorithm::Es256,
             introspection_signed_response_alg: SigningAlgorithm::Es256,
             security_profile: Some(SecurityProfile::Fapi2),
@@ -1548,4 +1550,148 @@ fn resource_server_registry_lifecycle_and_audit() {
         ]
     );
     assert!(!format!("{:?}", fx.env.store.audit_events()).contains("MKBCTNIc"));
+}
+
+fn jwt_response_input(alg: SigningAlgorithm) -> komainu_application::RegisterClient {
+    let mut input = confidential(&[GrantType::AuthorizationCode]);
+    input.response_modes = Some(vec![komainu_domain::ResponseMode::Jwt]);
+    input.authorization_signed_response_alg = alg;
+    input
+}
+
+#[test]
+fn jwt_response_mode_needs_an_enabled_authorization_response_algorithm() {
+    let not_enabled = |err: AdminError, alg| {
+        assert!(
+            matches!(&err, AdminError::AuthorizationResponseAlgorithmNotEnabled(a) if *a == alg),
+            "{err:?}"
+        );
+    };
+    // Signing is off.
+    let fx = Fixture::new();
+    let err = block_on(
+        fx.admin
+            .register_client(&ctx(), jwt_response_input(SigningAlgorithm::Es256)),
+    )
+    .unwrap_err();
+    not_enabled(err, SigningAlgorithm::Es256);
+    assert!(fx.env.store.state().clients.is_empty());
+
+    // The algorithm is not enabled; ES256 is.
+    let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
+    let err = block_on(
+        fx.admin
+            .register_client(&ctx(), jwt_response_input(SigningAlgorithm::Rs256)),
+    )
+    .unwrap_err();
+    not_enabled(err, SigningAlgorithm::Rs256);
+    assert!(fx.env.store.state().clients.is_empty());
+    let view = block_on(
+        fx.admin
+            .register_client(&ctx(), jwt_response_input(SigningAlgorithm::Es256)),
+    )
+    .unwrap()
+    .client;
+    assert_eq!(
+        view.response_modes,
+        Some(vec![komainu_domain::ResponseMode::Jwt])
+    );
+    assert_eq!(
+        view.authorization_signed_response_alg,
+        SigningAlgorithm::Es256
+    );
+}
+
+#[test]
+fn updating_a_client_to_jwt_is_refused_when_signing_is_off() {
+    let fx = Fixture::new();
+    let id = block_on(
+        fx.admin
+            .register_client(&ctx(), confidential(&[GrantType::AuthorizationCode])),
+    )
+    .unwrap()
+    .client
+    .id;
+    let err = block_on(fx.admin.update_client(
+        &ctx(),
+        &id,
+        ClientUpdate {
+            response_modes: Some(Some(vec![komainu_domain::ResponseMode::Jwt])),
+            ..ClientUpdate::default()
+        },
+    ))
+    .unwrap_err();
+    assert!(
+        matches!(err, AdminError::AuthorizationResponseAlgorithmNotEnabled(_)),
+        "{err:?}"
+    );
+    let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+    assert_eq!(view.response_modes, None);
+}
+
+fn store_response_clients(
+    fx: &Fixture,
+    specs: &[(
+        &str,
+        Option<Vec<komainu_domain::ResponseMode>>,
+        SigningAlgorithm,
+    )],
+) {
+    let base_id = block_on(
+        fx.admin
+            .register_client(&ctx(), confidential(&[GrantType::AuthorizationCode])),
+    )
+    .unwrap()
+    .client
+    .id;
+    let base = fx.env.store.state().clients[&base_id].clone();
+    block_on(async {
+        let mut uow = fx.env.store.begin().await.unwrap();
+        for (id, modes, alg) in specs {
+            let mut r = base.clone();
+            r.id = ClientId::try_new((*id).to_owned()).unwrap();
+            r.response_modes = modes.clone();
+            r.authorization_signed_response_alg = *alg;
+            uow.clients().insert(&Client::from_record(r)).await.unwrap();
+        }
+        uow.commit().await.unwrap();
+    });
+}
+
+#[test]
+fn clients_with_disabled_authorization_response_alg_lists_declared_jwt_clients() {
+    use komainu_domain::ResponseMode::{Jwt, Query, QueryJwt};
+    let specs = [
+        ("c-es", Some(vec![Jwt]), SigningAlgorithm::Es256),
+        ("c-rs", Some(vec![Query, QueryJwt]), SigningAlgorithm::Rs256),
+        ("c-query", Some(vec![Query]), SigningAlgorithm::Rs256),
+        ("c-any", None, SigningAlgorithm::Rs256),
+    ];
+    let listed = |fx: &Fixture| -> Vec<(String, SigningAlgorithm)> {
+        block_on(
+            fx.admin
+                .clients_with_disabled_authorization_response_alg(&ctx()),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|(id, alg)| (id.as_inner().to_string(), alg))
+        .collect()
+    };
+    let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
+    store_response_clients(&fx, &specs);
+    assert_eq!(
+        listed(&fx),
+        vec![("c-rs".to_owned(), SigningAlgorithm::Rs256)]
+    );
+
+    // Without signing, every client that declares jwt is listed.
+    let fx = Fixture::new();
+    store_response_clients(&fx, &specs);
+    assert_eq!(
+        listed(&fx),
+        vec![
+            ("c-es".to_owned(), SigningAlgorithm::Es256),
+            ("c-rs".to_owned(), SigningAlgorithm::Rs256)
+        ]
+    );
 }

@@ -1435,3 +1435,66 @@ fn fapi2_needs_es256_signing_for_jwt_access_tokens() {
     s.set(ok(fapi2_doc(json!({}))));
     assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
 }
+
+#[test]
+fn response_modes_and_authorization_signed_response_alg_are_read_from_the_document() {
+    let signing = komainu_application::SigningConfig::new(
+        vec![SigningAlgorithm::Es256],
+        komainu_domain::SigningPolicy::default(),
+    )
+    .unwrap();
+    let signed_setup = || {
+        let fetcher = StaticMetadataDocumentFetcher::new();
+        let env = TestEnv::new(base_config())
+            .with_signing(signing.clone())
+            .with_metadata_document_fetcher(Arc::new(fetcher.clone()));
+        Setup { env, fetcher }
+    };
+
+    let s = signed_setup();
+    s.set(ok(doc(json!({
+        "response_modes": ["jwt"],
+        "authorization_signed_response_alg": "ES256",
+    }))));
+    s.authorize().unwrap();
+    let client = s.client(URL).unwrap();
+    assert_eq!(
+        client.response_modes(),
+        Some(&[komainu_domain::ResponseMode::Jwt][..])
+    );
+    assert_eq!(
+        client.authorization_signed_response_alg(),
+        SigningAlgorithm::Es256
+    );
+
+    // Omitted: RS256 and no list (ES256 for fapi2).
+    let s = setup();
+    s.set(ok(doc(json!({}))));
+    s.authorize().unwrap();
+    let client = s.client(URL).unwrap();
+    assert_eq!(client.response_modes(), None);
+    assert_eq!(
+        client.authorization_signed_response_alg(),
+        SigningAlgorithm::Rs256
+    );
+    let s = setup();
+    s.set(ok(fapi2_doc(json!({}))));
+    s.authorize().unwrap();
+    assert_eq!(
+        s.client(URL).unwrap().authorization_signed_response_alg(),
+        SigningAlgorithm::Es256
+    );
+
+    // Unknown mode, jwt without an enabled algorithm (RS256 default), jwt without signing.
+    for (s, extra) in [
+        (signed_setup(), json!({ "response_modes": ["fragment"] })),
+        (signed_setup(), json!({ "response_modes": ["jwt"] })),
+        (
+            setup(),
+            json!({ "response_modes": ["jwt"], "authorization_signed_response_alg": "ES256" }),
+        ),
+    ] {
+        s.set(ok(doc(extra)));
+        assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+    }
+}

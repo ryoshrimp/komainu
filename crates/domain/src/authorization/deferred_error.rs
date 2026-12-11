@@ -13,6 +13,8 @@ pub struct NewDeferredAuthorizationError {
     pub error: String,
     pub error_description: String,
     pub csrf_token_hash: TokenHash,
+    /// The response goes back as a signed JWT (JARM).
+    pub signed_response: bool,
 }
 
 /// A redirectable authorization error held until the user signs in (RFC 9700 §4.11.2).
@@ -28,6 +30,7 @@ pub struct DeferredAuthorizationError {
     error: String,
     error_description: String,
     csrf_token_hash: TokenHash,
+    signed_response: bool,
     created_at: OffsetDateTime,
     expires_at: OffsetDateTime,
 }
@@ -42,6 +45,8 @@ pub struct DeferredAuthorizationErrorRecord {
     pub error: String,
     pub error_description: String,
     pub csrf_token_hash: TokenHash,
+    /// The response goes back as a signed JWT (JARM).
+    pub signed_response: bool,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -56,6 +61,7 @@ impl DeferredAuthorizationError {
             error: new.error,
             error_description: new.error_description,
             csrf_token_hash: new.csrf_token_hash,
+            signed_response: new.signed_response,
             created_at: now,
             expires_at: now.saturating_add(ttl),
         }
@@ -85,6 +91,11 @@ impl DeferredAuthorizationError {
         &self.error_description
     }
 
+    /// The response goes back as a signed JWT (JARM).
+    pub fn signed_response(&self) -> bool {
+        self.signed_response
+    }
+
     /// Constant-time.
     pub fn verify_csrf(&self, token: &OpaqueToken) -> bool {
         self.csrf_token_hash.ct_eq(&token.hash())
@@ -108,6 +119,7 @@ impl DeferredAuthorizationError {
             error: self.error.clone(),
             error_description: self.error_description.clone(),
             csrf_token_hash: self.csrf_token_hash,
+            signed_response: self.signed_response,
             created_at: self.created_at,
             expires_at: self.expires_at,
         }
@@ -123,6 +135,7 @@ impl DeferredAuthorizationError {
             error: record.error,
             error_description: record.error_description,
             csrf_token_hash: record.csrf_token_hash,
+            signed_response: record.signed_response,
             created_at: record.created_at,
             expires_at: record.expires_at,
         }
@@ -148,6 +161,7 @@ mod tests {
                 error: "invalid_scope".to_owned(),
                 error_description: "scope is not allowed".to_owned(),
                 csrf_token_hash: token("csrf").hash(),
+                signed_response: false,
             },
             OffsetDateTime::UNIX_EPOCH,
             Duration::seconds(600),
@@ -187,6 +201,7 @@ mod tests {
                 error: "invalid_scope".to_owned(),
                 error_description: "scope is not allowed".to_owned(),
                 csrf_token_hash: token("csrf").hash(),
+                signed_response: false,
             },
             now,
             Duration::MAX,

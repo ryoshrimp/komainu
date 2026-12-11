@@ -118,6 +118,8 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         dpop_bound_access_tokens: false,
         require_pushed_authorization_requests: false,
         require_signed_request_object: false,
+        response_modes: None,
+        authorization_signed_response_alg: SigningAlgorithm::Es256,
         security_profile: None,
     }
 }
@@ -219,6 +221,8 @@ fn insert_dynamic(
             dpop_bound_access_tokens: false,
             require_pushed_authorization_requests: false,
             require_signed_request_object: false,
+            response_modes: None,
+            authorization_signed_response_alg: SigningAlgorithm::Es256,
             security_profile: None,
         },
         secret,
@@ -507,6 +511,8 @@ pub fn register_fapi2_with(fx: &Fixture, keys: &[&SigningKey]) -> ClientId {
         dpop_bound_access_tokens: true,
         require_pushed_authorization_requests: true,
         require_signed_request_object: false,
+        response_modes: None,
+        authorization_signed_response_alg: SigningAlgorithm::Es256,
         access_token_signing_alg: SigningAlgorithm::Es256,
         introspection_signed_response_alg: SigningAlgorithm::Es256,
         security_profile: Some(komainu_domain::SecurityProfile::Fapi2),
@@ -582,8 +588,13 @@ pub fn failure_reasons(fx: &Fixture) -> Vec<String> {
 
 /// An env whose signing keys (ES256 and RS256) are already created.
 pub fn rotated_signing_env(config: ApplicationConfig) -> TestEnv {
+    signing_env(config, &[SigningAlgorithm::Es256, SigningAlgorithm::Rs256])
+}
+
+/// An env with signing enabled for `algorithms`, whose keys are already created.
+pub fn signing_env(config: ApplicationConfig, algorithms: &[SigningAlgorithm]) -> TestEnv {
     let signing = komainu_application::SigningConfig::new(
-        vec![SigningAlgorithm::Es256, SigningAlgorithm::Rs256],
+        algorithms.to_vec(),
         komainu_domain::SigningPolicy::default(),
     )
     .unwrap();

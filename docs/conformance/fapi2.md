@@ -10,8 +10,9 @@ DPoP proof and calls a protected resource. komainu-server is the authorization s
 
 One plan, with these variants: `openid=plain_oauth`, `client_auth_type=private_key_jwt`,
 `sender_constrain=dpop`, `fapi_profile=plain_fapi`. The plan fixes `fapi_request_method=unsigned`
-and `fapi_response_mode=plain_response`. komainu does not support mutual TLS, OpenID Connect, JAR or
-JARM, so the other variants (`mtls`, `openid_connect`, the Message Signing plans) are not run.
+and `fapi_response_mode=plain_response`. komainu does not support mutual TLS or OpenID Connect, so
+the `mtls` and `openid_connect` variants are not run. The Message Signing plans (JAR and JARM) are
+not run yet either.
 
 Certification with the public suite is out of scope; the environment runs locally and in CI only.
 

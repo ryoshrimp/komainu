@@ -70,6 +70,7 @@ fn from_row(row: &PgRow) -> Result<AuthorizationRequest, StoreError> {
             request_uri_hash: col::<Option<Vec<u8>>>(row, "request_uri_hash")?
                 .map(|b| hash_from_db(b, "authorization_requests.request_uri_hash"))
                 .transpose()?,
+            signed_response: col(row, "signed_response")?,
         },
     ))
 }
@@ -84,7 +85,7 @@ impl AuthorizationRequestRepository for PgUnitOfWork {
                 "SELECT id, client_id, redirect_uri, redirect_uri_provided, scope, resources, \
                  authorization_details, state, csrf_token_hash, code_challenge, code_challenge_method, \
                  status, subject, created_at, updated_at, expires_at, dpop_jkt, issuer_state, \
-                 request_uri_hash FROM authorization_requests WHERE id = $1 FOR UPDATE",
+                 request_uri_hash, signed_response FROM authorization_requests WHERE id = $1 FOR UPDATE",
             )
             .bind(id.as_inner())
             .fetch_optional(&mut *self.tx)
@@ -101,8 +102,8 @@ impl AuthorizationRequestRepository for PgUnitOfWork {
                 "INSERT INTO authorization_requests (id, client_id, redirect_uri, \
                  redirect_uri_provided, scope, state, csrf_token_hash, code_challenge, \
                  code_challenge_method, status, subject, created_at, updated_at, expires_at, \
-                 resources, authorization_details, dpop_jkt, issuer_state, request_uri_hash) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
+                 resources, authorization_details, dpop_jkt, issuer_state, request_uri_hash, signed_response) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)",
             )
             .bind(r.id.as_inner())
             .bind(r.client_id.as_inner())
@@ -123,6 +124,7 @@ impl AuthorizationRequestRepository for PgUnitOfWork {
             .bind(jkt_to_db(&r.dpop_jkt))
             .bind(issuer_state_to_db(&r.issuer_state))
             .bind(r.request_uri_hash.as_ref().map(hash_to_db))
+            .bind(r.signed_response)
             .execute(&mut *self.tx)
             .await
             .map(|_| ())

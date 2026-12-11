@@ -65,6 +65,10 @@ pub(crate) fn authorize_failure(
         AuthorizeError::NonRedirectable(error) => (screens.bad_request(error), "error_page"),
         AuthorizeError::Redirect { location, .. } => (redirect(&location), "redirect_error"),
         AuthorizeError::ClientMetadataUnavailable => (screens.metadata_unavailable(), "error_page"),
+        AuthorizeError::ResponseSigning(error) => {
+            tracing::error!(%error, "authorization response signing failed");
+            (screens.unavailable(), "error_page")
+        }
         AuthorizeError::Store(error) => {
             tracing::error!(%error, "store error");
             (screens.unavailable(), "error_page")

@@ -38,6 +38,11 @@ pub enum AdminError {
     /// Not raised when signing is not configured.
     #[error("introspection response signing algorithm is not enabled: {}", .0.as_str())]
     IntrospectionAlgorithmNotEnabled(SigningAlgorithm),
+    /// A client whose `response_modes` names `jwt` or `query.jwt` has an
+    /// `authorization_signed_response_alg` that `ApplicationConfig::signing` does not enable
+    /// (or signing is not configured).
+    #[error("authorization response signing algorithm is not enabled: {}", .0.as_str())]
+    AuthorizationResponseAlgorithmNotEnabled(SigningAlgorithm),
     #[error("not found")]
     NotFound,
     /// The client is logically deleted and cannot be changed.

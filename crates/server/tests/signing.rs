@@ -249,6 +249,114 @@ async fn client_create_and_update_reject_a_disabled_introspection_algorithm() {
     );
 }
 
+const JWT_CLIENT: [&str; 7] = [
+    "client",
+    "create",
+    "--name",
+    "app",
+    "--grant-type",
+    "client_credentials",
+    "--response-mode",
+];
+
+fn created_id(output: &std::process::Output) -> String {
+    common::stdout(output)
+        .lines()
+        .find_map(|l| l.strip_prefix("client_id: "))
+        .expect("client_id")
+        .trim()
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn client_create_rejects_jwt_response_mode_without_an_enabled_algorithm() {
+    let db = common::start_db().await;
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
+    let config = common::write_config(&db.url, listen, ops);
+    let base = std::fs::read_to_string(&config).unwrap();
+    let message = "authorization response signing algorithm is not enabled: ES256";
+    let stderr_has = |output: &std::process::Output, text: &str| {
+        String::from_utf8_lossy(&output.stderr).contains(text)
+    };
+
+    // Signing is off.
+    let mut args = JWT_CLIENT.to_vec();
+    args.push("jwt");
+    let output = common::run(&config, &args, None);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(stderr_has(&output, message), "{output:?}");
+    // Without --response-mode a client is created even when signing is off.
+    let output = common::run(&config, &JWT_CLIENT[..6], None);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    // The algorithm is not enabled.
+    std::fs::write(
+        &config,
+        format!("{base}\n[signing]\nencryption_key = \"{KEY}\"\nalgorithms = [\"ES256\"]\n"),
+    )
+    .unwrap();
+    args.extend_from_slice(&["--authorization-signed-response-alg", "RS256"]);
+    let output = common::run(&config, &args, None);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        stderr_has(
+            &output,
+            "authorization response signing algorithm is not enabled: RS256"
+        ),
+        "{output:?}"
+    );
+    // RS256 is fine for a client that does not use jwt.
+    let mut args = JWT_CLIENT.to_vec();
+    args.extend_from_slice(&["query", "--authorization-signed-response-alg", "RS256"]);
+    let output = common::run(&config, &args, None);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    // An update that adds jwt to a client with RS256 is refused.
+    let id = created_id(&output);
+    let output = common::run(
+        &config,
+        &["client", "update", &id, "--response-mode", "jwt"],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        stderr_has(&output, "algorithm is not enabled: RS256"),
+        "{output:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_warns_about_jwt_response_mode_clients_with_a_disabled_algorithm_and_starts() {
+    let db = common::start_db().await;
+    let listeners = common::Listeners::bind();
+    let (listen, ops) = (listeners.main_addr(), listeners.ops_addr());
+    let config = common::write_config(&db.url, listen, ops);
+    let base = std::fs::read_to_string(&config).unwrap();
+    let with = |alg: &str| {
+        format!("{base}\n[signing]\nencryption_key = \"{KEY}\"\nalgorithms = [\"{alg}\"]\n")
+    };
+    std::fs::write(&config, with("ES256")).unwrap();
+    let mut args = JWT_CLIENT.to_vec();
+    args.push("jwt");
+    let output = common::run(&config, &args, None);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let id = created_id(&output);
+
+    std::fs::write(&config, with("RS256")).unwrap();
+    let mut child = common::ServeProcess::spawn(&config, listeners);
+    wait_ready(ops, &mut child).await;
+
+    let log = std::fs::read_to_string(config.with_file_name("serve.log")).unwrap();
+    let warned = log.lines().any(|line| {
+        line.contains(
+            "client uses the jwt response mode with a signing algorithm that is not enabled",
+        ) && line.contains(&id)
+            && line.contains("ES256")
+    });
+    assert!(warned, "{log}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_warns_about_introspection_clients_with_a_disabled_algorithm_and_starts() {
     let db = common::start_db().await;

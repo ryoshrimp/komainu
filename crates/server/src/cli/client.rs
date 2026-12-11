@@ -8,7 +8,7 @@ use komainu::application::{AdminService, ListPage, RegisterClient};
 use komainu::domain::{
     AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientName, ClientType,
     ClientUpdate, GrantType, JweSettings, JwksDocument, JwksUri, Origin, RedirectUri, ResourceUri,
-    ScopeSet, SecurityProfile, SigningAlgorithm, TokenEndpointAuthMethod,
+    ResponseMode, ScopeSet, SecurityProfile, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 
 use super::admin_exit;
@@ -26,6 +26,7 @@ const AUTH_METHODS: [&str; 6] = [
     "attest_jwt_client_auth",
     "attest_jwt_client_auth_dpop",
 ];
+const RESPONSE_MODES: [&str; 3] = ["query", "query.jwt", "jwt"];
 const ACCESS_TOKEN_FORMATS: [&str; 2] = ["opaque", "jwt"];
 const SECURITY_PROFILES: [&str; 1] = ["fapi2"];
 const SECURITY_PROFILES_OR_NONE: [&str; 2] = ["fapi2", "none"];
@@ -146,6 +147,14 @@ pub struct CreateArgs {
     /// Require the client to push a signed request object to /par (RFC 9101).
     #[arg(long)]
     require_signed_request_object: bool,
+    /// Response modes the client may use (FAPI 2.0 Message Signing). Repeat it. Omit it to
+    /// allow every mode; give only jwt to require signed responses (JARM).
+    #[arg(long = "response-mode", value_name = "MODE", value_parser = RESPONSE_MODES)]
+    response_modes: Vec<String>,
+    /// Algorithm for signing authorization responses (JARM). Must be in `[signing].algorithms`
+    /// when the client uses jwt. Default: ES256.
+    #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
+    authorization_signed_response_alg: Option<String>,
     /// FAPI mode. fapi2 defaults the authentication method to private_key_jwt, DPoP binding and
     /// PAR to on, and both signing algorithms to ES256.
     #[arg(long, value_parser = SECURITY_PROFILES)]
@@ -228,6 +237,20 @@ pub struct UpdateArgs {
     require_pushed_authorization_requests: Option<bool>,
     #[arg(long, value_name = "true|false")]
     require_signed_request_object: Option<bool>,
+    /// Replaces the response modes the client may use.
+    #[arg(
+        long = "response-mode",
+        value_name = "MODE",
+        value_parser = RESPONSE_MODES,
+        conflicts_with = "clear_response_modes"
+    )]
+    response_modes: Vec<String>,
+    /// Remove the response modes (every mode is allowed).
+    #[arg(long)]
+    clear_response_modes: bool,
+    /// Algorithm for signing authorization responses (JARM).
+    #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
+    authorization_signed_response_alg: Option<String>,
     /// Replaces the resource servers this introspection client may introspect tokens for.
     #[arg(
         long = "introspection-resource",
@@ -312,6 +335,10 @@ fn introspection_encryption(alg: Option<Alg>, enc: Option<Enc>) -> Option<JweSet
 
 fn parse<T: std::str::FromStr<Err = komainu::domain::DomainError>>(value: &str) -> Result<T, Exit> {
     value.parse().map_err(Exit::usage)
+}
+
+fn response_modes(values: &[String]) -> Result<Vec<ResponseMode>, Exit> {
+    values.iter().map(|v| parse(v)).collect()
 }
 
 fn client_id(value: &str) -> Result<ClientId, Exit> {
@@ -436,6 +463,15 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     || args.require_pushed_authorization_requests,
                 security_profile,
                 require_signed_request_object: args.require_signed_request_object,
+                response_modes: if args.response_modes.is_empty() {
+                    None
+                } else {
+                    Some(response_modes(&args.response_modes)?)
+                },
+                authorization_signed_response_alg: match &args.authorization_signed_response_alg {
+                    Some(value) => parse::<SigningAlgorithm>(value)?,
+                    None => SigningAlgorithm::Es256,
+                },
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -559,6 +595,18 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     Some(value) => Some(Some(parse::<SecurityProfile>(value)?)),
                 },
                 require_signed_request_object: args.require_signed_request_object,
+                response_modes: if args.clear_response_modes {
+                    Some(None)
+                } else if args.response_modes.is_empty() {
+                    None
+                } else {
+                    Some(Some(response_modes(&args.response_modes)?))
+                },
+                authorization_signed_response_alg: args
+                    .authorization_signed_response_alg
+                    .as_deref()
+                    .map(parse::<SigningAlgorithm>)
+                    .transpose()?,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

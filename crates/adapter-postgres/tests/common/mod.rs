@@ -96,6 +96,8 @@ pub fn client_record(id: &str) -> ClientRecord {
         introspection_resources: Vec::new(),
         require_pushed_authorization_requests: false,
         require_signed_request_object: false,
+        response_modes: None,
+        authorization_signed_response_alg: SigningAlgorithm::Es256,
         security_profile: None,
         status: ClientStatus::Active,
         origin: ClientOrigin::Admin,

@@ -32,6 +32,7 @@ pub const RESERVED_METADATA_MEMBERS: &[&str] = &[
     "introspection_endpoint_auth_methods_supported",
     "introspection_endpoint_auth_signing_alg_values_supported",
     "introspection_signing_alg_values_supported",
+    "authorization_signing_alg_values_supported",
     "code_challenge_methods_supported",
     "authorization_response_iss_parameter_supported",
     "dpop_signing_alg_values_supported",
@@ -57,7 +58,8 @@ pub const RESERVED_METADATA_MEMBERS: &[&str] = &[
 pub struct ServerCapabilities {
     /// Always `[ResponseType::Code]` today.
     pub response_types: Vec<ResponseType>,
-    /// Always `[ResponseMode::Query]` today.
+    /// `[ResponseMode::Query]`. The JWT modes (`QueryJwt`, `Jwt`) are added by the HTTP layer
+    /// together with the signing keys.
     pub response_modes: Vec<ResponseMode>,
     /// `[AuthorizationCode, ClientCredentials, RefreshToken]`, plus `JwtBearer` (unless
     /// disabled).
@@ -181,18 +183,25 @@ impl ResponseType {
     }
 }
 
-/// `response_mode` values. Only `query` is supported.
+/// `response_mode` values the server advertises. A client's own list uses
+/// `komainu_domain::ResponseMode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ResponseMode {
     Query,
+    /// `"query.jwt"` (JARM). Advertised when signing keys are enabled.
+    QueryJwt,
+    /// `"jwt"` (JARM). Advertised when signing keys are enabled.
+    Jwt,
 }
 
 impl ResponseMode {
-    /// `"query"`.
+    /// `"query"`, `"query.jwt"` or `"jwt"`.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Query => "query",
+            Self::QueryJwt => "query.jwt",
+            Self::Jwt => "jwt",
         }
     }
 }

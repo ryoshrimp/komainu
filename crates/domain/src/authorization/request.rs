@@ -65,6 +65,8 @@ pub struct NewAuthorizationRequest {
     /// SHA-256 of the random part of the `request_uri` this request was made from (RFC 9126).
     /// `None` for a request given in the query.
     pub request_uri_hash: Option<TokenHash>,
+    /// The response goes back as a signed JWT (JARM).
+    pub signed_response: bool,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -90,6 +92,7 @@ pub struct AuthorizationRequest {
     dpop_jkt: Option<Jkt>,
     issuer_state: Option<IssuerState>,
     request_uri_hash: Option<TokenHash>,
+    signed_response: bool,
     state: Option<State>,
     csrf_token_hash: TokenHash,
     pkce: PkceChallenge,
@@ -117,6 +120,8 @@ pub struct AuthorizationRequestRecord {
     /// SHA-256 of the random part of the `request_uri` this request was made from (RFC 9126).
     /// `None` for a request given in the query.
     pub request_uri_hash: Option<TokenHash>,
+    /// The response goes back as a signed JWT (JARM).
+    pub signed_response: bool,
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
@@ -144,6 +149,7 @@ impl AuthorizationRequest {
             dpop_jkt: new.dpop_jkt,
             issuer_state: new.issuer_state,
             request_uri_hash: new.request_uri_hash,
+            signed_response: new.signed_response,
             state: new.state,
             csrf_token_hash: new.csrf_token_hash,
             pkce: new.pkce,
@@ -194,6 +200,11 @@ impl AuthorizationRequest {
 
     pub fn issuer_state(&self) -> Option<&IssuerState> {
         self.issuer_state.as_ref()
+    }
+
+    /// The response goes back as a signed JWT (JARM).
+    pub fn signed_response(&self) -> bool {
+        self.signed_response
     }
 
     pub fn request_uri_hash(&self) -> Option<&TokenHash> {
@@ -296,6 +307,7 @@ impl AuthorizationRequest {
             dpop_jkt: self.dpop_jkt.clone(),
             issuer_state: self.issuer_state.clone(),
             request_uri_hash: self.request_uri_hash,
+            signed_response: self.signed_response,
             state: self.state.clone(),
             csrf_token_hash: self.csrf_token_hash,
             pkce: self.pkce.clone(),
@@ -320,6 +332,7 @@ impl AuthorizationRequest {
             dpop_jkt: record.dpop_jkt,
             issuer_state: record.issuer_state,
             request_uri_hash: record.request_uri_hash,
+            signed_response: record.signed_response,
             state: record.state,
             csrf_token_hash: record.csrf_token_hash,
             pkce: record.pkce,
@@ -367,6 +380,7 @@ pub(super) mod tests {
                 dpop_jkt: None,
                 issuer_state: None,
                 request_uri_hash: None,
+                signed_response: false,
                 state: Some(State::try_new("xyz".to_owned()).unwrap()),
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),
@@ -487,6 +501,7 @@ pub(super) mod tests {
                 dpop_jkt: None,
                 issuer_state: None,
                 request_uri_hash: None,
+                signed_response: false,
                 state: None,
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),
