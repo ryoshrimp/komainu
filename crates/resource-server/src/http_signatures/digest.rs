@@ -24,6 +24,12 @@ pub fn content_digest(body: &[u8]) -> HeaderValue {
 /// Sequences, `UnsupportedDigest` when no member is `sha-256`, `DigestMismatch` when the
 /// `sha-256` member differs from SHA-256 of `body`. No header is `Ok(())`.
 pub fn verify_content_digest(headers: &HeaderMap, body: &[u8]) -> Result<(), SignatureError> {
+    verify(headers, body)
+}
+
+/// The check of [`verify_content_digest`]; the verifier relaxes `UnsupportedDigest` for a header
+/// that the signature does not cover.
+pub(crate) fn verify(headers: &HeaderMap, body: &[u8]) -> Result<(), SignatureError> {
     const MALFORMED: SignatureError = SignatureError::Malformed("content-digest");
     let name = HeaderName::from_static("content-digest");
     let mut values = Vec::new();

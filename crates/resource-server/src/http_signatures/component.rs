@@ -196,7 +196,6 @@ impl ComponentId {
 
     /// Builds an identifier from an item of a received `Signature-Input` (RFC 9421 §2.1: names
     /// are lower case, and only `sf`, `key`, `bs`, `req` and `tr` are parameters).
-    #[allow(dead_code, reason = "used by the verifier (a later task)")]
     pub(crate) fn from_received(item: &Item) -> Result<Self, SignatureError> {
         const MALFORMED: SignatureError = SignatureError::Malformed("component");
         let name = item.bare_item.as_string().ok_or(MALFORMED)?.as_str();
@@ -235,6 +234,19 @@ impl ComponentId {
     }
 
     /// The identifier as an `sfv` item (a String with the parameters).
+    /// Row 5 for a request: `req`, `@status` and `sf` or `key` on a field that is not a
+    /// Dictionary cannot be used in a request signature.
+    pub(crate) fn check_request_context(&self) -> Result<(), SignatureError> {
+        let dictionary_param = self.has("sf") || self.has("key");
+        let not_dictionary = dictionary_param
+            && !self.is_derived()
+            && !crate::http_signatures::fields::DICTIONARY_FIELDS.contains(&self.name());
+        if self.is_req() || self.name == "@status" || not_dictionary {
+            return Err(SignatureError::UnsupportedComponent(self.to_string()));
+        }
+        Ok(())
+    }
+
     pub(crate) fn to_item(&self) -> Item {
         // `name` is visible ASCII by construction.
         let bare = string_item(&self.name).unwrap_or_else(|| BareItem::String(Default::default()));

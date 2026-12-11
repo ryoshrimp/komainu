@@ -592,7 +592,7 @@ impl Default for InMemorySignatureNonceCache;
 | 5 | 各要素を `ComponentId` にする。パラメータは `sf`・`key`・`bs`・`req`・`tr` だけを認め、ほかは `Malformed`。§5.1 の表で使えないもの | `Malformed("component")`、`UnsupportedComponent` |
 | 6 | 同じ `ComponentId` が 2 回ない | `DuplicateComponent` |
 | 7 | パラメータの型: `created`・`expires` は Integer、`nonce`・`alg`・`keyid`・`tag` は String。ほかのパラメータは無視する（署名ベースには含まれる） | `Malformed("signature parameters")` |
-| 8 | `created` がある。`|now - created| <= created_leeway`。`expires` があれば `expires >= created` で、`now <= expires + created_leeway` | `created` がない: `InvalidTime`。`created`・`expires` が `OffsetDateTime` にできない、または `expires < created`: `Malformed("signature parameters")`。範囲外: `InvalidTime` |
+| 8 | `created` がある。`|now - created| <= created_leeway`（`now` は秒未満を切り捨てた Unix 秒。`created` が整数秒なので、窓の端ちょうどが小数秒で落ちないようにする）。`expires` があれば `expires >= created` で、`now <= expires + created_leeway` | `created` がない: `InvalidTime`。`created`・`expires` が `OffsetDateTime` にできない、または `expires < created`: `Malformed("signature parameters")`。範囲外: `InvalidTime` |
 | 9 | `with_tag` があれば `tag` がその値（#3 で選んだので、`with_label` で選んだときだけ意味がある） | `TagMismatch` |
 | 10 | `with_required_component` の各要素が署名にある。`require_dpop_when_present` で `DPoP` ヘッダーがあれば `dpop` がある。`require_content_digest_with_body` で本文が空でなければ `content-digest` がある | `MissingComponent(<識別子>)` |
 | 11 | `alg` があれば `ecdsa-p256-sha256` | `UnsupportedAlgorithm` |

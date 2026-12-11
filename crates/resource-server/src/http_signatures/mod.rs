@@ -10,6 +10,9 @@ mod component;
 mod digest;
 mod error;
 mod fields;
+mod keys;
+mod nonce;
+mod policy;
 mod sign;
 mod verify;
 
@@ -17,8 +20,11 @@ pub use base::RequestView;
 pub use component::{ComponentId, SignatureAlgorithm};
 pub use digest::{content_digest, verify_content_digest};
 pub use error::{ConfigError, SignatureError, SigningError};
+pub use keys::{ClientKeyResolver, KeyLookup, StaticClientKeys};
 pub use komainu_jose::{JwkSet, Kid, SigningKey, VerifyingKey};
+pub use nonce::{InMemorySignatureNonceCache, SignatureNonceCache};
+pub use policy::RequestPolicy;
 pub use sign::{
     DEFAULT_LABEL, FAPI2_REQUEST_TAG, FAPI2_RESPONSE_TAG, RequestSigner, ResponseSigner,
 };
-pub use verify::VerifiedSignature;
+pub use verify::{RequestVerifier, VerifiedSignature};

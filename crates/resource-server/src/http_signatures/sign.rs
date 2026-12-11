@@ -35,13 +35,13 @@ struct Core {
     clock: Arc<dyn Clock>,
 }
 
-fn check_label(label: &str) -> Result<(), ConfigError> {
+pub(super) fn check_label(label: &str) -> Result<(), ConfigError> {
     sfv::Key::from_string(label.to_owned())
         .map(|_| ())
         .map_err(|_| ConfigError::InvalidLabel)
 }
 
-fn check_tag(tag: &str) -> Result<(), ConfigError> {
+pub(super) fn check_tag(tag: &str) -> Result<(), ConfigError> {
     if tag.is_empty() || sfv::String::from_string(tag.to_owned()).is_err() {
         return Err(ConfigError::InvalidTag);
     }

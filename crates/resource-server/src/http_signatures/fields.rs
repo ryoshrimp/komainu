@@ -7,7 +7,7 @@ use super::base::BaseError;
 use super::component::{ComponentId, serialize_entry};
 
 /// Fields whose value is a Dictionary, the only ones `sf` and `key` accept.
-const DICTIONARY_FIELDS: [&str; 5] = [
+pub(crate) const DICTIONARY_FIELDS: [&str; 5] = [
     "content-digest",
     "repr-digest",
     "signature",
