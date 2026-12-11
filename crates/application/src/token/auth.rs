@@ -47,8 +47,10 @@ pub(crate) trait ClientAuthMethod: Send + Sync {
     fn is_available(&self, config: &ApplicationConfig) -> bool;
     /// Values for `*_auth_signing_alg_values_supported`.
     fn signing_algs(&self) -> &'static [Algorithm];
-    /// Called only when `presented_method(auth) == Some(self.method())`. On success returns
-    /// the request's unit of work and the client; failures are audited here.
+    /// Called only when `presented_method(auth) == Some(self.method())`; the two mutual TLS
+    /// methods, only when the client id was presented alone (`PublicId`) and the client is
+    /// registered with that method. On success returns the
+    /// request's unit of work and the client; failures are audited here.
     fn authenticate<'a>(
         &'a self,
         service: &'a TokenService,
@@ -255,16 +257,23 @@ impl ClientAuthMethod for TlsClientAuth {
     }
     fn authenticate<'a>(
         &'a self,
-        _service: &'a TokenService,
-        _ctx: &'a RequestContext,
-        _auth: &'a ClientAuthentication,
-        _endpoint: Endpoint,
+        service: &'a TokenService,
+        ctx: &'a RequestContext,
+        auth: &'a ClientAuthentication,
+        endpoint: Endpoint,
     ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
-        // Placeholder until the certificate check lands.
-        Box::pin(async {
-            Err(TokenError::InvalidClient {
-                basic_attempted: false,
-            })
+        Box::pin(async move {
+            let ClientAuthentication::PublicId { client_id } = auth else {
+                unreachable!("only called for a presented client id");
+            };
+            service
+                .authenticate_certificate(
+                    ctx,
+                    client_id,
+                    TokenEndpointAuthMethod::TlsClientAuth,
+                    endpoint,
+                )
+                .await
         })
     }
 }
@@ -281,16 +290,23 @@ impl ClientAuthMethod for SelfSignedTlsClientAuth {
     }
     fn authenticate<'a>(
         &'a self,
-        _service: &'a TokenService,
-        _ctx: &'a RequestContext,
-        _auth: &'a ClientAuthentication,
-        _endpoint: Endpoint,
+        service: &'a TokenService,
+        ctx: &'a RequestContext,
+        auth: &'a ClientAuthentication,
+        endpoint: Endpoint,
     ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
-        // Placeholder until the certificate check lands.
-        Box::pin(async {
-            Err(TokenError::InvalidClient {
-                basic_attempted: false,
-            })
+        Box::pin(async move {
+            let ClientAuthentication::PublicId { client_id } = auth else {
+                unreachable!("only called for a presented client id");
+            };
+            service
+                .authenticate_certificate(
+                    ctx,
+                    client_id,
+                    TokenEndpointAuthMethod::SelfSignedTlsClientAuth,
+                    endpoint,
+                )
+                .await
         })
     }
 }
