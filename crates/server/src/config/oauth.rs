@@ -40,6 +40,27 @@ pub struct OauthConfig {
     pub require_state: bool,
     pub disabled_grant_types: Vec<String>,
     pub disabled_auth_methods: Vec<String>,
+    /// PEM file of the CAs of `tls_client_auth` client certificates. Empty: not set.
+    pub tls_client_auth_trust_anchors: String,
+}
+
+/// The trust anchors of `tls_client_auth`. `None` when `oauth.tls_client_auth_trust_anchors` is empty.
+///
+/// # Errors
+///
+/// A [`ConfigError`] naming the item when the file cannot be read or is not PEM.
+pub fn tls_client_auth_trust_anchors(
+    oauth: &OauthConfig,
+) -> Result<Option<TrustAnchors>, ConfigError> {
+    let path = oauth.tls_client_auth_trust_anchors.trim();
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let name = "oauth.tls_client_auth_trust_anchors";
+    let pem = std::fs::read_to_string(path).map_err(|e| invalid(format!("{name}: {e}")))?;
+    TrustAnchors::from_pem(&pem)
+        .map(Some)
+        .map_err(|e| invalid(format!("{name}: {e}")))
 }
 
 /// `[signing]`. An empty `encryption_key` leaves signing disabled.

@@ -8,7 +8,8 @@ use komainu::application::{AdminService, ListPage, RegisterClient};
 use komainu::domain::{
     AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientName, ClientType,
     ClientUpdate, GrantType, JweSettings, JwksDocument, JwksUri, Origin, RedirectUri, ResourceUri,
-    ResponseMode, ScopeSet, SecurityProfile, SigningAlgorithm, TokenEndpointAuthMethod,
+    ResponseMode, ScopeSet, SecurityProfile, SigningAlgorithm, TlsClientAuthSubject,
+    TokenEndpointAuthMethod,
 };
 
 use super::admin_exit;
@@ -18,10 +19,12 @@ use crate::Exit;
 use crate::wiring::background_context;
 
 const CLIENT_TYPES: [&str; 2] = ["confidential", "public"];
-const AUTH_METHODS: [&str; 6] = [
+const AUTH_METHODS: [&str; 8] = [
     "client_secret_basic",
     "client_secret_post",
     "private_key_jwt",
+    "tls_client_auth",
+    "self_signed_tls_client_auth",
     "none",
     "attest_jwt_client_auth",
     "attest_jwt_client_auth_dpop",
@@ -165,6 +168,8 @@ pub struct CreateArgs {
     /// URL of the client's JWK Set (private_key_jwt, or encrypted introspection responses).
     #[arg(long, value_name = "URL")]
     jwks_uri: Option<String>,
+    #[command(flatten)]
+    tls_client_auth: TlsClientAuthArgs,
     #[arg(long, value_enum, default_value = "text")]
     output: OutputFormat,
 }
@@ -299,8 +304,51 @@ pub struct UpdateArgs {
     /// URL of the client's JWK Set (private_key_jwt, or encrypted introspection responses).
     #[arg(long, value_name = "URL")]
     jwks_uri: Option<String>,
+    #[command(flatten)]
+    tls_client_auth: TlsClientAuthArgs,
     #[arg(long, value_enum, default_value = "text")]
     output: OutputFormat,
+}
+
+/// How a `tls_client_auth` client is identified (RFC 8705 §2.1.2). At most one is given.
+#[derive(Debug, Args)]
+#[group(multiple = false)]
+pub struct TlsClientAuthArgs {
+    /// Expected subject DN (RFC 4514 string) of the client certificate (tls_client_auth).
+    #[arg(long, value_name = "DN")]
+    tls_client_auth_subject_dn: Option<String>,
+    /// dNSName SAN of the client certificate (tls_client_auth).
+    #[arg(long, value_name = "NAME")]
+    tls_client_auth_san_dns: Option<String>,
+    /// uniformResourceIdentifier SAN of the client certificate (tls_client_auth).
+    #[arg(long, value_name = "URI")]
+    tls_client_auth_san_uri: Option<String>,
+    /// iPAddress SAN of the client certificate (tls_client_auth).
+    #[arg(long, value_name = "IP")]
+    tls_client_auth_san_ip: Option<String>,
+    /// rfc822Name SAN of the client certificate (tls_client_auth).
+    #[arg(long, value_name = "EMAIL")]
+    tls_client_auth_san_email: Option<String>,
+}
+
+impl TlsClientAuthArgs {
+    fn subject(&self) -> Result<Option<TlsClientAuthSubject>, Exit> {
+        let given = [
+            (
+                "tls_client_auth_subject_dn",
+                &self.tls_client_auth_subject_dn,
+            ),
+            ("tls_client_auth_san_dns", &self.tls_client_auth_san_dns),
+            ("tls_client_auth_san_uri", &self.tls_client_auth_san_uri),
+            ("tls_client_auth_san_ip", &self.tls_client_auth_san_ip),
+            ("tls_client_auth_san_email", &self.tls_client_auth_san_email),
+        ];
+        given
+            .into_iter()
+            .find_map(|(member, value)| value.as_deref().map(|v| (member, v)))
+            .map(|(member, value)| TlsClientAuthSubject::new(member, value).map_err(Exit::usage))
+            .transpose()
+    }
 }
 
 /// The key source given on the command line, if any. A file is read here; whether it is a
@@ -421,10 +469,15 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 args.introspection_encrypted_response_alg,
                 args.introspection_encrypted_response_enc,
             );
-            if (private_key_jwt || introspection_encryption.is_some()) != keys.is_some() {
+            let keys_required = private_key_jwt
+                || auth_method == TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+                || introspection_encryption.is_some();
+            let keys_optional = auth_method == TokenEndpointAuthMethod::TlsClientAuth
+                && introspection_encryption.is_none();
+            if !keys_optional && keys_required != keys.is_some() {
                 return Err(Exit::new(
                     2,
-                    "exactly one of --jwks-file and --jwks-uri is required with, and only allowed with, --auth-method private_key_jwt or --introspection-encrypted-response-alg",
+                    "exactly one of --jwks-file and --jwks-uri is required with, and only allowed with, --auth-method private_key_jwt, --auth-method self_signed_tls_client_auth or --introspection-encrypted-response-alg (optional with --auth-method tls_client_auth)",
                 ));
             }
             let input = RegisterClient {
@@ -472,7 +525,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     Some(value) => parse::<SigningAlgorithm>(value)?,
                     None => SigningAlgorithm::Es256,
                 },
-                tls_client_auth_subject: None,
+                tls_client_auth_subject: args.tls_client_auth.subject()?,
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -608,7 +661,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     .as_deref()
                     .map(parse::<SigningAlgorithm>)
                     .transpose()?,
-                tls_client_auth_subject: None,
+                tls_client_auth_subject: args.tls_client_auth.subject()?,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

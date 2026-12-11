@@ -1924,3 +1924,55 @@ async fn cli_security_profile_fapi2_is_created_shown_and_removed() {
     assert!(plain["security_profile"].is_null());
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_tls_client_auth_is_created_shown_and_misuse_exits_2() {
+    let env = env().await;
+    common::append_mtls(&env.config);
+    let mut args = create_args("read");
+    args.extend(["--auth-method", "tls_client_auth"]);
+
+    let created = env.run(
+        &[
+            args.clone(),
+            vec!["--tls-client-auth-san-dns", "client.example.com"],
+        ]
+        .concat(),
+    );
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    let out = common::stdout(&created);
+    let id = field(&out, "client_id").to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "tls_client_auth_san_dns"),
+        "client.example.com"
+    );
+    let json = common::stdout(&env.run(&["client", "show", &id, "--output", "json"]));
+    assert!(
+        json.contains("\"tls_client_auth_san_dns\":\"client.example.com\""),
+        "{json}"
+    );
+
+    // Two attributes at once: a clap error.
+    let both = env.run(
+        &[
+            args.clone(),
+            vec![
+                "--tls-client-auth-san-dns",
+                "a.example.com",
+                "--tls-client-auth-san-ip",
+                "192.0.2.1",
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(both.status.code(), Some(2));
+    // No attribute with tls_client_auth.
+    assert_eq!(env.run(&args).status.code(), Some(2));
+
+    // self_signed_tls_client_auth needs keys.
+    let mut self_signed = create_args("read");
+    self_signed.extend(["--auth-method", "self_signed_tls_client_auth"]);
+    assert_eq!(env.run(&self_signed).status.code(), Some(2));
+    std::fs::remove_dir_all(env.config.parent().unwrap()).ok();
+}

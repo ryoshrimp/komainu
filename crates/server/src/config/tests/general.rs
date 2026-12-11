@@ -300,3 +300,25 @@ fn proxy_trusted_comes_from_the_environment() {
 fn trusting_every_address_is_allowed() {
     load_text(&with_proxy(r#"["0.0.0.0/0"]"#, "x-forwarded-for")).expect("only a warning");
 }
+
+#[test]
+fn client_cert_is_off_by_default_and_needs_a_bounded_proxy_list() {
+    let file = EXAMPLE
+        .lines()
+        .filter(|l| !l.starts_with("client_cert ="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let config = load_text(&file).expect("valid");
+    assert!(!config.proxy.client_cert);
+    let with_cert = |trusted: &str| {
+        with_proxy(trusted, "x-forwarded-for").replace("client_cert = false", "client_cert = true")
+    };
+    let config = load_text(&with_cert(r#"["10.0.0.0/8"]"#)).expect("valid");
+    assert!(config.proxy.client_cert);
+    for trusted in ["[]", r#"["0.0.0.0/0"]"#] {
+        let error = load_text(&with_cert(trusted))
+            .expect_err("rejected")
+            .to_string();
+        assert!(error.contains("proxy.client_cert"), "{trusted}: {error}");
+    }
+}
