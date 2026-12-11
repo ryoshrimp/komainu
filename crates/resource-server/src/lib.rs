@@ -13,7 +13,11 @@ mod error;
 mod extract;
 mod layer;
 mod metadata;
-#[cfg(any(feature = "jwt", feature = "introspection"))]
+#[cfg(any(
+    feature = "jwt",
+    feature = "introspection",
+    feature = "http-signatures"
+))]
 mod remote;
 #[cfg(any(feature = "jwt", feature = "introspection"))]
 mod scope;
