@@ -500,6 +500,7 @@ impl AdminService {
                 require_signed_request_object: input.require_signed_request_object,
                 response_modes: input.response_modes,
                 authorization_signed_response_alg: input.authorization_signed_response_alg,
+                tls_client_auth_subject: None,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

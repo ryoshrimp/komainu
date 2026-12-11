@@ -607,6 +607,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     .as_deref()
                     .map(parse::<SigningAlgorithm>)
                     .transpose()?,
+                tls_client_auth_subject: None,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

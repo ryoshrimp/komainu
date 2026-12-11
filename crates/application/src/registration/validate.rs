@@ -245,6 +245,7 @@ pub(super) fn validate(
         require_signed_request_object,
         response_modes,
         authorization_signed_response_alg,
+        tls_client_auth_subject: None,
     };
     Ok((new, metadata))
 }
