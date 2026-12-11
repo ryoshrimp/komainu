@@ -46,6 +46,7 @@ async fn serves_the_document_with_headers() {
         "introspection_endpoint": "https://auth.example.com/introspect",
         "pushed_authorization_request_endpoint": "https://auth.example.com/par",
         "require_pushed_authorization_requests": false,
+        "require_signed_request_object": false,
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
         "grant_types_supported": [
@@ -63,6 +64,7 @@ async fn serves_the_document_with_headers() {
         "code_challenge_methods_supported": ["S256"],
         "authorization_response_iss_parameter_supported": true,
         "dpop_signing_alg_values_supported": ["ES256", "RS256"],
+        "request_object_signing_alg_values_supported": ["RS256", "ES256"],
         "scopes_supported": ["read", "write"]
     });
     assert_eq!(json_body(&reply.body), expected);
@@ -568,5 +570,19 @@ async fn par_requirement_is_published_from_the_configuration() {
     assert_eq!(
         body["pushed_authorization_request_endpoint"],
         "https://auth.example.com/par"
+    );
+}
+
+#[tokio::test]
+async fn signed_request_object_requirement_is_published_from_the_configuration() {
+    let harness = Harness::from_config(
+        TestEnv::new(app_config().with_require_signed_request_object(true)),
+        HttpConfig::new(common::BASE).unwrap(),
+    );
+    let body = json_body(&harness.send(get(PATH, "")).await.body);
+    assert_eq!(body["require_signed_request_object"], true);
+    assert_eq!(
+        body["request_object_signing_alg_values_supported"],
+        json!(["RS256", "ES256"])
     );
 }

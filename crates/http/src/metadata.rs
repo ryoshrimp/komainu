@@ -35,6 +35,8 @@ pub struct AuthorizationServerMetadata {
     pub pushed_authorization_request_endpoint: String,
     /// RFC 9126 §5: `ApplicationConfig::require_pushed_authorization_requests`.
     pub require_pushed_authorization_requests: bool,
+    /// RFC 9101 §10.5: `ApplicationConfig::require_signed_request_object`. Always set.
+    pub require_signed_request_object: bool,
     pub response_types_supported: Vec<&'static str>,
     pub response_modes_supported: Vec<&'static str>,
     pub grant_types_supported: Vec<String>,
@@ -62,6 +64,8 @@ pub struct AuthorizationServerMetadata {
     pub authorization_response_iss_parameter_supported: bool,
     /// RFC 9449 §5.1. The algorithms of a DPoP proof; always present.
     pub dpop_signing_alg_values_supported: Vec<&'static str>,
+    /// RFC 8414 §2 / RFC 9101 §4: the algorithms of a request object at `/par`. Always set.
+    pub request_object_signing_alg_values_supported: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scopes_supported: Vec<String>,
     /// RFC 9396 §10. The types the `AuthorizationDetailsPolicy` supports; omitted when it
@@ -109,6 +113,7 @@ impl AuthorizationServerMetadata {
             pushed_authorization_request_endpoint: format!("{issuer}/par"),
             require_pushed_authorization_requests: capabilities
                 .require_pushed_authorization_requests,
+            require_signed_request_object: capabilities.require_signed_request_object,
             issuer,
             jwks_uri: None,
             registration_endpoint: None,
@@ -171,6 +176,11 @@ impl AuthorizationServerMetadata {
             authorization_response_iss_parameter_supported: true,
             dpop_signing_alg_values_supported: capabilities
                 .dpop_signing_algs
+                .iter()
+                .map(|v| v.as_str())
+                .collect(),
+            request_object_signing_alg_values_supported: capabilities
+                .request_object_signing_algs
                 .iter()
                 .map(|v| v.as_str())
                 .collect(),
@@ -480,6 +490,7 @@ mod reserved_members {
         m.introspection_signing_alg_values_supported = vec!["x"];
         m.code_challenge_methods_supported = vec!["x"];
         m.dpop_signing_alg_values_supported = vec!["x"];
+        m.request_object_signing_alg_values_supported = vec!["x"];
         m.scopes_supported = vec![text()];
         m.authorization_details_types_supported = vec![text()];
         m.ui_locales_supported = vec![text()];
