@@ -612,6 +612,7 @@ mod keys {
         let fapi2 = || RegisterClient {
             dpop_bound_access_tokens: true,
             require_pushed_authorization_requests: true,
+            require_signed_request_object: false,
             access_token_signing_alg: SigningAlgorithm::Es256,
             introspection_signed_response_alg: SigningAlgorithm::Es256,
             security_profile: Some(SecurityProfile::Fapi2),

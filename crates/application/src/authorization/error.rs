@@ -75,6 +75,10 @@ pub enum AuthorizeErrorCode {
     InvalidTarget,
     /// RFC 9396 section 5.
     InvalidAuthorizationDetails,
+    /// RFC 9101 §7: the request object is invalid (only from `/par`).
+    InvalidRequestObject,
+    /// RFC 9101 §7: `request` at the authorization endpoint.
+    RequestNotSupported,
     /// A port failed (RFC 6749 section 4.1.2.1).
     ServerError,
 }
@@ -89,6 +93,8 @@ impl AuthorizeErrorCode {
             Self::InvalidScope => "invalid_scope",
             Self::InvalidTarget => "invalid_target",
             Self::InvalidAuthorizationDetails => "invalid_authorization_details",
+            Self::InvalidRequestObject => "invalid_request_object",
+            Self::RequestNotSupported => "request_not_supported",
             Self::ServerError => "server_error",
         }
     }

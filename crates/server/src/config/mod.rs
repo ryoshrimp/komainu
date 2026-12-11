@@ -67,6 +67,7 @@ refresh_token_ttl_secs = 2592000
 authorization_request_ttl_secs = 600
 pushed_authorization_request_ttl_secs = 60
 require_pushed_authorization_requests = false
+require_signed_request_object = false
 require_state = false
 disabled_grant_types = []
 disabled_auth_methods = []

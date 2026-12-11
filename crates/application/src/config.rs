@@ -327,6 +327,8 @@ pub struct ApplicationConfig {
     pub pre_authorized_code_ttl: Duration,
     /// Every `/authorize` request must carry a `request_uri` from `/par`. Defaults to `false`.
     pub require_pushed_authorization_requests: bool,
+    /// RFC 9101 §10.5: every client must push a signed request object. Default `false`.
+    pub require_signed_request_object: bool,
     pub login_session_ttl: Duration,
     pub require_state: bool,
     pub allow_public_clients: bool,
@@ -420,6 +422,13 @@ impl ApplicationConfig {
     #[must_use]
     pub fn with_require_pushed_authorization_requests(mut self, value: bool) -> Self {
         self.require_pushed_authorization_requests = value;
+        self
+    }
+
+    /// Sets `require_signed_request_object`.
+    #[must_use]
+    pub fn with_require_signed_request_object(mut self, value: bool) -> Self {
+        self.require_signed_request_object = value;
         self
     }
 
@@ -732,6 +741,7 @@ impl ApplicationConfig {
             pushed_authorization_request_ttl: Duration::seconds(60),
             pre_authorized_code_ttl: Duration::seconds(300),
             require_pushed_authorization_requests: false,
+            require_signed_request_object: false,
             login_session_ttl: Duration::hours(8),
             require_state: false,
             allow_public_clients: false,

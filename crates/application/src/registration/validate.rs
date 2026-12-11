@@ -157,6 +157,9 @@ pub(super) fn validate(
         boolean(members, "require_pushed_authorization_requests")?
             .unwrap_or(fapi2 && SecurityProfile::FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS);
 
+    let require_signed_request_object =
+        boolean(members, "require_signed_request_object")?.unwrap_or(false);
+
     let jwks = members.get("jwks");
     let jwks_uri = string(members, "jwks_uri")?;
     let keys = match (jwks, jwks_uri) {
@@ -220,6 +223,7 @@ pub(super) fn validate(
             .unwrap_or(fapi2 && SecurityProfile::FAPI2_DPOP_BOUND_ACCESS_TOKENS),
         require_pushed_authorization_requests,
         security_profile,
+        require_signed_request_object,
     };
     Ok((new, metadata))
 }

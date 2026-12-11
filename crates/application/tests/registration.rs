@@ -1616,6 +1616,42 @@ fn invalid_authorization_details_types_are_invalid_client_metadata() {
 }
 
 #[test]
+fn require_signed_request_object_needs_keys_and_is_a_boolean() {
+    let (fx, service) = open_fixture();
+    let jwks: Value = serde_json::from_str(&jwks_json(&[&key_with_kid("k1")])).unwrap();
+    let keyed = |value: Value| {
+        json!({
+            "grant_types": ["client_credentials"],
+            "token_endpoint_auth_method": "private_key_jwt",
+            "jwks": jwks,
+            "require_signed_request_object": value,
+        })
+    };
+    let info = register(&service, keyed(json!(true))).unwrap();
+    assert_eq!(info.body["require_signed_request_object"], json!(true));
+    let id = ClientId::try_new(client_id(&info)).unwrap();
+    assert!(fx.env.store.state().clients[&id].require_signed_request_object);
+
+    // Always returned; an RFC 7592 update that omits it resets it.
+    let plain = register(&service, minimal()).unwrap();
+    assert_eq!(plain.body["require_signed_request_object"], json!(false));
+    let mut replacement = keyed(json!(true));
+    replacement["client_id"] = json!(client_id(&info));
+    replacement
+        .as_object_mut()
+        .unwrap()
+        .remove("require_signed_request_object");
+    let updated = update(&service, &client_id(&info), &token(&info), replacement).unwrap();
+    assert_eq!(updated.body["require_signed_request_object"], json!(false));
+
+    // No keys: invalid_client_metadata. Not a boolean: the same.
+    let mut no_keys = minimal();
+    no_keys["require_signed_request_object"] = json!(true);
+    assert_metadata_error(register(&service, no_keys));
+    assert_metadata_error(register(&service, keyed(json!("yes"))));
+}
+
+#[test]
 fn require_pushed_authorization_requests_is_a_boolean_and_always_returned() {
     let (fx, service) = open_fixture();
     let with = |value: Value| {

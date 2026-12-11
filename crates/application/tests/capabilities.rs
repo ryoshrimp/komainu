@@ -45,6 +45,7 @@ fn scopes_follow_configuration_order() {
 
 #[test]
 fn fixed_lists() {
+    use komainu_jose::Algorithm;
     let caps = caps_of(&config());
     assert_eq!(caps.response_types, [ResponseType::Code]);
     assert_eq!(caps.response_modes, [ResponseMode::Query]);
@@ -58,8 +59,20 @@ fn fixed_lists() {
         ]
     );
     assert_eq!(caps.code_challenge_methods, [CodeChallengeMethod::S256]);
+    assert_eq!(
+        caps.request_object_signing_algs,
+        [Algorithm::Rs256, Algorithm::Es256]
+    );
     assert_eq!(ResponseType::Code.as_str(), "code");
     assert_eq!(ResponseMode::Query.as_str(), "query");
+}
+
+#[test]
+fn require_signed_request_object_follows_the_configuration() {
+    assert!(!caps_of(&config()).require_signed_request_object);
+    assert!(
+        caps_of(&config().with_require_signed_request_object(true)).require_signed_request_object
+    );
 }
 
 #[test]
@@ -109,6 +122,10 @@ fn private_key_jwt_and_algs_are_advertised_unless_disabled() {
             .with_disabled_grant_types([GrantType::JwtBearer].into()),
     );
     assert!(plain.token_endpoint_auth_signing_algs.is_empty());
+    assert_eq!(
+        plain.request_object_signing_algs,
+        [Algorithm::Rs256, Algorithm::Es256]
+    );
     assert!(!plain.grant_types.contains(&GrantType::JwtBearer));
 }
 

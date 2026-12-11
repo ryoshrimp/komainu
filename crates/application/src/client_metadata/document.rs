@@ -217,6 +217,9 @@ pub(crate) fn interpret(
         boolean(&members, "require_pushed_authorization_requests")?
             .unwrap_or(fapi2 && SecurityProfile::FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS);
 
+    let require_signed_request_object =
+        boolean(&members, "require_signed_request_object")?.unwrap_or(false);
+
     // 12. Everything the document cannot say is fixed.
     let new = NewClient {
         id: url.clone(),
@@ -254,6 +257,7 @@ pub(crate) fn interpret(
             .unwrap_or(fapi2 && SecurityProfile::FAPI2_DPOP_BOUND_ACCESS_TOKENS),
         require_pushed_authorization_requests,
         security_profile,
+        require_signed_request_object,
     };
     Ok((new, metadata))
 }

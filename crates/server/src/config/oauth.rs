@@ -35,6 +35,8 @@ pub struct OauthConfig {
     pub pushed_authorization_request_ttl_secs: u64,
     /// Require every client to use `/par`.
     pub require_pushed_authorization_requests: bool,
+    /// Require every client to push a signed request object (RFC 9101 §10.5).
+    pub require_signed_request_object: bool,
     pub require_state: bool,
     pub disabled_grant_types: Vec<String>,
     pub disabled_auth_methods: Vec<String>,

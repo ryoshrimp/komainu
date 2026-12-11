@@ -21,6 +21,7 @@ pub const RESERVED_METADATA_MEMBERS: &[&str] = &[
     "introspection_endpoint",
     "pushed_authorization_request_endpoint",
     "require_pushed_authorization_requests",
+    "require_signed_request_object",
     "response_types_supported",
     "response_modes_supported",
     "grant_types_supported",
@@ -34,6 +35,7 @@ pub const RESERVED_METADATA_MEMBERS: &[&str] = &[
     "code_challenge_methods_supported",
     "authorization_response_iss_parameter_supported",
     "dpop_signing_alg_values_supported",
+    "request_object_signing_alg_values_supported",
     "scopes_supported",
     "authorization_details_types_supported",
     "client_id_metadata_document_supported",
@@ -87,6 +89,11 @@ pub struct ServerCapabilities {
     pub authorization_details_types: Vec<String>,
     /// `ApplicationConfig::require_pushed_authorization_requests`.
     pub require_pushed_authorization_requests: bool,
+    /// `[Rs256, Es256]`: the algorithms of a request object (RFC 9101). Always present, also
+    /// when `private_key_jwt` is disabled.
+    pub request_object_signing_algs: Vec<Algorithm>,
+    /// `ApplicationConfig::require_signed_request_object`.
+    pub require_signed_request_object: bool,
 }
 
 impl ServerCapabilities {
@@ -123,6 +130,8 @@ impl ServerCapabilities {
                 .map(|t| t.as_str().to_owned())
                 .collect(),
             require_pushed_authorization_requests: config.require_pushed_authorization_requests,
+            request_object_signing_algs: vec![Algorithm::Rs256, Algorithm::Es256],
+            require_signed_request_object: config.require_signed_request_object,
         }
     }
 

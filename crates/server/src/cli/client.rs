@@ -143,6 +143,9 @@ pub struct CreateArgs {
     /// Require the client to push its authorization requests to /par (RFC 9126).
     #[arg(long)]
     require_pushed_authorization_requests: bool,
+    /// Require the client to push a signed request object to /par (RFC 9101).
+    #[arg(long)]
+    require_signed_request_object: bool,
     /// FAPI mode. fapi2 defaults the authentication method to private_key_jwt, DPoP binding and
     /// PAR to on, and both signing algorithms to ES256.
     #[arg(long, value_parser = SECURITY_PROFILES)]
@@ -223,6 +226,8 @@ pub struct UpdateArgs {
     introspection_allowed: Option<bool>,
     #[arg(long, value_name = "true|false")]
     require_pushed_authorization_requests: Option<bool>,
+    #[arg(long, value_name = "true|false")]
+    require_signed_request_object: Option<bool>,
     /// Replaces the resource servers this introspection client may introspect tokens for.
     #[arg(
         long = "introspection-resource",
@@ -430,6 +435,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 require_pushed_authorization_requests: fapi2
                     || args.require_pushed_authorization_requests,
                 security_profile,
+                require_signed_request_object: args.require_signed_request_object,
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -552,6 +558,7 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     Some("none") => Some(None),
                     Some(value) => Some(Some(parse::<SecurityProfile>(value)?)),
                 },
+                require_signed_request_object: args.require_signed_request_object,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

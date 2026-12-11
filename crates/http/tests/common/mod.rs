@@ -182,7 +182,20 @@ pub fn confidential(grants: &[GrantType]) -> RegisterClient {
         introspection_resources: Vec::new(),
         dpop_bound_access_tokens: false,
         require_pushed_authorization_requests: false,
+        require_signed_request_object: false,
         security_profile: None,
+    }
+}
+
+/// A `private_key_jwt` client whose `jwks` holds the public parts of `keys`.
+pub fn private_key_jwt(grants: &[GrantType], keys: &[&komainu_jose::SigningKey]) -> RegisterClient {
+    let set = komainu_jose::JwkSet::new(keys.iter().map(|k| k.verifying_key()).collect()).unwrap();
+    RegisterClient {
+        auth_method: TokenEndpointAuthMethod::PrivateKeyJwt,
+        keys: Some(komainu_domain::ClientKeys::Jwks(
+            komainu_domain::JwksDocument::try_new(set.to_json()).unwrap(),
+        )),
+        ..confidential(grants)
     }
 }
 

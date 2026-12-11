@@ -201,6 +201,7 @@ impl Settings {
                 oauth.pushed_authorization_request_ttl_secs,
             ))
             .with_require_pushed_authorization_requests(oauth.require_pushed_authorization_requests)
+            .with_require_signed_request_object(oauth.require_signed_request_object)
             .with_login_session_ttl(secs(session.ttl_secs))
             .with_require_state(oauth.require_state)
             .with_allow_public_clients(clients.allow_public)
@@ -463,6 +464,14 @@ mod tests {
             time::Duration::seconds(120)
         );
         assert!(set.application.require_pushed_authorization_requests);
+    }
+
+    #[test]
+    fn require_signed_request_object_reaches_the_application() {
+        let default = settings("", "").expect("ok");
+        assert!(!default.application.require_signed_request_object);
+        let set = settings("require_signed_request_object = true", "").expect("ok");
+        assert!(set.application.require_signed_request_object);
     }
 
     #[test]

@@ -117,6 +117,7 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         introspection_resources: Vec::new(),
         dpop_bound_access_tokens: false,
         require_pushed_authorization_requests: false,
+        require_signed_request_object: false,
         security_profile: None,
     }
 }
@@ -217,6 +218,7 @@ fn insert_dynamic(
             introspection_resources: Vec::new(),
             dpop_bound_access_tokens: false,
             require_pushed_authorization_requests: false,
+            require_signed_request_object: false,
             security_profile: None,
         },
         secret,
@@ -504,6 +506,7 @@ pub fn register_fapi2_with(fx: &Fixture, keys: &[&SigningKey]) -> ClientId {
     let input = RegisterClient {
         dpop_bound_access_tokens: true,
         require_pushed_authorization_requests: true,
+        require_signed_request_object: false,
         access_token_signing_alg: SigningAlgorithm::Es256,
         introspection_signed_response_alg: SigningAlgorithm::Es256,
         security_profile: Some(komainu_domain::SecurityProfile::Fapi2),
