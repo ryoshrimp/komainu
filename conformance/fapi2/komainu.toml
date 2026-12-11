@@ -1,0 +1,35 @@
+# komainu configuration for the FAPI 2.0 conformance run (conformance/fapi2/run.sh).
+# Mounted at /etc/komainu/komainu.toml; /pki is conformance/fapi2/.work/pki (read only).
+# Secrets come from the environment (.work/komainu.env): KOMAINU_DATABASE__URL,
+# KOMAINU_SIGNING__ENCRYPTION_KEY and KOMAINU_DPOP__NONCE_SECRET.
+
+[server]
+listen = "0.0.0.0:8080"
+public_base_url = "https://komainu.test"
+
+[ops]
+listen = "0.0.0.0:9090"
+
+[session]
+ttl_secs = 3600
+
+[oauth]
+# The suite has a module that succeeds without state. PAR is required per client by security_profile = "fapi2".
+require_state = false
+
+[signing]
+algorithms = ["ES256"]
+
+# nonce_secret (the DPoP-Nonce of the authorization server) comes from KOMAINU_DPOP__NONCE_SECRET.
+[dpop]
+
+[[scopes]]
+name = "fapi"
+description = "FAPI 2.0 conformance resource"
+
+[cleanup]
+enabled = false
+
+[log]
+format = "json"
+filter = "info"

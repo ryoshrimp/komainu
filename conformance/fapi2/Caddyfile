@@ -1,0 +1,15 @@
+# TLS for https://komainu.test with the test CA (conformance/fapi2/.work/pki/tls).
+{
+	auto_https off
+}
+
+https://komainu.test {
+	tls /pki/tls/komainu.test.crt /pki/tls/komainu.test.key
+	# The resource server shares the network namespace of komainu (compose.yml), so it is reached at komainu:8090.
+	handle /resource* {
+		reverse_proxy komainu:8090
+	}
+	handle {
+		reverse_proxy komainu:8080
+	}
+}
