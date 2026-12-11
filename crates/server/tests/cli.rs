@@ -1342,6 +1342,75 @@ async fn cli_unsupported_allowed_authorization_details_type_fails_at_startup() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn cli_require_signed_request_object_is_created_updated_and_needs_keys() {
+    let env = env().await;
+    let dir = std::env::temp_dir().join(format!("komainu-cli-jar-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("jwks.json");
+    std::fs::write(&file, JWKS).unwrap();
+    let path = file.to_str().unwrap();
+    let mut args = create_args("read");
+    args.extend(["--auth-method", "private_key_jwt", "--jwks-file", path]);
+
+    let created = env.run(&[args.clone(), vec!["--require-signed-request-object"]].concat());
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    let id = field(&common::stdout(&created), "client_id").to_owned();
+    let show_json = |id: &str| -> serde_json::Value {
+        let out = common::stdout(&env.run(&["client", "show", id, "--output", "json"]));
+        serde_json::from_str(&out).unwrap()
+    };
+    assert_eq!(show_json(&id)["require_signed_request_object"], true);
+    let text = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(field(&text, "require_signed_request_object"), "true");
+    let list = common::stdout(&env.run(&["client", "list", "--output", "json"]));
+    assert!(list.contains("\"require_signed_request_object\""), "{list}");
+
+    let update = |value: &str| {
+        let out = env.run(&[
+            "client",
+            "update",
+            &id,
+            "--require-signed-request-object",
+            value,
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    };
+    update("false");
+    assert_eq!(show_json(&id)["require_signed_request_object"], false);
+    update("true");
+    assert_eq!(show_json(&id)["require_signed_request_object"], true);
+
+    // A client without keys cannot require it.
+    let mut secret_args = create_args("read");
+    secret_args.push("--require-signed-request-object");
+    let out = env.run(&secret_args);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("require_signed_request_object requires keys"),
+        "{stderr}"
+    );
+
+    // The same for an update of an existing client without keys.
+    let created = env.run(&create_args("read"));
+    let plain = field(&common::stdout(&created), "client_id").to_owned();
+    let out = env.run(&[
+        "client",
+        "update",
+        &plain,
+        "--require-signed-request-object",
+        "true",
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("require_signed_request_object requires keys"),
+        "{stderr}"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cli_require_pushed_authorization_requests_is_created_updated_and_shown() {
     let env = env().await;
     let id_of = |args: &[&str]| {

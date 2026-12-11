@@ -256,6 +256,19 @@ fn refresh_token_max_lifetime_is_optional_and_positive() {
 }
 
 #[test]
+fn require_signed_request_object_defaults_to_false_and_is_read() {
+    Jail::expect_with(|jail| {
+        jail.create_file("komainu.toml", EXAMPLE)?;
+        let config = load_validated(jail).expect("valid");
+        assert!(!config.oauth.require_signed_request_object);
+        let on =
+            with_extra(jail, "[oauth]", "require_signed_request_object = true").expect("valid");
+        assert!(on.oauth.require_signed_request_object);
+        Ok(())
+    });
+}
+
+#[test]
 fn pushed_authorization_request_settings_default_and_are_limited() {
     Jail::expect_with(|jail| {
         jail.create_file("komainu.toml", EXAMPLE)?;

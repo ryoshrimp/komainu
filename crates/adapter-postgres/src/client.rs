@@ -25,7 +25,8 @@ macro_rules! columns {
          introspection_resources, origin, registration_metadata, registration_token_hash, \
          first_used_at, deleted_at, metadata_fetched_at, metadata_expires_at, frame_ancestors, \
          authorization_details_types, dpop_bound_access_tokens, \
-         require_pushed_authorization_requests, security_profile"
+         require_pushed_authorization_requests, security_profile, \
+         require_signed_request_object"
     };
 }
 
@@ -142,6 +143,7 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
             .map(|s| SecurityProfile::from_str(&s))
             .transpose()
             .map_err(|_| corrupted("clients.security_profile"))?,
+        require_signed_request_object: col(row, "require_signed_request_object")?,
         introspection_signed_response_alg: SigningAlgorithm::from_str(&col::<String>(
             row,
             "introspection_signed_response_alg",
@@ -215,10 +217,11 @@ impl ClientRepository for PgUnitOfWork {
                  registration_metadata, registration_token_hash, first_used_at, deleted_at, \
                  metadata_fetched_at, metadata_expires_at, frame_ancestors, \
                  authorization_details_types, dpop_bound_access_tokens, \
-                 require_pushed_authorization_requests, security_profile) \
+                 require_pushed_authorization_requests, security_profile, \
+                 require_signed_request_object) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
                  $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, \
-                 $33, $34, $35, $36)",
+                 $33, $34, $35, $36, $37)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -256,6 +259,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.dpop_bound_access_tokens)
             .bind(r.require_pushed_authorization_requests)
             .bind(r.security_profile.map(|p| p.as_str()))
+            .bind(r.require_signed_request_object)
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -281,7 +285,8 @@ impl ClientRepository for PgUnitOfWork {
                  require_pushed_authorization_requests = $32, \
                  introspection_encrypted_response_alg = $33, \
                  introspection_encrypted_response_enc = $34, \
-                 security_profile = $35 WHERE id = $1",
+                 security_profile = $35, \
+                 require_signed_request_object = $36 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -318,6 +323,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.introspection_encryption.map(|e| e.alg.as_str()))
             .bind(r.introspection_encryption.map(|e| e.enc.as_str()))
             .bind(r.security_profile.map(|p| p.as_str()))
+            .bind(r.require_signed_request_object)
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;

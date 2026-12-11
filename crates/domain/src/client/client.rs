@@ -503,6 +503,8 @@ pub struct NewClient {
     pub require_pushed_authorization_requests: bool,
     /// FAPI mode. `Some` makes `check_invariants` enforce the profile's values.
     pub security_profile: Option<SecurityProfile>,
+    /// The client must push a signed request object (RFC 9101 §10.5). Needs `keys`.
+    pub require_signed_request_object: bool,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -546,6 +548,8 @@ pub struct ClientUpdate {
     /// `Some(Some(..))` sets the security profile, `Some(None)` removes it. Setting `fapi2`
     /// fills the omitted FAPI values.
     pub security_profile: Option<Option<SecurityProfile>>,
+    /// `Some` replaces whether a signed request object is required.
+    pub require_signed_request_object: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -588,6 +592,7 @@ pub struct Client {
     dpop_bound_access_tokens: bool,
     require_pushed_authorization_requests: bool,
     security_profile: Option<SecurityProfile>,
+    require_signed_request_object: bool,
     status: ClientStatus,
     origin: ClientOrigin,
     registration_metadata: Option<RegistrationMetadata>,
@@ -633,6 +638,8 @@ pub struct ClientRecord {
     pub require_pushed_authorization_requests: bool,
     /// FAPI mode; `None`: no profile.
     pub security_profile: Option<SecurityProfile>,
+    /// The client must push a signed request object (RFC 9101 §10.5). Needs `keys`.
+    pub require_signed_request_object: bool,
     pub status: ClientStatus,
     pub origin: ClientOrigin,
     /// `Some` exactly when `origin` is `Dynamic` (enforced by storage, not by `from_record`).
@@ -738,6 +745,7 @@ impl Client {
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             security_profile: new.security_profile,
+            require_signed_request_object: new.require_signed_request_object,
             status: ClientStatus::Active,
             origin,
             registration_metadata,
@@ -817,6 +825,7 @@ impl Client {
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             security_profile: new.security_profile,
+            require_signed_request_object: new.require_signed_request_object,
             status: self.status,
             origin: self.origin,
             registration_metadata: Some(registration.metadata),
@@ -884,6 +893,7 @@ impl Client {
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             security_profile: new.security_profile,
+            require_signed_request_object: new.require_signed_request_object,
             status: self.status,
             origin: self.origin,
             registration_metadata: None,
@@ -1086,6 +1096,9 @@ impl Client {
                     self.require_pushed_authorization_requests
                 }),
             security_profile,
+            require_signed_request_object: update
+                .require_signed_request_object
+                .unwrap_or(self.require_signed_request_object),
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1287,6 +1300,10 @@ impl Client {
         self.require_pushed_authorization_requests
     }
 
+    pub fn require_signed_request_object(&self) -> bool {
+        self.require_signed_request_object
+    }
+
     pub fn security_profile(&self) -> Option<SecurityProfile> {
         self.security_profile
     }
@@ -1388,6 +1405,7 @@ impl Client {
             dpop_bound_access_tokens: self.dpop_bound_access_tokens,
             require_pushed_authorization_requests: self.require_pushed_authorization_requests,
             security_profile: self.security_profile,
+            require_signed_request_object: self.require_signed_request_object,
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1427,6 +1445,7 @@ impl Client {
             dpop_bound_access_tokens: record.dpop_bound_access_tokens,
             require_pushed_authorization_requests: record.require_pushed_authorization_requests,
             security_profile: record.security_profile,
+            require_signed_request_object: record.require_signed_request_object,
             status: record.status,
             origin: record.origin,
             registration_metadata: record.registration_metadata,
@@ -1548,6 +1567,9 @@ impl Client {
         }
         if self.introspection_encryption.is_some() && self.keys.is_none() {
             return Err(violation("introspection encryption requires keys"));
+        }
+        if self.require_signed_request_object && self.keys.is_none() {
+            return Err(violation("require_signed_request_object requires keys"));
         }
         match self.client_type {
             ClientType::Confidential => match &self.auth_method {
@@ -1768,6 +1790,7 @@ mod tests {
             dpop_bound_access_tokens: false,
             require_pushed_authorization_requests: false,
             security_profile: None,
+            require_signed_request_object: false,
         }
     }
 
@@ -2770,6 +2793,77 @@ mod tests {
         };
         client.update(enable_with_keys, now()).unwrap();
         assert_eq!(client.introspection_encryption(), Some(settings));
+    }
+
+    #[test]
+    fn require_signed_request_object_needs_keys() {
+        let err = DomainError::ClientInvariant("require_signed_request_object requires keys");
+        let mut new = new_client(ClientType::Confidential);
+        new.require_signed_request_object = true;
+        assert_eq!(
+            Client::register(new, Some(secret("s3cret").hash()), now()).unwrap_err(),
+            err
+        );
+
+        let mut new = new_client(ClientType::Confidential);
+        new.auth_method = TokenEndpointAuthMethod::PrivateKeyJwt;
+        new.keys = Some(jwks());
+        new.require_signed_request_object = true;
+        let mut client = Client::register(new, None, now()).unwrap();
+        assert!(client.require_signed_request_object());
+        assert!(Client::from_record(client.to_record()).require_signed_request_object());
+
+        // Unchanged by a plain update, and not tied to the security profile.
+        client.update(ClientUpdate::default(), now()).unwrap();
+        assert!(client.require_signed_request_object());
+        let fapi2 = || ClientUpdate {
+            security_profile: Some(Some(SecurityProfile::Fapi2)),
+            ..Default::default()
+        };
+        client.update(fapi2(), now()).unwrap();
+        assert!(client.require_signed_request_object());
+        let set = |value| ClientUpdate {
+            require_signed_request_object: Some(value),
+            ..Default::default()
+        };
+        client.update(set(false), now()).unwrap();
+        client.update(fapi2(), now()).unwrap();
+        assert!(!client.require_signed_request_object());
+        client.update(set(true), now()).unwrap();
+        assert!(client.require_signed_request_object());
+    }
+
+    #[test]
+    fn dropping_introspection_encryption_cannot_drop_the_keys_of_a_signed_request_client() {
+        let settings = JweSettings {
+            alg: crate::JweAlgorithm::EcdhEs,
+            enc: crate::JweEncryption::A256Gcm,
+        };
+        let mut new = new_client(ClientType::Confidential);
+        new.keys = Some(jwks());
+        new.introspection_encryption = Some(settings);
+        new.require_signed_request_object = true;
+        let mut client = Client::register(new, Some(secret("s3cret").hash()), now()).unwrap();
+
+        let remove = || ClientUpdate {
+            introspection_encryption: Some(None),
+            ..Default::default()
+        };
+        assert_eq!(
+            client.update(remove(), now()),
+            Err(DomainError::ClientInvariant(
+                "require_signed_request_object requires keys"
+            ))
+        );
+        assert_eq!(client.introspection_encryption(), Some(settings));
+
+        let both = ClientUpdate {
+            require_signed_request_object: Some(false),
+            ..remove()
+        };
+        client.update(both, now()).unwrap();
+        assert_eq!(client.introspection_encryption(), None);
+        assert!(!client.require_signed_request_object());
     }
 
     #[test]

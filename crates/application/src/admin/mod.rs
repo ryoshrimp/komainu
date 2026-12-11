@@ -65,6 +65,8 @@ pub struct RegisterClient {
     pub require_pushed_authorization_requests: bool,
     /// FAPI mode. Not normalized here: the caller fills in the profile's values.
     pub security_profile: Option<SecurityProfile>,
+    /// The client must push a signed request object to `/par` (RFC 9101 §10.5). Needs keys.
+    pub require_signed_request_object: bool,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -96,6 +98,7 @@ pub struct ClientView {
     pub dpop_bound_access_tokens: bool,
     pub require_pushed_authorization_requests: bool,
     pub security_profile: Option<SecurityProfile>,
+    pub require_signed_request_object: bool,
     pub active: bool,
     pub origin: ClientOrigin,
     /// Set once the client is logically deleted.
@@ -138,6 +141,7 @@ impl ClientView {
             dpop_bound_access_tokens: client.dpop_bound_access_tokens(),
             require_pushed_authorization_requests: client.require_pushed_authorization_requests(),
             security_profile: client.security_profile(),
+            require_signed_request_object: client.require_signed_request_object(),
             active: client.is_active(),
             origin: client.origin(),
             deleted_at: client.deleted_at(),
@@ -443,6 +447,7 @@ impl AdminService {
                 dpop_bound_access_tokens: input.dpop_bound_access_tokens,
                 require_pushed_authorization_requests: input.require_pushed_authorization_requests,
                 security_profile: input.security_profile,
+                require_signed_request_object: input.require_signed_request_object,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),

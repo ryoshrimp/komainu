@@ -1281,6 +1281,30 @@ fn require_pushed_authorization_requests_is_read_from_the_document() {
 }
 
 #[test]
+fn require_signed_request_object_is_read_from_the_document() {
+    let signed = |value: Value| {
+        doc(json!({
+            "token_endpoint_auth_method": "private_key_jwt",
+            "jwks": jwks_member(),
+            "require_signed_request_object": value,
+        }))
+    };
+    let s = setup();
+    s.set(ok(signed(json!(true))));
+    s.authorize().unwrap();
+    assert!(s.client(URL).unwrap().require_signed_request_object());
+
+    let s = setup();
+    s.set(ok(doc(json!({}))));
+    s.authorize().unwrap();
+    assert!(!s.client(URL).unwrap().require_signed_request_object());
+
+    let s = setup();
+    s.set(ok(signed(json!("yes"))));
+    assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+}
+
+#[test]
 fn non_boolean_require_pushed_authorization_requests_makes_an_invalid_document() {
     for value in [json!("true"), json!(1), json!([true])] {
         let s = setup();

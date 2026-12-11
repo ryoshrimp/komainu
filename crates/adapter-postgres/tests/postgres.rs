@@ -225,6 +225,38 @@ async fn security_profile_is_stored_read_back_and_null_is_none() {
     );
 }
 
+#[tokio::test]
+async fn require_signed_request_object_is_stored_and_defaults_to_false() {
+    let db = start().await;
+    seed_client(&db, "plain").await;
+    let mut on = client_record("on");
+    on.require_signed_request_object = true;
+    let mut uow = db.factory.begin().await.unwrap();
+    uow.clients()
+        .insert(&Client::from_record(on))
+        .await
+        .unwrap();
+    uow.commit().await.unwrap();
+
+    let mut uow = db.factory.begin().await.unwrap();
+    let read = |c: Option<Client>| c.unwrap().require_signed_request_object();
+    assert!(read(uow.clients().find(&cid("on")).await.unwrap()));
+    assert!(!read(uow.clients().find(&cid("plain")).await.unwrap()));
+
+    let mut client = uow.clients().find(&cid("on")).await.unwrap().unwrap();
+    client
+        .update(
+            ClientUpdate {
+                require_signed_request_object: Some(false),
+                ..Default::default()
+            },
+            time::OffsetDateTime::now_utc(),
+        )
+        .unwrap();
+    uow.clients().update(&client).await.unwrap();
+    assert!(!read(uow.clients().find(&cid("on")).await.unwrap()));
+}
+
 fn service(db: &TestDb) -> komainu_application::TokenService {
     service_with(db, ApplicationConfig::new("https://as.example.com"))
 }
@@ -461,6 +493,7 @@ async fn tokens_are_stored_hashed_only() {
                 introspection_resources: Vec::new(),
                 dpop_bound_access_tokens: false,
                 require_pushed_authorization_requests: false,
+                require_signed_request_object: false,
                 security_profile: None,
             },
         )
