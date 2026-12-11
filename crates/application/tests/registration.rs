@@ -1781,3 +1781,90 @@ fn encrypted_introspection_members_are_ignored() {
     let signed = block_on(fx.token.introspect_jwt(&ctx(), auth, request)).unwrap();
     assert_eq!(signed.jwt.matches('.').count(), 2, "{}", signed.jwt);
 }
+
+#[test]
+fn response_modes_and_authorization_signed_response_alg_are_registered_and_returned() {
+    let signing = komainu_application::SigningConfig::new(
+        vec![SigningAlgorithm::Es256],
+        komainu_domain::SigningPolicy::default(),
+    )
+    .unwrap();
+    let env = komainu_testkit::TestEnv::new(
+        config().with_registration(RegistrationPolicy::new(RegistrationMode::Open)),
+    )
+    .with_signing(signing);
+    let fx = Fixture::with_env(env);
+    let service = RegistrationService::new(fx.env.deps.clone());
+    let with = |extra: Value| {
+        let mut v = minimal();
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        v
+    };
+
+    let info = register(
+        &service,
+        with(json!({
+            "response_modes": ["jwt"],
+            "authorization_signed_response_alg": "ES256",
+        })),
+    )
+    .unwrap();
+    assert_eq!(info.body["response_modes"], json!(["jwt"]));
+    assert_eq!(
+        info.body["authorization_signed_response_alg"],
+        json!("ES256")
+    );
+    let id = ClientId::try_new(client_id(&info)).unwrap();
+    assert_eq!(
+        fx.env.store.state().clients[&id].response_modes,
+        Some(vec![komainu_domain::ResponseMode::Jwt])
+    );
+
+    // Omitted: no response_modes, and the JARM default RS256 (ES256 for fapi2).
+    let plain = register(&service, minimal()).unwrap();
+    assert!(plain.body.get("response_modes").is_none());
+    assert_eq!(
+        plain.body["authorization_signed_response_alg"],
+        json!("RS256")
+    );
+    let fapi2 = register(&service, fapi2_request(json!({}))).unwrap();
+    assert_eq!(
+        fapi2.body["authorization_signed_response_alg"],
+        json!("ES256")
+    );
+
+    // Refused.
+    for extra in [
+        json!({ "response_modes": [], "authorization_signed_response_alg": "ES256" }),
+        json!({ "response_modes": ["fragment"] }),
+        json!({ "response_modes": "jwt" }),
+        json!({ "authorization_signed_response_alg": "none" }),
+        // RS256 is the default and is not enabled.
+        json!({ "response_modes": ["jwt"] }),
+    ] {
+        assert_metadata_error(register(&service, with(extra)));
+    }
+    // fapi2 with RS256 names the violated rule.
+    let err = register(
+        &service,
+        with(json!({ "security_profile": "fapi2", "jwks": fapi2_jwks(),
+                "authorization_signed_response_alg": "RS256" })),
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("fapi2 client must use ES256 for authorization_signed_response_alg"),
+        "{err}"
+    );
+    assert_eq!(code_of(err), RegistrationErrorCode::InvalidClientMetadata);
+
+    // Signing off: jwt is refused.
+    let (_fx, service) = open_fixture();
+    assert_metadata_error(register(
+        &service,
+        with(json!({ "response_modes": ["jwt"], "authorization_signed_response_alg": "ES256" })),
+    ));
+    register(&service, with(json!({ "response_modes": ["query"] }))).unwrap();
+}

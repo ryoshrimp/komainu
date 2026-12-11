@@ -490,6 +490,8 @@ fn signed_required_setup(par: bool) -> (Fixture, ClientId) {
     let key = key_with_kid("k1");
     let input = komainu_application::RegisterClient {
         require_signed_request_object: true,
+        response_modes: None,
+        authorization_signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
         require_pushed_authorization_requests: par,
         ..private_key_jwt(jwks_keys(&[&key]))
     };
@@ -1727,6 +1729,8 @@ mod par {
         let key = key_with_kid("k1");
         let input = RegisterClient {
             require_signed_request_object: true,
+            response_modes: None,
+            authorization_signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
             ..private_key_jwt(jwks_keys(&[&key]))
         };
         let id = block_on(fx.admin.register_client(&ctx(), input))
@@ -2160,6 +2164,8 @@ mod par {
         // The client's own attribute.
         let input = RegisterClient {
             require_signed_request_object: true,
+            response_modes: None,
+            authorization_signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
             ..private_key_jwt(jwks_keys(&[&key]))
         };
         let required = block_on(fx.admin.register_client(&ctx(), input))

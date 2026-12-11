@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 
 use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, ClientKeys, ClientType, GrantType, JweSettings,
-    JwksDocument, ScopeSet, SecurityProfile, TokenEndpointAuthMethod,
+    JwksDocument, ResponseMode, ScopeSet, SecurityProfile, SigningAlgorithm,
+    TokenEndpointAuthMethod,
 };
 use komainu_jose::JwkSet;
 
@@ -61,6 +62,22 @@ pub(crate) fn check_enabled(
         return Err(AdminError::GrantTypeDisabled(grant.clone()));
     }
     Ok(())
+}
+
+/// A client that declares a signed response (`response_modes` names `jwt` or `query.jwt`)
+/// needs `alg` enabled by `config.signing`. Others are not checked.
+pub(crate) fn check_authorization_response_signing(
+    config: &ApplicationConfig,
+    response_modes: Option<&[ResponseMode]>,
+    alg: SigningAlgorithm,
+) -> Result<(), AdminError> {
+    if !response_modes.is_some_and(|modes| modes.iter().any(ResponseMode::is_jwt)) {
+        return Ok(());
+    }
+    match &config.signing {
+        Some(signing) if signing.algorithms().contains(&alg) => Ok(()),
+        _ => Err(AdminError::AuthorizationResponseAlgorithmNotEnabled(alg)),
+    }
 }
 
 /// A `fapi2` client with jwt-format access tokens needs `ES256` enabled by `config.signing`.

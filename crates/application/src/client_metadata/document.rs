@@ -4,13 +4,15 @@ use std::collections::BTreeSet;
 
 use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientType,
-    GrantType, JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata, ScopeSet,
-    ScopeToken, SecurityProfile, SigningAlgorithm, TokenEndpointAuthMethod,
+    GrantType, JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata, ResponseMode,
+    ScopeSet, ScopeToken, SecurityProfile, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::{Map, Value};
 
 use super::TerminalReason;
-use crate::admin::checks::{check_jwks, check_profile_signing};
+use crate::admin::checks::{
+    check_authorization_response_signing, check_jwks, check_profile_signing,
+};
 use crate::config::{ApplicationConfig, ClientMetadataDocumentPolicy};
 use crate::registration::display_metadata;
 
@@ -220,6 +222,31 @@ pub(crate) fn interpret(
     let require_signed_request_object =
         boolean(&members, "require_signed_request_object")?.unwrap_or(false);
 
+    let response_modes = string_array(&members, "response_modes")?
+        .map(|modes| {
+            modes
+                .iter()
+                .map(|m| m.parse::<ResponseMode>())
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()
+        .map_err(invalid)?;
+    let authorization_signed_response_alg = string(&members, "authorization_signed_response_alg")?
+        .map(|s| s.parse::<SigningAlgorithm>())
+        .transpose()
+        .map_err(invalid)?
+        .unwrap_or(if fapi2 {
+            SecurityProfile::FAPI2_SIGNING_ALG
+        } else {
+            SigningAlgorithm::Rs256
+        });
+    check_authorization_response_signing(
+        config,
+        response_modes.as_deref(),
+        authorization_signed_response_alg,
+    )
+    .map_err(invalid)?;
+
     // 12. Everything the document cannot say is fixed.
     let new = NewClient {
         id: url.clone(),
@@ -258,6 +285,8 @@ pub(crate) fn interpret(
         require_pushed_authorization_requests,
         security_profile,
         require_signed_request_object,
+        response_modes,
+        authorization_signed_response_alg,
     };
     Ok((new, metadata))
 }

@@ -59,7 +59,8 @@ impl SecurityProfile {
     pub const FAPI2_DPOP_BOUND_ACCESS_TOKENS: bool = true;
     /// `require_pushed_authorization_requests` of a FAPI client.
     pub const FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS: bool = true;
-    /// The JWS algorithm of the access tokens and introspection responses of a FAPI client.
+    /// The JWS algorithm of the access tokens, introspection responses and authorization
+    /// responses of a FAPI client.
     pub const FAPI2_SIGNING_ALG: SigningAlgorithm = SigningAlgorithm::Es256;
     /// The longest lifetime of an authorization code issued to a FAPI client, in seconds.
     pub const FAPI2_MAX_CODE_TTL_SECS: i64 = 60;
@@ -85,6 +86,49 @@ impl FromStr for SecurityProfile {
         match s {
             "fapi2" => Ok(Self::Fapi2),
             _ => Err(DomainError::invalid("security_profile", "unknown value")),
+        }
+    }
+}
+
+/// A `response_mode` value komainu supports (JARM §2.3; `response_type` is always `code`).
+///
+/// Not the same type as `komainu_application::ResponseMode`, which lists what the server
+/// advertises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ResponseMode {
+    /// `query` (RFC 6749 §4.1.2).
+    Query,
+    /// `query.jwt` (JARM §2.3.1).
+    QueryJwt,
+    /// `jwt` (JARM §2.3.4): `query.jwt` for `response_type=code`.
+    Jwt,
+}
+
+impl ResponseMode {
+    /// "query" | "query.jwt" | "jwt"
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Query => "query",
+            Self::QueryJwt => "query.jwt",
+            Self::Jwt => "jwt",
+        }
+    }
+
+    /// True for `QueryJwt` and `Jwt`.
+    pub fn is_jwt(&self) -> bool {
+        matches!(self, Self::QueryJwt | Self::Jwt)
+    }
+}
+
+impl FromStr for ResponseMode {
+    type Err = DomainError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "query" => Ok(Self::Query),
+            "query.jwt" => Ok(Self::QueryJwt),
+            "jwt" => Ok(Self::Jwt),
+            _ => Err(DomainError::invalid("response_mode", "unknown value")),
         }
     }
 }
@@ -505,6 +549,11 @@ pub struct NewClient {
     pub security_profile: Option<SecurityProfile>,
     /// The client must push a signed request object (RFC 9101 §10.5). Needs `keys`.
     pub require_signed_request_object: bool,
+    /// FAPI 2.0 Message Signing §5.3.3 `response_modes`. `None`: any mode the server supports.
+    /// `Some` is non-empty and has no duplicates.
+    pub response_modes: Option<Vec<ResponseMode>>,
+    /// JARM §3 `authorization_signed_response_alg`.
+    pub authorization_signed_response_alg: SigningAlgorithm,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -550,6 +599,10 @@ pub struct ClientUpdate {
     pub security_profile: Option<Option<SecurityProfile>>,
     /// `Some` replaces whether a signed request object is required.
     pub require_signed_request_object: Option<bool>,
+    /// `Some(Some(..))` replaces the response modes, `Some(None)` removes the list (any mode).
+    pub response_modes: Option<Option<Vec<ResponseMode>>>,
+    /// `Some` replaces the authorization response signing algorithm.
+    pub authorization_signed_response_alg: Option<SigningAlgorithm>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -593,6 +646,8 @@ pub struct Client {
     require_pushed_authorization_requests: bool,
     security_profile: Option<SecurityProfile>,
     require_signed_request_object: bool,
+    response_modes: Option<Vec<ResponseMode>>,
+    authorization_signed_response_alg: SigningAlgorithm,
     status: ClientStatus,
     origin: ClientOrigin,
     registration_metadata: Option<RegistrationMetadata>,
@@ -640,6 +695,10 @@ pub struct ClientRecord {
     pub security_profile: Option<SecurityProfile>,
     /// The client must push a signed request object (RFC 9101 §10.5). Needs `keys`.
     pub require_signed_request_object: bool,
+    /// FAPI 2.0 Message Signing §5.3.3 `response_modes`. `None`: any mode the server supports.
+    pub response_modes: Option<Vec<ResponseMode>>,
+    /// JARM §3 `authorization_signed_response_alg`.
+    pub authorization_signed_response_alg: SigningAlgorithm,
     pub status: ClientStatus,
     pub origin: ClientOrigin,
     /// `Some` exactly when `origin` is `Dynamic` (enforced by storage, not by `from_record`).
@@ -746,6 +805,8 @@ impl Client {
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             security_profile: new.security_profile,
             require_signed_request_object: new.require_signed_request_object,
+            response_modes: new.response_modes,
+            authorization_signed_response_alg: new.authorization_signed_response_alg,
             status: ClientStatus::Active,
             origin,
             registration_metadata,
@@ -826,6 +887,8 @@ impl Client {
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             security_profile: new.security_profile,
             require_signed_request_object: new.require_signed_request_object,
+            response_modes: new.response_modes,
+            authorization_signed_response_alg: new.authorization_signed_response_alg,
             status: self.status,
             origin: self.origin,
             registration_metadata: Some(registration.metadata),
@@ -894,6 +957,8 @@ impl Client {
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             security_profile: new.security_profile,
             require_signed_request_object: new.require_signed_request_object,
+            response_modes: new.response_modes,
+            authorization_signed_response_alg: new.authorization_signed_response_alg,
             status: self.status,
             origin: self.origin,
             registration_metadata: None,
@@ -1099,6 +1164,16 @@ impl Client {
             require_signed_request_object: update
                 .require_signed_request_object
                 .unwrap_or(self.require_signed_request_object),
+            response_modes: update
+                .response_modes
+                .unwrap_or_else(|| self.response_modes.clone()),
+            authorization_signed_response_alg: update.authorization_signed_response_alg.unwrap_or(
+                if fapi2 {
+                    SecurityProfile::FAPI2_SIGNING_ALG
+                } else {
+                    self.authorization_signed_response_alg
+                },
+            ),
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1304,6 +1379,36 @@ impl Client {
         self.require_signed_request_object
     }
 
+    pub fn response_modes(&self) -> Option<&[ResponseMode]> {
+        self.response_modes.as_deref()
+    }
+
+    pub fn authorization_signed_response_alg(&self) -> SigningAlgorithm {
+        self.authorization_signed_response_alg
+    }
+
+    /// True when `response_modes` is `None`, or has a mode with the same `is_jwt()` as `mode`
+    /// (`jwt` and `query.jwt` are interchangeable).
+    pub fn allows_response_mode(&self, mode: ResponseMode) -> bool {
+        self.response_modes
+            .as_ref()
+            .is_none_or(|modes| modes.iter().any(|m| m.is_jwt() == mode.is_jwt()))
+    }
+
+    /// True when `response_modes` is `Some` and has no `Query`: every response is signed.
+    pub fn requires_signed_response(&self) -> bool {
+        self.response_modes
+            .as_ref()
+            .is_some_and(|modes| !modes.contains(&ResponseMode::Query))
+    }
+
+    /// True when `response_modes` is `Some` and has `QueryJwt` or `Jwt`.
+    pub fn declares_signed_response(&self) -> bool {
+        self.response_modes
+            .as_ref()
+            .is_some_and(|modes| modes.iter().any(ResponseMode::is_jwt))
+    }
+
     pub fn security_profile(&self) -> Option<SecurityProfile> {
         self.security_profile
     }
@@ -1406,6 +1511,8 @@ impl Client {
             require_pushed_authorization_requests: self.require_pushed_authorization_requests,
             security_profile: self.security_profile,
             require_signed_request_object: self.require_signed_request_object,
+            response_modes: self.response_modes.clone(),
+            authorization_signed_response_alg: self.authorization_signed_response_alg,
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1446,6 +1553,8 @@ impl Client {
             require_pushed_authorization_requests: record.require_pushed_authorization_requests,
             security_profile: record.security_profile,
             require_signed_request_object: record.require_signed_request_object,
+            response_modes: record.response_modes,
+            authorization_signed_response_alg: record.authorization_signed_response_alg,
             status: record.status,
             origin: record.origin,
             registration_metadata: record.registration_metadata,
@@ -1570,6 +1679,15 @@ impl Client {
         }
         if self.require_signed_request_object && self.keys.is_none() {
             return Err(violation("require_signed_request_object requires keys"));
+        }
+        if let Some(modes) = &self.response_modes {
+            if modes.is_empty() {
+                return Err(violation("response_modes must not be empty"));
+            }
+            let unique: BTreeSet<&ResponseMode> = modes.iter().collect();
+            if unique.len() != modes.len() {
+                return Err(violation("response_modes must not contain duplicates"));
+            }
         }
         match self.client_type {
             ClientType::Confidential => match &self.auth_method {
@@ -1731,6 +1849,11 @@ impl Client {
                     "fapi2 client must use ES256 for introspection_signed_response_alg",
                 ));
             }
+            if self.authorization_signed_response_alg != SecurityProfile::FAPI2_SIGNING_ALG {
+                return Err(violation(
+                    "fapi2 client must use ES256 for authorization_signed_response_alg",
+                ));
+            }
         }
         Ok(())
     }
@@ -1791,6 +1914,8 @@ mod tests {
             require_pushed_authorization_requests: false,
             security_profile: None,
             require_signed_request_object: false,
+            response_modes: None,
+            authorization_signed_response_alg: SigningAlgorithm::Es256,
         }
     }
 
@@ -3717,6 +3842,108 @@ mod tests {
             |n| n.introspection_signed_response_alg = SigningAlgorithm::Rs256,
             "fapi2 client must use ES256 for introspection_signed_response_alg",
         );
+        violation(
+            |n| n.authorization_signed_response_alg = SigningAlgorithm::Rs256,
+            "fapi2 client must use ES256 for authorization_signed_response_alg",
+        );
+    }
+
+    #[test]
+    fn response_mode_round_trips_and_rejects_unknown() {
+        for (mode, text, jwt) in [
+            (ResponseMode::Query, "query", false),
+            (ResponseMode::QueryJwt, "query.jwt", true),
+            (ResponseMode::Jwt, "jwt", true),
+        ] {
+            assert_eq!(mode.as_str(), text);
+            assert_eq!(text.parse(), Ok(mode));
+            assert_eq!(mode.is_jwt(), jwt);
+        }
+        for bad in [
+            "fragment",
+            "form_post",
+            "fragment.jwt",
+            "form_post.jwt",
+            "",
+            "JWT",
+        ] {
+            assert!(bad.parse::<ResponseMode>().is_err(), "{bad}");
+        }
+    }
+
+    fn with_modes(modes: Option<Vec<ResponseMode>>) -> Result<Client, DomainError> {
+        let mut new = new_client(ClientType::Confidential);
+        new.response_modes = modes;
+        Client::register(new, Some(secret("s3cret").hash()), now())
+    }
+
+    #[test]
+    fn response_modes_predicates() {
+        use ResponseMode::{Jwt, Query, QueryJwt};
+        let any = with_modes(None).unwrap();
+        assert!(any.response_modes().is_none());
+        assert!(
+            [Query, QueryJwt, Jwt]
+                .iter()
+                .all(|m| any.allows_response_mode(*m))
+        );
+        assert!(!any.requires_signed_response());
+        assert!(!any.declares_signed_response());
+
+        let jwt = with_modes(Some(vec![Jwt])).unwrap();
+        assert!(jwt.allows_response_mode(QueryJwt) && jwt.allows_response_mode(Jwt));
+        assert!(!jwt.allows_response_mode(Query));
+        assert!(jwt.requires_signed_response());
+        assert!(jwt.declares_signed_response());
+
+        let query = with_modes(Some(vec![Query])).unwrap();
+        assert!(query.allows_response_mode(Query));
+        assert!(!query.allows_response_mode(Jwt) && !query.allows_response_mode(QueryJwt));
+        assert!(!query.requires_signed_response());
+        assert!(!query.declares_signed_response());
+
+        let both = with_modes(Some(vec![Query, Jwt])).unwrap();
+        assert!(!both.requires_signed_response());
+        assert!(both.declares_signed_response());
+        assert_eq!(both.response_modes(), Some(&[Query, Jwt][..]));
+        assert_eq!(
+            Client::from_record(both.to_record()).response_modes(),
+            Some(&[Query, Jwt][..])
+        );
+    }
+
+    #[test]
+    fn response_modes_must_be_non_empty_and_unique() {
+        assert_eq!(
+            with_modes(Some(vec![])).unwrap_err(),
+            DomainError::ClientInvariant("response_modes must not be empty")
+        );
+        assert_eq!(
+            with_modes(Some(vec![ResponseMode::Jwt, ResponseMode::Jwt])).unwrap_err(),
+            DomainError::ClientInvariant("response_modes must not contain duplicates")
+        );
+    }
+
+    #[test]
+    fn response_modes_and_alg_update() {
+        let mut client = with_modes(Some(vec![ResponseMode::Jwt])).unwrap();
+        client.update(ClientUpdate::default(), now()).unwrap();
+        assert_eq!(client.response_modes(), Some(&[ResponseMode::Jwt][..]));
+        client
+            .update(
+                ClientUpdate {
+                    response_modes: Some(None),
+                    authorization_signed_response_alg: Some(SigningAlgorithm::Rs256),
+                    ..Default::default()
+                },
+                now(),
+            )
+            .unwrap();
+        assert!(client.response_modes().is_none());
+        assert_eq!(
+            client.authorization_signed_response_alg(),
+            SigningAlgorithm::Rs256
+        );
     }
 
     #[test]
@@ -3742,6 +3969,7 @@ mod tests {
         plain_new.require_pushed_authorization_requests = false;
         plain_new.access_token_signing_alg = SigningAlgorithm::Rs256;
         plain_new.introspection_signed_response_alg = SigningAlgorithm::Rs256;
+        plain_new.authorization_signed_response_alg = SigningAlgorithm::Rs256;
         let mut plain = Client::register(plain_new, None, now()).unwrap();
         let set = || ClientUpdate {
             security_profile: Some(Some(SecurityProfile::Fapi2)),
@@ -3754,6 +3982,10 @@ mod tests {
         assert_eq!(plain.access_token_signing_alg(), SigningAlgorithm::Es256);
         assert_eq!(
             plain.introspection_signed_response_alg(),
+            SigningAlgorithm::Es256
+        );
+        assert_eq!(
+            plain.authorization_signed_response_alg(),
             SigningAlgorithm::Es256
         );
 

@@ -1369,6 +1369,8 @@ mod tests {
                 require_pushed_authorization_requests: false,
                 security_profile: None,
                 require_signed_request_object: false,
+                response_modes: None,
+                authorization_signed_response_alg: SigningAlgorithm::Es256,
             },
             None,
             t0(),

@@ -105,6 +105,7 @@ fn admin_exit(error: AdminError) -> Exit {
         | AdminError::InvalidJwks(_)
         | AdminError::AccessTokenAlgorithmNotEnabled(_)
         | AdminError::IntrospectionAlgorithmNotEnabled(_)
+        | AdminError::AuthorizationResponseAlgorithmNotEnabled(_)
         | AdminError::UnknownClient(_)) => Exit::usage(error),
         AdminError::NotFound => Exit::new(3, "not found"),
         AdminError::ClientDeleted => Exit::new(4, "client is deleted"),
