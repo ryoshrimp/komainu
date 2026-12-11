@@ -25,6 +25,11 @@ pub struct ProtectedResourceMetadata {
     resource: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     authorization_servers: Vec<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_url"
+    )]
+    jwks_uri: Option<Url>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     scopes_supported: Vec<String>,
     bearer_methods_supported: Vec<&'static str>,
@@ -94,6 +99,9 @@ pub enum ProtectedResourceMetadataError {
     /// A documentation, policy or terms of service URL is not `http` or `https`.
     #[error("documentation, policy and terms of service URLs must be http or https")]
     InvalidDocumentUrl,
+    /// `jwks_uri` is not acceptable.
+    #[error("jwks_uri must be an https URL (http only for loopback) without fragment or userinfo")]
+    InvalidJwksUri,
 }
 
 /// Parses `s` when it is a valid identifier URL: canonical form, `https` (or loopback `http`),
@@ -139,6 +147,7 @@ impl ProtectedResourceMetadata {
         Ok(Self {
             resource: resource.to_owned(),
             authorization_servers: Vec::new(),
+            jwks_uri: None,
             scopes_supported: Vec::new(),
             bearer_methods_supported: vec!["header"],
             resource_name: None,
@@ -170,6 +179,29 @@ impl ProtectedResourceMetadata {
             return Err(ProtectedResourceMetadataError::DuplicateAuthorizationServer);
         }
         self.authorization_servers.push(issuer.to_owned());
+        Ok(self)
+    }
+
+    /// Sets `jwks_uri` (RFC 9728 §2): the JWK Set of the keys the resource server signs
+    /// responses with, replacing an earlier value.
+    ///
+    /// The value is kept as a parsed [`Url`], so it is normalized (`https://api.example` is
+    /// served as `https://api.example/`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProtectedResourceMetadataError::InvalidJwksUri`] unless `url` is an `https` URL
+    /// (`http` only for loopback) without a fragment or user information. A query is allowed.
+    pub fn with_jwks_uri(mut self, url: &str) -> Result<Self, ProtectedResourceMetadataError> {
+        let parsed = Url::parse(url).map_err(|_| ProtectedResourceMetadataError::InvalidJwksUri)?;
+        if !is_https_or_loopback_http(&parsed)
+            || parsed.fragment().is_some()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err(ProtectedResourceMetadataError::InvalidJwksUri);
+        }
+        self.jwks_uri = Some(parsed);
         Ok(self)
     }
 
@@ -273,6 +305,11 @@ impl ProtectedResourceMetadata {
     /// The authorization server issuer identifiers, in the order they were added.
     pub fn authorization_servers(&self) -> &[String] {
         &self.authorization_servers
+    }
+
+    /// The `jwks_uri`, if set.
+    pub fn jwks_uri(&self) -> Option<&Url> {
+        self.jwks_uri.as_ref()
     }
 
     /// The supported scopes.
