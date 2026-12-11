@@ -5,26 +5,20 @@
 //! This module is enabled by the feature `http-signatures` of `komainu-resource-server`. The
 //! only algorithm is `ecdsa-p256-sha256`.
 
-#[allow(
-    dead_code,
-    reason = "used by the verifier and the signers (later tasks)"
-)]
 mod base;
-#[allow(
-    dead_code,
-    reason = "used by the verifier and the signers (later tasks)"
-)]
 mod component;
 mod digest;
 mod error;
-#[allow(
-    dead_code,
-    reason = "used by the verifier and the signers (later tasks)"
-)]
 mod fields;
+mod sign;
+mod verify;
 
 pub use base::RequestView;
 pub use component::{ComponentId, SignatureAlgorithm};
 pub use digest::{content_digest, verify_content_digest};
 pub use error::{ConfigError, SignatureError, SigningError};
 pub use komainu_jose::{JwkSet, Kid, SigningKey, VerifyingKey};
+pub use sign::{
+    DEFAULT_LABEL, FAPI2_REQUEST_TAG, FAPI2_RESPONSE_TAG, RequestSigner, ResponseSigner,
+};
+pub use verify::VerifiedSignature;

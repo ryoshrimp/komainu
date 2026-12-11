@@ -196,6 +196,7 @@ impl ComponentId {
 
     /// Builds an identifier from an item of a received `Signature-Input` (RFC 9421 §2.1: names
     /// are lower case, and only `sf`, `key`, `bs`, `req` and `tr` are parameters).
+    #[allow(dead_code, reason = "used by the verifier (a later task)")]
     pub(crate) fn from_received(item: &Item) -> Result<Self, SignatureError> {
         const MALFORMED: SignatureError = SignatureError::Malformed("component");
         let name = item.bare_item.as_string().ok_or(MALFORMED)?.as_str();
