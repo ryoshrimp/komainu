@@ -10,7 +10,8 @@ use komainu_application::{
 };
 use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientOrigin, ClientStatus,
-    GrantStatus, OpaqueToken, ResourceUri, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
+    GrantStatus, OpaqueToken, ResourceUri, Secret, SecurityProfile, SigningAlgorithm,
+    TokenEndpointAuthMethod,
 };
 use serde_json::{Value, json};
 
@@ -591,6 +592,130 @@ fn delete_revokes_grants_and_the_token() {
     ));
 }
 
+// ---- security_profile (FAPI mode; fapi2-mode design §5.3) -------------------------------
+
+fn fapi2_jwks() -> Value {
+    serde_json::from_str(&jwks_json(&[&key_with_kid("k1")])).unwrap()
+}
+
+fn fapi2_request(extra: Value) -> Value {
+    let mut v = json!({
+        "redirect_uris": [REDIRECT],
+        "security_profile": "fapi2",
+        "jwks": fapi2_jwks(),
+    });
+    v.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    v
+}
+
+#[test]
+fn fapi2_defaults_are_applied() {
+    let (fx, service) = open_fixture();
+    let info = register(&service, fapi2_request(json!({}))).unwrap();
+    assert_eq!(info.body["security_profile"], "fapi2");
+    assert_eq!(info.body["token_endpoint_auth_method"], "private_key_jwt");
+    assert_eq!(info.body["dpop_bound_access_tokens"], true);
+    assert_eq!(info.body["require_pushed_authorization_requests"], true);
+    let id = ClientId::try_new(client_id(&info)).unwrap();
+    let record = fx.env.store.state().clients[&id].clone();
+    assert_eq!(record.auth_method, TokenEndpointAuthMethod::PrivateKeyJwt);
+    assert!(record.dpop_bound_access_tokens);
+    assert!(record.require_pushed_authorization_requests);
+    assert_eq!(record.access_token_signing_alg, SigningAlgorithm::Es256);
+    assert_eq!(
+        record.introspection_signed_response_alg,
+        SigningAlgorithm::Es256
+    );
+    assert_eq!(record.security_profile, Some(SecurityProfile::Fapi2));
+    let rat = token(&info);
+    let read = read(&service, &client_id(&info), &rat).unwrap();
+    assert_eq!(read.body["security_profile"], "fapi2");
+    // Without the member the response does not carry it.
+    let plain = register(&service, minimal()).unwrap();
+    assert!(!plain.body.contains_key("security_profile"));
+}
+
+#[test]
+fn fapi2_violations_are_invalid_client_metadata() {
+    let (_fx, service) = open_fixture();
+    for extra in [
+        json!({ "token_endpoint_auth_method": "client_secret_basic", "jwks": null }),
+        json!({ "dpop_bound_access_tokens": false }),
+        json!({ "require_pushed_authorization_requests": false }),
+        // private_key_jwt without keys.
+        json!({ "jwks": null }),
+    ] {
+        let mut v = fapi2_request(json!({}));
+        for (k, val) in extra.as_object().unwrap() {
+            if val.is_null() {
+                v.as_object_mut().unwrap().remove(k);
+            } else {
+                v[k] = val.clone();
+            }
+        }
+        assert_metadata_error(register(&service, v));
+    }
+    for profile in [json!("fapi3"), json!("FAPI2"), json!(1)] {
+        assert_metadata_error(register(
+            &service,
+            fapi2_request(json!({ "security_profile": profile })),
+        ));
+    }
+}
+
+#[test]
+fn fapi2_cannot_be_removed_by_update() {
+    let (_fx, service) = open_fixture();
+    let info = register(&service, fapi2_request(json!({}))).unwrap();
+    let id = client_id(&info);
+    let rat = token(&info);
+    let err = update(
+        &service,
+        &id,
+        &rat,
+        json!({ "client_id": id, "redirect_uris": [REDIRECT] }),
+    )
+    .unwrap_err();
+    match err {
+        RegistrationError::Invalid { code, description } => {
+            assert_eq!(code, RegistrationErrorCode::InvalidClientMetadata);
+            assert_eq!(description, "invalid security_profile: cannot be removed");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    let mut body = fapi2_request(json!({ "client_id": id }));
+    body["client_name"] = json!("Renamed");
+    let info = update(&service, &id, &rat, body).unwrap();
+    assert_eq!(info.body["security_profile"], "fapi2");
+}
+
+#[test]
+fn fapi2_needs_es256_signing_for_jwt_access_tokens() {
+    let policy = RegistrationPolicy::new(RegistrationMode::Open)
+        .with_access_token_audiences(vec![ResourceUri::try_new("https://api.example").unwrap()])
+        .with_access_token_format(AccessTokenFormat::Jwt)
+        .with_access_token_signing_alg(SigningAlgorithm::Rs256);
+    let signing = |algs: Vec<SigningAlgorithm>| {
+        komainu_application::SigningConfig::new(algs, komainu_domain::SigningPolicy::default())
+            .unwrap()
+    };
+    let build = |algs| {
+        let env = komainu_testkit::TestEnv::new(config().with_registration(policy.clone()))
+            .with_signing(signing(algs));
+        let fx = Fixture::with_env(env);
+        let service = RegistrationService::new(fx.env.deps.clone());
+        (fx, service)
+    };
+    let (_fx, service) = build(vec![SigningAlgorithm::Rs256]);
+    assert_metadata_error(register(&service, fapi2_request(json!({}))));
+    // A client without a profile is not affected.
+    register(&service, minimal()).unwrap();
+    let (_fx, service) = build(vec![SigningAlgorithm::Rs256, SigningAlgorithm::Es256]);
+    register(&service, fapi2_request(json!({}))).unwrap();
+}
+
 mod software_statement {
     use std::collections::BTreeSet;
 
@@ -955,6 +1080,66 @@ mod software_statement {
         // A rejected update leaves the token usable.
         let info = update(&env.service, &id, &rat, body(json!({}))).unwrap();
         assert!(info.body.get("software_statement").is_none());
+    }
+
+    /// An RS256 key trusted by the issuer (added next to the ES256 one).
+    fn rs256_env() -> (Env, SigningKey) {
+        let env = setup();
+        let rsa = SigningKey::generate_rsa(komainu_jose::RsaKeySize::Bits2048)
+            .unwrap()
+            .with_kid(komainu_jose::Kid::try_new("ssa-rs".to_owned()).unwrap());
+        block_on(env.fx.admin.update_issuer(
+            &ctx(),
+            &IssuerId::try_new(IDP.to_owned()).unwrap(),
+            komainu_domain::TrustedIssuerUpdate {
+                jwks: Some(JwksDocument::try_new(jwks_json(&[&env.key, &rsa])).unwrap()),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+        (env, rsa)
+    }
+
+    #[test]
+    fn fapi2_accepts_only_es256_statements() {
+        let (env, rsa) = rs256_env();
+        let claims = json!({ "security_profile": "fapi2", "jwks": super::fapi2_jwks() });
+        let rs = sign_with(&rsa, claims.clone());
+        assert_invalid(&env, &rs);
+        // An ES256 statement can carry the profile.
+        let es = sign_with(&env.key, claims);
+        let info = register(&env.service, with_statement(&es)).unwrap();
+        assert_eq!(info.body["security_profile"], "fapi2");
+        // Without the profile an RS256 statement still passes.
+        let plain = sign_with(&rsa, json!({}));
+        register(&env.service, with_statement(&plain)).unwrap();
+    }
+
+    #[test]
+    fn fapi2_update_refuses_an_rs256_statement() {
+        let (env, rsa) = rs256_env();
+        let es = sign_with(
+            &env.key,
+            json!({ "security_profile": "fapi2", "jwks": super::fapi2_jwks() }),
+        );
+        let info = register(&env.service, with_statement(&es)).unwrap();
+        let id = client_id(&info);
+        let rat = token(&info);
+        let rs = sign_with(
+            &rsa,
+            json!({ "security_profile": "fapi2", "jwks": super::fapi2_jwks() }),
+        );
+        let mut body = with_statement(&rs);
+        body["client_id"] = json!(id);
+        let err = update(&env.service, &id, &rat, body).unwrap_err();
+        assert_eq!(
+            code_of(err),
+            RegistrationErrorCode::InvalidSoftwareStatement
+        );
+        assert_eq!(
+            rejection_reasons(&env.fx),
+            vec!["software_statement_invalid"]
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ mod validate;
 
 use komainu_domain::{
     Client, ClientId, ClientOrigin, DynamicRegistration, InitialAccessToken, OpaqueToken,
-    RegistrationMetadata, Secret, TokenEndpointAuthMethod, TokenHash,
+    RegistrationMetadata, Secret, SecurityProfile, TokenEndpointAuthMethod, TokenHash,
 };
 use serde_json::{Map, Value};
 
@@ -61,6 +61,14 @@ fn set_statement(
         metadata.software_statement = Some(s.token);
         metadata.software_statement_issuer = Some(s.issuer);
     }
+}
+
+/// Whether a `fapi2` result must refuse the statement: only `ES256` is accepted (design §5.3).
+fn statement_alg_refused(
+    profile: Option<SecurityProfile>,
+    statement: Option<&software_statement::Verified>,
+) -> bool {
+    profile.is_some() && statement.is_some_and(|s| s.alg != crate::assertion::fapi2_jws_alg())
 }
 
 impl RegistrationService {
@@ -181,6 +189,13 @@ impl RegistrationService {
         )
         .map_err(validate::domain_error)?;
         let (new, mut metadata) = validate::validate(deps, &members, &id)?;
+        if statement_alg_refused(new.security_profile, statement.as_ref()) {
+            drop(uow);
+            return Err(self
+                .reject_software_statement(ctx, None, Rejection::Invalid)
+                .await);
+        }
+        checks::check_profile_signing(&deps.config, new.security_profile, new.access_token_format)?;
         set_statement(&mut metadata, statement);
         checks::check_enabled(deps, Some(&new.auth_method), Some(&new.grant_types))?;
         checks::check_public_allowed(deps, new.client_type)?;
@@ -302,6 +317,13 @@ impl RegistrationService {
             };
 
         let (new, mut metadata) = validate::validate(deps, &members, &id)?;
+        if statement_alg_refused(new.security_profile, statement.as_ref()) {
+            drop(uow);
+            return Err(self
+                .reject_software_statement(ctx, Some(&id), Rejection::Invalid)
+                .await);
+        }
+        checks::check_profile_signing(&deps.config, new.security_profile, new.access_token_format)?;
         set_statement(&mut metadata, statement);
         checks::check_enabled(deps, Some(&new.auth_method), Some(&new.grant_types))?;
         checks::check_public_allowed(deps, new.client_type)?;

@@ -5,12 +5,12 @@ use std::collections::BTreeSet;
 use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientType,
     GrantType, JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata, ScopeSet,
-    ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
+    ScopeToken, SecurityProfile, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::{Map, Value};
 
 use super::TerminalReason;
-use crate::admin::checks::check_jwks;
+use crate::admin::checks::{check_jwks, check_profile_signing};
 use crate::config::{ApplicationConfig, ClientMetadataDocumentPolicy};
 use crate::registration::display_metadata;
 
@@ -84,6 +84,14 @@ pub(crate) fn interpret(
         return Err(TerminalReason::InvalidDocument);
     }
 
+    // 3b. The security profile.
+    let security_profile = string(&members, "security_profile")?
+        .map(|s| s.parse::<SecurityProfile>())
+        .transpose()
+        .map_err(invalid)?;
+    let fapi2 = security_profile.is_some();
+    check_profile_signing(config, security_profile, policy.access_token_format).map_err(invalid)?;
+
     // 4. Keys.
     let jwks = members.get("jwks");
     let jwks_uri = string(&members, "jwks_uri")?;
@@ -110,7 +118,7 @@ pub(crate) fn interpret(
     };
 
     // 5. Authentication method.
-    let auth_method = select_auth_method(&members, config.allow_public_clients)?;
+    let auth_method = select_auth_method(&members, config.allow_public_clients, fapi2)?;
     let keys = match auth_method {
         TokenEndpointAuthMethod::PrivateKeyJwt => {
             Some(keys.ok_or(TerminalReason::InvalidDocument)?)
@@ -206,7 +214,8 @@ pub(crate) fn interpret(
     .map_err(invalid)?;
 
     let require_pushed_authorization_requests =
-        boolean(&members, "require_pushed_authorization_requests")?.unwrap_or(false);
+        boolean(&members, "require_pushed_authorization_requests")?
+            .unwrap_or(fapi2 && SecurityProfile::FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS);
 
     // 12. Everything the document cannot say is fixed.
     let new = NewClient {
@@ -225,16 +234,26 @@ pub(crate) fn interpret(
         access_token_format: policy.access_token_format,
         access_token_audiences: policy.access_token_audiences.clone(),
         authorization_details_types: detail_types,
-        access_token_signing_alg: match policy.access_token_format {
-            AccessTokenFormat::Jwt => policy.access_token_signing_alg,
-            AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
+        access_token_signing_alg: if fapi2 {
+            SecurityProfile::FAPI2_SIGNING_ALG
+        } else {
+            match policy.access_token_format {
+                AccessTokenFormat::Jwt => policy.access_token_signing_alg,
+                AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
+            }
         },
         introspection_allowed: false,
-        introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_signed_response_alg: if fapi2 {
+            SecurityProfile::FAPI2_SIGNING_ALG
+        } else {
+            SigningAlgorithm::Rs256
+        },
         introspection_encryption: None,
         introspection_resources: Vec::new(),
-        dpop_bound_access_tokens: boolean(&members, "dpop_bound_access_tokens")?.unwrap_or(false),
+        dpop_bound_access_tokens: boolean(&members, "dpop_bound_access_tokens")?
+            .unwrap_or(fapi2 && SecurityProfile::FAPI2_DPOP_BOUND_ACCESS_TOKENS),
         require_pushed_authorization_requests,
+        security_profile,
     };
     Ok((new, metadata))
 }
@@ -243,6 +262,7 @@ pub(crate) fn interpret(
 fn select_auth_method(
     members: &Members,
     allow_public_clients: bool,
+    fapi2: bool,
 ) -> Result<TokenEndpointAuthMethod, TerminalReason> {
     let singular = string(members, "token_endpoint_auth_method")?;
     let candidates = match string_array(members, "token_endpoint_auth_methods_supported")? {
@@ -254,10 +274,11 @@ fn select_auth_method(
             }
             list
         }
+        // No method at all means `none`, which a `fapi2` client cannot use.
         None => vec![singular.unwrap_or_else(|| "none".to_owned())],
     };
     let mut supported = vec![TokenEndpointAuthMethod::PrivateKeyJwt];
-    if allow_public_clients {
+    if allow_public_clients && !fapi2 {
         supported.push(TokenEndpointAuthMethod::None);
     }
     supported

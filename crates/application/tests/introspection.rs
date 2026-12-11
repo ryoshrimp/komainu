@@ -527,6 +527,35 @@ fn assertion_aud_must_include_the_introspection_endpoint() {
     ));
 }
 
+#[test]
+fn a_fapi_client_assertion_for_introspect_needs_the_issuer_as_aud() {
+    let (fx, _) = assertion_fixture();
+    let key = komainu_jose::SigningKey::generate_es256().unwrap();
+    let id = register_fapi2(&fx, &key);
+    let cid = id.as_inner();
+    for (jti, aud) in [
+        ("i1", format!("{ISSUER}/introspect")),
+        ("i2", format!("{ISSUER}/token")),
+    ] {
+        let jwt = assertion_with(&fx, &key, cid, cid, jti, &aud, 60);
+        let err = introspect(&fx, assertion_auth(None, jwt), request("t", None)).unwrap_err();
+        assert!(
+            matches!(err, IntrospectionError::InvalidClient { .. }),
+            "{aud}"
+        );
+    }
+    assert_eq!(failure_reasons(&fx), ["audience", "audience"]);
+    // The issuer passes the assertion check. The client may not introspect, so the request
+    // still fails as `invalid_client`, but with no new `audience` failure in the audit log.
+    let jwt = assertion_with(&fx, &key, cid, cid, "i3", ISSUER, 60);
+    let result = introspect(&fx, assertion_auth(None, jwt), request("t", None));
+    assert!(matches!(
+        result,
+        Err(IntrospectionError::InvalidClient { .. })
+    ));
+    assert_eq!(failure_reasons(&fx), ["audience", "audience"]);
+}
+
 // ---- JWT responses (RFC 9701) ----
 
 fn introspect_jwt(

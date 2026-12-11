@@ -6,6 +6,7 @@ use common::*;
 use komainu_application::AuditKind;
 use komainu_application::{DpopNonceSecret, DpopPolicy, IntrospectionRequest, TokenError};
 use komainu_domain::GrantType;
+use komainu_jose::SigningKey;
 use std::time::Duration;
 
 fn now(fx: &Fixture) -> i64 {
@@ -372,4 +373,126 @@ fn a_confidential_clients_refresh_token_is_not_bound() {
     )
     .unwrap();
     assert_eq!(third.token_type, "DPoP");
+}
+
+// ---- iat leeway per client (fapi2-mode design 5.6) ----
+
+fn leeway_fixture(secs: u64) -> Fixture {
+    let policy = DpopPolicy::new()
+        .with_iat_leeway(Duration::from_secs(secs))
+        .unwrap();
+    Fixture::with_config(config().with_dpop(policy))
+}
+
+/// Registers a FAPI client and a plain one; returns each one's result for a proof made `offset`
+/// seconds after the server's clock.
+fn leeway_results(secs: u64, offset: i64) -> (bool, bool) {
+    let fx = leeway_fixture(secs);
+    let ec = SigningKey::generate_es256().unwrap();
+    let fapi = register_fapi2(&fx, &ec);
+    let mut input = confidential(&[GrantType::ClientCredentials]);
+    input.redirect_uris.clear();
+    let plain = register(&fx, input);
+    let key = DpopKey::new();
+    let request = |jti: &str| {
+        with_dpop(
+            grant_request("client_credentials", Some("read")),
+            key.proof(jti, now(&fx) + offset, None),
+        )
+    };
+    let fapi_auth = assertion_auth(Some(&fapi), assertion(&fx, &ec, &fapi, "a1"));
+    let fapi_ok = match exchange(&fx, fapi_auth, request("p1")) {
+        Ok(_) => true,
+        Err(TokenError::InvalidDpopProof) => false,
+        Err(other) => panic!("unexpected {other:?}"),
+    };
+    let plain_ok = match exchange(&fx, plain.basic(), request("p2")) {
+        Ok(_) => true,
+        Err(TokenError::InvalidDpopProof) => false,
+        Err(other) => panic!("unexpected {other:?}"),
+    };
+    (fapi_ok, plain_ok)
+}
+
+#[test]
+fn a_fapi_client_gets_at_most_60_seconds_of_iat_leeway() {
+    // Server leeway 120: the FAPI client is held to 60.
+    assert_eq!(leeway_results(120, 90), (false, true));
+    assert_eq!(leeway_results(60, 60), (true, true));
+    assert_eq!(leeway_results(60, 61), (false, false));
+}
+
+#[test]
+fn a_fapi_client_gets_at_least_10_seconds_of_iat_leeway() {
+    // Server leeway 5: the FAPI client is given 10.
+    assert_eq!(leeway_results(5, 8), (true, false));
+    assert_eq!(leeway_results(5, 10), (true, false));
+    assert_eq!(leeway_results(5, 11), (false, false));
+}
+
+#[test]
+fn a_proof_outside_the_client_leeway_is_still_recorded() {
+    let fx = leeway_fixture(5);
+    let mut input = confidential(&[GrantType::ClientCredentials]);
+    input.redirect_uris.clear();
+    let client = register(&fx, input);
+    let key = DpopKey::new();
+    let request = || {
+        with_dpop(
+            grant_request("client_credentials", Some("read")),
+            key.proof("same", now(&fx) + 8, None),
+        )
+    };
+    assert!(matches!(
+        exchange(&fx, client.basic(), request()),
+        Err(TokenError::InvalidDpopProof)
+    ));
+    // The jti was recorded by the first, unauthenticated step.
+    let recorded = fx.env.store.state().used_assertions;
+    assert!(
+        recorded.keys().any(|(kind, issuer, jti)| {
+            *kind == komainu_application::AssertionKind::DpopProof
+                && issuer == &key.jkt
+                && jti == "same"
+        }),
+        "{recorded:?}"
+    );
+}
+
+// ---- RS256 proofs (fapi2-mode design 5.6, F-10) ----
+
+#[test]
+fn an_rs256_proof_is_refused_for_a_fapi_client_only() {
+    let fx = Fixture::new();
+    let ec = SigningKey::generate_es256().unwrap();
+    let fapi = register_fapi2(&fx, &ec);
+    let mut input = confidential(&[GrantType::ClientCredentials]);
+    input.redirect_uris.clear();
+    let plain = register(&fx, input);
+    let rsa = rsa_key();
+    let request = |jti: &str| {
+        with_dpop(
+            grant_request("client_credentials", Some("read")),
+            rs256_dpop_proof(&rsa, "POST", &format!("{ISSUER}/token"), jti, now(&fx)),
+        )
+    };
+    let fapi_auth = assertion_auth(Some(&fapi), assertion(&fx, &ec, &fapi, "a1"));
+    let err = exchange(&fx, fapi_auth, request("p1")).unwrap_err();
+    assert!(matches!(err, TokenError::InvalidDpopProof), "{err:?}");
+    // The client authenticated (alg check, not a failed login), and the same proof passes a
+    // plain client.
+    assert!(failure_reasons(&fx).is_empty());
+    exchange(&fx, plain.basic(), request("p2")).unwrap();
+    // An ES256 proof still passes for the FAPI client.
+    let key = DpopKey::new();
+    let fapi_auth = assertion_auth(Some(&fapi), assertion(&fx, &ec, &fapi, "a2"));
+    exchange(
+        &fx,
+        fapi_auth,
+        with_dpop(
+            grant_request("client_credentials", Some("read")),
+            key.proof("p3", now(&fx), None),
+        ),
+    )
+    .unwrap();
 }

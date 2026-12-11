@@ -137,6 +137,7 @@ async fn register_wallet(komainu: &Komainu, method: TokenEndpointAuthMethod) {
                 introspection_resources: Vec::new(),
                 dpop_bound_access_tokens: false,
                 require_pushed_authorization_requests: false,
+                security_profile: None,
             },
         )
         .await

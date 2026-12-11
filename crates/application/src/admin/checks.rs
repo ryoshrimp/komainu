@@ -3,12 +3,13 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AuthorizationDetailType, ClientKeys, ClientType, GrantType, JweSettings, JwksDocument,
-    ScopeSet, TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, ClientKeys, ClientType, GrantType, JweSettings,
+    JwksDocument, ScopeSet, SecurityProfile, TokenEndpointAuthMethod,
 };
 use komainu_jose::JwkSet;
 
 use super::AdminError;
+use crate::config::ApplicationConfig;
 use crate::deps::Dependencies;
 use crate::encryption::select_key;
 
@@ -60,6 +61,22 @@ pub(crate) fn check_enabled(
         return Err(AdminError::GrantTypeDisabled(grant.clone()));
     }
     Ok(())
+}
+
+/// A `fapi2` client with jwt-format access tokens needs `ES256` enabled by `config.signing`.
+pub(crate) fn check_profile_signing(
+    config: &ApplicationConfig,
+    profile: Option<SecurityProfile>,
+    format: AccessTokenFormat,
+) -> Result<(), AdminError> {
+    if profile.is_none() || format != AccessTokenFormat::Jwt {
+        return Ok(());
+    }
+    let alg = SecurityProfile::FAPI2_SIGNING_ALG;
+    match &config.signing {
+        Some(signing) if signing.algorithms().contains(&alg) => Ok(()),
+        _ => Err(AdminError::AccessTokenAlgorithmNotEnabled(alg)),
+    }
 }
 
 /// Every scope must be defined in `ApplicationConfig::scopes`.

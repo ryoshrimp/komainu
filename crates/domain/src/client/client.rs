@@ -45,6 +45,50 @@ impl FromStr for AccessTokenFormat {
     }
 }
 
+/// The security profile of a client (FAPI mode). `None` on a client: no profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SecurityProfile {
+    /// FAPI 2.0 Security Profile.
+    Fapi2,
+}
+
+impl SecurityProfile {
+    /// The authentication method of a FAPI client.
+    pub const FAPI2_AUTH_METHOD: TokenEndpointAuthMethod = TokenEndpointAuthMethod::PrivateKeyJwt;
+    /// `dpop_bound_access_tokens` of a FAPI client.
+    pub const FAPI2_DPOP_BOUND_ACCESS_TOKENS: bool = true;
+    /// `require_pushed_authorization_requests` of a FAPI client.
+    pub const FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS: bool = true;
+    /// The JWS algorithm of the access tokens and introspection responses of a FAPI client.
+    pub const FAPI2_SIGNING_ALG: SigningAlgorithm = SigningAlgorithm::Es256;
+    /// The longest lifetime of an authorization code issued to a FAPI client, in seconds.
+    pub const FAPI2_MAX_CODE_TTL_SECS: i64 = 60;
+    /// The longest `expires_in` of a `request_uri` pushed by a FAPI client, in seconds.
+    pub const FAPI2_MAX_REQUEST_URI_TTL_SECS: i64 = 599;
+    /// The smallest DPoP proof `iat` leeway applied to a FAPI client, in seconds.
+    pub const FAPI2_MIN_DPOP_IAT_LEEWAY_SECS: u64 = 10;
+    /// The largest DPoP proof `iat` leeway applied to a FAPI client, in seconds.
+    pub const FAPI2_MAX_DPOP_IAT_LEEWAY_SECS: u64 = 60;
+
+    /// "fapi2"
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Fapi2 => "fapi2",
+        }
+    }
+}
+
+impl FromStr for SecurityProfile {
+    type Err = DomainError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "fapi2" => Ok(Self::Fapi2),
+            _ => Err(DomainError::invalid("security_profile", "unknown value")),
+        }
+    }
+}
+
 /// Whether the client can keep a secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ClientType {
@@ -457,6 +501,8 @@ pub struct NewClient {
     pub dpop_bound_access_tokens: bool,
     /// Requests to `/authorize` must use a `request_uri` from `/par` (RFC 9126 §6).
     pub require_pushed_authorization_requests: bool,
+    /// FAPI mode. `Some` makes `check_invariants` enforce the profile's values.
+    pub security_profile: Option<SecurityProfile>,
 }
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
@@ -497,6 +543,9 @@ pub struct ClientUpdate {
     pub dpop_bound_access_tokens: Option<bool>,
     /// `Some` replaces whether PAR is required.
     pub require_pushed_authorization_requests: Option<bool>,
+    /// `Some(Some(..))` sets the security profile, `Some(None)` removes it. Setting `fapi2`
+    /// fills the omitted FAPI values.
+    pub security_profile: Option<Option<SecurityProfile>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -538,6 +587,7 @@ pub struct Client {
     introspection_resources: Vec<ResourceUri>,
     dpop_bound_access_tokens: bool,
     require_pushed_authorization_requests: bool,
+    security_profile: Option<SecurityProfile>,
     status: ClientStatus,
     origin: ClientOrigin,
     registration_metadata: Option<RegistrationMetadata>,
@@ -581,6 +631,8 @@ pub struct ClientRecord {
     pub dpop_bound_access_tokens: bool,
     /// Requests to `/authorize` must use a `request_uri` from `/par` (RFC 9126 §6).
     pub require_pushed_authorization_requests: bool,
+    /// FAPI mode; `None`: no profile.
+    pub security_profile: Option<SecurityProfile>,
     pub status: ClientStatus,
     pub origin: ClientOrigin,
     /// `Some` exactly when `origin` is `Dynamic` (enforced by storage, not by `from_record`).
@@ -685,6 +737,7 @@ impl Client {
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
+            security_profile: new.security_profile,
             status: ClientStatus::Active,
             origin,
             registration_metadata,
@@ -722,6 +775,7 @@ impl Client {
         if new.id != self.id {
             return Err(DomainError::invalid("client_id", "must not change"));
         }
+        self.ensure_security_profile_kept(new.security_profile)?;
         if new.client_type != self.client_type {
             return Err(DomainError::invalid("client_type", "must not change"));
         }
@@ -762,6 +816,7 @@ impl Client {
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
+            security_profile: new.security_profile,
             status: self.status,
             origin: self.origin,
             registration_metadata: Some(registration.metadata),
@@ -803,6 +858,7 @@ impl Client {
         if new.id != self.id {
             return Err(DomainError::invalid("client_id", "must not change"));
         }
+        self.ensure_security_profile_kept(new.security_profile)?;
         let mut next = Client {
             id: new.id,
             name: new.name,
@@ -827,6 +883,7 @@ impl Client {
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
+            security_profile: new.security_profile,
             status: self.status,
             origin: self.origin,
             registration_metadata: None,
@@ -869,6 +926,22 @@ impl Client {
             changed,
             auth_family_changed,
         })
+    }
+
+    /// A FAPI client keeps its profile through a registration replace or a metadata refresh.
+    fn ensure_security_profile_kept(
+        &self,
+        next: Option<SecurityProfile>,
+    ) -> Result<(), DomainError> {
+        if self.security_profile == Some(SecurityProfile::Fapi2)
+            && next != Some(SecurityProfile::Fapi2)
+        {
+            return Err(DomainError::invalid(
+                "security_profile",
+                "cannot be removed",
+            ));
+        }
+        Ok(())
     }
 
     fn ensure_metadata_document_immutable(&self) -> Result<(), DomainError> {
@@ -940,6 +1013,8 @@ impl Client {
             None if encryption.is_none() && !auth_method_has_keys => None,
             None => self.keys.clone(),
         };
+        let security_profile = update.security_profile.unwrap_or(self.security_profile);
+        let fapi2 = security_profile == Some(SecurityProfile::Fapi2);
         let mut next = Client {
             id: self.id.clone(),
             name: update.name.unwrap_or_else(|| self.name.clone()),
@@ -977,27 +1052,40 @@ impl Client {
             authorization_details_types: update
                 .authorization_details_types
                 .map_or_else(|| self.authorization_details_types.clone(), dedup_types),
-            access_token_signing_alg: update
-                .access_token_signing_alg
-                .unwrap_or(self.access_token_signing_alg),
+            access_token_signing_alg: update.access_token_signing_alg.unwrap_or(if fapi2 {
+                SecurityProfile::FAPI2_SIGNING_ALG
+            } else {
+                self.access_token_signing_alg
+            }),
             introspection_allowed: update
                 .introspection_allowed
                 .unwrap_or(self.introspection_allowed),
-            introspection_signed_response_alg: update
-                .introspection_signed_response_alg
-                .unwrap_or(self.introspection_signed_response_alg),
+            introspection_signed_response_alg: update.introspection_signed_response_alg.unwrap_or(
+                if fapi2 {
+                    SecurityProfile::FAPI2_SIGNING_ALG
+                } else {
+                    self.introspection_signed_response_alg
+                },
+            ),
             introspection_encryption: update
                 .introspection_encryption
                 .unwrap_or(self.introspection_encryption),
             introspection_resources: update
                 .introspection_resources
                 .unwrap_or_else(|| self.introspection_resources.clone()),
-            dpop_bound_access_tokens: update
-                .dpop_bound_access_tokens
-                .unwrap_or(self.dpop_bound_access_tokens),
+            dpop_bound_access_tokens: update.dpop_bound_access_tokens.unwrap_or(if fapi2 {
+                SecurityProfile::FAPI2_DPOP_BOUND_ACCESS_TOKENS
+            } else {
+                self.dpop_bound_access_tokens
+            }),
             require_pushed_authorization_requests: update
                 .require_pushed_authorization_requests
-                .unwrap_or(self.require_pushed_authorization_requests),
+                .unwrap_or(if fapi2 {
+                    SecurityProfile::FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS
+                } else {
+                    self.require_pushed_authorization_requests
+                }),
+            security_profile,
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1199,6 +1287,10 @@ impl Client {
         self.require_pushed_authorization_requests
     }
 
+    pub fn security_profile(&self) -> Option<SecurityProfile> {
+        self.security_profile
+    }
+
     pub fn introspection_resources(&self) -> &[ResourceUri] {
         &self.introspection_resources
     }
@@ -1295,6 +1387,7 @@ impl Client {
             introspection_resources: self.introspection_resources.clone(),
             dpop_bound_access_tokens: self.dpop_bound_access_tokens,
             require_pushed_authorization_requests: self.require_pushed_authorization_requests,
+            security_profile: self.security_profile,
             status: self.status,
             origin: self.origin,
             registration_metadata: self.registration_metadata.clone(),
@@ -1333,6 +1426,7 @@ impl Client {
             introspection_resources: record.introspection_resources,
             dpop_bound_access_tokens: record.dpop_bound_access_tokens,
             require_pushed_authorization_requests: record.require_pushed_authorization_requests,
+            security_profile: record.security_profile,
             status: record.status,
             origin: record.origin,
             registration_metadata: record.registration_metadata,
@@ -1591,6 +1685,31 @@ impl Client {
                 "introspection_resources must not contain duplicates",
             ));
         }
+        if self.security_profile == Some(SecurityProfile::Fapi2) {
+            if self.auth_method != SecurityProfile::FAPI2_AUTH_METHOD {
+                return Err(violation("fapi2 client must use private_key_jwt"));
+            }
+            if self.dpop_bound_access_tokens != SecurityProfile::FAPI2_DPOP_BOUND_ACCESS_TOKENS {
+                return Err(violation("fapi2 client must have dpop_bound_access_tokens"));
+            }
+            if self.require_pushed_authorization_requests
+                != SecurityProfile::FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS
+            {
+                return Err(violation(
+                    "fapi2 client must require pushed authorization requests",
+                ));
+            }
+            if self.access_token_signing_alg != SecurityProfile::FAPI2_SIGNING_ALG {
+                return Err(violation(
+                    "fapi2 client must use ES256 for access_token_signing_alg",
+                ));
+            }
+            if self.introspection_signed_response_alg != SecurityProfile::FAPI2_SIGNING_ALG {
+                return Err(violation(
+                    "fapi2 client must use ES256 for introspection_signed_response_alg",
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -1648,6 +1767,7 @@ mod tests {
             introspection_resources: Vec::new(),
             dpop_bound_access_tokens: false,
             require_pushed_authorization_requests: false,
+            security_profile: None,
         }
     }
 
@@ -3425,5 +3545,212 @@ mod tests {
                 Err(denied.clone())
             );
         }
+    }
+
+    // ---- FAPI mode (security_profile) ----
+
+    fn fapi2_input() -> NewClient {
+        let mut new = new_client(ClientType::Confidential);
+        new.auth_method = TokenEndpointAuthMethod::PrivateKeyJwt;
+        new.keys = Some(jwks());
+        new.dpop_bound_access_tokens = true;
+        new.require_pushed_authorization_requests = true;
+        new.access_token_signing_alg = SigningAlgorithm::Es256;
+        new.introspection_signed_response_alg = SigningAlgorithm::Es256;
+        new.security_profile = Some(SecurityProfile::Fapi2);
+        new
+    }
+
+    fn fapi2_client() -> Client {
+        Client::register(fapi2_input(), None, now()).unwrap()
+    }
+
+    #[test]
+    fn security_profile_round_trips_and_rejects_unknown() {
+        assert_eq!(SecurityProfile::Fapi2.as_str(), "fapi2");
+        assert_eq!("fapi2".parse(), Ok(SecurityProfile::Fapi2));
+        assert!("FAPI2".parse::<SecurityProfile>().is_err());
+        assert!("".parse::<SecurityProfile>().is_err());
+        let client = fapi2_client();
+        assert_eq!(client.security_profile(), Some(SecurityProfile::Fapi2));
+        assert_eq!(
+            Client::from_record(client.to_record()).security_profile(),
+            Some(SecurityProfile::Fapi2)
+        );
+        assert_eq!(confidential().security_profile(), None);
+    }
+
+    #[test]
+    fn fapi2_registration_enforces_the_profile() {
+        let violation = |f: fn(&mut NewClient), message: &'static str| {
+            let mut new = fapi2_input();
+            f(&mut new);
+            let hash = (new.auth_method == TokenEndpointAuthMethod::ClientSecretBasic)
+                .then(|| secret("s3cret").hash());
+            assert_eq!(
+                Client::register(new, hash, now()).unwrap_err(),
+                DomainError::ClientInvariant(message)
+            );
+        };
+        violation(
+            |n| {
+                n.auth_method = TokenEndpointAuthMethod::ClientSecretBasic;
+                n.keys = None;
+            },
+            "fapi2 client must use private_key_jwt",
+        );
+        violation(
+            |n| {
+                n.client_type = ClientType::Public;
+                n.auth_method = TokenEndpointAuthMethod::None;
+                n.keys = None;
+            },
+            "fapi2 client must use private_key_jwt",
+        );
+        violation(
+            |n| n.dpop_bound_access_tokens = false,
+            "fapi2 client must have dpop_bound_access_tokens",
+        );
+        violation(
+            |n| n.require_pushed_authorization_requests = false,
+            "fapi2 client must require pushed authorization requests",
+        );
+        violation(
+            |n| n.access_token_signing_alg = SigningAlgorithm::Rs256,
+            "fapi2 client must use ES256 for access_token_signing_alg",
+        );
+        violation(
+            |n| n.introspection_signed_response_alg = SigningAlgorithm::Rs256,
+            "fapi2 client must use ES256 for introspection_signed_response_alg",
+        );
+    }
+
+    #[test]
+    fn fapi2_update_keeps_the_profile_and_fills_omitted_values() {
+        let mut client = fapi2_client();
+        let before = client.to_record();
+        client.update(ClientUpdate::default(), now()).unwrap();
+        assert_eq!(client.to_record(), before);
+        let off = ClientUpdate {
+            dpop_bound_access_tokens: Some(false),
+            ..Default::default()
+        };
+        assert!(matches!(
+            client.update(off, now()),
+            Err(DomainError::ClientInvariant(_))
+        ));
+        assert_eq!(client.to_record(), before);
+
+        // Setting the profile on a client without one fills the omitted values.
+        let mut plain_new = fapi2_input();
+        plain_new.security_profile = None;
+        plain_new.dpop_bound_access_tokens = false;
+        plain_new.require_pushed_authorization_requests = false;
+        plain_new.access_token_signing_alg = SigningAlgorithm::Rs256;
+        plain_new.introspection_signed_response_alg = SigningAlgorithm::Rs256;
+        let mut plain = Client::register(plain_new, None, now()).unwrap();
+        let set = || ClientUpdate {
+            security_profile: Some(Some(SecurityProfile::Fapi2)),
+            ..Default::default()
+        };
+        plain.update(set(), now()).unwrap();
+        assert_eq!(plain.security_profile(), Some(SecurityProfile::Fapi2));
+        assert!(plain.dpop_bound_access_tokens());
+        assert!(plain.require_pushed_authorization_requests());
+        assert_eq!(plain.access_token_signing_alg(), SigningAlgorithm::Es256);
+        assert_eq!(
+            plain.introspection_signed_response_alg(),
+            SigningAlgorithm::Es256
+        );
+
+        // An explicit value that violates the profile fails.
+        let mut plain = Client::register(
+            {
+                let mut n = fapi2_input();
+                n.security_profile = None;
+                n
+            },
+            None,
+            now(),
+        )
+        .unwrap();
+        let explicit = ClientUpdate {
+            access_token_signing_alg: Some(SigningAlgorithm::Rs256),
+            ..set()
+        };
+        assert!(plain.update(explicit, now()).is_err());
+
+        // A secret-authenticated client cannot get the profile.
+        let mut secret_client = confidential();
+        assert_eq!(
+            secret_client.update(set(), now()),
+            Err(DomainError::ClientInvariant(
+                "fapi2 client must use private_key_jwt"
+            ))
+        );
+        assert_eq!(secret_client.security_profile(), None);
+    }
+
+    #[test]
+    fn fapi2_can_be_removed_by_update_and_the_values_stay() {
+        let mut client = fapi2_client();
+        let remove = ClientUpdate {
+            security_profile: Some(None),
+            ..Default::default()
+        };
+        client.update(remove, now()).unwrap();
+        assert_eq!(client.security_profile(), None);
+        assert!(client.dpop_bound_access_tokens());
+        assert!(client.require_pushed_authorization_requests());
+        assert_eq!(client.access_token_signing_alg(), SigningAlgorithm::Es256);
+        assert_eq!(
+            client.introspection_signed_response_alg(),
+            SigningAlgorithm::Es256
+        );
+    }
+
+    #[test]
+    fn fapi2_cannot_be_removed_by_replace_or_refresh() {
+        let cannot = DomainError::invalid("security_profile", "cannot be removed");
+        // The profile-less input also changes the auth family, which must not hide the error.
+        let mut dynamic =
+            Client::register_dynamic(fapi2_input(), None, dynamic_registration("x"), now())
+                .unwrap();
+        let before = dynamic.to_record();
+        assert_eq!(
+            dynamic.replace_registration(
+                new_client(ClientType::Confidential),
+                dynamic_registration("x"),
+                now()
+            ),
+            Err(cannot.clone())
+        );
+        assert_eq!(dynamic.to_record(), before);
+        let mut kept = fapi2_input();
+        kept.redirect_uris = vec![uri("https://a.example/other")];
+        dynamic
+            .replace_registration(kept, dynamic_registration("x"), now())
+            .unwrap();
+        assert_eq!(dynamic.security_profile(), Some(SecurityProfile::Fapi2));
+
+        let mut md_input = fapi2_input();
+        md_input.id = md_id();
+        let mut md = Client::register_from_metadata_document(md_input, md_state(0), now()).unwrap();
+        let mut plain = new_client(ClientType::Public);
+        plain.id = md_id();
+        assert_eq!(
+            md.refresh_metadata_document(plain, md_state(10), now()),
+            Err(cannot)
+        );
+        assert_eq!(md.security_profile(), Some(SecurityProfile::Fapi2));
+        // A metadata document client cannot be edited, so it cannot drop the profile either.
+        let remove = ClientUpdate {
+            security_profile: Some(None),
+            ..Default::default()
+        };
+        assert!(matches!(
+            md.update(remove, now()),
+            Err(DomainError::InvalidState(_))
+        ));
     }
 }

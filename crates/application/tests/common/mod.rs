@@ -117,6 +117,7 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         introspection_resources: Vec::new(),
         dpop_bound_access_tokens: false,
         require_pushed_authorization_requests: false,
+        security_profile: None,
     }
 }
 
@@ -216,6 +217,7 @@ fn insert_dynamic(
             introspection_resources: Vec::new(),
             dpop_bound_access_tokens: false,
             require_pushed_authorization_requests: false,
+            security_profile: None,
         },
         secret,
         DynamicRegistration {
@@ -492,6 +494,27 @@ pub fn register_private_key_jwt(fx: &Fixture, keys: ClientKeys) -> ClientId {
         .id
 }
 
+/// Registers a FAPI 2.0 client (`security_profile = "fapi2"`) that authenticates with `key`.
+pub fn register_fapi2(fx: &Fixture, key: &SigningKey) -> ClientId {
+    register_fapi2_with(fx, &[key])
+}
+
+/// Like [`register_fapi2`], with every key of `keys` registered.
+pub fn register_fapi2_with(fx: &Fixture, keys: &[&SigningKey]) -> ClientId {
+    let input = RegisterClient {
+        dpop_bound_access_tokens: true,
+        require_pushed_authorization_requests: true,
+        access_token_signing_alg: SigningAlgorithm::Es256,
+        introspection_signed_response_alg: SigningAlgorithm::Es256,
+        security_profile: Some(komainu_domain::SecurityProfile::Fapi2),
+        ..private_key_jwt(jwks_keys(keys))
+    };
+    block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client
+        .id
+}
+
 /// A client assertion for `client` that expires `lifetime` from now.
 pub fn assertion(fx: &Fixture, key: &SigningKey, client: &ClientId, jti: &str) -> String {
     assertion_with(
@@ -649,6 +672,24 @@ impl DpopKey {
         let sig: p256::ecdsa::Signature = self.key.sign(input.as_bytes());
         format!("{input}.{}", B64.encode(sig.to_bytes()))
     }
+}
+
+/// A new RS256 key (2048 bits).
+pub fn rsa_key() -> SigningKey {
+    SigningKey::generate_rsa(komainu_jose::RsaKeySize::Bits2048).unwrap()
+}
+
+/// A DPoP proof signed with the RS256 `key` (its public key embedded as `jwk`).
+pub fn rs256_dpop_proof(key: &SigningKey, htm: &str, htu: &str, jti: &str, iat: i64) -> String {
+    let claims = serde_json::json!({"jti": jti, "htm": htm, "htu": htu, "iat": iat});
+    komainu_jose::jws::sign(
+        claims.to_string().as_bytes(),
+        key,
+        &komainu_jose::jws::SignOptions::new()
+            .typ("dpop+jwt")
+            .embed_jwk(),
+    )
+    .unwrap()
 }
 
 /// The request with a proof attached.

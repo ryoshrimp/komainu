@@ -135,6 +135,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 introspection_resources: Vec::new(),
                 dpop_bound_access_tokens: false,
                 require_pushed_authorization_requests: false,
+                security_profile: None,
             },
         )
         .await?;

@@ -605,6 +605,68 @@ mod keys {
     }
 
     #[test]
+    fn security_profile_is_registered_shown_updated_and_removed() {
+        use komainu_domain::{SecurityProfile, SigningAlgorithm};
+        let fx = Fixture::new();
+        let key = key_with_kid("k1");
+        let fapi2 = || RegisterClient {
+            dpop_bound_access_tokens: true,
+            require_pushed_authorization_requests: true,
+            access_token_signing_alg: SigningAlgorithm::Es256,
+            introspection_signed_response_alg: SigningAlgorithm::Es256,
+            security_profile: Some(SecurityProfile::Fapi2),
+            ..private_key_jwt(jwks_keys(&[&key]))
+        };
+        let registered = block_on(fx.admin.register_client(&ctx(), fapi2())).unwrap();
+        assert_eq!(
+            registered.client.security_profile,
+            Some(SecurityProfile::Fapi2)
+        );
+        let id = registered.client.id;
+        let shown = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
+        assert_eq!(shown.security_profile, Some(SecurityProfile::Fapi2));
+
+        // A value that breaks the profile is refused and nothing is stored.
+        let bad = RegisterClient {
+            dpop_bound_access_tokens: false,
+            ..fapi2()
+        };
+        let err = block_on(fx.admin.register_client(&ctx(), bad)).unwrap_err();
+        assert!(
+            matches!(err, AdminError::Invalid(DomainError::ClientInvariant(m))
+                if m == "fapi2 client must have dpop_bound_access_tokens"),
+            "{err:?}"
+        );
+
+        let remove = ClientUpdate {
+            security_profile: Some(None),
+            ..Default::default()
+        };
+        let view = block_on(fx.admin.update_client(&ctx(), &id, remove)).unwrap();
+        assert_eq!(view.security_profile, None);
+        assert!(view.dpop_bound_access_tokens);
+
+        // A client without the profile gets it, and the omitted values are filled in.
+        let plain = register_private_key_jwt(&fx, jwks_keys(&[&key]));
+        let add = ClientUpdate {
+            security_profile: Some(Some(SecurityProfile::Fapi2)),
+            ..Default::default()
+        };
+        let view = block_on(fx.admin.update_client(&ctx(), &plain, add.clone())).unwrap();
+        assert_eq!(view.security_profile, Some(SecurityProfile::Fapi2));
+        assert!(view.dpop_bound_access_tokens);
+        assert!(view.require_pushed_authorization_requests);
+        assert_eq!(view.access_token_signing_alg, SigningAlgorithm::Es256);
+        assert_eq!(
+            view.introspection_signed_response_alg,
+            SigningAlgorithm::Es256
+        );
+        let secret = register(&fx, confidential(&ALL_GRANTS)).id;
+        let err = block_on(fx.admin.update_client(&ctx(), &secret, add)).unwrap_err();
+        assert!(matches!(err, AdminError::Invalid(_)), "{err:?}");
+    }
+
+    #[test]
     fn secret_clients_still_get_a_secret() {
         let fx = Fixture::new();
         let r = block_on(fx.admin.register_client(&ctx(), confidential(&ALL_GRANTS))).unwrap();

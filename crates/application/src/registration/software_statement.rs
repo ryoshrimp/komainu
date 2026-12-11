@@ -92,6 +92,8 @@ pub(super) struct Verified {
     /// The statement as received.
     pub token: String,
     pub issuer: IssuerId,
+    /// The `alg` of the statement's JWS header.
+    pub alg: komainu_jose::Algorithm,
 }
 
 /// Applies the software statement in `members`, if any. Returns the members with the claims
@@ -111,7 +113,7 @@ pub(super) async fn apply(
     let Value::String(token) = value else {
         return Err(Rejection::Invalid.into());
     };
-    let (issuer, claims) = verify(uow, token, now).await?;
+    let (issuer, claims, alg) = verify(uow, token, now).await?;
 
     let mut merged = members.clone();
     merged.remove("software_statement");
@@ -128,16 +130,17 @@ pub(super) async fn apply(
         Some(Verified {
             token: token.clone(),
             issuer,
+            alg,
         }),
     ))
 }
 
-/// Verifies `token`. Returns the issuer and the claims that override request members.
+/// Verifies `token`. Returns the issuer, the claims that override request members and the `alg`.
 async fn verify(
     uow: &mut dyn UnitOfWork,
     token: &str,
     now: OffsetDateTime,
-) -> Result<(IssuerId, Map<String, Value>), Error> {
+) -> Result<(IssuerId, Map<String, Value>, komainu_jose::Algorithm), Error> {
     let invalid = Rejection::Invalid;
     // Only to find the issuer's keys; nothing is trusted before `jws::verify`.
     let iss = jwt::peek_unverified(token, MAX_LEN)
@@ -199,5 +202,5 @@ async fn verify(
         return Err(invalid.into());
     }
     claims.retain(|name, _| !STATEMENT_CLAIMS.contains(&name.as_str()));
-    Ok((issuer, claims))
+    Ok((issuer, claims, verified.header.algorithm()))
 }

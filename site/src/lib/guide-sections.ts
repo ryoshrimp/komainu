@@ -34,6 +34,7 @@ export const guidePages: GuidePage[] = [
   { slug: 'browser-based-apps', title: { en: 'Browser-based apps', ja: 'ブラウザーベースのアプリ' }, group: 'guides', source: GS, headings: ['Browser-based apps (SPA)'], continuesFrom: '' },
   { slug: 'rich-authorization-requests', title: { en: 'Rich authorization requests', ja: 'Rich Authorization Requests' }, group: 'guides', source: GS, headings: ['Rich authorization requests (optional)'], continuesFrom: '' },
   { slug: 'dpop', title: { en: 'DPoP', ja: 'DPoP' }, group: 'guides', source: GS, headings: ['DPoP (optional)'], continuesFrom: '' },
+  { slug: 'fapi2', title: { en: 'FAPI 2.0', ja: 'FAPI 2.0' }, group: 'guides', source: GS, headings: ['FAPI 2.0 (optional)'], continuesFrom: '' },
   { slug: 'operations', title: { en: 'Operations', ja: '運用' }, group: 'guides', source: GS, headings: ['Operations notes'], continuesFrom: '' },
   { slug: 'issue-a-credential', title: { en: 'Issue a Credential', ja: 'Credential を発行する' }, group: 'credentials', source: CI, headings: ['1. Overview', '2. Before you start', '3. Issuer keys and certificates', '4. Configure the Credential Issuer', '5. Store the claims', '6. Register the wallet', '7. Issue a Credential', '8. Start from a Credential Offer'], continuesFrom: '' },
   { slug: 'mdoc', title: { en: 'Add an mDL (mdoc)', ja: 'mDL（mdoc）を発行する' }, group: 'credentials', source: CI, headings: ['9. Add an mDL (mdoc)'], continuesFrom: 'issue-a-credential' },

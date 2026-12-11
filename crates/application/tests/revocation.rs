@@ -457,6 +457,29 @@ fn assertion_revokes_and_replay_is_rejected() {
 }
 
 #[test]
+fn a_fapi_client_assertion_for_revoke_needs_the_issuer_as_aud() {
+    let (fx, _) = assertion_fixture();
+    let key = komainu_jose::SigningKey::generate_es256().unwrap();
+    let id = register_fapi2(&fx, &key);
+    let cid = id.as_inner();
+    for (jti, aud) in [
+        ("r1", format!("{ISSUER}/revoke")),
+        ("r2", format!("{ISSUER}/token")),
+    ] {
+        let jwt = assertion_with(&fx, &key, cid, cid, jti, &aud, 60);
+        let err = revoke(&fx, assertion_auth(None, jwt), request("t", None)).unwrap_err();
+        assert!(
+            matches!(err, RevocationError::InvalidClient { .. }),
+            "{aud}"
+        );
+    }
+    assert_eq!(failure_reasons(&fx), ["audience", "audience"]);
+    let jwt = assertion_with(&fx, &key, cid, cid, "r3", ISSUER, 60);
+    revoke(&fx, assertion_auth(None, jwt), request("t", None)).unwrap();
+    assert_eq!(failure_reasons(&fx).len(), 2);
+}
+
+#[test]
 fn assertion_jti_is_kept_even_when_nothing_is_revoked() {
     let (fx, id, key, _) = assertion_setup();
     // Unissued token: the early Ok path must still commit the jti.

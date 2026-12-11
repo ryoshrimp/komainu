@@ -178,6 +178,9 @@ pub(super) fn client_information(
         json!(client.dpop_bound_access_tokens()),
     );
     body.insert("client_name".to_owned(), json!(client.name().as_inner()));
+    if let Some(profile) = client.security_profile() {
+        body.insert("security_profile".to_owned(), json!(profile.as_str()));
+    }
     if let Some(meta) = client.registration_metadata() {
         put_localized(&mut body, "client_name", &meta.client_name, String::as_str);
         put_localized(&mut body, "client_uri", &meta.client_uri, |u| u.as_str());

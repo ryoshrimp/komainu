@@ -8,7 +8,7 @@ use komainu::application::{AdminService, ListPage, RegisterClient};
 use komainu::domain::{
     AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientName, ClientType,
     ClientUpdate, GrantType, JweSettings, JwksDocument, JwksUri, Origin, RedirectUri, ResourceUri,
-    ScopeSet, SigningAlgorithm, TokenEndpointAuthMethod,
+    ScopeSet, SecurityProfile, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 
 use super::admin_exit;
@@ -27,6 +27,8 @@ const AUTH_METHODS: [&str; 6] = [
     "attest_jwt_client_auth_dpop",
 ];
 const ACCESS_TOKEN_FORMATS: [&str; 2] = ["opaque", "jwt"];
+const SECURITY_PROFILES: [&str; 1] = ["fapi2"];
+const SECURITY_PROFILES_OR_NONE: [&str; 2] = ["fapi2", "none"];
 const ACCESS_TOKEN_ALGS: [&str; 2] = ["RS256", "ES256"];
 const GRANT_TYPES: [&str; 4] = [
     "authorization_code",
@@ -102,8 +104,9 @@ pub struct CreateArgs {
     /// be a type the server supports.
     #[arg(long, value_name = "TYPES")]
     authorization_details_types: Option<String>,
-    #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "RS256")]
-    access_token_signing_alg: String,
+    /// Default: RS256, or ES256 with --security-profile fapi2.
+    #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
+    access_token_signing_alg: Option<String>,
     /// Default: authorization_code.
     #[arg(long = "grant-type", value_parser = GRANT_TYPES)]
     grant_types: Vec<String>,
@@ -123,9 +126,9 @@ pub struct CreateArgs {
     #[arg(long = "introspection-resource", value_name = "URI")]
     introspection_resources: Vec<String>,
     /// Algorithm for signing JWT introspection responses (RFC 9701). Must be in
-    /// `[signing].algorithms` when signing is on.
-    #[arg(long, value_parser = ACCESS_TOKEN_ALGS, default_value = "ES256")]
-    introspection_signed_response_alg: String,
+    /// `[signing].algorithms` when signing is on. Default: ES256.
+    #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
+    introspection_signed_response_alg: Option<String>,
     /// Encrypt JWT introspection responses with this JWE `alg` (RFC 9701 §5). Needs
     /// --introspection-encrypted-response-enc and --jwks-file or --jwks-uri.
     #[arg(long, value_enum, requires = "introspection_encrypted_response_enc")]
@@ -133,12 +136,17 @@ pub struct CreateArgs {
     /// The JWE `enc` for encrypted introspection responses.
     #[arg(long, value_enum, requires = "introspection_encrypted_response_alg")]
     introspection_encrypted_response_enc: Option<Enc>,
-    /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`).
+    /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`). Default: false,
+    /// or true with --security-profile fapi2.
     #[arg(long, value_name = "true|false")]
     dpop_bound_access_tokens: Option<bool>,
     /// Require the client to push its authorization requests to /par (RFC 9126).
     #[arg(long)]
     require_pushed_authorization_requests: bool,
+    /// FAPI mode. fapi2 defaults the authentication method to private_key_jwt, DPoP binding and
+    /// PAR to on, and both signing algorithms to ES256.
+    #[arg(long, value_parser = SECURITY_PROFILES)]
+    security_profile: Option<String>,
     /// JWK Set file with the public keys (private_key_jwt, or encrypted introspection responses).
     #[arg(long, value_name = "PATH", conflicts_with = "jwks_uri")]
     jwks_file: Option<PathBuf>,
@@ -251,6 +259,10 @@ pub struct UpdateArgs {
     /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`).
     #[arg(long, value_name = "true|false")]
     dpop_bound_access_tokens: Option<bool>,
+    /// FAPI mode. fapi2 fills the omitted DPoP, PAR and signing algorithm values with the
+    /// profile's; none removes the profile and leaves the values as they are.
+    #[arg(long, value_parser = SECURITY_PROFILES_OR_NONE)]
+    security_profile: Option<String>,
     #[arg(long, value_parser = AUTH_METHODS)]
     auth_method: Option<String>,
     /// JWK Set file with the public keys (private_key_jwt, or encrypted introspection responses).
@@ -350,10 +362,17 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
     match command {
         ClientCommand::Create(args) => {
             let client_type: ClientType = parse(&args.client_type)?;
+            let security_profile = args
+                .security_profile
+                .as_deref()
+                .map(parse::<SecurityProfile>)
+                .transpose()?;
+            let fapi2 = security_profile == Some(SecurityProfile::Fapi2);
             let auth_method = match &args.auth_method {
                 Some(value) => value
                     .parse::<TokenEndpointAuthMethod>()
                     .map_err(Exit::usage)?,
+                None if fapi2 => SecurityProfile::FAPI2_AUTH_METHOD,
                 None => match client_type {
                     ClientType::Confidential => TokenEndpointAuthMethod::ClientSecretBasic,
                     ClientType::Public => TokenEndpointAuthMethod::None,
@@ -394,17 +413,23 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 authorization_details_types: detail_types(
                     args.authorization_details_types.as_deref().unwrap_or(""),
                 )?,
-                access_token_signing_alg: parse::<SigningAlgorithm>(
-                    &args.access_token_signing_alg,
-                )?,
+                access_token_signing_alg: match &args.access_token_signing_alg {
+                    Some(value) => parse::<SigningAlgorithm>(value)?,
+                    None if fapi2 => SecurityProfile::FAPI2_SIGNING_ALG,
+                    None => SigningAlgorithm::Rs256,
+                },
                 introspection_allowed: args.introspection_allowed,
-                introspection_signed_response_alg: parse::<SigningAlgorithm>(
-                    &args.introspection_signed_response_alg,
-                )?,
+                introspection_signed_response_alg: match &args.introspection_signed_response_alg {
+                    Some(value) => parse::<SigningAlgorithm>(value)?,
+                    None if fapi2 => SecurityProfile::FAPI2_SIGNING_ALG,
+                    None => SigningAlgorithm::Es256,
+                },
                 introspection_encryption,
                 introspection_resources: resource_uris(&args.introspection_resources)?,
-                dpop_bound_access_tokens: args.dpop_bound_access_tokens.unwrap_or(false),
-                require_pushed_authorization_requests: args.require_pushed_authorization_requests,
+                dpop_bound_access_tokens: args.dpop_bound_access_tokens.unwrap_or(fapi2),
+                require_pushed_authorization_requests: fapi2
+                    || args.require_pushed_authorization_requests,
+                security_profile,
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -522,6 +547,11 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 },
                 dpop_bound_access_tokens: args.dpop_bound_access_tokens,
                 require_pushed_authorization_requests: args.require_pushed_authorization_requests,
+                security_profile: match args.security_profile.as_deref() {
+                    None => None,
+                    Some("none") => Some(None),
+                    Some(value) => Some(Some(parse::<SecurityProfile>(value)?)),
+                },
             };
             let view = admin
                 .update_client(&ctx, &id, update)

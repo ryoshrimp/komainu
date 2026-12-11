@@ -823,6 +823,31 @@ mod par {
     }
 
     #[test]
+    fn a_fapi_client_assertion_for_par_needs_the_issuer_as_aud() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let id = register_fapi2(&fx, &key);
+        let cid = id.as_inner();
+        for (jti, aud) in [
+            ("p1", format!("{ISSUER}/par")),
+            ("p2", format!("{ISSUER}/token")),
+        ] {
+            let jwt = assertion_with(&fx, &key, cid, cid, jti, &aud, 60);
+            let result = push_with_auth(&fx, assertion_auth(Some(&id), jwt), body(&id, &[]));
+            assert!(
+                matches!(result, Err(PushedAuthorizationError::InvalidClient { .. })),
+                "{aud}: {result:?}"
+            );
+        }
+        let jwt = assertion_with(&fx, &key, cid, cid, "p3", ISSUER, 60);
+        let result = push_with_auth(&fx, assertion_auth(Some(&id), jwt), body(&id, &[]));
+        assert!(
+            !matches!(result, Err(PushedAuthorizationError::InvalidClient { .. })),
+            "{result:?}"
+        );
+    }
+
+    #[test]
     fn a_confirmation_pending_dynamic_client_can_push_and_gets_an_immediate_error() {
         let fx = Fixture::with_config(
             config()
@@ -1254,5 +1279,134 @@ mod par {
         );
         let response = exchange(&fx, client.basic(), right).unwrap();
         assert_eq!(response.token_type, "DPoP");
+    }
+    // ---- FAPI clients (fapi2-mode design 5.5, 5.6) ----
+
+    fn push_fapi2(
+        fx: &Fixture,
+        key: &komainu_jose::SigningKey,
+        id: &ClientId,
+        jti: &str,
+        proof: Option<&str>,
+    ) -> Result<PushedAuthorizationResponse, PushedAuthorizationError> {
+        let auth = assertion_auth(Some(id), assertion(fx, key, id, jti));
+        block_on(service(fx).push(&ctx(), auth, body(id, &[]), proof))
+    }
+
+    #[test]
+    fn expires_in_of_a_fapi_client_is_at_most_599() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::with_config(
+            config().with_pushed_authorization_request_ttl(Duration::seconds(600)),
+        );
+        let fapi = register_fapi2(&fx, &key);
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let response = push_fapi2(&fx, &key, &fapi, "a1", None).unwrap();
+        assert_eq!(response.expires_in, 599);
+        let response = push_with_auth(&fx, plain.basic(), body(&plain.id, &[])).unwrap();
+        assert_eq!(response.expires_in, 600);
+        // The stored request lives as long as `expires_in` says.
+        let state = fx.env.store.state();
+        let mut retain: Vec<_> = state
+            .pushed_authorization_requests
+            .values()
+            .map(|r| r.retain_until)
+            .collect();
+        retain.sort();
+        let base = fx.env.clock.now() + config().authorization_request_ttl;
+        assert_eq!(
+            retain,
+            vec![base + Duration::seconds(599), base + Duration::seconds(600)]
+        );
+    }
+
+    #[test]
+    fn a_short_ttl_is_kept_for_a_fapi_client() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let fapi = register_fapi2(&fx, &key);
+        let response = push_fapi2(&fx, &key, &fapi, "a1", None).unwrap();
+        assert_eq!(response.expires_in, 60);
+    }
+
+    #[test]
+    fn the_proof_iat_of_a_fapi_client_is_held_to_60_seconds() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let policy = komainu_application::DpopPolicy::new()
+            .with_iat_leeway(std::time::Duration::from_secs(120))
+            .unwrap();
+        let fx = Fixture::with_config(config().with_dpop(policy));
+        let fapi = register_fapi2(&fx, &key);
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let dpop = DpopKey::new();
+        let proof = |jti: &str, offset: i64| {
+            dpop.proof_for(
+                "POST",
+                &format!("{ISSUER}/par"),
+                jti,
+                now(&fx) + offset,
+                None,
+            )
+        };
+        let result = push_fapi2(&fx, &key, &fapi, "a1", Some(&proof("p1", 90)));
+        assert!(
+            matches!(result, Err(PushedAuthorizationError::InvalidDpopProof)),
+            "{result:?}"
+        );
+        push_fapi2(&fx, &key, &fapi, "a2", Some(&proof("p2", 60))).unwrap();
+        push_dpop(&fx, plain.basic(), body(&plain.id, &[]), &proof("p3", 90)).unwrap();
+    }
+
+    #[test]
+    fn an_rs256_proof_is_refused_at_par_for_a_fapi_client_only() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let fapi = register_fapi2(&fx, &key);
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let rsa = rsa_key();
+        let proof =
+            |jti: &str| rs256_dpop_proof(&rsa, "POST", &format!("{ISSUER}/par"), jti, now(&fx));
+        let result = push_fapi2(&fx, &key, &fapi, "a1", Some(&proof("p1")));
+        assert!(
+            matches!(result, Err(PushedAuthorizationError::InvalidDpopProof)),
+            "{result:?}"
+        );
+        assert!(failure_reasons(&fx).is_empty());
+        push_dpop(&fx, plain.basic(), body(&plain.id, &[]), &proof("p2")).unwrap();
+    }
+
+    #[test]
+    fn a_fapi_client_must_send_redirect_uri_to_par() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let fapi = register_fapi2(&fx, &key);
+        let auth = assertion_auth(Some(&fapi), assertion(&fx, &key, &fapi, "a1"));
+        let mut without = body(&fapi, &[]);
+        without.redirect_uri = None;
+        let (code, description) =
+            rejected(block_on(service(&fx).push(&ctx(), auth, without, None)));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
+        assert_eq!(description, "redirect_uri is required for this client");
+        assert_eq!(pushed_rows(&fx), 0);
+    }
+
+    #[test]
+    fn a_client_without_attributes_may_omit_redirect_uri_with_one_registration() {
+        let fx = Fixture::new();
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let mut without = body(&plain.id, &[]);
+        without.redirect_uri = None;
+        push_with_auth(&fx, plain.basic(), without).unwrap();
+    }
+
+    #[test]
+    fn a_private_key_jwt_client_without_attributes_may_omit_redirect_uri() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let id = register_private_key_jwt(&fx, jwks_keys(&[&key]));
+        let auth = assertion_auth(Some(&id), assertion(&fx, &key, &id, "a1"));
+        let mut without = body(&id, &[]);
+        without.redirect_uri = None;
+        push_with_auth(&fx, auth, without).unwrap();
     }
 }

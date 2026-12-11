@@ -1121,6 +1121,100 @@ fn revocation_endpoint_audience_is_accepted_only_at_revoke() {
 }
 
 #[test]
+fn a_fapi_client_assertion_audience_is_the_issuer_string_only() {
+    let (fx, _) = assertion_fixture();
+    let key = komainu_jose::SigningKey::generate_es256().unwrap();
+    let fapi = register_fapi2(&fx, &key);
+    let cid = fapi.as_inner();
+    for (jti, aud) in [
+        ("a", format!("{ISSUER}/token")),
+        ("b", "https://x".to_owned()),
+    ] {
+        let jwt = assertion_with(&fx, &key, cid, cid, jti, &aud, 60);
+        let err = token_with(&fx, assertion_auth(None, jwt)).unwrap_err();
+        assert!(matches!(err, TokenError::InvalidClient { .. }), "{aud}");
+    }
+    assert_eq!(failure_reasons(&fx), ["audience", "audience"]);
+    // `aud = [issuer]` is an array, not the issuer string.
+    let jwt = komainu_jose::jwt::encode(
+        &komainu_jose::jwt::Claims {
+            registered: komainu_jose::jwt::RegisteredClaims {
+                iss: Some(cid.to_owned()),
+                sub: Some(cid.to_owned()),
+                aud: Some(komainu_jose::jwt::Audience::Many(vec![ISSUER.to_owned()])),
+                exp: Some(fx.env.clock.now() + Duration::seconds(60)),
+                nbf: None,
+                iat: None,
+                jti: Some("arr".to_owned()),
+            },
+            custom: komainu_jose::jwt::NoCustomClaims,
+        },
+        &key,
+        &komainu_jose::jws::SignOptions::new(),
+    )
+    .unwrap();
+    let err = token_with(&fx, assertion_auth(None, jwt)).unwrap_err();
+    assert!(matches!(err, TokenError::InvalidClient { .. }), "{err:?}");
+    assert_eq!(failure_reasons(&fx), ["audience"; 3]);
+    // The issuer passes client authentication (the request fails later, on DPoP).
+    let jwt = assertion_with(&fx, &key, cid, cid, "c", ISSUER, 60);
+    let err = token_with(&fx, assertion_auth(None, jwt)).unwrap_err();
+    assert!(!matches!(err, TokenError::InvalidClient { .. }), "{err:?}");
+    assert_eq!(failure_reasons(&fx).len(), 3);
+
+    // A plain client still takes the issuer, `/token` and the endpoint URL.
+    let plain = register_private_key_jwt(&fx, jwks_keys(&[&key]));
+    let pid = plain.as_inner();
+    for (jti, aud) in [("d", ISSUER.to_owned()), ("e", format!("{ISSUER}/token"))] {
+        let jwt = assertion_with(&fx, &key, pid, pid, jti, &aud, 60);
+        token_with(&fx, assertion_auth(None, jwt)).unwrap();
+    }
+}
+
+#[test]
+fn a_fapi_client_assertion_must_be_es256() {
+    let (fx, _) = assertion_fixture();
+    let es = komainu_jose::SigningKey::generate_es256().unwrap();
+    let rs = rsa_key();
+    // The RS256 key is registered, so a refusal is the algorithm check and not a missing key.
+    let fapi = register_fapi2_with(&fx, &[&es, &rs]);
+    let plain = register_private_key_jwt(&fx, jwks_keys(&[&rs]));
+    let jwt = assertion(&fx, &rs, &fapi, "r1");
+    let err = token_with(&fx, assertion_auth(None, jwt)).unwrap_err();
+    assert!(matches!(err, TokenError::InvalidClient { .. }), "{err:?}");
+    assert_eq!(failure_reasons(&fx), ["algorithm_not_allowed"]);
+    // A header whose `alg` cannot be read is `malformed`.
+    {
+        use base64::Engine as _;
+        let b64 = |v: serde_json::Value| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string())
+        };
+        let cid = fapi.as_inner();
+        let payload = serde_json::json!({
+            "iss": cid, "sub": cid, "aud": ISSUER, "jti": "n1",
+            "exp": fx.env.clock.now().unix_timestamp() + 60,
+        });
+        let jwt = format!(
+            "{}.{}.",
+            b64(serde_json::json!({"alg": "none"})),
+            b64(payload)
+        );
+        let err = token_with(&fx, assertion_auth(None, jwt)).unwrap_err();
+        assert!(matches!(err, TokenError::InvalidClient { .. }), "{err:?}");
+        assert_eq!(failure_reasons(&fx), ["algorithm_not_allowed", "malformed"]);
+    }
+    // ES256 gets past client authentication (the request then fails on DPoP).
+    let jwt = assertion(&fx, &es, &fapi, "e1");
+    let err = token_with(&fx, assertion_auth(None, jwt)).unwrap_err();
+    assert!(!matches!(err, TokenError::InvalidClient { .. }), "{err:?}");
+    assert_eq!(failure_reasons(&fx).len(), 2);
+    // A plain client may still use RS256.
+    let jwt = assertion(&fx, &rs, &plain, "r2");
+    token_with(&fx, assertion_auth(None, jwt)).unwrap();
+    assert_eq!(failure_reasons(&fx).len(), 2);
+}
+
+#[test]
 fn assertion_debug_never_shows_the_body() {
     let body = "eyJhbGciOiJFUzI1NiJ9.SECRET-BODY.sig";
     let req = TokenRequest {
@@ -1313,6 +1407,71 @@ mod jwt_bearer {
                 Ok(uow.users().find_by_username(&name).await?.map(|u| *u.id()))
             })
         }
+    }
+
+    #[test]
+    fn a_fapi_client_cannot_present_an_rs256_assertion() {
+        let (fx, _) = assertion_fixture();
+        let es_client = SigningKey::generate_es256().unwrap();
+        let fapi = register_fapi2(&fx, &es_client);
+        block_on(fx.admin.update_client(
+            &ctx(),
+            &fapi,
+            ClientUpdate {
+                grant_types: Some([GrantType::JwtBearer].into()),
+                redirect_uris: Some(vec![]),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+        // The IdP trusts an RS256 key and an ES256 key, so a refusal is the algorithm check.
+        let rs = rsa_key().with_kid(komainu_jose::Kid::try_new("idp-rs".to_owned()).unwrap());
+        let es = key_with_kid("idp-es");
+        let plain = register(&fx, bearer(&[GrantType::JwtBearer]));
+        block_on(fx.admin.register_issuer(
+            &ctx(),
+            RegisterIssuer {
+                id: IssuerId::try_new(IDP.to_owned()).unwrap(),
+                jwks: komainu_domain::JwksDocument::try_new(jwks_json(&[&rs, &es])).unwrap(),
+                allowed_clients: [fapi.clone(), plain.id.clone()].into(),
+                software_statements_allowed: false,
+            },
+        ))
+        .unwrap();
+        create_user(&fx, "alice");
+        map(&fx, "u-1", "alice");
+        let bearer_jwt =
+            |key: &SigningKey, jti: &str| assertion_with(&fx, key, IDP, "u-1", jti, ISSUER, 60);
+        let client_auth =
+            |jti: &str| assertion_auth(Some(&fapi), assertion(&fx, &es_client, &fapi, jti));
+        let dpop = DpopKey::new();
+        let with_proof = |jwt: String, jti: &str| {
+            with_dpop(
+                request(jwt),
+                dpop.proof(jti, fx.env.deps.clock.now().unix_timestamp(), None),
+            )
+        };
+        let err = block_on(fx.token.exchange(
+            &ctx(),
+            client_auth("c1"),
+            with_proof(bearer_jwt(&rs, "j1"), "p1"),
+        ))
+        .unwrap_err();
+        assert!(matches!(err, TokenError::InvalidGrant), "{err:?}");
+        assert_eq!(
+            rejected(&fx),
+            [(IDP.to_owned(), "algorithm_not_allowed".to_owned())]
+        );
+        block_on(fx.token.exchange(
+            &ctx(),
+            client_auth("c2"),
+            with_proof(bearer_jwt(&es, "j2"), "p2"),
+        ))
+        .unwrap();
+        assert_eq!(rejected(&fx).len(), 1);
+        // A plain client may still present an RS256 assertion.
+        exchange(&fx, plain.basic(), request(bearer_jwt(&rs, "j3"))).unwrap();
+        assert_eq!(rejected(&fx).len(), 1);
     }
 
     #[test]

@@ -175,6 +175,7 @@ fn insert_dynamic(fx: &Fixture, id: &str) -> ClientId {
             introspection_resources: Vec::new(),
             dpop_bound_access_tokens: false,
             require_pushed_authorization_requests: false,
+            security_profile: None,
         },
         Some(hash_of("secret")),
         DynamicRegistration {

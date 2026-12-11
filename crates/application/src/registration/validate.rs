@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
     ClientType, DomainError, GrantType, HttpsUrl, JwksDocument, JwksUri, NewClient, RedirectUri,
-    RegistrationMetadata, ScopeSet, ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
+    RegistrationMetadata, ScopeSet, ScopeToken, SecurityProfile, SigningAlgorithm,
+    TokenEndpointAuthMethod,
 };
 use serde_json::Value;
 
@@ -27,7 +28,14 @@ pub(super) fn validate(
 ) -> Result<(NewClient, RegistrationMetadata), RegistrationError> {
     let policy = &deps.config.registration;
 
+    let security_profile = string(members, "security_profile")?
+        .map(|s| s.parse::<SecurityProfile>())
+        .transpose()
+        .map_err(domain_error)?;
+    let fapi2 = security_profile.is_some();
+
     let auth_method = match string(members, "token_endpoint_auth_method")? {
+        None if fapi2 => SecurityProfile::FAPI2_AUTH_METHOD,
         None => TokenEndpointAuthMethod::ClientSecretBasic,
         Some(s) => TokenEndpointAuthMethod::parse_builtin(&s)
             .or_else(|e| match s.parse() {
@@ -146,7 +154,8 @@ pub(super) fn validate(
     }
 
     let require_pushed_authorization_requests =
-        boolean(members, "require_pushed_authorization_requests")?.unwrap_or(false);
+        boolean(members, "require_pushed_authorization_requests")?
+            .unwrap_or(fapi2 && SecurityProfile::FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS);
 
     let jwks = members.get("jwks");
     let jwks_uri = string(members, "jwks_uri")?;
@@ -191,16 +200,26 @@ pub(super) fn validate(
         access_token_format: policy.access_token_format,
         access_token_audiences: policy.access_token_audiences.clone(),
         authorization_details_types,
-        access_token_signing_alg: match policy.access_token_format {
-            AccessTokenFormat::Jwt => policy.access_token_signing_alg,
-            AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
+        access_token_signing_alg: if fapi2 {
+            SecurityProfile::FAPI2_SIGNING_ALG
+        } else {
+            match policy.access_token_format {
+                AccessTokenFormat::Jwt => policy.access_token_signing_alg,
+                AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
+            }
         },
         introspection_allowed: false,
-        introspection_signed_response_alg: SigningAlgorithm::Rs256,
+        introspection_signed_response_alg: if fapi2 {
+            SecurityProfile::FAPI2_SIGNING_ALG
+        } else {
+            SigningAlgorithm::Rs256
+        },
         introspection_encryption: None,
         introspection_resources: Vec::new(),
-        dpop_bound_access_tokens: boolean(members, "dpop_bound_access_tokens")?.unwrap_or(false),
+        dpop_bound_access_tokens: boolean(members, "dpop_bound_access_tokens")?
+            .unwrap_or(fapi2 && SecurityProfile::FAPI2_DPOP_BOUND_ACCESS_TOKENS),
         require_pushed_authorization_requests,
+        security_profile,
     };
     Ok((new, metadata))
 }
