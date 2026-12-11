@@ -11,6 +11,21 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- HTTP Message Signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421), with the
+  `Content-Digest` field of [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530); #41).
+  `komainu-resource-server` has a feature `http-signatures` with the module `http_signatures`:
+  `HttpSignatureLayer` and `HttpSignatureConfig` (inside `BearerLayer`) verify the signature of a
+  request and sign the response; `RequestVerifier` and `RequestPolicy`, `ResponseSigner` and
+  `RequestSigner`; `ClientKeyResolver` with `StaticClientKeys` and `JwksUriClientKeys` (the keys
+  of a client from its `jwks_uri`); `SignatureNonceCache` and `InMemorySignatureNonceCache`; and
+  `jwks_router`. Only `ecdsa-p256-sha256` is supported. A response to a signed request covers
+  every component of the request signature; `ResponseSigner::with_request_signature(true)` also
+  covers its `Signature` and `Signature-Input` (off by default, on in `ResponseSigner::fapi2`).
+  `RequestPolicy::fapi2()`,
+  `ResponseSigner::fapi2` and `RequestSigner::fapi2` follow the FAPI 2.0 Http Signatures draft.
+  `ProtectedResourceMetadata::with_jwks_uri` sets `jwks_uri` (RFC 9728 §2), the URL of the keys
+  that responses are signed with. The checklist is
+  [docs/security/rfc9421.md](docs/security/rfc9421.md).
 - `conformance/fapi2/`: a script that runs the OpenID Foundation
   `fapi2-security-profile-final-test-plan` (`plain_oauth`, `private_key_jwt`, DPoP) against
   `komainu-server` and the `fapi_resource_server` example in Docker, the manual and weekly workflow
@@ -62,6 +77,8 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `ProtectedResourceMetadataError` has a new variant, `InvalidJwksUri`. The enum is
+  `#[non_exhaustive]`.
 - `conformance/vci/`: the files shared with `conformance/fapi2/` (`versions.env`,
   `Dockerfile.runtime`, `lib/render.py`, `lib/jwk.py`, `lib/conditions.py`) moved to
   `conformance/common/`. `lib/jwk.py` prints the public key only when `JWK_PUBLIC=1` is set.

@@ -324,6 +324,31 @@ export const specGroups: SpecGroup[] = [
         guides: ['dpop', 'issue-a-credential'],
       },
       {
+        id: 'rfc9421',
+        numbers: ['RFC 9421', 'RFC 9530'],
+        urls: [rfc(9421), rfc(9530)],
+        title: {
+          en: 'HTTP Message Signatures (with Digest Fields)',
+          ja: 'HTTP Message Signatures（Digest Fields を含む）',
+        },
+        summary: {
+          en: 'Signs parts of an HTTP request or response, so the receiver knows who sent it and that it was not changed.',
+          ja: 'HTTP リクエストやレスポンスの一部に署名し、受け取った側が送り手と、改ざんされていないことを確かめられるようにします。',
+        },
+        plain: {
+          en: [
+            'TLS protects a message on the way, but it leaves no proof that the other side can show later. HTTP Message Signatures let a sender sign chosen parts of a request or a response, such as the method, the URL, the Authorization header and a digest of the body. The signature goes in the Signature and Signature-Input headers. The receiver rebuilds the same text from the message and checks the signature with the sender\'s public key. RFC 9530 defines the Content-Digest header, which is how a signature covers the body.',
+            'komainu supports this in komainu-resource-server (the http-signatures feature), for a resource server. A layer inside BearerLayer verifies the signature of each request, with a key set that the operator configures, or the client\'s jwks_uri, and signs the response. Only ecdsa-p256-sha256 is supported. A profile for FAPI 2.0 Http Signatures, which is still a draft, is included, and the key that signs responses can be published as the jwks_uri of the protected resource metadata. The authorization server does not use HTTP message signatures.',
+          ],
+          ja: [
+            'TLS は通信の途中を守りますが、あとから相手に見せられる証拠は残りません。HTTP Message Signatures では、送り手がリクエストやレスポンスのうち、メソッド、URL、Authorization ヘッダー、本文のダイジェストなど、選んだ部分に署名します。署名は Signature と Signature-Input のヘッダーに入ります。受け取った側は、メッセージから同じテキストを作り直し、送り手の公開鍵で署名を検証します。RFC 9530 は Content-Digest ヘッダーを定義しており、署名が本文を対象にするには、このヘッダーを使います。',
+            'komainu は、リソースサーバー向けに komainu-resource-server（feature http-signatures）で対応しています。BearerLayer の内側に置く層が、運用者が設定した鍵セット、またはクライアントの jwks_uri から取得した鍵で各リクエストの署名を検証し、レスポンスに署名します。対応するアルゴリズムは ecdsa-p256-sha256 だけです。まだドラフトの FAPI 2.0 Http Signatures のプロファイルも含み、レスポンスの署名に使う鍵は、保護リソースメタデータの jwks_uri として公開できます。認可サーバーは HTTP メッセージ署名を使いません。',
+          ],
+        },
+        related: ['rfc9449', 'rfc9728', 'fapi2-security-profile'],
+        guides: [],
+      },
+      {
         id: 'rfc7800',
         numbers: ['RFC 7800'],
         urls: [rfc(7800)],

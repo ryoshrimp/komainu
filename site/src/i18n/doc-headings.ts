@@ -115,6 +115,12 @@ const ja: Record<string, string> = {
   'The form of the URI (§3)': 'URI の形（§3）',
   'SHA-256 (§5)': 'SHA-256（§5）',
   'Several public keys per private key (§7.1)': '1 つの秘密鍵に複数の公開鍵（§7.1）',
+
+  // docs/security/rfc9421.md
+  'FAPI 2.0 Http Signatures': 'FAPI 2.0 Http Signatures',
+  'Key resolution': '鍵の解決',
+  Replay: 'リプレイ',
+  'Publishing the response key': 'レスポンスの署名鍵の公開',
 };
 
 /** docs の見出しを `lang` で表示する文言にする。英語はそのまま返す。 */
