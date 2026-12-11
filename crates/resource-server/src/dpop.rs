@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 use url::Url;
 
 use crate::BoxFuture;
-use crate::challenge::is_https_or_loopback_http;
+use crate::challenge::origin_problem;
 
 const DEFAULT_IAT_LEEWAY: Duration = Duration::from_secs(60);
 const DEFAULT_CACHE_LIMIT: usize = 100_000;
@@ -90,18 +90,7 @@ impl DpopConfig {
         origin: Url,
         replay: Arc<dyn DpopReplayCache>,
     ) -> Result<Self, DpopConfigError> {
-        let reason = if !is_https_or_loopback_http(&origin) {
-            Some("must be https (http only for loopback)")
-        } else if origin.path() != "/" {
-            Some("must not have a path")
-        } else if origin.query().is_some() || origin.fragment().is_some() {
-            Some("must not have a query or a fragment")
-        } else if !origin.username().is_empty() || origin.password().is_some() {
-            Some("must not have user information")
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
+        if let Some(reason) = origin_problem(&origin) {
             return Err(DpopConfigError::InvalidOrigin(reason));
         }
         Ok(Self {

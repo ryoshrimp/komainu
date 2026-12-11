@@ -110,6 +110,15 @@ Grants and endpoints:
   `401 invalid_token` to a token that has `cnf`, because it does not accept a sender-constrained
   token as a Bearer token. The authorization server issues DPoP-bound tokens, and `BearerLayer`
   accepts them in its DPoP mode (`BearerConfig::with_dpop`, feature `dpop`)
+- HTTP Message Signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421), with the
+  `Content-Digest` field of [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530), checklist
+  [docs/security/rfc9421.md](docs/security/rfc9421.md)) for a resource server, in the feature
+  `http-signatures` of `komainu-resource-server`: `HttpSignatureLayer` (inside `BearerLayer`)
+  verifies the signature of a request and signs the response, with `ecdsa-p256-sha256` only. The
+  profile of the FAPI 2.0 Http Signatures draft is `RequestPolicy::fapi2()` and
+  `ResponseSigner::fapi2`. A client's key comes from `StaticClientKeys` or from its `jwks_uri`
+  (`JwksUriClientKeys`), and the response key is published with the `jwks_uri` of the protected
+  resource metadata and `jwks_router`
 - Credential Issuer metadata and the Credential Endpoint ([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §8, §12.2): the
   `komainu-vci` crate builds and checks the metadata (Credential configurations for `dc+sd-jwt`
   and `mso_mdoc`, their claims and display, `batch_size`); `komainu-vc-http` serves it with an axum `Router`.
