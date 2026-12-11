@@ -3,6 +3,7 @@
 //! Fixed certificates would expire (a Document Signer certificate is valid for at most 457
 //! days), so [`TestCa`] makes them from the given time. Every function panics on failure.
 
+use std::net::IpAddr;
 use std::str::FromStr;
 use std::time::SystemTime;
 
@@ -21,7 +22,8 @@ use x509_cert::ext::Extension;
 use x509_cert::ext::pkix::name::{DistributionPointName, GeneralName};
 use x509_cert::ext::pkix::{
     AuthorityKeyIdentifier, BasicConstraints, CrlDistributionPoints, ExtendedKeyUsage,
-    IssuerAltName, KeyUsage, KeyUsages, SubjectKeyIdentifier, crl::dp::DistributionPoint,
+    IssuerAltName, KeyUsage, KeyUsages, SubjectAltName, SubjectKeyIdentifier,
+    crl::dp::DistributionPoint,
 };
 use x509_cert::name::Name;
 use x509_cert::serial_number::SerialNumber;
@@ -32,7 +34,7 @@ use x509_cert::spki::{
 use x509_cert::time::{Time, Validity};
 
 use super::TrustAnchors;
-use crate::key::VerifyingKey;
+use crate::key::{SigningInner, SigningKey, VerifyingKey};
 use crate::x5c::CertificateChain;
 
 const MDL_DS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.0.18013.5.1.2");
@@ -97,6 +99,41 @@ pub struct DsOptions {
     pub violation: Option<DsViolation>,
     /// `notBefore` and `notAfter`, instead of `now - 1 day` and `now + 365 days`.
     pub validity: Option<(OffsetDateTime, OffsetDateTime)>,
+}
+
+/// The fields of a TLS client certificate made by [`TestCa::issue_client`] or
+/// [`self_signed_client`].
+#[derive(Debug, Clone)]
+pub struct ClientCertOptions {
+    /// RFC 4514, such as `CN=client-1,O=Example`.
+    pub subject: String,
+    /// dNSName entries of the `subjectAltName`.
+    pub dns_names: Vec<String>,
+    /// uniformResourceIdentifier entries of the `subjectAltName`.
+    pub uris: Vec<String>,
+    /// iPAddress entries of the `subjectAltName`.
+    pub ips: Vec<IpAddr>,
+    /// rfc822Name entries of the `subjectAltName`.
+    pub emails: Vec<String>,
+    /// `None`: no extKeyUsage. `Some(oids)`: an extKeyUsage with these dotted OIDs.
+    pub extended_key_usage: Option<Vec<String>>,
+    /// `notBefore` and `notAfter`, instead of `now - 1 day` and `now + 365 days`.
+    pub validity: Option<(OffsetDateTime, OffsetDateTime)>,
+}
+
+impl ClientCertOptions {
+    /// A certificate with this subject, no `subjectAltName` and `extKeyUsage` `clientAuth`.
+    pub fn new(subject: &str) -> Self {
+        Self {
+            subject: subject.to_owned(),
+            dns_names: Vec::new(),
+            uris: Vec::new(),
+            ips: Vec::new(),
+            emails: Vec::new(),
+            extended_key_usage: Some(vec!["1.3.6.1.5.5.7.3.2".to_owned()]),
+            validity: None,
+        }
+    }
 }
 
 enum CaKey {
@@ -445,6 +482,38 @@ impl TestCa {
         chain.certificates().iter().map(|der| pem(der)).collect()
     }
 
+    /// A TLS client certificate for `key` (keyUsage digitalSignature, a SAN when any name is
+    /// given), followed by the intermediate CAs below the IACA.
+    pub fn issue_client(
+        &self,
+        key: &VerifyingKey,
+        options: &ClientCertOptions,
+        now: OffsetDateTime,
+    ) -> CertificateChain {
+        let spki = SubjectPublicKeyInfoOwned::from_der(&key.to_spki_der().expect("a public key"))
+            .expect("a public key");
+        let mut extensions = vec![
+            extension(&key_identifier(&spki), false),
+            extension(&self.authority_key_identifier(), false),
+        ];
+        extensions.extend(client_extensions(options));
+        let profile = StaticProfile {
+            issuer: self.subject.clone(),
+            subject: name(&options.subject),
+            extensions,
+        };
+        let leaf = self.key.sign(
+            profile,
+            &random_serial(),
+            client_validity(options, now),
+            spki,
+            Patch::None,
+        );
+        let mut certificates = vec![leaf];
+        certificates.extend(self.above.iter().cloned());
+        CertificateChain::from_der(certificates).expect("a certificate chain")
+    }
+
     fn issue_for(
         &self,
         spki_der: &[u8],
@@ -536,4 +605,77 @@ impl TestCa {
         certificates.extend(self.above.iter().cloned());
         CertificateChain::from_der(certificates).expect("a certificate chain")
     }
+}
+
+fn client_validity(
+    options: &ClientCertOptions,
+    now: OffsetDateTime,
+) -> (OffsetDateTime, OffsetDateTime) {
+    options
+        .validity
+        .unwrap_or((now - Duration::days(1), now + Duration::days(365)))
+}
+
+/// `keyUsage`, `extKeyUsage` and `subjectAltName` of a TLS client certificate.
+fn client_extensions(options: &ClientCertOptions) -> Vec<Extension> {
+    let mut extensions = vec![extension(
+        &KeyUsage(FlagSet::from(KeyUsages::DigitalSignature)),
+        true,
+    )];
+    if let Some(oids) = &options.extended_key_usage {
+        let oids = oids
+            .iter()
+            .map(|oid| ObjectIdentifier::new(oid).expect("a dotted OID"))
+            .collect();
+        extensions.push(extension(&ExtendedKeyUsage(oids), false));
+    }
+    let mut names = Vec::new();
+    for dns in &options.dns_names {
+        names.push(GeneralName::DnsName(
+            Ia5String::new(dns).expect("an IA5 string"),
+        ));
+    }
+    for u in &options.uris {
+        names.push(uri(u));
+    }
+    for ip in &options.ips {
+        names.push(GeneralName::from(*ip));
+    }
+    for email in &options.emails {
+        names.push(GeneralName::Rfc822Name(
+            Ia5String::new(email).expect("an IA5 string"),
+        ));
+    }
+    if !names.is_empty() {
+        extensions.push(extension(&SubjectAltName(names), false));
+    }
+    extensions
+}
+
+/// A self-signed TLS client certificate of `key` (not a CA, keyUsage digitalSignature).
+pub fn self_signed_client(
+    key: &SigningKey,
+    options: &ClientCertOptions,
+    now: OffsetDateTime,
+) -> Vec<u8> {
+    let signer = match &key.inner {
+        SigningInner::Ec(k) => CaKey::P256(k.clone()),
+        SigningInner::Rsa(k) => CaKey::Rsa(rsa::pkcs1v15::SigningKey::new(k.clone())),
+    };
+    let spki = signer.spki();
+    let subject = name(&options.subject);
+    let mut extensions = vec![extension(&key_identifier(&spki), false)];
+    extensions.extend(client_extensions(options));
+    let profile = StaticProfile {
+        issuer: subject.clone(),
+        subject,
+        extensions,
+    };
+    signer.sign(
+        profile,
+        &random_serial(),
+        client_validity(options, now),
+        spki,
+        Patch::None,
+    )
 }

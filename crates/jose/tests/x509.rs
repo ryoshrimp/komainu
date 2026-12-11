@@ -1,8 +1,11 @@
 //! `x509`: CSR, trust anchors, chain validation and the Document Signer profile.
 
-use komainu_jose::x509::test_util::{DsOptions, DsViolation, TestCa, TestCurve};
+use komainu_jose::x509::test_util::{
+    ClientCertOptions, DsOptions, DsViolation, TestCa, TestCurve, self_signed_client,
+};
 use komainu_jose::x509::{
-    CertificateProfile, TrustAnchors, X509Error, certificate_signing_request, validate_chain,
+    CertificateIdentity, CertificateProfile, DistinguishedName, TrustAnchors, X509Error,
+    certificate_signing_request, validate_chain,
 };
 use komainu_jose::{CertificateChain, SigningKey};
 use p256::ecdsa::signature::Verifier;
@@ -444,5 +447,118 @@ proptest! {
         if let Ok(chain) = CertificateChain::from_der([der]) {
             let _ = validate_chain(&chain, &ca.trust_anchors(), CertificateProfile::MdocDocumentSigner, now);
         }
+    }
+}
+
+fn client_identity(options: &ClientCertOptions) -> CertificateIdentity {
+    let now = now();
+    let ca = TestCa::iaca(TestCurve::P256, now);
+    let chain = ca.issue_client(&ds_key().verifying_key(), options, now);
+    CertificateIdentity::of_leaf(&chain).unwrap()
+}
+
+fn dn(value: &str) -> DistinguishedName {
+    DistinguishedName::parse(value).unwrap()
+}
+
+#[test]
+fn distinguished_name_parse() {
+    assert!(DistinguishedName::parse("CN=client-1,O=Example").is_ok());
+    for bad in ["", "CN", "XX=1", "CN=client-1, O=Example", "CN =client-1"] {
+        assert!(
+            matches!(
+                DistinguishedName::parse(bad),
+                Err(X509Error::InvalidName(_))
+            ),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn subject_matching() {
+    let id = client_identity(&ClientCertOptions::new("CN=client-1,O=Example"));
+    assert!(id.subject_matches(&dn("cn=Client-1,o=example")));
+    assert!(id.subject_matches(&dn("CN=client-1,O=Example")));
+    assert!(!id.subject_matches(&dn("CN=client-2,O=Example")));
+    assert!(!id.subject_matches(&dn("CN=client-1")));
+    assert!(!id.subject_matches(&dn("O=Example,CN=client-1")));
+
+    let multi = client_identity(&ClientCertOptions::new("CN=a+UID=b"));
+    assert!(multi.subject_matches(&dn("UID=b+CN=a")));
+    assert!(!multi.subject_matches(&dn("CN=a")));
+    assert!(!multi.subject_matches(&dn("UID=b+CN=c")));
+
+    let spaced = client_identity(&ClientCertOptions::new("CN=client  1,O=Example"));
+    assert!(spaced.subject_matches(&dn("CN=client 1,O=Example")));
+}
+
+#[test]
+fn san_matching() {
+    let mut options = ClientCertOptions::new("CN=c");
+    options.dns_names = vec!["client.example.com".to_owned(), "*.example.com".to_owned()];
+    options.uris = vec!["https://client.example.com/id".to_owned()];
+    options.ips = vec!["192.0.2.1".parse().unwrap(), "2001:db8::1".parse().unwrap()];
+    options.emails = vec!["User@Example.com".to_owned()];
+    let id = client_identity(&options);
+    assert!(id.has_dns_name("Client.Example.COM"));
+    assert!(id.has_dns_name("*.example.com"));
+    assert!(!id.has_dns_name("a.example.com"));
+    assert!(id.has_uri("https://client.example.com/id"));
+    assert!(!id.has_uri("https://CLIENT.example.com/id"));
+    assert!(id.has_ip("192.0.2.1".parse().unwrap()));
+    assert!(id.has_ip("2001:db8::1".parse().unwrap()));
+    assert!(!id.has_ip("::ffff:192.0.2.1".parse().unwrap()));
+    assert!(id.has_email("User@example.COM"));
+    assert!(!id.has_email("user@example.com"));
+
+    let none = client_identity(&ClientCertOptions::new("CN=c"));
+    assert!(!none.has_dns_name("client.example.com"));
+}
+
+#[test]
+fn tls_client_profile_checks_extended_key_usage() {
+    let now = now();
+    let ca = TestCa::iaca(TestCurve::P256, now);
+    let key = ds_key().verifying_key();
+    let check = |eku: Option<Vec<&str>>| {
+        let mut options = ClientCertOptions::new("CN=c");
+        options.extended_key_usage = eku.map(|v| v.into_iter().map(str::to_owned).collect());
+        let chain = ca.issue_client(&key, &options, now);
+        validate_chain(
+            &chain,
+            &ca.trust_anchors(),
+            CertificateProfile::TlsClient,
+            now,
+        )
+    };
+    assert!(check(None).is_ok());
+    assert!(check(Some(vec!["1.3.6.1.5.5.7.3.2"])).is_ok());
+    assert!(check(Some(vec!["2.5.29.37.0"])).is_ok());
+    assert!(check(Some(vec!["1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2"])).is_ok());
+    assert!(matches!(
+        check(Some(vec!["1.3.6.1.5.5.7.3.1"])),
+        Err(X509Error::Profile(0, _))
+    ));
+}
+
+#[test]
+fn self_signed_client_reads_and_is_not_validated_as_a_chain() {
+    let now = now();
+    for key in [
+        ds_key(),
+        SigningKey::generate_rsa(komainu_jose::RsaKeySize::Bits2048).unwrap(),
+    ] {
+        let der = self_signed_client(&key, &ClientCertOptions::new("CN=self"), now);
+        let chain = CertificateChain::from_der([der.clone()]).unwrap();
+        let anchors = TrustAnchors::from_der(&[der]).unwrap();
+        // The only certificate is the anchor itself, so there is no end-entity left.
+        assert!(validate_chain(&chain, &anchors, CertificateProfile::TlsClient, now).is_err());
+        assert_eq!(chain.leaf_key(), &key.verifying_key());
+        assert!(
+            CertificateIdentity::of_leaf(&chain)
+                .unwrap()
+                .subject_matches(&dn("CN=self"))
+        );
     }
 }
