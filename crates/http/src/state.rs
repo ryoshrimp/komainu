@@ -8,6 +8,7 @@ use komainu_application::{
 
 use crate::csp::ContentSecurityPolicy;
 use crate::metadata::{AuthorizationServerMetadata, MetadataConfig};
+use crate::proxy::TrustedProxies;
 use crate::screens::{DefaultScreens, ScreenRenderer};
 
 /// Settings of the HTTP layer.
@@ -23,6 +24,7 @@ pub struct HttpConfig {
     max_body_bytes: usize,
     csrf_cookie_ttl: time::Duration,
     content_security_policy: ContentSecurityPolicy,
+    trusted_proxies: TrustedProxies,
 }
 
 impl HttpConfig {
@@ -31,7 +33,8 @@ impl HttpConfig {
     /// removed. Paths are built by plain concatenation: `format!("{public_base_url}/login")`.
     ///
     /// Defaults: `cookie_secure` is `true`, `max_body_bytes` is 16384, `csrf_cookie_ttl` is
-    /// 600 seconds and the policy is [`ContentSecurityPolicy::strict`].
+    /// 600 seconds, the policy is [`ContentSecurityPolicy::strict`] and no reverse proxy is
+    /// trusted.
     ///
     /// # Errors
     ///
@@ -72,6 +75,7 @@ impl HttpConfig {
             max_body_bytes: 16 * 1024,
             csrf_cookie_ttl: time::Duration::seconds(600),
             content_security_policy: ContentSecurityPolicy::strict(),
+            trusted_proxies: TrustedProxies::default(),
         })
     }
 
@@ -108,6 +112,14 @@ impl HttpConfig {
         self
     }
 
+    /// Sets the reverse proxies whose forwarding header gives the client address of the audit
+    /// log. The default trusts no proxy and uses the peer address.
+    #[must_use]
+    pub fn with_trusted_proxies(mut self, value: TrustedProxies) -> Self {
+        self.trusted_proxies = value;
+        self
+    }
+
     /// The external base URL without a trailing '/'.
     pub fn public_base_url(&self) -> &str {
         &self.public_base_url
@@ -131,6 +143,11 @@ impl HttpConfig {
     /// The `Content-Security-Policy` of HTML responses.
     pub fn content_security_policy(&self) -> &ContentSecurityPolicy {
         &self.content_security_policy
+    }
+
+    /// The trusted reverse proxies.
+    pub fn trusted_proxies(&self) -> &TrustedProxies {
+        &self.trusted_proxies
     }
 }
 
