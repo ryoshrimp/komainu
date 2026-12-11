@@ -23,8 +23,8 @@ REPO="$(cd "$HERE/../.." && pwd)"
 WORK="$HERE/.work"
 export WORK
 
-# shellcheck source=versions.env
-. "$HERE/versions.env"
+# shellcheck source=../common/versions.env
+. "$HERE/../common/versions.env"
 # shellcheck source=lib/pki.sh
 . "$HERE/lib/pki.sh"
 
@@ -193,7 +193,7 @@ run_plan() { # plan
   esac
   case "$plan" in *-wallet) flow=wallet_initiated ;; *-issuer) flow=issuer_initiated ;; esac
   tag="$plan"
-  python3 -I "$HERE/lib/render.py" "$HERE/plans/haip.json" "$WORK/plans/$tag.json" \
+  python3 -I "$HERE/../common/lib/render.py" "$HERE/plans/haip.json" "$WORK/plans/$tag.json" \
     "alias=$alias" "configuration=$cfg" "format_name=$format" \
     "client1_jwk=@$PKI/suite/client1.jwk" "client2_jwk=@$PKI/suite/client2.jwk" \
     "attester_jwk=@$PKI/wallet/attester.jwk" "key_attestation_jwk=@$PKI/wallet/key-attestation.jwk" \

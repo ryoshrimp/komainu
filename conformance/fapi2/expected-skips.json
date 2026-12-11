@@ -1,0 +1,14 @@
+[
+    {
+        "test-name": "fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint",
+        "variant": "*",
+        "configuration-filename": "*",
+        "comment": "This variant (DPoP, private_key_jwt, plain_fapi) never uses a TLS client certificate at the token endpoint, so the suite skips the test: start() skips when isDpop() && !isClientAuthMtls() && !profileRequiresMtlsEverywhere. The skip stays even after komainu implements mutual TLS (tracked by #40). The current run skips earlier, because komainu publishes no mtls_endpoint_aliases (first condition in start()). See docs/security/fapi2-security-profile.md#mutual-tls."
+    },
+    {
+        "test-name": "fapi2-security-profile-final-ensure-signed-client-assertion-with-RS256-fails",
+        "variant": "*",
+        "configuration-filename": "*",
+        "comment": "The suite runs this test only when the client JWKS alg is PS256 (FAPI2SPFinalEnsureSignedClientAssertionWithRS256Fails). komainu supports ES256 only for FAPI clients and has no PS256, so the test client uses ES256 and the suite skips the test; the suite itself says this does not prevent certifying. The RS256 refusal is covered by a_fapi_client_cannot_present_an_rs256_assertion (crates/application/tests/token.rs); see docs/security/fapi2-security-profile.md, row 5.4.1-1.2."
+    }
+]
