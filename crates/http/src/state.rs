@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use komainu_application::{
     AttestationChallenges, AuthorizationService, CachedJwtSigner, CredentialNames,
-    PushedAuthorizationService, RegistrationMode, RegistrationService, SigningKeyService,
-    TokenService,
+    PushedAuthorizationService, RegistrationMode, RegistrationService, ResponseMode,
+    SigningKeyService, TokenService,
 };
 
 use crate::csp::ContentSecurityPolicy;
@@ -257,7 +257,8 @@ impl AppState {
 
     /// Passes the signing key service. `GET /jwks` then serves its keys and the metadata gets
     /// a `jwks_uri` (`{public_base_url}/jwks`), `introspection_signing_alg_values_supported` and the
-    /// two `introspection_encryption_*_values_supported` members;
+    /// two `introspection_encryption_*_values_supported` members, `query.jwt` and `jwt` in
+    /// `response_modes_supported` and `authorization_signing_alg_values_supported` (JARM);
     /// the metadata is derived again.
     #[must_use]
     pub fn with_signing_keys(mut self, service: Arc<SigningKeyService>) -> Self {
@@ -269,6 +270,13 @@ impl AppState {
             .iter()
             .map(|algorithm| algorithm.as_str())
             .collect();
+        metadata.authorization_signing_alg_values_supported =
+            metadata.introspection_signing_alg_values_supported.clone();
+        for mode in [ResponseMode::QueryJwt, ResponseMode::Jwt] {
+            if !metadata.response_modes_supported.contains(&mode.as_str()) {
+                metadata.response_modes_supported.push(mode.as_str());
+            }
+        }
         metadata.introspection_encryption_alg_values_supported = vec![
             "ECDH-ES",
             "ECDH-ES+A128KW",
