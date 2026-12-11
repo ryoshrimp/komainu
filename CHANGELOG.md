@@ -26,6 +26,20 @@ a breaking change bumps the minor version.
   `ProtectedResourceMetadata::with_jwks_uri` sets `jwks_uri` (RFC 9728 §2), the URL of the keys
   that responses are signed with. The checklist is
   [docs/security/rfc9421.md](docs/security/rfc9421.md).
+- Mutual TLS client authentication ([RFC 8705](https://www.rfc-editor.org/rfc/rfc8705) §2; #40):
+  `tls_client_auth` (the certificate chain is checked against the CA certificates in
+  `oauth.tls_client_auth_trust_anchors`, a PEM file, and the certificate must have the registered
+  subject DN or SAN) and `self_signed_tls_client_auth` (the certificate must equal an `x5c`
+  certificate of the client's `jwks` or `jwks_uri`). They work at `/token`, `/par`, `/revoke` and
+  `/introspect`, and are listed in the metadata when they can be used. A trusted proxy forwards the
+  certificate in the RFC 9440 headers `Client-Cert` and `Client-Cert-Chain`; set `[proxy]
+  client_cert = true` (needs `proxy.trusted`, and a `/0` range is refused). A client registers with
+  `komainu client create --auth-method tls_client_auth` and one of `--tls-client-auth-subject-dn`,
+  `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and
+  `--tls-client-auth-san-email`, or with the members of the same names in Dynamic Client
+  Registration. A FAPI client (`security_profile = "fapi2"`) may use either method. Certificate-bound
+  access tokens (§3) are not supported yet. The PostgreSQL schema needs migration 0033 (run
+  `komainu migrate`). The checklist is [docs/security/rfc8705.md](docs/security/rfc8705.md).
 - `conformance/fapi2/`: a script that runs the OpenID Foundation
   `fapi2-security-profile-final-test-plan` (`plain_oauth`, `private_key_jwt`, DPoP) against
   `komainu-server` and the `fapi_resource_server` example in Docker, the manual and weekly workflow
@@ -152,6 +166,20 @@ a breaking change bumps the minor version.
   `komainu_server::config::OauthConfig::require_signed_request_object`. A struct literal must set
   them (`ClientUpdate` implements `Default`). `AuthorizeErrorCode` has two new values,
   `InvalidRequestObject` and `RequestNotSupported`, which breaks code that matches it exhaustively.
+- Breaking (new values and fields): `TokenEndpointAuthMethod::TlsClientAuth` and
+  `SelfSignedTlsClientAuth` break code that matches it exhaustively.
+  `NewClient::tls_client_auth_subject`, `ClientRecord::tls_client_auth_subject` and
+  `ClientUpdate::tls_client_auth_subject` (`komainu_domain`), and
+  `RegisterClient::tls_client_auth_subject` and `ClientView::tls_client_auth_subject`
+  (`komainu_application`), `RequestContext::client_certificate` (`komainu_application`),
+  `komainu_server::config::ProxyConfig::client_cert` and
+  `OauthConfig::tls_client_auth_trust_anchors` are new;
+  a struct literal must set them (`ClientUpdate` implements `Default`).
+- An extension client authentication method can no longer be named `tls_client_auth` or
+  `self_signed_tls_client_auth`. The error of a FAPI client with another method now reads "fapi2
+  client must use private_key_jwt, tls_client_auth or self_signed_tls_client_auth".
+- `AdminService::update_client` checks the keys of the client when only the authentication method
+  changes, as it does when the keys change.
 
 ### Fixed
 

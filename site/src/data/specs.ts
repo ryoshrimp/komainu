@@ -240,11 +240,11 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'OAuth 2.0 leaves many choices open, and some of them are unsafe for APIs that guard money or personal data. This profile closes them: authorization requests go through PAR, PKCE is mandatory, tokens are bound to the sender, and clients authenticate with an asymmetric key instead of a shared secret.',
-            'komainu has a checklist of the requirements that concern an authorization server, with the status of each. Most are met as shipped; the others are met by registering the client and by server settings. A client with security_profile = "fapi2" (FAPI mode) gets the constraints on the client and the lifetimes at once, and a registration that breaks one is refused. Mutual TLS is not there yet.',
+            'komainu has a checklist of the requirements that concern an authorization server, with the status of each. Most are met as shipped; the others are met by registering the client and by server settings. A client with security_profile = "fapi2" (FAPI mode) gets the constraints on the client and the lifetimes at once, and a registration that breaks one is refused. Mutual TLS is supported for client authentication, but certificate-bound tokens are not there yet.',
           ],
           ja: [
             'OAuth 2.0 は選択の余地が多く残っており、お金や個人情報を守る API にとっては安全でない選び方もあります。このプロファイルはそれを絞ります。認可リクエストは PAR で送り、PKCE を必須にし、トークンには送信者制約をかけ、クライアントは共有シークレットではなく非対称鍵で認証します。',
-            'komainu には、認可サーバーに関わる要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。多くの要件はそのままで満たし、残りはクライアントの登録とサーバーの設定で満たせます。security_profile = "fapi2" を持つクライアント（FAPI モード）には、クライアントに関する制約と有効期間の上限が一度に適用され、1 つでも破る登録は拒まれます。mTLS にはまだ対応していません。',
+            'komainu には、認可サーバーに関わる要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。多くの要件はそのままで満たし、残りはクライアントの登録とサーバーの設定で満たせます。security_profile = "fapi2" を持つクライアント（FAPI モード）には、クライアントに関する制約と有効期間の上限が一度に適用され、1 つでも破る登録は拒まれます。mTLS はクライアント認証に対応していますが、証明書に結び付いたトークンにはまだ対応していません。',
           ],
         },
         related: ['rfc9700', 'rfc9126', 'rfc9449', 'haip'],
@@ -490,6 +490,28 @@ export const specGroups: SpecGroup[] = [
           ],
         },
         related: ['rfc6749', 'rfc8414', 'rfc9068', 'client-id-metadata-document'],
+        guides: [],
+      },
+      {
+        id: 'rfc8705',
+        numbers: ['RFC 8705'],
+        urls: [rfc(8705)],
+        title: { en: 'Mutual-TLS Client Authentication', ja: 'Mutual-TLS Client Authentication' },
+        summary: {
+          en: 'A client proves who it is with a TLS client certificate. Certificate-bound tokens are not supported yet.',
+          ja: 'クライアントが、TLS クライアント証明書で認証します。証明書に結び付いたトークンにはまだ対応していません。',
+        },
+        plain: {
+          en: [
+            'In mutual TLS, the client shows a certificate during the TLS handshake, and the server tells from that certificate which client it is. The spec has two ways. In the PKI way, the certificate is issued by a CA that the server trusts, and its subject name is the one registered for the client. In the self-signed way, the client registers its own certificates and the server checks that the one it shows is among them.',
+            'komainu supports both ways for client authentication (tls_client_auth and self_signed_tls_client_auth). It does not terminate TLS: a reverse proxy that you trust asks for the certificate and passes it on in the Client-Cert header (RFC 9440), and you list the CAs of the PKI way in the configuration. komainu does not check whether a certificate is revoked. Access tokens bound to a certificate (section 3 of the spec) are not supported yet.',
+          ],
+          ja: [
+            'mTLS では、クライアントが TLS のハンドシェイクで証明書を示し、サーバーはその証明書から正しいクライアントであることを確かめます。仕様には 2 つの方式があります。PKI 方式では、サーバーが信頼する CA が証明書を発行し、その証明書のサブジェクト名がクライアントに登録した名前と一致することを確かめます。自己署名方式では、クライアントが自分の証明書を登録しておき、示された証明書がその中にあることを確かめます。',
+            'komainu はクライアント認証について両方の方式（tls_client_auth と self_signed_tls_client_auth）に対応しています。TLS は終端せず、信頼するリバースプロキシが証明書を求め、Client-Cert ヘッダー（RFC 9440）で渡します。PKI 方式の CA は設定に書きます。証明書の失効は確認しません。証明書に結び付けたアクセストークン（仕様の第 3 節）にはまだ対応していません。',
+          ],
+        },
+        related: ['rfc7523', 'fapi2-security-profile', 'rfc9449'],
         guides: [],
       },
       {

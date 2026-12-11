@@ -20,7 +20,7 @@ RFC 8705 §2 の 2 つのクライアント認証方式、`tls_client_auth`（PK
 
 - やること
   - komainu-jose: 証明書のサブジェクト DN と SAN の取り出しと照合、`CertificateProfile::TlsClient`、JWK Set の `x5c` の読み取り、テスト用の証明書の発行（§5.1）。
-  - komainu-domain と保存: 認証方式の 2 値、クライアント属性 `tls_client_auth_subject`、不変条件（FAPI を含む）、マイグレーション 0032（§5.2）。
+  - komainu-domain と保存: 認証方式の 2 値、クライアント属性 `tls_client_auth_subject`、不変条件（FAPI を含む）、マイグレーション 0033（§5.2）。
   - komainu-application: `ClientCertificate`、`RequestContext::client_certificate`、設定、管理と DCR の入口と出口（§5.3）、認証の処理（§5.4）。
   - komainu-http: `Client-Cert` / `Client-Cert-Chain` の読み取りと除去のミドルウェア、`TrustedProxies` の拡張（§5.5）。
   - komainu-server: `[proxy] client_cert`、`[oauth] tls_client_auth_trust_anchors`、CLI（§5.6）。
@@ -66,7 +66,7 @@ RFC 8705 §2 の 2 つのクライアント認証方式、`tls_client_auth`（PK
 - 規約は CLAUDE.md と `docs/security/README.md` に従う。準拠表、README、CHANGELOG、rustdoc は英語。
 - 証明書は `komainu_jose::CertificateChain::from_der` で読む。葉の鍵は RSA 2048〜4096 ビットか P-256 に限られ、それ以外は読めない証明書（証明書なし）として扱う。連鎖の検証は既存の `komainu_jose::x509::validate_chain` を使う（署名、名前、有効期間、CA の制約、未知の重要な拡張。葉は CA でなく `keyUsage` に `digitalSignature` を持つ）。
 - 秘密鍵の所持は、プロキシでの TLS ハンドシェイクで確かめられている前提に立つ（[§6](../trusted-proxies/README.md#6-クライアント証明書の受け取り決定実装は次の-pr)）。プロキシは証明書を求めるが検証しない（Caddy の `client_auth { mode request }`、nginx の `ssl_verify_client optional_no_ca`）。
-- マイグレーションの番号は、先に入る JARM の PR が `0031` を使う前提で `0032` とする。規則は「JARM の PR のマイグレーションの次の番号」で、JARM の PR がまだ develop に入っていなくても `0031` を空けておく。JARM が別の番号で先に入ったら、rebase の時点でファイル名と本書・CHANGELOG の番号をその次に直す。JARM が `clients` に列や `NewClient` などにフィールドを足していたら、本書の「`require_signed_request_object` の後ろ」は「JARM が足したものの後ろ」と読み替える。
+- マイグレーションの番号は、先に入る JARM の PR が `0031` を使う前提で `0032` とする。規則は「JARM の PR のマイグレーションの次の番号」で、JARM の PR がまだ develop に入っていなくても `0031` を空けておく。JARM が別の番号で先に入ったら、rebase の時点でファイル名と本書・CHANGELOG の番号をその次に直す。JARM が `clients` に列や `NewClient` などにフィールドを足していたら、本書の「`require_signed_request_object` の後ろ」は「JARM が足したものの後ろ」と読み替える。 （実装時の注記: JARM の PR は `0031` と `0032` の 2 つを使って先に入ったので、本変更は `0033` にした。）
 - [信頼するプロキシの設計書 §6](../trusted-proxies/README.md#6-クライアント証明書の受け取り決定実装は次の-pr) から変える点が 2 つある。(1) `self_signed_tls_client_auth` は「登録した `jwks` の公開鍵との一致」ではなく、RFC 8705 §2.2.2 どおり「`x5c` の先頭の証明書との DER の一致」で検証する。`x5c` のない `jwks` のクライアントは `self_signed_tls_client_auth` を使えない。(2) 信頼アンカーのキー名を `oauth.tls_client_auth_trust_anchors` に決める。§6 の本文は T7 で本書へのリンクを添えて直す。
 - `client_cert = true` は `proxy.trusted` に `/0` があると設定エラーにする（誰でも `Client-Cert` を差し込めるため。§5.6）。
 - `TokenEndpointAuthMethod` と `RequestContext` は `#[non_exhaustive]` でないので、値とフィールドの追加は破壊的変更である（CHANGELOG に書く）。
@@ -415,7 +415,7 @@ FAPI: `self.auth_method != SecurityProfile::FAPI2_AUTH_METHOD` の検査を `!Se
 
 #### 保存
 
-- `crates/adapter-postgres/migrations/0032_client_tls_client_auth.sql`:
+- `crates/adapter-postgres/migrations/0033_client_tls_client_auth.sql`:
 
   ```sql
   -- #40: RFC 8705 §2.1.2.
@@ -430,7 +430,7 @@ FAPI: `self.auth_method != SecurityProfile::FAPI2_AUTH_METHOD` の検査を `!Se
       );
   ```
 
-- `crates/adapter-postgres/src/lib.rs` の `migrate` に、既存の `client_require_signed_request_object` と同じ形で `Migration::new(32, "client_tls_client_auth", include_str!("../migrations/0032_client_tls_client_auth.sql"))` を足し、`Migrator::with_migrations(vec![...])` の末尾に加える（ディレクトリから自動では読まれない）。JARM の `0031` が後から develop に入っても、番号の順に並べ直すだけでよい（sqlx の `run` は未適用のものを適用するだけで、順序の逆転を検査しない）。
+- `crates/adapter-postgres/src/lib.rs` の `migrate` に、既存の `client_require_signed_request_object` と同じ形で `Migration::new(33, "client_tls_client_auth", include_str!("../migrations/0033_client_tls_client_auth.sql"))` を足し、`Migrator::with_migrations(vec![...])` の末尾に加える（ディレクトリから自動では読まれない）。JARM の `0031` が後から develop に入っても、番号の順に並べ直すだけでよい（sqlx の `run` は未適用のものを適用するだけで、順序の逆転を検査しない）。
 - `crates/adapter-postgres/src/client.rs` の列の一覧、読み取り（`from_stored`。失敗は既存の不正な行と同じ扱い）、`INSERT`、`UPDATE` に足す（`require_signed_request_object` の後ろ）。`auth_method` の列は文字列なので変更は要らない。
 - `crates/testkit/src/store.rs` のメモリのストアと、`ClientRecord`・`NewClient` を作っているすべての箇所（テスト、examples、testkit の conformance）に `tls_client_auth_subject: None` を足す。
 
@@ -639,7 +639,7 @@ pub(crate) fn read(headers: &HeaderMap) -> Result<Option<ClientCertificate>, Cli
 - **`docs/getting-started.md`**: `client create` の説明（`--auth-method` の値の一覧があればそこ）に 2 方式と 5 つのオプションを足す。`## Operations notes` の `[proxy]` の箇条に、`client_cert` の説明（RFC 9440 の 2 つのヘッダー、プロキシは証明書を求めるが検証しないこと、外から来た 2 つのヘッダーを必ず消すか上書きすること、Caddy の例 `header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"` と `client_auth { mode request }`）と `oauth.tls_client_auth_trust_anchors` を足す。見出しは足さない。
 - **ルートの `README.md`**: クライアント認証の箇条（`Client authentication with private_key_jwt` の付近）に mTLS の 2 方式を足し、準拠表へのリンクを付ける。FAPI の残りの機能として mTLS を挙げている箇所は「証明書に結び付いたトークン」に直す。
 - **`CHANGELOG.md` の `[Unreleased]`**
-  - `### Added`: mTLS のクライアント認証（#40）、`[proxy] client_cert`、`oauth.tls_client_auth_trust_anchors`、CLI の 5 つのオプション、DCR の 5 つのメンバー、FAPI のクライアントが 2 方式を使えること。PostgreSQL はマイグレーション 0032 が要る（`komainu migrate`）。
+  - `### Added`: mTLS のクライアント認証（#40）、`[proxy] client_cert`、`oauth.tls_client_auth_trust_anchors`、CLI の 5 つのオプション、DCR の 5 つのメンバー、FAPI のクライアントが 2 方式を使えること。PostgreSQL はマイグレーション 0033 が要る（`komainu migrate`）。
   - `### Changed`: 破壊的変更として `TokenEndpointAuthMethod` の 2 値、`NewClient`・`ClientRecord`・`ClientUpdate` の `tls_client_auth_subject`（`komainu_domain`）、`RequestContext::client_certificate`、`RegisterClient`・`ClientView` の `tls_client_auth_subject`（`komainu_application`）、`tls_client_auth`・`self_signed_tls_client_auth` という名前の拡張の認証方式が登録できなくなったこと、FAPI の不変条件の文言。振る舞いの変化として、管理の更新で方式だけを変えたときも鍵を検査すること。`#[non_exhaustive]` の型（`ApplicationConfig`、`CertificateProfile`）への追加は挙げない。
 - **サイト**
   - `site/src/data/specs.ts`: `rfc7523` と同じグループに `rfc8705` の項目を足す（`id: 'rfc8705'`、`numbers: ['RFC 8705']`、`urls: [rfc(8705)]`、英日の `title`・`summary`・`plain`、`related: ['rfc7523', 'fapi2-security-profile', 'rfc9449']`、`guides: []`）。`plain` には §3 にまだ対応していないことを書く。`fapi2-security-profile` の `plain`（英日）の「mTLS にはまだ対応していません」を「mTLS はクライアント認証に対応し、証明書に結び付いたトークンはまだ」に直す。`rfc9449` の「mTLS に結び付けたトークン（RFC 8705）には対応していません」は残す。
@@ -675,7 +675,7 @@ graph LR
 ### T2. ドメインと保存
 
 - 依存: なし
-- 対象: `crates/domain/src/client/client.rs`（と `mod.rs`・`lib.rs` の再輸出）、`crates/adapter-postgres/migrations/0032_client_tls_client_auth.sql`、`crates/adapter-postgres/src/lib.rs`（`migrate` への登録）、`crates/adapter-postgres/src/client.rs`、`crates/adapter-postgres/tests/postgres.rs`、`crates/testkit/src/store.rs`・`conformance/`、`NewClient`・`ClientRecord`・`ClientUpdate` を作っている本番コード（`crates/application/src/admin/mod.rs`、`registration/validate.rs`、`client_metadata/document.rs` などで、`tls_client_auth_subject: None` を入れる。入力からの受け渡しは T3）と各テスト・examples（`rg 'require_signed_request_object' crates` で見つかる箇所）
+- 対象: `crates/domain/src/client/client.rs`（と `mod.rs`・`lib.rs` の再輸出）、`crates/adapter-postgres/migrations/0033_client_tls_client_auth.sql`、`crates/adapter-postgres/src/lib.rs`（`migrate` への登録）、`crates/adapter-postgres/src/client.rs`、`crates/adapter-postgres/tests/postgres.rs`、`crates/testkit/src/store.rs`・`conformance/`、`NewClient`・`ClientRecord`・`ClientUpdate` を作っている本番コード（`crates/application/src/admin/mod.rs`、`registration/validate.rs`、`client_metadata/document.rs` などで、`tls_client_auth_subject: None` を入れる。入力からの受け渡しは T3）と各テスト・examples（`rg 'require_signed_request_object' crates` で見つかる箇所）
 - 内容: §4.2、§5.2。F-8 のドメインの分
 - 完了条件: §5.2 の受け入れ条件のテストが通る。FAPI の文言を期待する既存のテストが新しい文言で通る
 - 検証: `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --features pg-tests -- -D warnings`、`cargo nextest run --workspace --features pg-tests`
