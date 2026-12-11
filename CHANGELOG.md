@@ -11,6 +11,12 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `conformance/fapi2/`: a script that runs the OpenID Foundation
+  `fapi2-security-profile-final-test-plan` (`plain_oauth`, `private_key_jwt`, DPoP) against
+  `komainu-server` and the `fapi_resource_server` example in Docker, the manual and weekly workflow
+  `conformance-fapi2.yml`, and the guide [docs/conformance/fapi2.md](docs/conformance/fapi2.md).
+- `komainu-resource-server`: the example `fapi_resource_server`, a resource server that checks
+  access tokens by introspection and requires DPoP (features `introspection` and `dpop`).
 - `komainu serve` logs a warning at start-up for each introspection client whose
   `introspection_signed_response_alg` is not in `[signing].algorithms` (signing on), because every
   request of that client for a JWT answer gets a `500`.
@@ -41,6 +47,9 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- `conformance/vci/`: the files shared with `conformance/fapi2/` (`versions.env`,
+  `Dockerfile.runtime`, `lib/render.py`, `lib/jwk.py`, `lib/conditions.py`) moved to
+  `conformance/common/`. `lib/jwk.py` prints the public key only when `JWK_PUBLIC=1` is set.
 - `/par` requires `redirect_uri` from a Wallet (`attest_jwt_client_auth`,
   `attest_jwt_client_auth_dpop`); without it the answer is `400 invalid_request` (#267). Before, a
   Wallet with one registered redirect URI could leave it out.

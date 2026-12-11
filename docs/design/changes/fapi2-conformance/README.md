@@ -1,6 +1,6 @@
 # FAPI 2.0 Security Profile の適合テスト 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-11
 - 関連: [#40](https://github.com/ryoshrimp/komainu/issues/40)、[conformance の設計](../../conformance/README.md)、[FAPI モードの設計](../fapi2-mode/README.md)、チェックリスト [FAPI 2.0 Security Profile](../../../security/fapi2-security-profile.md)、[resource-server の設計](../../resource-server/README.md)、OpenID Foundation conformance suite `release-v5.3.5`（`fapi2-security-profile-final-test-plan`）
 
@@ -100,7 +100,7 @@ graph LR
 | リソースサーバーの置き場所 | Caddy の `https://komainu.test` の `/resource*` を example に回す | TLS の葉、名前、スイートの trust store を vci と同じものにできる | 別ホスト名 `rs.komainu.test` |
 | Introspection の宛先 | `resource` サービスを `network_mode: "service:komainu"` にし、`http://127.0.0.1:8080/introspect`（`IntrospectionEndpoint::Url`）に送る | `komainu-resource-server` は `https` かループバック宛ての `http` しか受けない（`check_server_url`）。ループバックなら example の HTTP クライアントにテスト用 CA を渡さずに済み、本体も変えない | `http://komainu:8080/introspect`（ループバックでないので `BuildError::InvalidUrl`）。`https://komainu.test/introspect` とテスト用 CA を実行用イメージの信頼ストアに入れる（reqwest の rustls のルートストアの扱いを確かめる手間が増える） |
 | 共通部品 | `conformance/common/` に移し、vci と fapi2 の両方が参照する | スイートの版を 1 か所で固定できる。スクリプトの重複がない | fapi2 に複製する（版とスクリプトが二重になる）。fapi2 から `conformance/vci/` を直接参照する（fapi2 が vci に依存する） |
-| ワークフローの起動 | 手動と週 1 回 | 回帰を定期的に拾う。当面は Issue が片付くまで赤い | 手動だけ |
+| ワークフローの起動 | 手動と週 1 回 | 回帰を定期的に拾う。komainu の不足が見つかれば赤くなる（実行の結果は不足なしで終了コード 0） | 手動だけ |
 
 ### 3.2 主要な流れ
 
@@ -111,7 +111,7 @@ graph LR
 3. テスト用 PKI を作る（TLS の CA と葉、スイートの trust store、クライアント鍵 2 つ。§5.3）
 4. 秘密（データベースの URL、`KOMAINU_SIGNING__ENCRYPTION_KEY`、`KOMAINU_DPOP__NONCE_SECRET`）を `.work/komainu.env` に書き、空の `.work/resource.env` を作る（compose はプロジェクトを読むときに全サービスの `env_file` の存在を確かめるため。`--down` の分岐でも空の `komainu.env` と `resource.env` を作る）
 5. Postgres とスイートを起動し、komainu の CLI で `migrate`、ユーザー `alice`・`bob`、FAPI クライアント 2 つ、リソースサーバー用の Introspection クライアントを作る。Introspection クライアントの `client_id` と `client_secret` を `.work/resource.env` に `RS_CLIENT_ID=...`、`RS_CLIENT_SECRET=...` の形で上書きする（パーミッション 600）
-6. komainu、リソースサーバー、Caddy を起動し（段階名 `start komainu`）、`/.well-known/oauth-authorization-server` と、caddy コンテナから `http://komainu:8090/resource` が HTTP 401 を返すこと（判定は `compose exec -T caddy wget -S -O /dev/null http://komainu:8090/resource 2>&1 | grep -q ' 401 '`。busybox の wget は 401 で 0 以外を返すので、vci の `wait_http` は流用しない。リソースサーバーの待ち受け。120 回 × 2 秒で諦めて段階 `start komainu` の失敗として 2 で終わる）と、スイートの `/api/runner/available` を待つ
+6. komainu、リソースサーバー、Caddy を起動し（段階名 `start komainu`）、`/.well-known/oauth-authorization-server` と、caddy コンテナから `http://komainu:8090/resource` が HTTP 401 を返すこと（判定は `run.sh` の `wait_resource`。`compose exec -T caddy wget -S -O /dev/null http://komainu:8090/resource 2>&1` の出力を先に変数に取り（`|| true`）、そのあと `grep -q ' 401 '` で見る。`pipefail` の下でパイプの `grep -q` が早く閉じて SIGPIPE でパイプラインが失敗するのを避けるため。busybox の wget は 401 で 0 以外を返すので、vci の `wait_http` は流用しない。リソースサーバーの待ち受け。120 回 × 2 秒で諦めて段階 `start komainu` の失敗として 2 で終わる）と、スイートの `/api/runner/available` を待つ
 7. ひな形 `plans/fapi2.json` を埋め、runner コンテナで `run-test-plan.py` を呼ぶ
 8. 結果を `.work/results/` に書き出し、終了コードを決め、compose のログを保存して片付ける
 
@@ -318,7 +318,7 @@ sequenceDiagram
 
 - ディスカバリ: plain_oauth のプランは RFC 8414 のメタデータを使う（スイートの `GetOauthDynamicServerConfiguration`）。結果は `fapi2-security-profile-final-discovery-end-point-verification` で確かめる。スイートが必須とするメンバーが komainu のメタデータに無くて落ちた場合は、本体の不足として Issue にする。
 
-- 想定ファイル: vci と同じ基準（→ [conformance の設計 §4.4](../../conformance/README.md#44-想定する失敗とスキップ)）。入れてよいのは komainu の意図どおりの振る舞いで起きる失敗・警告・スキップだけで、各項目の `comment` に理由（仕様の任意事項、komainu の設計判断の文書へのリンク）を書く。komainu の不足が原因のものは入れずに Issue にする。そのため、Issue が片付くまで `run.sh` は 1 で終わり、ワークフローは赤い。
+- 想定ファイル: vci と同じ基準（→ [conformance の設計 §4.4](../../conformance/README.md#44-想定する失敗とスキップ)）。入れてよいのは komainu の意図どおりの振る舞いで起きる失敗・警告・スキップだけで、各項目の `comment` に理由（仕様の任意事項、komainu の設計判断の文書へのリンク）を書く。komainu の不足が原因のものは入れずに Issue にする。そのため、Issue が片付くまで `run.sh` は 1 で終わり、ワークフローは赤い。実装の結果、想定ファイルには komainu の意図どおりのスキップ 2 件（`ensure-holder-of-key-required-at-non-alias-token-endpoint`、`ensure-signed-client-assertion-with-RS256-fails`）を入れた。失敗と警告はなく、`expected-failures.json` は `[]` のままで、Issue は作っていない（F-8 は該当なし）。
 
 - 受け入れ条件
   - `conformance/fapi2/run.sh` が 0 か 1 で終わり、`.work/results/fapi2/` にプランの全モジュールのエクスポートがある（2 で終わらない）
@@ -346,7 +346,7 @@ sequenceDiagram
 ### 5.5 文書
 
 - `docs/conformance/fapi2.md`（英語、新規）: `oid4vci.md` の章立てに合わせ、What can be tested、Run it locally、CI、Known failures とする（公開スイートは範囲外なので Run it against the public suite は持たず、その旨を What can be tested に一行書く）。バリアント、前提ツール、`run.sh` の使い方と環境変数、終了コード、リソースサーバー、テスト用クライアント、結果の見方（`conditions.py` のパスは `conformance/common/lib/`）、既知の失敗の表（F-8 の Issue 番号とモジュール）。
-- `docs/conformance/oid4vci.md`: 共通部品のパスの更新（`versions.env`、`conditions.py` などの言及）。スイートの版を固定している場所の言及を `conformance/common/versions.env` に直し、「FAPI 2.0 の環境（[fapi2.md](fapi2.md)）も同じ版を使う」と一文足す。新しい節は作らない
+- `docs/conformance/oid4vci.md`: 共通部品のパスの更新（`versions.env`、`conditions.py` などの言及）。スイートの版を固定している場所の言及を `conformance/common/versions.env` に直し、「FAPI 2.0 の環境（`fapi2.md`）も同じ版を使う」と一文足す。新しい節は作らない
 - `conformance/fapi2/README.md`（英語）: vci の README と同じ 4 行の形
 - `docs/design/conformance/README.md`（日本語）: 冒頭の概要・やっていること・構成を 2 つの環境（vci、fapi2）と共通部品に広げる。FAPI 2.0 の環境の決定（バリアント、リソースサーバー、Introspection を選んだ理由、クライアント、想定ファイルの扱い、ワークフロー）は新しいファイル `docs/design/conformance/fapi2.md` に書き、README からリンクする。設計判断の記録（§5）に「共通部品を `conformance/common/` に切り出す」「リソースサーバーは Introspection の example」を足す。§6 の表に F-8 の Issue を足す
 - `docs/design/README.md`: 領域の `conformance/` の行に FAPI 2.0 のプランを足す。`resource-server/` の行の example に `fapi_resource_server` を足す

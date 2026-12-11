@@ -14,7 +14,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - 検証器は 3 つある。AS と同じプロセスで使う `TokenServiceVerifier`（`komainu-http`）、AS に問い合わせる `IntrospectionVerifier`（feature `introspection`）、公開鍵で手元検証する `JwtVerifier`（feature `jwt`）。
 - `ProtectedResourceMetadata` が RFC 9728 のメタデータを組み立て、axum の `Router` として配信する。
 - feature `dpop` を有効にして `BearerConfig::with_dpop` を設定すると、`Authorization: DPoP` と Proof を検証する DPoP モードになる（§4.12）。設定しなければ、`cnf` 付きのトークンは Bearer として受け付けない。
-- MCP サーバーの example、公式 TS SDK を使う結合確認、手引き `docs/mcp.md` を持つ。
+- MCP サーバーの example、公式 TS SDK を使う結合確認、手引き `docs/mcp.md` を持つ。FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須）も持つ（→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）。
 
 ## 2. 責務と範囲
 
@@ -30,6 +30,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - Introspection（RFC 7662）による検証と、AS メタデータからのエンドポイント発見
 - DPoP（RFC 9449）の検証。`Authorization: DPoP` と Proof、トークンの `cnf.jkt` との照合、`jti` の再送防止、任意の `DPoP-Nonce`、`WWW-Authenticate: DPoP`、PRM の DPoP のメンバー（§4.12）
 - MCP サーバーの example、結合確認（`scripts/mcp-e2e`）、CI のジョブ、手引き `docs/mcp.md`
+- FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）
 
 ### やらないこと
 
@@ -72,7 +73,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 
 `remote`（AS メタデータの発見のキャッシュと HTTP クライアント）、スコープ文字列の解析、サーバー URL の検証は private なモジュールで、公開しない。この非公開は compile_fail の doctest で確かめる。`jwt` と `introspection` は feature で切り、既定では無効である。ファサードは 2 つとも有効にしない。
 
-MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_server` は Introspection、`jwt_mcp_server` は JWT）、結合確認は `scripts/mcp-e2e`、手引きは `docs/mcp.md` にある。
+MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_server` は Introspection、`jwt_mcp_server` は JWT）、結合確認は `scripts/mcp-e2e`、手引きは `docs/mcp.md` にある。FAPI 2.0 の適合テストのリソースサーバーは example `fapi_resource_server`（Introspection と DPoP 必須。詳細は [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）である。
 
 ## 4. 振る舞いの決定
 
@@ -237,6 +238,8 @@ RFC 9068 §4 に沿う。トークンの `.` が 4 つ（5 部分）なら JWE �
 - PRM は `with_scopes_supported(["mcp"])`、401 の challenge は `Challenge::new().with_scope(["mcp"])`。`rmcp` の `allowed_hosts` は Resource URI の host から作る。
 - 層の順は、認証、scope `mcp` の確認（足りなければ 403 `insufficient_scope`）、セッションの束縛。束縛は MCP セッション ID を、作ったトークンの（client, subject）に結び付け、別のトークンからの利用を 404 にする。DELETE でセッションを消す。
 - example の制限は `docs/mcp.md` §3 に書いてある。束縛は `initialize` で始まるセッションにしか効かない。`rmcp` 3.12 は 2026-07-28 のプロトコルの要求をセッションなしで扱うので、束縛するものがなく、`BearerLayer` のトークン確認だけが守りになる。また `rmcp` がアイドルのセッションを閉じても example のセッションの表からは消えないので、表は増える。
+
+FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須）は、[conformance の FAPI 2.0 の環境](../conformance/fapi2.md)にある。
 
 ### 4.10 結合確認
 

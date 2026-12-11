@@ -27,7 +27,8 @@ You need Docker (with Compose), `python3`, `openssl`, `git`, `curl` and a built 
 conformance/vci/run.sh haip-sdjwt-wallet      # or haip-sdjwt-issuer, haip-mdoc-wallet, haip-mdoc-issuer, all
 ```
 
-`run.sh` starts the suite (pinned in `conformance/common/versions.env`), Postgres, komainu and a TLS
+`run.sh` starts the suite (pinned in `conformance/common/versions.env`; the
+[FAPI 2.0 environment](fapi2.md) uses the same version), Postgres, komainu and a TLS
 proxy for `https://komainu.test` in Docker, creates a test PKI under `conformance/vci/.work/pki`
 (keys never leave this ignored directory), prepares komainu with its own CLI (user, clients, issuer
 keys, claims) and runs the plan with the suite's `run-test-plan.py`. The komainu binary comes from
