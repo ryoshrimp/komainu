@@ -33,6 +33,11 @@ a breaking change bumps the minor version.
   client that comes from a Client ID Metadata Document (delete it instead). The PostgreSQL schema
   needs migration 0029 (run `komainu migrate`). See
   [docs/getting-started.md](docs/getting-started.md#fapi-20-optional).
+- `[proxy]` section (#3): `trusted` (addresses or CIDRs of reverse proxies, empty by default) and
+  `client_ip_header` (`x-forwarded-for` or `forwarded`). When the peer is a trusted proxy, the
+  audit `client_ip` is taken from that header, read from the right. Library:
+  `HttpConfig::with_trusted_proxies` and `TrustedProxies` (`komainu_http`). See
+  [docs/getting-started.md](docs/getting-started.md#operations-notes).
 
 ### Changed
 
@@ -65,6 +70,8 @@ a breaking change bumps the minor version.
   §5.3.2.2-11): `GET /authorize` and `GET /authorize/resume` answered `302 Found`. `Location` and
   `Set-Cookie` are the same as before, and browsers follow both the same way. A client or test that
   checks for a `302` after these GETs must accept `303`.
+- The audit `client_ip` records an IPv4-mapped IPv6 peer address (`::ffff:198.51.100.7`) as the
+  IPv4 address (`198.51.100.7`) (#3).
 
 ### Fixed
 

@@ -732,6 +732,17 @@ see the [checklist](security/rfc10017.md)).
   admin operations) are rows of the `audit_events` table. They never contain secrets.
 - `SIGTERM` stops accepting connections and waits up to `server.shutdown_timeout_secs` for requests in
   flight.
+- `[proxy]` records in the audit `client_ip` the client address seen by your outermost trusted
+  proxy, instead of the proxy's address. `trusted`
+  lists the addresses or CIDRs of your proxies (empty by default: the peer address is logged), and
+  `client_ip_header` is `x-forwarded-for` (default) or `forwarded`. In an environment variable,
+  `trusted` is an array: `KOMAINU_PROXY__TRUSTED='["10.0.0.0/8"]'`. When the peer is trusted,
+  komainu reads the header from the right and takes the first address that is not trusted. So each
+  trusted proxy must append its immediate peer address to the right of the header; it may keep or
+  replace the value that came from outside. With nginx, `proxy_set_header X-Forwarded-For
+  $proxy_add_x_forwarded_for;` does this, and so does the default of Caddy's `reverse_proxy`; both
+  are examples for `x-forwarded-for`. If you choose `forwarded`, configure the proxy to add
+  `Forwarded: for=`, which neither does by default; otherwise the proxy's address is logged.
 - In production, set `server.public_base_url` to an `https` URL, keep `session.cookie_secure = true`,
   and terminate TLS in a reverse proxy.
 
