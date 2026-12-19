@@ -212,6 +212,13 @@ Grants and endpoints:
   `security_profile = "fapi2"` (FAPI mode) gets the client-side constraints and the lifetimes at
   once. See
   [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md)
+- [FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html)
+  (authorization server): a checklist of the requirements for signed authorization requests (JAR,
+  §5.3.1), signed authorization responses (JARM, §5.4.1) and signed introspection responses
+  (RFC 9701, §5.5.1), with the status of each. Signed Request Objects and JARM responses are met by
+  registering the client (`--require-signed-request-object`, `--response-mode jwt`), not by
+  `security_profile = "fapi2"` alone. See
+  [docs/security/fapi2-message-signing.md](docs/security/fapi2-message-signing.md)
 - JWT bearer authorization grant ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) §2.1,
   [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)): a client exchanges an assertion signed by a
   trusted external issuer (`komainu issuer`) for an access token. The assertion's `sub` is mapped

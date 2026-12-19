@@ -16,7 +16,8 @@ mode is per client, not per server (see `### Per-client profile` below).
   [RFC 6749 checklist](rfc6749.md), the [RFC 7523 checklist](rfc7523.md), the
   [RFC 7636 checklist](rfc7636.md), the [RFC 8414 checklist](rfc8414.md), the
   [RFC 9126 checklist](rfc9126.md), the [RFC 9207 checklist](rfc9207.md), the
-  [RFC 9449 checklist](rfc9449.md) and the [RFC 8252 checklist](rfc8252.md).
+  [RFC 9449 checklist](rfc9449.md), the [RFC 8252 checklist](rfc8252.md) and the
+  [FAPI 2.0 Message Signing checklist](fapi2-message-signing.md).
 
 `Status` is one of:
 

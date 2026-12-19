@@ -12,7 +12,9 @@ signs the response and does not encrypt it.
   row in the same pull request.
 - Design notes: [JARM design](../design/changes/jarm/README.md).
 - See also: the [RFC 9207 checklist](rfc9207.md), the [RFC 8414 checklist](rfc8414.md), the
-  [RFC 9101 checklist](rfc9101.md) and the [FAPI 2.0 Security Profile checklist](fapi2-security-profile.md).
+  [RFC 9101 checklist](rfc9101.md), the
+  [FAPI 2.0 Security Profile checklist](fapi2-security-profile.md) and the
+  [FAPI 2.0 Message Signing checklist](fapi2-message-signing.md).
 
 `Status` is one of:
 
@@ -48,17 +50,9 @@ signs the response and does not encrypt it.
 
 ### FAPI 2.0 Message Signing
 
-[FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html) §5.4.1 says
-that an authorization server provides signed authorization responses, requires their use and issues
-them. komainu does this for a client with `response_modes = ["jwt"]`
-(`komainu client create --response-mode jwt`): such a client that asks without `response_mode=jwt`
-is refused with `invalid_request` ("response_mode is not allowed for this client"), and that error is
-a JWT too. This is `Met when configured`. The NOTE in §5.4.1 is followed: with a signed response,
-`iss` is a claim of the JWT only, and the query has `response` only (RFC 9207's `iss` query
-parameter is not added). §5.3.3 (the `response_modes` client metadata, from the FAPI 2.0 Message
-Signing specification) is read as the `response_modes` attribute of the client. A client with
-`security_profile = "fapi2"` uses `ES256` only. There is no checklist for FAPI 2.0 Message Signing
-yet, and the conformance suite is not run for its plans.
+§5.4.1 of [FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html)
+sets the requirements for signed authorization responses. See the
+[FAPI 2.0 Message Signing checklist](fapi2-message-signing.md).
 
 ### Where komainu is stricter than the specification
 
