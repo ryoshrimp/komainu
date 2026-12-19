@@ -11,6 +11,18 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- Signed introspection responses for `IntrospectionVerifier` ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701);
+  FAPI 2.0 Message Signing §5.5.2; #152). `komainu-resource-server` has a feature
+  `introspection-jwt` (it adds the dependency `komainu-jose`; `introspection` alone does not) and
+  `introspection::SignedResponse`. `IntrospectionVerifierBuilder::signed_response` makes the
+  verifier send `Accept: application/token-introspection+jwt`, accept only a JWT answer (a JSON
+  answer is an error), and check the signature, `typ`, `iss`, `aud` (its own `client_id`) and `iat`
+  before it reads `token_introspection`. The keys come from a JWKS (`KeySource`, shared with
+  `JwtVerifier`), and an unknown `kid` fetches it once. The algorithms have no default; allow
+  `Algorithm::Es256` only for FAPI 2.0. A JWE answer is not decrypted. Without `signed_response`
+  nothing changes: the verifier asks for JSON. The checklist rows are
+  [§5.5.2 of FAPI 2.0 Message Signing](docs/security/fapi2-message-signing.md) and
+  [RFC 9701](docs/security/rfc9701.md).
 - FAPI 2.0 Message Signing checklist ([docs/security/fapi2-message-signing.md](docs/security/fapi2-message-signing.md);
   #41). It lists the requirements for signed authorization requests (JAR), signed authorization
   responses (JARM) and signed introspection responses (RFC 9701), with the status of each. The
@@ -77,10 +89,14 @@ a breaking change bumps the minor version.
   proxy serves a second host, `mtls.komainu.test`, that asks for a client certificate. `run.sh`
   takes `security-profile`, `security-profile-mtls`, `security-profile-private-key-jwt-mtls`,
   `security-profile-mtls-dpop`, `message-signing` or `all` (the default); the skips that are
-  expected are in one file per plan (#40, #41).
+  expected are in one file per plan (#40, #41). The resource server asks for JSON introspection
+  answers in the four `security-profile*` plans and for signed JWT answers (RFC 9701) in
+  `message-signing`; `run.sh` recreates the `resource` container when the format changes (#152).
 - `komainu-resource-server`: the example `fapi_resource_server`, a resource server that checks
-  access tokens by introspection (features `introspection`, `dpop` and `mtls`). It requires DPoP;
-  with `RS_TRUSTED_PROXIES` set it accepts a DPoP-bound or a certificate-bound token (#40).
+  access tokens by introspection (features `introspection-jwt`, `dpop` and `mtls`). It requires
+  DPoP; with `RS_TRUSTED_PROXIES` set it accepts a DPoP-bound or a certificate-bound token (#40).
+  With `RS_INTROSPECTION_JWT_ISSUER` and `RS_JWKS_URL` set it asks for signed JWT answers and
+  accepts `ES256` only (#152).
 - `komainu serve` logs a warning at start-up for each introspection client whose
   `introspection_signed_response_alg` is not in `[signing].algorithms` (signing on), because every
   request of that client for a JWT answer gets a `500`.

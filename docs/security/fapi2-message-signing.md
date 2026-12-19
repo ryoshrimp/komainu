@@ -4,12 +4,13 @@ The [FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0
 2.0 Message Signing*) specification adds signed messages to the FAPI 2.0 Security Profile: signed
 authorization requests (JAR), signed authorization responses (JARM) and signed introspection
 responses (RFC 9701). This page lists the requirements that concern an **authorization server** (§5,
-§5.3.1, §5.3.3, §5.4.1, §5.5.1, §5.6.1, §6 and §7) and says whether komainu meets them. The
-requirements of a client and of a resource server are not covered. A requirement of the
+§5.3.1, §5.3.3, §5.4.1, §5.5.1, §5.6.1, §6 and §7) and says whether komainu meets them. It also lists
+§5.5.2, which concerns a resource server, for `komainu-resource-server`. The other requirements of a
+client and of a resource server are not covered. A requirement of the
 specification that says "shall" is written `MUST` here, as in the FAPI 2.0 Security Profile
 checklist.
 
-- Checked on: 2026-12-19, against the code at the commit that adds this file.
+- Checked on: 2026-12-19, against the code at the commit that adds this file. The §5.5.2 rows were added on 2026-12-20.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
 - Design notes: [FAPI 2.0 Message Signing design](../design/changes/fapi2-message-signing/README.md).
@@ -22,11 +23,11 @@ checklist.
 - `Met`: komainu does it. `Notes` points to the code, to a design document or to another checklist.
 - `Met when configured`: komainu does it only when the operator sets the option named in `Notes`.
 - `Partially met`: komainu does part of it. `Notes` says which part, and ends with `The rest is tracked by #n.`
-- `Not applicable`: the requirement is for a client, a resource server, an operator or the ecosystem, or for a
+- `Not applicable`: the requirement is for a client, a resource server (other than what `komainu-resource-server` meets), an operator or the ecosystem, or for a
   feature komainu does not have.
 
-The specification does not number the bullets of §5.3.1. The suffix of `§5.3.1-1` to `§5.3.1-5` is
-the position of the bullet in the list.
+The specification does not number the bullets of §5.3.1 and §5.5.2. The suffix of `§5.3.1-1` to
+`§5.3.1-5` and of `§5.5.2-1` and `§5.5.2-2` is the position of the bullet in the list.
 
 | Section | Requirement | Status | Notes |
 |---|---|---|---|
@@ -40,11 +41,13 @@ the position of the bullet in the list.
 | §5.4.1 | MUST: support, require the use of, and issue signed authorization responses (JARM) | Met when configured | See §2.1 (`iss`, `aud` and `exp`), §2.2 (the JWT is signed) and §2.3.4 (`jwt` is `query.jwt`) of the [JARM checklist](jarm.md). Set `response_modes = ["jwt"]` for the client (CLI `--response-mode jwt`), and turn on `[signing]`. A client that requires it and asks without `response_mode` gets `invalid_request` (`response_mode is not allowed for this client`), and that error is a JWT too. komainu signs the response for a FAPI client with `ES256` only (`authorization_signed_response_alg`). Tests: `the_code_response_is_a_signed_jwt`, `a_client_that_requires_jwt_gets_every_error_as_a_jwt`, `consent_and_denial_give_jwts` in [jarm.rs](../../crates/application/tests/jarm.rs); `the_decision_redirects_with_a_signed_response` in [jarm.rs](../../crates/http/tests/jarm.rs). |
 | §5.4.1 NOTE | SHOULD: put the RFC 9207 `iss` only in the JWT | Met | See §2.3.1 (`query.jwt`) of the [JARM checklist](jarm.md). The query has `response` and nothing else. Test: `a_response_without_state_has_no_state_and_no_iss_in_the_query` in [jarm.rs](../../crates/application/tests/jarm.rs). |
 | §5.5.1 | MUST: sign an introspection response in JWT format as RFC 9701 says | Met | See §5 (the response is signed) of the [RFC 9701 checklist](rfc9701.md). If komainu cannot sign, the answer is `500`, and an unsigned JWT is never returned. The requirement is to sign a JWT answer, so the row is `Met` whatever the settings are. The algorithm is a requirement of FAPI 2.0 Security Profile §5.4.1-1.2, and the §5 row above covers it. `introspection_signed_response_alg` is `ES256` (the default of `komainu client create`) or `RS256`, and FAPI 2.0 allows only `ES256` of the two. komainu does not support the other algorithms that FAPI 2.0 allows, `PS256` and `EdDSA`. Tests: `jwt_response_for_an_active_token`, `jwt_response_uses_the_clients_algorithm`, `jwt_response_without_signing_is_a_server_error` in [introspection.rs](../../crates/application/tests/introspection.rs); `jwt_accept_header_gets_a_jwt`, `jwt_without_signing_is_a_500` in [introspect.rs](../../crates/http/tests/introspect.rs). |
+| §5.5.2-1 | MUST: ask for a signed introspection response (the resource server is a client of the introspection endpoint; the specification's heading is "Requirements for clients") | Met when configured | `komainu-resource-server` only. Set `signed_response` on the `IntrospectionVerifier` builder (feature `introspection-jwt`). The verifier then sends `Accept: application/token-introspection+jwt` and nothing else, and refuses a JSON answer; it does not fall back to JSON. Without `signed_response` it asks for JSON. See §4 of the [RFC 9701 checklist](rfc9701.md). Tests: `f1_without_signed_response_the_request_asks_for_json`, `f2_signed_response_asks_only_for_the_jwt_and_changes_nothing_else`, `row1_what_is_not_a_signed_jwt` in [introspection_jwt.rs](../../crates/resource-server/tests/introspection_jwt.rs). |
+| §5.5.2-2 | MUST: verify the signed introspection response | Met when configured | `komainu-resource-server` only, with `signed_response`. It checks the signature, `typ`, `iss`, `aud` (the `client_id` of the resource server) and `iat`, and then reads `token_introspection`; a response that fails is an error (`500`), not a verdict on the token. For FAPI 2.0 allow `Algorithm::Es256` only, because FAPI 2.0 does not allow `RS256`. The signature shows that the authorization server issued the response and that nobody changed it; it does not name the token, so TLS is still needed. A JWE (encrypted) response is not decrypted and is refused. Tests: `row2_typ`, `row6_the_signature_must_be_valid`, `row8_iss`, `row9_aud`, `row10_iat_range_includes_both_ends`, `n2_other_algorithms_are_refused_before_a_key_is_used`, `f5_an_unknown_kid_fetches_the_jwks_once_and_then_verifies` in [introspection_jwt.rs](../../crates/resource-server/tests/introspection_jwt.rs); `signed_answer_for_a_dpop_token_checks_the_key_and_revocation` in [bearer_introspection.rs](../../crates/http/tests/bearer_introspection.rs); `a_signed_introspection_verifier_checks_the_certificate` in [bearer_mtls.rs](../../crates/http/tests/bearer_mtls.rs). |
 | §5.6.1 | (no keyword) no requirement is added. The signature of an ID token is required by Security Profile §5.4.1 | Not applicable | komainu has no OpenID Connect and issues no ID token. |
 | §6.1 | SHOULD NOT: encrypt the authorization response | Met | See §5.4 (encrypt the response) of the [JARM checklist](jarm.md). The JARM response is signed and not encrypted. |
 | §6.2 | MUST: make sure that a resource server that calls introspection is not confused with a regular client, and that it may see the information of the token | Met | See §3 (authorizes the caller) and §5 (a token not meant for the caller is `active: false`) of the [RFC 9701 checklist](rfc9701.md). The caller needs `introspection_allowed`, and the token's audience must match its `introspection_resources`. Tests: `only_a_token_for_the_callers_resources_is_active`, `jwt_response_for_a_client_not_allowed_to_introspect_is_invalid_client` in [introspection.rs](../../crates/application/tests/introspection.rs); `caller_without_permission_gets_401` in [introspect.rs](../../crates/http/tests/introspect.rs). |
 | §7 | MUST: protect signed messages that are stored for non-repudiation, with access control or in another way | Not applicable | This is for an operator who stores them. komainu stores no signed message (a Request Object, a JARM JWT or an introspection JWT). `/par` keeps only the parameters it has verified, and the audit event records only that the request was signed (`request_object: signed`). An operator who wants the signatures as evidence records them in front of komainu. |
-| — | Client and resource server requirements not listed above | Not applicable | §5.3.2, §5.4.2, §5.5.2 and §5.6.2. The sections that have no requirement (§5.1, §5.2, §6.3 to §6.6 and §8) are left out. |
+| — | Client and resource server requirements not listed above | Not applicable | §5.3.2, §5.4.2 and §5.6.2. The sections that have no requirement (§5.1, §5.2, §6.3 to §6.6 and §8) are left out. |
 
 ## Notes
 
@@ -79,7 +82,7 @@ signed Request Objects and take only signed responses.
   `ensure-request-object-with-invalid-signature-fails` and `ensure-matching-key-in-authorization-request`.
 - §5.4.1 has no module of its own. It is checked inside the modules that receive an authorization
   response, such as `happy-flow` and `user-rejects-authentication`.
-- Signed introspection responses (§5.5.1) are not checked by this plan.
+- Signed introspection responses (§5.5.1) are not checked by this plan. The resource server of this plan asks for signed responses and verifies them (§5.5.2), and a bad one would make the resource answer `500`, but the suite does not check the format of the introspection responses.
 - The module `ensure-signed-request-object-with-RS256-fails` is skipped, because komainu's FAPI
   clients use ES256 only; the tests named in §5.3.1-1 cover the refusal.
 

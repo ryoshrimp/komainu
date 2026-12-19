@@ -1,6 +1,6 @@
 # IntrospectionVerifier で JWT 形式の応答を検証する 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-20
 - 関連: [#152](https://github.com/ryoshrimp/komainu/issues/152)、[#41](https://github.com/ryoshrimp/komainu/issues/41)（FAPI 2.0 Message Signing）、[resource-server §4.6](../../resource-server/README.md#46-introspection-での検証introspectionverifier)、[tokens §4.5](../../tokens/README.md#45-jwt-形式の-introspection-応答)、[conformance の FAPI 2.0 の環境](../../conformance/fapi2.md)、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)、[FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html) §5.5.2
 
