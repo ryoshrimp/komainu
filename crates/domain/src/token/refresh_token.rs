@@ -3,7 +3,7 @@ use time::{Duration, OffsetDateTime};
 
 use super::event::RefreshTokenEvent;
 use crate::error::DomainError;
-use crate::{ClientId, Grant, GrantId, Jkt, TokenHash};
+use crate::{ClientId, Grant, GrantId, Jkt, TokenHash, X5tS256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshTokenStatus {
@@ -30,6 +30,7 @@ pub struct RefreshToken {
     grant_id: GrantId,
     client_id: ClientId,
     dpop_jkt: Option<Jkt>,
+    x5t_s256: Option<X5tS256>,
     instance_jkt: Option<Jkt>,
     status: RefreshTokenStatus,
     issued_at: OffsetDateTime,
@@ -45,6 +46,8 @@ pub struct RefreshTokenRecord {
     pub grant_id: GrantId,
     pub client_id: ClientId,
     pub dpop_jkt: Option<Jkt>,
+    /// The certificate the token is bound to (RFC 8705). Not set together with `dpop_jkt`.
+    pub x5t_s256: Option<X5tS256>,
     /// The client instance key the token is bound to (client authentication by an extension).
     pub instance_jkt: Option<Jkt>,
     pub status: RefreshTokenStatus,
@@ -85,6 +88,7 @@ impl RefreshToken {
             grant_id: *grant.id(),
             client_id: grant.client_id().clone(),
             dpop_jkt,
+            x5t_s256: None,
             instance_jkt,
             status: RefreshTokenStatus::Active,
             issued_at: now,
@@ -110,6 +114,21 @@ impl RefreshToken {
     /// `Some` when presenting the token requires a proof from the same key.
     pub fn dpop_jkt(&self) -> Option<&Jkt> {
         self.dpop_jkt.as_ref()
+    }
+
+    /// Binds the token to a certificate (RFC 8705). `InvalidState` when it is bound to a DPoP
+    /// key.
+    pub fn with_certificate(mut self, x5t: X5tS256) -> Result<Self, DomainError> {
+        if self.dpop_jkt.is_some() {
+            return Err(DomainError::InvalidState("token is bound to a DPoP key"));
+        }
+        self.x5t_s256 = Some(x5t);
+        Ok(self)
+    }
+
+    /// `Some` when presenting the token requires the same certificate.
+    pub fn x5t_s256(&self) -> Option<&X5tS256> {
+        self.x5t_s256.as_ref()
     }
 
     /// `Some` when a refresh must authenticate with the same client instance key.
@@ -183,6 +202,7 @@ impl RefreshToken {
             grant_id: self.grant_id,
             client_id: self.client_id.clone(),
             dpop_jkt: self.dpop_jkt.clone(),
+            x5t_s256: self.x5t_s256.clone(),
             instance_jkt: self.instance_jkt.clone(),
             status: self.status,
             issued_at: self.issued_at,
@@ -197,6 +217,7 @@ impl RefreshToken {
             grant_id: record.grant_id,
             client_id: record.client_id,
             dpop_jkt: record.dpop_jkt,
+            x5t_s256: record.x5t_s256,
             instance_jkt: record.instance_jkt,
             status: record.status,
             issued_at: record.issued_at,
@@ -225,6 +246,33 @@ mod tests {
             None,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn with_certificate_binds_unless_dpop_bound() {
+        let x5t = crate::X5tS256::of_der(b"cert");
+        let token = issued().with_certificate(x5t.clone()).unwrap();
+        assert_eq!(token.x5t_s256(), Some(&x5t));
+        assert_eq!(
+            RefreshToken::from_record(token.to_record()).x5t_s256(),
+            Some(&x5t)
+        );
+        let jkt = crate::Jkt::parse("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs").unwrap();
+        let dpop = RefreshToken::issue(
+            HASH,
+            &code_grant(),
+            t0(),
+            Duration::seconds(100),
+            None,
+            Some(jkt),
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            dpop.with_certificate(x5t),
+            Err(DomainError::InvalidState(_))
+        ));
+        assert_eq!(issued().x5t_s256(), None);
     }
 
     #[test]

@@ -99,6 +99,7 @@ async fn env() -> Env {
         .register_client(
             &ctx(),
             RegisterClient {
+                tls_client_certificate_bound_access_tokens: false,
                 client_id: None,
                 authorization_details_types: vec![
                     AuthorizationDetailType::try_new("openid_credential").unwrap(),

@@ -3,7 +3,7 @@
 use komainu_application::StoreError;
 use komainu_domain::{
     AuthorizationDetailType, AuthorizationDetails, DomainError, IssuerState, Jkt, ResourceUri,
-    ScopeSet, ScopeToken, TokenHash,
+    ScopeSet, ScopeToken, TokenHash, X5tS256,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Decode, Row, Type};
@@ -81,6 +81,19 @@ pub(crate) fn jkt_to_db(jkt: &Option<Jkt>) -> Option<&str> {
 pub(crate) fn jkt_from_db(value: Option<String>, column: &str) -> Result<Option<Jkt>, StoreError> {
     value
         .map(|v| Jkt::parse(&v).map_err(|_| corrupted(column)))
+        .transpose()
+}
+
+pub(crate) fn x5t_to_db(x5t: &Option<X5tS256>) -> Option<&str> {
+    x5t.as_ref().map(X5tS256::as_str)
+}
+
+pub(crate) fn x5t_from_db(
+    value: Option<String>,
+    column: &str,
+) -> Result<Option<X5tS256>, StoreError> {
+    value
+        .map(|v| X5tS256::parse(&v).map_err(|_| corrupted(column)))
         .transpose()
 }
 

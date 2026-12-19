@@ -638,7 +638,7 @@ mod keys {
         let err = block_on(fx.admin.register_client(&ctx(), bad)).unwrap_err();
         assert!(
             matches!(err, AdminError::Invalid(DomainError::ClientInvariant(m))
-                if m == "fapi2 client must have dpop_bound_access_tokens"),
+                if m == "fapi2 client must have dpop_bound_access_tokens or tls_client_certificate_bound_access_tokens"),
             "{err:?}"
         );
 
@@ -1776,6 +1776,54 @@ mod mtls {
             err,
             TokenEndpointAuthMethod::SelfSignedTlsClientAuth
         ));
+    }
+
+    #[test]
+    fn certificate_bound_tokens_need_client_certificates() {
+        let bound = || RegisterClient {
+            tls_client_certificate_bound_access_tokens: true,
+            ..confidential(&ALL_GRANTS)
+        };
+        let off = Fixture::new();
+        let err = block_on(off.admin.register_client(&ctx(), bound())).unwrap_err();
+        assert!(
+            matches!(err, AdminError::ClientCertificatesDisabled),
+            "{err:?}"
+        );
+        let off_client = register_private_key_jwt(&off, jwks_keys(&[&key_with_kid("k1")]));
+        let enable = ClientUpdate {
+            tls_client_certificate_bound_access_tokens: Some(true),
+            ..Default::default()
+        };
+        let err =
+            block_on(off.admin.update_client(&ctx(), &off_client, enable.clone())).unwrap_err();
+        assert!(
+            matches!(err, AdminError::ClientCertificatesDisabled),
+            "{err:?}"
+        );
+
+        let on = Fixture::with_config(mtls_config());
+        let registered = block_on(on.admin.register_client(&ctx(), bound())).unwrap();
+        assert!(registered.client.tls_client_certificate_bound_access_tokens);
+        let id = registered.client.id;
+        let shown = block_on(on.admin.get_client(&ctx(), &id)).unwrap();
+        assert!(shown.tls_client_certificate_bound_access_tokens);
+        let plain = block_on(on.admin.register_client(&ctx(), confidential(&ALL_GRANTS))).unwrap();
+        assert!(!plain.client.tls_client_certificate_bound_access_tokens);
+        let view = block_on(on.admin.update_client(&ctx(), &plain.client.id, enable)).unwrap();
+        assert!(view.tls_client_certificate_bound_access_tokens);
+
+        // A client that is already bound stays editable while client certificates are off.
+        let mut deps = on.env.deps.clone();
+        deps.config = std::sync::Arc::new((*deps.config).clone().with_client_certificates(false));
+        let admin = komainu_application::AdminService::new(deps);
+        let rename = ClientUpdate {
+            skip_consent: Some(true),
+            ..Default::default()
+        };
+        let view = block_on(admin.update_client(&ctx(), &id, rename)).unwrap();
+        assert!(view.skip_consent);
+        assert!(view.tls_client_certificate_bound_access_tokens);
     }
 
     #[test]

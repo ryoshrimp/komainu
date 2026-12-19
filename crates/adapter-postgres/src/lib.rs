@@ -309,6 +309,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0033_client_tls_client_auth.sql").into_sql_str(),
         false,
     );
+    let certificate_bound_tokens = Migration::new(
+        34,
+        Cow::Borrowed("certificate_bound_tokens"),
+        MigrationType::Simple,
+        include_str!("../migrations/0034_certificate_bound_tokens.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -343,6 +350,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         client_authorization_response,
         signed_authorization_response,
         client_tls_client_auth,
+        certificate_bound_tokens,
     ])
     .run(pool)
     .await

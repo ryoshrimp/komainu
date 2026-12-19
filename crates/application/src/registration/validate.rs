@@ -226,6 +226,14 @@ pub(super) fn validate(
 
     let (name_column, metadata) = display_metadata(members, id.as_inner().to_string())?;
 
+    let dpop = boolean(members, "dpop_bound_access_tokens")?;
+    let certificate = boolean(members, "tls_client_certificate_bound_access_tokens")?;
+    let (dpop_bound_access_tokens, tls_client_certificate_bound_access_tokens) = if fapi2 {
+        SecurityProfile::fapi2_sender_constraint(&auth_method, dpop, certificate)
+    } else {
+        (dpop.unwrap_or(false), certificate.unwrap_or(false))
+    };
+
     let new = NewClient {
         id: id.clone(),
         name: name_column,
@@ -258,8 +266,8 @@ pub(super) fn validate(
         },
         introspection_encryption: None,
         introspection_resources: Vec::new(),
-        dpop_bound_access_tokens: boolean(members, "dpop_bound_access_tokens")?
-            .unwrap_or(fapi2 && SecurityProfile::FAPI2_DPOP_BOUND_ACCESS_TOKENS),
+        dpop_bound_access_tokens,
+        tls_client_certificate_bound_access_tokens,
         require_pushed_authorization_requests,
         security_profile,
         require_signed_request_object,

@@ -1944,6 +1944,90 @@ mod mtls {
     }
 
     #[test]
+    fn fapi2_with_tls_client_auth_binds_the_certificate_by_default() {
+        let (fx, service) = mtls_fixture();
+        let info = register(
+            &service,
+            json!({
+                "redirect_uris": [REDIRECT],
+                "security_profile": "fapi2",
+                "token_endpoint_auth_method": "tls_client_auth",
+                "tls_client_auth_san_dns": "client.example.com"
+            }),
+        )
+        .unwrap();
+        assert_eq!(info.body["dpop_bound_access_tokens"], false);
+        assert_eq!(
+            info.body["tls_client_certificate_bound_access_tokens"],
+            true
+        );
+        let id = ClientId::try_new(client_id(&info)).unwrap();
+        assert!(fx.env.store.state().clients[&id].tls_client_certificate_bound_access_tokens);
+        // Both false is refused.
+        assert_metadata_error(register(
+            &service,
+            json!({
+                "redirect_uris": [REDIRECT],
+                "security_profile": "fapi2",
+                "token_endpoint_auth_method": "tls_client_auth",
+                "tls_client_auth_san_dns": "client.example.com",
+                "tls_client_certificate_bound_access_tokens": false
+            }),
+        ));
+    }
+
+    #[test]
+    fn the_flag_needs_client_certificates_and_is_a_boolean() {
+        let bound = |value: Value| {
+            json!({
+                "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "private_key_jwt",
+                "jwks": fapi2_jwks(),
+                "tls_client_certificate_bound_access_tokens": value
+            })
+        };
+        let (_fx, service) = mtls_fixture();
+        let info = register(&service, bound(json!(true))).unwrap();
+        assert_eq!(
+            info.body["tls_client_certificate_bound_access_tokens"],
+            true
+        );
+        let rat = token(&info);
+        let id = client_id(&info);
+        assert_metadata_error(register(&service, bound(json!("true"))));
+        // An update that turns it off, and one that turns it on again.
+        let mut off = bound(json!(false));
+        off["client_id"] = json!(id);
+        let info = update(&service, &id, &rat, off).unwrap();
+        assert_eq!(
+            info.body["tls_client_certificate_bound_access_tokens"],
+            false
+        );
+
+        let (_fx, service) = open_fixture();
+        assert_metadata_error(register(&service, bound(json!(true))));
+        let info = register(&service, bound(json!(false))).unwrap();
+        assert_eq!(
+            info.body["tls_client_certificate_bound_access_tokens"],
+            false
+        );
+        let mut on = bound(json!(true));
+        on["client_id"] = json!(client_id(&info));
+        assert_metadata_error(update(&service, &client_id(&info), &token(&info), on));
+
+        // Turning it back on succeeds where client certificates are on.
+        let (_fx, service) = mtls_fixture();
+        let info = register(&service, bound(json!(false))).unwrap();
+        let mut on = bound(json!(true));
+        on["client_id"] = json!(client_id(&info));
+        let info = update(&service, &client_id(&info), &token(&info), on).unwrap();
+        assert_eq!(
+            info.body["tls_client_certificate_bound_access_tokens"],
+            true
+        );
+    }
+
+    #[test]
     fn fapi2_accepts_self_signed_tls_client_auth() {
         let (fx, service) = mtls_fixture();
         let info = register(

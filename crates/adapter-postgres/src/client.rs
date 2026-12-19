@@ -27,7 +27,8 @@ macro_rules! columns {
          authorization_details_types, dpop_bound_access_tokens, \
          require_pushed_authorization_requests, security_profile, \
          require_signed_request_object, response_modes, authorization_signed_response_alg, \
-         tls_client_auth_subject_kind, tls_client_auth_subject_value"
+         tls_client_auth_subject_kind, tls_client_auth_subject_value, \
+         tls_client_certificate_bound_access_tokens"
     };
 }
 
@@ -108,6 +109,10 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
     };
     Ok(Client::from_record(ClientRecord {
         dpop_bound_access_tokens: col(row, "dpop_bound_access_tokens")?,
+        tls_client_certificate_bound_access_tokens: col(
+            row,
+            "tls_client_certificate_bound_access_tokens",
+        )?,
         id: valid(ClientId::try_new(col(row, "id")?), "clients.id")?,
         name: valid(ClientName::try_new(col(row, "name")?), "clients.name")?,
         client_type: ClientType::from_str(&col::<String>(row, "client_type")?)
@@ -246,10 +251,10 @@ impl ClientRepository for PgUnitOfWork {
                  require_pushed_authorization_requests, security_profile, \
                  require_signed_request_object, response_modes, \
                  authorization_signed_response_alg, tls_client_auth_subject_kind, \
-                 tls_client_auth_subject_value) \
+                 tls_client_auth_subject_value, tls_client_certificate_bound_access_tokens) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
                  $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, \
-                 $33, $34, $35, $36, $37, $38, $39, $40, $41)",
+                 $33, $34, $35, $36, $37, $38, $39, $40, $41, $42)",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -292,6 +297,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.authorization_signed_response_alg.as_str())
             .bind(r.tls_client_auth_subject.as_ref().map(|s| s.kind()))
             .bind(r.tls_client_auth_subject.as_ref().map(|s| s.value()))
+            .bind(r.tls_client_certificate_bound_access_tokens)
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -322,7 +328,8 @@ impl ClientRepository for PgUnitOfWork {
                  response_modes = $37, \
                  authorization_signed_response_alg = $38, \
                  tls_client_auth_subject_kind = $39, \
-                 tls_client_auth_subject_value = $40 WHERE id = $1",
+                 tls_client_auth_subject_value = $40, \
+                 tls_client_certificate_bound_access_tokens = $41 WHERE id = $1",
             )
             .bind(r.id.as_inner())
             .bind(r.name.as_inner())
@@ -364,6 +371,7 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.authorization_signed_response_alg.as_str())
             .bind(r.tls_client_auth_subject.as_ref().map(|s| s.kind()))
             .bind(r.tls_client_auth_subject.as_ref().map(|s| s.value()))
+            .bind(r.tls_client_certificate_bound_access_tokens)
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;

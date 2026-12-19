@@ -84,6 +84,7 @@ fn insert_client(fx: &Fixture, id: &str, method: &str) {
     let id = ClientId::try_new(id.to_owned()).unwrap();
     let client = Client::register_dynamic(
         NewClient {
+            tls_client_certificate_bound_access_tokens: false,
             id,
             name: ClientName::try_new("Wallet".to_owned()).unwrap(),
             client_type: ClientType::Confidential,

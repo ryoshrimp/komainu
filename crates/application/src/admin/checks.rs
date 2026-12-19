@@ -183,6 +183,17 @@ pub(crate) fn check_keys(
     Ok(())
 }
 
+/// `tls_client_certificate_bound_access_tokens` needs `client_certificates` (RFC 8705 §3).
+pub(crate) fn check_certificate_bound(
+    config: &ApplicationConfig,
+    value: bool,
+) -> Result<(), AdminError> {
+    if value && !config.client_certificates {
+        return Err(AdminError::ClientCertificatesDisabled);
+    }
+    Ok(())
+}
+
 /// A `tls_client_auth_subject_dn` must be an RFC 4514 name.
 pub(crate) fn check_tls_client_auth_subject(
     subject: Option<&TlsClientAuthSubject>,

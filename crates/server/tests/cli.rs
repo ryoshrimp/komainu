@@ -21,6 +21,12 @@ async fn env() -> Env {
     Env { db, config }
 }
 
+async fn env_with_mtls() -> Env {
+    let env = env().await;
+    common::append_mtls(&env.config);
+    env
+}
+
 impl Env {
     fn run(&self, args: &[&str]) -> std::process::Output {
         common::run(&self.config, args, None)
@@ -640,6 +646,87 @@ async fn cli_dpop_bound_access_tokens_is_created_shown_and_updated() {
     let mut args = base.to_vec();
     args.extend_from_slice(&["--dpop-bound-access-tokens", "maybe"]);
     assert_eq!(env.run(&args).status.code(), Some(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_certificate_bound_access_tokens_need_client_certificates() {
+    let flag = ["--tls-client-certificate-bound-access-tokens", "true"];
+    // `proxy.client_cert` is off: creating or enabling it exits with 2.
+    let env = env().await;
+    let mut args = create_args("read");
+    args.extend(flag);
+    assert_eq!(env.run(&args).status.code(), Some(2));
+    let created = env.run(&create_args("read"));
+    let id = field(&common::stdout(&created), "client_id").to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "tls_client_certificate_bound_access_tokens"),
+        "false"
+    );
+    let out = env.run(&["client", "update", &id, flag[0], flag[1]]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+
+    // With it on, the value is created, shown and updated.
+    let env = env_with_mtls().await;
+    let mut args = create_args("read");
+    args.extend(flag);
+    args.extend(["--output", "json"]);
+    let created = env.run(&args);
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    let json: serde_json::Value = serde_json::from_str(&common::stdout(&created)).unwrap();
+    assert_eq!(json["tls_client_certificate_bound_access_tokens"], true);
+    let id = json["client_id"].as_str().unwrap().to_owned();
+    let shown = common::stdout(&env.run(&["client", "show", &id]));
+    assert_eq!(
+        field(&shown, "tls_client_certificate_bound_access_tokens"),
+        "true"
+    );
+    let kept = env.run(&["client", "update", &id, "--name", "renamed"]);
+    assert_eq!(
+        field(
+            &common::stdout(&kept),
+            "tls_client_certificate_bound_access_tokens"
+        ),
+        "true"
+    );
+    let off = env.run(&["client", "update", &id, flag[0], "false"]);
+    assert_eq!(off.status.code(), Some(0), "{off:?}");
+    assert_eq!(
+        field(
+            &common::stdout(&off),
+            "tls_client_certificate_bound_access_tokens"
+        ),
+        "false"
+    );
+
+    // fapi2 with tls_client_auth binds the certificate by default; both false exits with 2.
+    let fapi2 = |extra: &[&str]| {
+        let mut args = vec![
+            "client",
+            "create",
+            "--name",
+            "x",
+            "--security-profile",
+            "fapi2",
+            "--redirect-uri",
+            "https://c.example/cb",
+            "--auth-method",
+            "tls_client_auth",
+            "--tls-client-auth-san-dns",
+            "client.example.com",
+            "--output",
+            "json",
+        ];
+        args.extend_from_slice(extra);
+        env.run(&args)
+    };
+    let created = fapi2(&[]);
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    let json: serde_json::Value = serde_json::from_str(&common::stdout(&created)).unwrap();
+    assert_eq!(json["dpop_bound_access_tokens"], false);
+    assert_eq!(json["tls_client_certificate_bound_access_tokens"], true);
+    let out = fapi2(&[flag[0], "false"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

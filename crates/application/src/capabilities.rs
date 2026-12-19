@@ -36,6 +36,8 @@ pub const RESERVED_METADATA_MEMBERS: &[&str] = &[
     "code_challenge_methods_supported",
     "authorization_response_iss_parameter_supported",
     "dpop_signing_alg_values_supported",
+    "tls_client_certificate_bound_access_tokens",
+    "mtls_endpoint_aliases",
     "request_object_signing_alg_values_supported",
     "scopes_supported",
     "authorization_details_types_supported",

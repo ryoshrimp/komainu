@@ -314,6 +314,82 @@ async fn response_modes_and_authorization_signed_response_alg_round_trip() {
 }
 
 #[tokio::test]
+async fn a_token_bound_to_a_key_and_a_certificate_is_refused() {
+    let db = start().await;
+    seed_client(&db, "c1").await;
+    let jkt = Jkt::parse("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs").unwrap();
+    let x5t = X5tS256::of_der(b"certificate");
+    let mut uow = db.factory.begin().await.unwrap();
+    uow.grants()
+        .insert(&Grant::from_record(grant_record(1, "c1")))
+        .await
+        .unwrap();
+    uow.commit().await.unwrap();
+
+    let access = |n: u8, dpop_jkt: Option<Jkt>, x5t_s256: Option<X5tS256>| {
+        AccessToken::from_record(AccessTokenRecord {
+            dpop_jkt,
+            x5t_s256,
+            id: hash(n),
+            grant_id: gid(1),
+            client_id: cid("c1"),
+            subject: None,
+            scope: scope("read"),
+            audiences: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
+            issued_at: t(0),
+            expires_at: t(3600),
+            jti: None,
+        })
+    };
+    let refresh = |n: u8, dpop_jkt: Option<Jkt>, x5t_s256: Option<X5tS256>| {
+        RefreshToken::from_record(RefreshTokenRecord {
+            dpop_jkt,
+            x5t_s256,
+            instance_jkt: None,
+            id: hash(n),
+            grant_id: gid(1),
+            client_id: cid("c1"),
+            status: RefreshTokenStatus::Active,
+            issued_at: t(0),
+            expires_at: t(7200),
+        })
+    };
+    // One binding is stored.
+    let mut uow = db.factory.begin().await.unwrap();
+    uow.access_tokens()
+        .insert(&access(1, Some(jkt.clone()), None))
+        .await
+        .unwrap();
+    uow.access_tokens()
+        .insert(&access(2, None, Some(x5t.clone())))
+        .await
+        .unwrap();
+    uow.refresh_tokens()
+        .insert(&refresh(3, None, Some(x5t.clone())))
+        .await
+        .unwrap();
+    uow.commit().await.unwrap();
+
+    // Both are not: the CHECK fails in each table.
+    let mut uow = db.factory.begin().await.unwrap();
+    assert!(
+        uow.access_tokens()
+            .insert(&access(4, Some(jkt.clone()), Some(x5t.clone())))
+            .await
+            .is_err()
+    );
+    drop(uow);
+    let mut uow = db.factory.begin().await.unwrap();
+    assert!(
+        uow.refresh_tokens()
+            .insert(&refresh(5, Some(jkt), Some(x5t)))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn tls_client_auth_subject_is_stored_and_defaults_to_none() {
     let db = start().await;
     seed_client(&db, "plain").await;
@@ -605,6 +681,7 @@ async fn tokens_are_stored_hashed_only() {
         .register_client(
             &ctx(),
             RegisterClient {
+                tls_client_certificate_bound_access_tokens: false,
                 client_id: None,
                 authorization_details_types: Vec::new(),
                 name: ClientName::try_new("App".to_owned()).unwrap(),

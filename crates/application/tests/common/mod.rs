@@ -96,6 +96,7 @@ pub fn grants(list: &[GrantType]) -> BTreeSet<GrantType> {
 /// Registration input of a confidential client using `client_secret_basic`.
 pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
     RegisterClient {
+        tls_client_certificate_bound_access_tokens: false,
         client_id: None,
         authorization_details_types: Vec::new(),
         name: ClientName::try_new("Example App".to_owned()).unwrap(),
@@ -197,6 +198,7 @@ fn insert_dynamic(
     let id = ClientId::try_new(id.to_owned()).unwrap();
     let client = Client::register_dynamic(
         NewClient {
+            tls_client_certificate_bound_access_tokens: false,
             id: id.clone(),
             name: ClientName::try_new("Dynamic App".to_owned()).unwrap(),
             client_type: template.client_type,

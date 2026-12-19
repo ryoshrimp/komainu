@@ -61,6 +61,8 @@ pub struct RegisterClient {
     pub introspection_resources: Vec<ResourceUri>,
     /// RFC 9449 `dpop_bound_access_tokens`.
     pub dpop_bound_access_tokens: bool,
+    /// RFC 8705 `tls_client_certificate_bound_access_tokens`.
+    pub tls_client_certificate_bound_access_tokens: bool,
     /// The client must push its authorization requests to `/par` (RFC 9126).
     pub require_pushed_authorization_requests: bool,
     /// FAPI mode. Not normalized here: the caller fills in the profile's values.
@@ -103,6 +105,7 @@ pub struct ClientView {
     pub introspection_encryption: Option<JweSettings>,
     pub introspection_resources: Vec<ResourceUri>,
     pub dpop_bound_access_tokens: bool,
+    pub tls_client_certificate_bound_access_tokens: bool,
     pub require_pushed_authorization_requests: bool,
     pub security_profile: Option<SecurityProfile>,
     pub require_signed_request_object: bool,
@@ -149,6 +152,8 @@ impl ClientView {
             introspection_encryption: client.introspection_encryption(),
             introspection_resources: client.introspection_resources().to_vec(),
             dpop_bound_access_tokens: client.dpop_bound_access_tokens(),
+            tls_client_certificate_bound_access_tokens: client
+                .tls_client_certificate_bound_access_tokens(),
             require_pushed_authorization_requests: client.require_pushed_authorization_requests(),
             security_profile: client.security_profile(),
             require_signed_request_object: client.require_signed_request_object(),
@@ -467,6 +472,10 @@ impl AdminService {
             input.introspection_encryption,
         )?;
         checks::check_tls_client_auth_subject(input.tls_client_auth_subject.as_ref())?;
+        checks::check_certificate_bound(
+            &deps.config,
+            input.tls_client_certificate_bound_access_tokens,
+        )?;
         let secret = matches!(
             input.auth_method,
             TokenEndpointAuthMethod::ClientSecretBasic | TokenEndpointAuthMethod::ClientSecretPost
@@ -501,6 +510,8 @@ impl AdminService {
                 introspection_encryption: input.introspection_encryption,
                 introspection_resources: input.introspection_resources,
                 dpop_bound_access_tokens: input.dpop_bound_access_tokens,
+                tls_client_certificate_bound_access_tokens: input
+                    .tls_client_certificate_bound_access_tokens,
                 require_pushed_authorization_requests: input.require_pushed_authorization_requests,
                 security_profile: input.security_profile,
                 require_signed_request_object: input.require_signed_request_object,
@@ -554,7 +565,15 @@ impl AdminService {
             || update.auth_method.is_some()
             || matches!(update.introspection_encryption, Some(Some(_)));
         let checks_subject = update.tls_client_auth_subject.is_some();
+        let was_certificate_bound = client.tls_client_certificate_bound_access_tokens();
         client.update(update, deps.clock.now())?;
+        // A client that is already bound stays editable while client certificates are off.
+        if !was_certificate_bound {
+            checks::check_certificate_bound(
+                &deps.config,
+                client.tls_client_certificate_bound_access_tokens(),
+            )?;
+        }
         if rechecks_keys {
             checks::check_keys(
                 deps,

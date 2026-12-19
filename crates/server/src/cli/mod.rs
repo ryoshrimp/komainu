@@ -101,6 +101,7 @@ fn admin_exit(error: AdminError) -> Exit {
         | AdminError::UnsupportedAuthorizationDetailsType(_)
         | AdminError::PublicClientsDisabled
         | AdminError::AuthMethodDisabled(_)
+        | AdminError::ClientCertificatesDisabled
         | AdminError::GrantTypeDisabled(_)
         | AdminError::InvalidJwks(_)
         | AdminError::AccessTokenAlgorithmNotEnabled(_)

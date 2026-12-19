@@ -61,6 +61,7 @@ async fn app() -> (Router, String, String) {
         .register_client(
             &ctx,
             RegisterClient {
+                tls_client_certificate_bound_access_tokens: false,
                 client_id: None,
                 authorization_details_types: Vec::new(),
                 name: ClientName::try_new("Example".to_owned()).unwrap(),

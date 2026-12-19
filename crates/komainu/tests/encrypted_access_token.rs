@@ -70,6 +70,7 @@ async fn the_resource_server_accepts_the_encrypted_token_it_was_issued() {
         .register_client(
             &ctx(),
             RegisterClient {
+                tls_client_certificate_bound_access_tokens: false,
                 client_id: None,
                 authorization_details_types: Vec::new(),
                 name: ClientName::try_new("Example".to_owned()).unwrap(),

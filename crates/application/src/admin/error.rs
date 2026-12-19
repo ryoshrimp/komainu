@@ -24,6 +24,12 @@ pub enum AdminError {
     /// The client's `grant_types` has one in `ApplicationConfig::disabled_grant_types`.
     #[error("grant type is disabled: {}", .0.as_str())]
     GrantTypeDisabled(GrantType),
+    /// `tls_client_certificate_bound_access_tokens` is `true` while
+    /// `ApplicationConfig::client_certificates` is off.
+    #[error(
+        "tls_client_certificate_bound_access_tokens needs client certificates, which are disabled"
+    )]
+    ClientCertificatesDisabled,
     /// `jwks` is not a usable JWK Set (parse failure, private key, or not 1 to 10 keys).
     #[error("invalid jwks: {0}")]
     InvalidJwks(String),

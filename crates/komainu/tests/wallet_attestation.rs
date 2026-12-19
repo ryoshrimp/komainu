@@ -112,6 +112,7 @@ async fn register_wallet(komainu: &Komainu, method: TokenEndpointAuthMethod) {
                 client_certificate: None,
             },
             RegisterClient {
+                tls_client_certificate_bound_access_tokens: false,
                 client_id: Some(ClientId::try_new(WALLET.to_owned()).unwrap()),
                 name: ClientName::try_new("Wallet".to_owned()).unwrap(),
                 client_type: ClientType::Confidential,

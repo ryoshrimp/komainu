@@ -426,6 +426,7 @@ mod tests {
     fn client(keys: &ClientKeys) -> Client {
         Client::register(
             NewClient {
+                tls_client_certificate_bound_access_tokens: false,
                 id: komainu_domain::ClientId::try_new("c1".to_owned()).unwrap(),
                 name: ClientName::try_new("App".to_owned()).unwrap(),
                 client_type: ClientType::Confidential,
