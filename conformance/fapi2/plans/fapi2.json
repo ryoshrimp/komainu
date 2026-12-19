@@ -1,17 +1,17 @@
 {
   "alias": "komainu-fapi2",
-  "description": "komainu FAPI 2.0 Security Profile (private_key_jwt, DPoP, plain OAuth)",
+  "description": "komainu FAPI 2.0 @profile_name@ (private_key_jwt, DPoP, plain OAuth)",
   "server": {
     "discoveryUrl": "https://komainu.test/.well-known/oauth-authorization-server"
   },
   "client": {
-    "client_id": "komainu-fapi2-1",
+    "client_id": "@client_prefix@-1",
     "scope": "fapi",
     "jwks": { "keys": [ @client1_jwk@ ] },
     "dpop_signing_alg": "ES256"
   },
   "client2": {
-    "client_id": "komainu-fapi2-2",
+    "client_id": "@client_prefix@-2",
     "scope": "fapi",
     "jwks": { "keys": [ @client2_jwk@ ] },
     "dpop_signing_alg": "ES256"
