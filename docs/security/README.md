@@ -42,6 +42,7 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | OpenID4VC High Assurance Interoperability Profile 1.0 (HAIP) | [haip.md](haip.md) | Credential issuer and authorization server | #203 |
 | JWT Secured Authorization Response Mode (JARM) | [jarm.md](jarm.md) | Authorization server | — |
 | FAPI 2.0 Security Profile | [fapi2-security-profile.md](fapi2-security-profile.md) | Authorization server | #137 |
+| FAPI 2.0 Message Signing | [fapi2-message-signing.md](fapi2-message-signing.md) | Authorization server | #137 |
 | ISO/IEC 18013-5, mdoc (issuer side) | [iso18013-5.md](iso18013-5.md) | Issuer | — |
 
 Not covered: the JOSE specifications (RFC 7515 to RFC 7519) and the JWT BCP (RFC 8725), which

@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- FAPI 2.0 Message Signing checklist ([docs/security/fapi2-message-signing.md](docs/security/fapi2-message-signing.md);
+  #41). It lists the requirements for signed authorization requests (JAR), signed authorization
+  responses (JARM) and signed introspection responses (RFC 9701), with the status of each. The
+  FAPI sections of the RFC 9101, JARM and RFC 9701 checklists now refer to it.
 - HTTP Message Signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421), with the
   `Content-Digest` field of [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530); #41).
   `komainu-resource-server` has a feature `http-signatures` with the module `http_signatures`:
