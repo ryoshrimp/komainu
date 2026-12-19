@@ -1,6 +1,6 @@
 # 証明書に結び付いたアクセストークン（RFC 8705 §3）設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-19
 - 関連: [#40](https://github.com/ryoshrimp/komainu/issues/40)（FAPI 2.0 Security Profile）、[mTLS クライアント認証の設計書](../mtls/README.md)（証明書の受け取りと §2 の認証）、[信頼するプロキシの設計書 §6](../trusted-proxies/README.md#6-クライアント証明書の受け取り決定実装は次の-pr)、[FAPI モードの設計書](../fapi2-mode/README.md)、[トークンの設計 §4.11](../../tokens/README.md#411-dpoprfc-9449)（DPoP）、[リソースサーバーの設計 §4.12](../../resource-server/README.md#412-dpop)、[RFC 8705](https://www.rfc-editor.org/rfc/rfc8705)、[RFC 9440](https://www.rfc-editor.org/rfc/rfc9440)、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html)
 

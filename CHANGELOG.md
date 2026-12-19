@@ -41,9 +41,32 @@ a breaking change bumps the minor version.
   `komainu client create --auth-method tls_client_auth` and one of `--tls-client-auth-subject-dn`,
   `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and
   `--tls-client-auth-san-email`, or with the members of the same names in Dynamic Client
-  Registration. A FAPI client (`security_profile = "fapi2"`) may use either method. Certificate-bound
-  access tokens (§3) are not supported yet. The PostgreSQL schema needs migration 0033 (run
-  `komainu migrate`). The checklist is [docs/security/rfc8705.md](docs/security/rfc8705.md).
+  Registration. A FAPI client (`security_profile = "fapi2"`) may use either method. The PostgreSQL
+  schema needs migration 0033 (run `komainu migrate`). The checklist is
+  [docs/security/rfc8705.md](docs/security/rfc8705.md).
+- Certificate-bound access tokens ([RFC 8705](https://www.rfc-editor.org/rfc/rfc8705) §3; #40). A
+  client that uses `tls_client_auth` or `self_signed_tls_client_auth`, or has the new attribute
+  `tls_client_certificate_bound_access_tokens`, gets access tokens with `cnf` `x5t#S256` when it
+  sends a client certificate; `token_type` stays `Bearer`. Set the attribute with
+  `komainu client create` or `client update --tls-client-certificate-bound-access-tokens`, with
+  the member of the same name in Dynamic Client Registration, or in a Client ID Metadata Document;
+  it needs `[proxy] client_cert = true` (a Client ID Metadata Document is read as if it did not
+  have the member while `client_cert` is off). A client with the attribute must send a certificate
+  or a DPoP proof, and a DPoP proof wins when a request has both. Introspection returns `cnf`
+  and `token_type`. The refresh token of a public client is bound to the certificate too. The
+  metadata has `tls_client_certificate_bound_access_tokens` while `client_cert` is on, and
+  `mtls_endpoint_aliases` when `[proxy] mtls_base_url` is set; a DPoP proof and a client assertion
+  (not of a FAPI client) may name the alias URL. A FAPI client needs `dpop_bound_access_tokens` or
+  the new attribute. The PostgreSQL schema needs migration 0034 (run `komainu migrate`). The
+  checklist is [docs/security/rfc8705.md](docs/security/rfc8705.md).
+- `komainu-resource-server` has a feature `mtls`. `BearerConfig::with_mtls(MtlsConfig)` makes
+  `BearerLayer` accept a certificate-bound token when the `Client-Cert` header (RFC 9440) that a
+  trusted proxy sends holds the certificate of the token. `MtlsConfig::new(MtlsMode,
+  trusted_proxies)` takes the addresses of the proxies; `MtlsMode::Required` refuses a Bearer
+  token without `cnf`. The layer removes `Client-Cert` and `Client-Cert-Chain` from a request of any
+  other peer, so the service must run with `into_make_service_with_connect_info`.
+  `ProtectedResourceMetadata` publishes `tls_client_certificate_bound_access_tokens`. Without
+  `with_mtls`, a token with `x5t#S256` is still refused.
 - `conformance/fapi2/`: a script that runs the OpenID Foundation
   `fapi2-security-profile-final-test-plan` (`plain_oauth`, `private_key_jwt`, DPoP) and
   `fapi2-message-signing-final-test-plan` (the same variants, with JAR and JARM) against
@@ -65,11 +88,13 @@ a breaking change bumps the minor version.
 - FAPI mode (#40, #266, #267, #268): a client with `security_profile = "fapi2"` gets the constraints
   of the FAPI 2.0 Security Profile. Set it with `komainu client create --security-profile fapi2`,
   with the `security_profile` member of Dynamic Client Registration, or in a Client ID Metadata
-  Document. The client is confidential and authenticates with `private_key_jwt`; it has
-  `dpop_bound_access_tokens` and `require_pushed_authorization_requests`; its access tokens and
-  introspection responses are signed with `ES256`; an authorization code lives 60 seconds at most
-  and a `request_uri` 599 seconds at most; the `iat` window of a DPoP proof is held within 10 to
-  60 seconds; the `aud` of a client assertion is the issuer string only; `/par` requires
+  Document. The client is confidential and authenticates with `private_key_jwt`,
+  `tls_client_auth` or `self_signed_tls_client_auth`; it has `dpop_bound_access_tokens` or
+  `tls_client_certificate_bound_access_tokens` (or both, with any method; the default is DPoP, and
+  the certificate for a mutual TLS method) and `require_pushed_authorization_requests`; its access
+  tokens and introspection responses are signed with `ES256`; an authorization code lives 60
+  seconds at most and a `request_uri` 599 seconds at most; the `iat` window of a DPoP proof is held
+  within 10 to 60 seconds; the `aud` of a client assertion is the issuer string only; `/par` requires
   `redirect_uri`; and every JWS (client assertion, `jwt-bearer` assertion, DPoP proof, software
   statement) must be `ES256`. A registration that sets another value is refused. The profile can be
   removed with `komainu client update --security-profile none`, but not by DCR, and not from a
@@ -129,6 +154,14 @@ a breaking change bumps the minor version.
   (`komainu_application`). A struct literal must set them. `AuthorizeError::ResponseSigning` and
   `AdminError::AuthorizationResponseAlgorithmNotEnabled` are new variants, which break code that
   matches these enums exhaustively.
+- Breaking (new fields): `NewClient`, `ClientRecord` and `ClientUpdate`
+  (`tls_client_certificate_bound_access_tokens`), `AccessTokenRecord` and `RefreshTokenRecord`
+  (`x5t_s256`) (`komainu_domain`), and `RegisterClient`, `ClientView`, `AccessTokenInfo` and
+  `IntrospectedToken` (`komainu_application`; the last two have `x5t_s256`). A struct literal must
+  set them. `AdminError::ClientCertificatesDisabled` is a new variant, which breaks code that
+  matches the enum exhaustively. `ServerCapabilities`, `ApplicationConfig`,
+  `AuthorizationServerMetadata` and `HttpConfigError` are `#[non_exhaustive]` and get new members
+  without a break. A custom store must keep the new fields.
 - `conformance/vci/`: the files shared with `conformance/fapi2/` (`versions.env`,
   `Dockerfile.runtime`, `lib/render.py`, `lib/jwk.py`, `lib/conditions.py`) moved to
   `conformance/common/`. `lib/jwk.py` prints the public key only when `JWK_PUBLIC=1` is set.

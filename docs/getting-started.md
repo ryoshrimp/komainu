@@ -427,7 +427,10 @@ komainu client create --name bank-app \
 Without other options, the client:
 
 - is confidential and authenticates with `private_key_jwt` (`--auth-method`);
-- gets DPoP-bound access tokens (`--dpop-bound-access-tokens`) and must push its authorization
+- gets DPoP-bound access tokens (`--dpop-bound-access-tokens`), or, with `tls_client_auth` or
+  `self_signed_tls_client_auth`, access tokens bound to its client certificate
+  (`--tls-client-certificate-bound-access-tokens`, needs `proxy.client_cert`; see
+  [Operations notes](#operations-notes)), and must push its authorization
   requests to `/par` (`--require-pushed-authorization-requests`), and `/par` requires its
   `redirect_uri`;
 - has access tokens and introspection responses signed with `ES256` (`--access-token-signing-alg`
@@ -439,7 +442,12 @@ Without other options, the client:
   for every JWS it sends (client assertion, `jwt-bearer` assertion, DPoP proof, software statement).
 
 A value that breaks one of these (`--auth-method client_secret_basic`, `--type public`,
-`--dpop-bound-access-tokens false`, `--access-token-signing-alg RS256`) is refused with exit code 2.
+`--dpop-bound-access-tokens false` for a `private_key_jwt` client, `--access-token-signing-alg RS256`)
+is refused with exit code 2. A FAPI client must have `--dpop-bound-access-tokens` or
+`--tls-client-certificate-bound-access-tokens`, or both. At `create`, giving one of them fills the
+other (`--tls-client-certificate-bound-access-tokens true` alone gives `dpop_bound_access_tokens`
+`false`). `client update` keeps an omitted value, so to move a DPoP client to certificate-bound
+tokens, pass `--tls-client-certificate-bound-access-tokens true --dpop-bound-access-tokens false`.
 To add the profile to a client that exists, run
 `komainu client update <client_id> --security-profile fapi2`; it fills the omitted values and fails
 when the client uses an authentication method other than `private_key_jwt`, `tls_client_auth` and
@@ -759,8 +767,26 @@ see the [checklist](security/rfc10017.md)).
   --tls-client-auth-san-dns client.example.com` (one of `--tls-client-auth-subject-dn`,
   `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and
   `--tls-client-auth-san-email`), or with `--auth-method self_signed_tls_client_auth` and a
-  `--jwks-file` or `--jwks-uri` whose keys have an `x5c` certificate. Certificate-bound access
-  tokens are not supported yet. See [docs/security/rfc8705.md](security/rfc8705.md).
+  `--jwks-file` or `--jwks-uri` whose keys have an `x5c` certificate. See
+  [docs/security/rfc8705.md](security/rfc8705.md).
+- Certificate-bound access tokens (RFC 8705 §3): the access token gets `cnf` with `x5t#S256`, the
+  SHA-256 of the client certificate, and `token_type` stays `Bearer`. A client with
+  `tls_client_auth` or `self_signed_tls_client_auth` gets them without further setup. Any other
+  client gets them with `--tls-client-certificate-bound-access-tokens true` (also in `client
+  update`; needs `proxy.client_cert`): it must then send a certificate or a DPoP proof, or `/token`
+  answers `400 invalid_request`. A DPoP proof wins when a request has both. The refresh token of a
+  public client is bound to the certificate too, so a client that changes its certificate
+  authorizes again. The resource server checks the binding: `komainu-resource-server` with feature
+  `mtls` and `BearerConfig::with_mtls` compares the `Client-Cert` of a trusted proxy with `cnf`. The
+  proxy in front of the resource server must delete or overwrite any `Client-Cert` and
+  `Client-Cert-Chain` that comes from the outside, and the service must run with
+  `into_make_service_with_connect_info`. See the
+  [README of komainu-resource-server](../crates/resource-server/README.md#certificate-bound-tokens).
+- `proxy.mtls_base_url` (optional) is the base URL of a host where the proxy asks for a client
+  certificate, such as `https://mtls.auth.example.com`. The metadata then lists it in
+  `mtls_endpoint_aliases` (RFC 8705 §5). Use it when the host of `/authorize` should not ask for a
+  certificate: a browser may show a certificate picker there. It needs `proxy.client_cert` and must
+  differ from `server.public_base_url`.
 - In production, set `server.public_base_url` to an `https` URL, keep `session.cookie_secure = true`,
   and terminate TLS in a reverse proxy.
 

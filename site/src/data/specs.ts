@@ -240,11 +240,11 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'OAuth 2.0 leaves many choices open, and some of them are unsafe for APIs that guard money or personal data. This profile closes them: authorization requests go through PAR, PKCE is mandatory, tokens are bound to the sender, and clients authenticate with an asymmetric key instead of a shared secret.',
-            'komainu has a checklist of the requirements that concern an authorization server, with the status of each. Most are met as shipped; the others are met by registering the client and by server settings. A client with security_profile = "fapi2" (FAPI mode) gets the constraints on the client and the lifetimes at once, and a registration that breaks one is refused. Mutual TLS is supported for client authentication, but certificate-bound tokens are not there yet.',
+            'komainu has a checklist of the requirements that concern an authorization server, with the status of each. Most are met as shipped; the others are met by registering the client and by server settings. A client with security_profile = "fapi2" (FAPI mode) gets the constraints on the client and the lifetimes at once, and a registration that breaks one is refused. Tokens are bound to the sender with DPoP or with a TLS client certificate (mutual TLS, which also works for client authentication). The conformance test plan has not been run with the mutual TLS variant yet.',
           ],
           ja: [
             'OAuth 2.0 は選択の余地が多く残っており、お金や個人情報を守る API にとっては安全でない選び方もあります。このプロファイルはそれを絞ります。認可リクエストは PAR で送り、PKCE を必須にし、トークンには送信者制約をかけ、クライアントは共有シークレットではなく非対称鍵で認証します。',
-            'komainu には、認可サーバーに関わる要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。多くの要件はそのままで満たし、残りはクライアントの登録とサーバーの設定で満たせます。security_profile = "fapi2" を持つクライアント（FAPI モード）には、クライアントに関する制約と有効期間の上限が一度に適用され、1 つでも破る登録は拒まれます。mTLS はクライアント認証に対応していますが、証明書に結び付いたトークンにはまだ対応していません。',
+            'komainu には、認可サーバーに関わる要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。多くの要件はそのままで満たし、残りはクライアントの登録とサーバーの設定で満たせます。security_profile = "fapi2" を持つクライアント（FAPI モード）には、クライアントに関する制約と有効期間の上限が一度に適用され、1 つでも破る登録は拒まれます。トークンの送信者制約は、DPoP と、TLS クライアント証明書（mTLS。クライアント認証にも使えます）のどちらでもかけられます。適合テストの mTLS 版はまだ実行していません。',
           ],
         },
         related: ['rfc9700', 'rfc9126', 'rfc9449', 'haip'],
@@ -410,11 +410,11 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'A bearer token works for anyone who holds it, so a stolen token is as good as the real one. A sender-constrained token is tied to a key instead: the token carries a "cnf" (confirmation) claim that names the key, and the holder has to prove that it owns the key each time it uses the token. This spec defines the claim. It can hold the key itself, or a thumbprint of it.',
-            'In komainu, the komainu-jose crate has types for the cnf claim, and the komainu-resource-server crate reads cnf from JWT access tokens and introspection responses. The authorization server puts cnf with jkt (the thumbprint of the key) into a DPoP-bound access token and into its introspection response, and issues no other cnf member. A resource server that uses BearerLayer with the DPoP mode checks the proof against cnf.jkt. A token that has cnf is not a Bearer token, so BearerLayer answers 401 when it is sent as one.',
+            'In komainu, the komainu-jose crate has types for the cnf claim, and the komainu-resource-server crate reads cnf from JWT access tokens and introspection responses. The authorization server puts cnf with jkt (the thumbprint of the key) into a DPoP-bound access token, and cnf with x5t#S256 (the SHA-256 of a TLS client certificate, RFC 8705) into a certificate-bound one, and into the introspection response of either. It issues no other cnf member. A resource server that uses BearerLayer with the DPoP mode checks the proof against cnf.jkt. With the mtls feature (BearerConfig::with_mtls), BearerLayer accepts a token with x5t#S256 as a Bearer token when the Client-Cert header of a trusted proxy holds the same certificate. Without it, a token that has cnf is not a Bearer token, so BearerLayer answers 401 when it is sent as one. A token with another cnf, such as jkt, is refused as a Bearer token whether or not with_mtls is set.',
           ],
           ja: [
             'Bearer トークンは、持っていれば誰でも使えるため、盗まれたトークンは本物と同じように使われてしまいます。送信者制約付きトークンは、代わりに鍵に結び付けられます。トークンに鍵を示す cnf（confirmation）クレームを含め、保持者はトークンを使うたびに、その鍵を持っていることを証明します。この仕様は、そのクレームを定義しています。クレームには、鍵そのものか、鍵のサムプリントを入れられます。',
-            'komainu では、komainu-jose クレートが cnf クレームの型を提供し、komainu-resource-server クレートが JWT アクセストークンとイントロスペクションのレスポンスから cnf を読み取ります。認可サーバーは、DPoP に結び付けたアクセストークンとそのイントロスペクションのレスポンスに、jkt（鍵のサムプリント）を持つ cnf を入れます。ほかの cnf のメンバーは発行しません。BearerLayer の DPoP モードを使うリソースサーバーは、Proof を cnf.jkt と照らして検証します。cnf を持つトークンは Bearer トークンではないため、Bearer として送られると BearerLayer は 401 を返します。',
+            'komainu では、komainu-jose クレートが cnf クレームの型を提供し、komainu-resource-server クレートが JWT アクセストークンとイントロスペクションのレスポンスから cnf を読み取ります。認可サーバーは、DPoP に結び付けたアクセストークンには jkt（鍵のサムプリント）を持つ cnf を、証明書に結び付けたアクセストークン（RFC 8705）には x5t#S256（TLS クライアント証明書の SHA-256）を持つ cnf を入れ、イントロスペクションのレスポンスにも同じものを入れます。ほかの cnf のメンバーは発行しません。BearerLayer の DPoP モードを使うリソースサーバーは、Proof を cnf.jkt と照らして検証します。feature mtls（BearerConfig::with_mtls）を使うと、信頼するプロキシの Client-Cert ヘッダーが同じ証明書を持っているとき、BearerLayer は x5t#S256 のトークンを Bearer として受け付けます。使わないときは、cnf を持つトークンは Bearer トークンではないため、Bearer として送られると BearerLayer は 401 を返します。jkt など、ほかの cnf を持つトークンは、with_mtls の有無によらず Bearer としては 401 になります。',
           ],
         },
         vc: true,
@@ -520,17 +520,17 @@ export const specGroups: SpecGroup[] = [
         urls: [rfc(8705)],
         title: { en: 'Mutual-TLS Client Authentication', ja: 'Mutual-TLS Client Authentication' },
         summary: {
-          en: 'A client proves who it is with a TLS client certificate. Certificate-bound tokens are not supported yet.',
-          ja: 'クライアントが、TLS クライアント証明書で認証します。証明書に結び付いたトークンにはまだ対応していません。',
+          en: 'A client proves who it is with a TLS client certificate, and access tokens can be bound to that certificate.',
+          ja: 'クライアントが、TLS クライアント証明書で認証します。アクセストークンをその証明書に結び付けることもできます。',
         },
         plain: {
           en: [
             'In mutual TLS, the client shows a certificate during the TLS handshake, and the server tells from that certificate which client it is. The spec has two ways. In the PKI way, the certificate is issued by a CA that the server trusts, and its subject name is the one registered for the client. In the self-signed way, the client registers its own certificates and the server checks that the one it shows is among them.',
-            'komainu supports both ways for client authentication (tls_client_auth and self_signed_tls_client_auth). It does not terminate TLS: a reverse proxy that you trust asks for the certificate and passes it on in the Client-Cert header (RFC 9440), and you list the CAs of the PKI way in the configuration. komainu does not check whether a certificate is revoked. Access tokens bound to a certificate (section 3 of the spec) are not supported yet.',
+            'komainu supports both ways for client authentication (tls_client_auth and self_signed_tls_client_auth). It does not terminate TLS: a reverse proxy that you trust asks for the certificate and passes it on in the Client-Cert header (RFC 9440), and you list the CAs of the PKI way in the configuration. komainu does not check whether a certificate is revoked. It also supports access tokens bound to a certificate (section 3 of the spec): the token carries the SHA-256 of the certificate, and a resource server that checks it (komainu-resource-server does, with its mtls feature) accepts the token only from a client that shows the same certificate. A stolen token is of no use without the private key of that certificate.',
           ],
           ja: [
             'mTLS では、クライアントが TLS のハンドシェイクで証明書を示し、サーバーはその証明書から正しいクライアントであることを確かめます。仕様には 2 つの方式があります。PKI 方式では、サーバーが信頼する CA が証明書を発行し、その証明書のサブジェクト名がクライアントに登録した名前と一致することを確かめます。自己署名方式では、クライアントが自分の証明書を登録しておき、示された証明書がその中にあることを確かめます。',
-            'komainu はクライアント認証について両方の方式（tls_client_auth と self_signed_tls_client_auth）に対応しています。TLS は終端せず、信頼するリバースプロキシが証明書を求め、Client-Cert ヘッダー（RFC 9440）で渡します。PKI 方式の CA は設定に書きます。証明書の失効は確認しません。証明書に結び付けたアクセストークン（仕様の第 3 節）にはまだ対応していません。',
+            'komainu はクライアント認証について両方の方式（tls_client_auth と self_signed_tls_client_auth）に対応しています。TLS は終端せず、信頼するリバースプロキシが証明書を求め、Client-Cert ヘッダー（RFC 9440）で渡します。PKI 方式の CA は設定に書きます。証明書の失効は確認しません。証明書に結び付けたアクセストークン（仕様の第 3 節）にも対応しています。トークンには証明書の SHA-256 が入り、それを確かめるリソースサーバー（komainu-resource-server は mtls フィーチャーで確かめます）は、同じ証明書を示すクライアントからのトークンだけを受け付けます。盗まれたトークンは、その証明書の秘密鍵がなければ使えません。',
           ],
         },
         related: ['rfc7523', 'fapi2-security-profile', 'rfc9449'],

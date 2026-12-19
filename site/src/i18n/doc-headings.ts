@@ -66,6 +66,7 @@ const ja: Record<string, string> = {
   // docs/security/rfc8705.md
   'Receiving the certificate': '証明書の受け取り',
   'Certificate checks': '証明書の検査',
+  'Certificate-bound access tokens': '証明書に結び付いたアクセストークン',
   HAIP: 'HAIP',
 
   // docs/security/mcp-authorization.md
@@ -120,6 +121,7 @@ const ja: Record<string, string> = {
   'Not read: §3.3 and §3.4': '読まない項目: §3.3 と §3.4',
   'Audience (§4)': 'audience（§4）',
   'A token with cnf is not a Bearer token': 'cnf を持つトークンは Bearer トークンではない',
+  'A certificate-bound token with with_mtls': 'with_mtls による証明書に結び付いたトークン',
   'Issuing cnf': 'cnf の発行',
   'The form of the URI (§3)': 'URI の形（§3）',
   'SHA-256 (§5)': 'SHA-256（§5）',
