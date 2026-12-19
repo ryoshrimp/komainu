@@ -59,6 +59,7 @@ jobs:
       - run: cargo clippy -p komainu-resource-server --all-targets -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features jwt -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features introspection -- -D warnings
+      - run: cargo clippy -p komainu-resource-server --all-targets --features mtls -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --all-features -- -D warnings
       - run: cargo clippy -p komainu-vci --all-targets -- -D warnings
       - run: cargo clippy -p komainu --all-targets --features vci -- -D warnings
@@ -72,6 +73,10 @@ jobs:
         run: |
           deps=$(cargo tree -p komainu-resource-server -e normal --prefix none --features introspection)
           if grep -E '^komainu-jose ' <<<"$deps"; then exit 1; fi
+      - name: komainu-resource-server with mtls depends on neither reqwest nor komainu-jose
+        run: |
+          deps=$(cargo tree -p komainu-resource-server -e normal --prefix none --features mtls)
+          if grep -E '^(reqwest|komainu-jose) ' <<<"$deps"; then exit 1; fi
       - name: komainu-vci depends on no komainu crate other than komainu-jose and komainu-sd-jwt, and not on reqwest, sqlx, axum or qrcode
         run: |
           set -o pipefail
@@ -145,6 +150,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p komainu --no-default-features --features http,std --test builder
       - run: cargo test -p komainu-resource-server
+      - run: cargo test -p komainu-resource-server --features mtls
       - run: cargo test -p komainu-resource-server --all-features
       - run: cargo test -p komainu-vci
       - run: cargo test -p komainu-vci --all-features

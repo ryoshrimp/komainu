@@ -43,7 +43,9 @@ pub struct VerifiedToken {
     /// for an expired token.
     pub expires_at: OffsetDateTime,
     /// The sender constraint (the `cnf` claim). `None` for a Bearer token.
-    /// [`BearerLayer`](crate::BearerLayer) answers `401 invalid_token` to a token that has one.
+    /// [`BearerLayer`](crate::BearerLayer) answers `401 invalid_token` to a token that has one,
+    /// unless `BearerConfig::with_mtls` (feature `mtls`) is set and this is
+    /// [`Confirmation::X5tS256`] of the certificate that the trusted proxy forwarded.
     pub confirmation: Option<Confirmation>,
     /// The `authorization_details` of the token (RFC 9396), in the order the authorization
     /// server gave them. Empty when the token has none.

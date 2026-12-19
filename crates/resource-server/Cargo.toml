@@ -17,6 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 jwt = ["dep:komainu-jose", "dep:reqwest"]
 introspection = ["dep:reqwest"]
 dpop = ["dep:komainu-jose"]
+mtls = ["dep:base64", "dep:ipnet", "dep:sfv", "dep:sha2"]
 http-signatures = ["dep:komainu-jose", "dep:reqwest", "dep:sfv", "dep:sha2"]
 
 [dependencies]
@@ -35,6 +36,8 @@ serde_json.workspace = true
 komainu-jose = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 sfv = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
+ipnet = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -64,6 +67,10 @@ name = "layer"
 
 [[test]]
 name = "metadata"
+
+[[test]]
+name = "mtls"
+required-features = ["mtls"]
 
 [[test]]
 name = "dpop"
