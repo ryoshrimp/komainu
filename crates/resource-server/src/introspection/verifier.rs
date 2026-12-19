@@ -7,6 +7,10 @@ use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use super::endpoint::EndpointResolver;
 use super::error::{BuildError, IntrospectionError, from_fetch};
 use super::response::{Parsed, parse_response, to_verified};
+#[cfg(feature = "introspection-jwt")]
+use super::signed::{Request, Signed, SignedResponse};
+#[cfg(feature = "introspection-jwt")]
+use crate::keys::StoreSettings;
 use crate::remote;
 use crate::server_url::{ServerUrlKind, authorization_server_metadata_url, check_server_url};
 use crate::{
@@ -94,6 +98,8 @@ struct Inner {
     max_token_len: usize,
     max_body_bytes: usize,
     clock: Arc<dyn Clock>,
+    #[cfg(feature = "introspection-jwt")]
+    signed: Option<Signed>,
 }
 
 impl fmt::Debug for IntrospectionVerifier {
@@ -143,21 +149,28 @@ impl IntrospectionVerifier {
             http_timeout: Duration::from_secs(5),
             max_body_bytes: 65536,
             clock: Arc::new(SystemClock),
+            #[cfg(feature = "introspection-jwt")]
+            signed: None,
         }
     }
 
-    /// For [`IntrospectionEndpoint::Discover`], makes sure that the metadata is cached:
-    /// does nothing while it is valid, fetches it otherwise. Does nothing for
-    /// [`IntrospectionEndpoint::Url`]. Call it at start-up to fail early.
+    /// Makes sure that what a request needs is cached: for [`IntrospectionEndpoint::Discover`],
+    /// the metadata, and with a `SignedResponse` (feature `introspection-jwt`), the keys that
+    /// verify the answers (not for `KeySource::Static`). Does nothing while the caches are
+    /// valid and fetches otherwise. Call it at start-up to fail early.
     ///
     /// # Errors
     ///
     /// Returns the [`IntrospectionError`] of the fetch.
     pub async fn warm_up(&self) -> Result<(), IntrospectionError> {
-        match self.inner.resolver {
-            EndpointResolver::Fixed(_) => Ok(()),
-            EndpointResolver::Discover(_) => self.inner.resolver.endpoint().await.map(|_| ()),
+        if let EndpointResolver::Discover(_) = self.inner.resolver {
+            self.inner.resolver.endpoint().await?;
         }
+        #[cfg(feature = "introspection-jwt")]
+        if let Some(signed) = &self.inner.signed {
+            signed.warm_up().await?;
+        }
+        Ok(())
     }
 
     async fn verify_str(&self, t: &str) -> Result<Option<VerifiedToken>, VerifyError> {
@@ -167,11 +180,19 @@ impl IntrospectionVerifier {
         }
         let url = inner.resolver.endpoint().await.map_err(VerifyError::new)?;
         let creds = &inner.credentials;
+        #[cfg(feature = "introspection-jwt")]
+        let accept = if inner.signed.is_some() {
+            "application/token-introspection+jwt"
+        } else {
+            "application/json"
+        };
+        #[cfg(not(feature = "introspection-jwt"))]
+        let accept = "application/json";
         let mut request = inner
             .client
             .post(&url)
             .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .header(ACCEPT, "application/json");
+            .header(ACCEPT, accept);
         match creds.method {
             ClientAuthMethod::ClientSecretBasic => {
                 request =
@@ -180,9 +201,26 @@ impl IntrospectionVerifier {
             ClientAuthMethod::ClientSecretPost => {}
         }
         let form = form_body(t, creds);
+        #[cfg(feature = "introspection-jwt")]
+        let started = inner.clock.now();
         let body = remote::read_body(request.body(form), inner.max_body_bytes)
             .await
             .map_err(|e| VerifyError::new(from_fetch(&url, e)))?;
+        #[cfg(feature = "introspection-jwt")]
+        if let Some(signed) = &inner.signed {
+            let request = Request {
+                url: &url,
+                client_id: &creds.client_id,
+                started,
+                received: inner.clock.now(),
+                leeway: inner.leeway,
+                max_body_bytes: inner.max_body_bytes,
+            };
+            return signed
+                .verify(&body, &request)
+                .await
+                .map_err(VerifyError::new);
+        }
         match parse_response(&body, &url).map_err(VerifyError::new)? {
             Parsed::Inactive => Ok(None),
             Parsed::Active(members) => Ok(to_verified(&members, inner.clock.now(), inner.leeway)),
@@ -211,20 +249,24 @@ pub struct IntrospectionVerifierBuilder {
     http_timeout: Duration,
     max_body_bytes: usize,
     clock: Arc<dyn Clock>,
+    #[cfg(feature = "introspection-jwt")]
+    signed: Option<SignedResponse>,
 }
 
 impl fmt::Debug for IntrospectionVerifierBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("IntrospectionVerifierBuilder")
-            .field("endpoint", &self.endpoint)
+        let mut d = f.debug_struct("IntrospectionVerifierBuilder");
+        d.field("endpoint", &self.endpoint)
             .field("credentials", &self.credentials)
             .field("leeway", &self.leeway)
             .field("max_token_len", &self.max_token_len)
             .field("cache_ttl", &self.cache_ttl)
             .field("min_refetch_interval", &self.min_refetch_interval)
             .field("http_timeout", &self.http_timeout)
-            .field("max_body_bytes", &self.max_body_bytes)
-            .finish_non_exhaustive()
+            .field("max_body_bytes", &self.max_body_bytes);
+        #[cfg(feature = "introspection-jwt")]
+        d.field("signed_response", &self.signed);
+        d.finish_non_exhaustive()
     }
 }
 
@@ -275,12 +317,20 @@ impl IntrospectionVerifierBuilder {
         self
     }
 
+    /// Asks for signed JWT answers (RFC 9701) and verifies them. Default: not set (JSON
+    /// answers). See [`SignedResponse`] for what is checked and for an example.
+    #[cfg(feature = "introspection-jwt")]
+    pub fn signed_response(mut self, signed: SignedResponse) -> Self {
+        self.signed = Some(signed);
+        self
+    }
+
     /// Checks the settings and builds the verifier. Fetches nothing.
     ///
     /// # Errors
     ///
     /// Returns the first [`BuildError`] found: an empty client id or secret, a setting out of
-    /// range, or a URL that breaks the rules.
+    /// range, a URL that breaks the rules, or (with a `SignedResponse`) a problem with it.
     pub fn build(self) -> Result<IntrospectionVerifier, BuildError> {
         if self.credentials.client_id.is_empty() {
             return Err(BuildError::EmptyClientId);
@@ -339,8 +389,27 @@ impl IntrospectionVerifierBuilder {
                 (url.clone(), None)
             }
         };
+        #[cfg(feature = "introspection-jwt")]
+        if let Some(signed) = &self.signed {
+            signed.check(&self.endpoint)?;
+        }
         let client =
             remote::client(self.http_timeout).map_err(|e| BuildError::HttpClient(e.to_string()))?;
+        #[cfg(feature = "introspection-jwt")]
+        let signed = self
+            .signed
+            .map(|signed| {
+                signed.build(
+                    StoreSettings {
+                        cache_ttl,
+                        min_refetch_interval,
+                        max_body_bytes: self.max_body_bytes,
+                        clock: Arc::clone(&self.clock),
+                    },
+                    &client,
+                )
+            })
+            .transpose()?;
         let resolver = match metadata_url {
             Some(metadata_url) => EndpointResolver::Discover(Box::new(remote::Discovery::new(
                 target.clone(),
@@ -366,6 +435,8 @@ impl IntrospectionVerifierBuilder {
                 max_token_len: self.max_token_len,
                 max_body_bytes: self.max_body_bytes,
                 clock: self.clock,
+                #[cfg(feature = "introspection-jwt")]
+                signed,
             }),
         })
     }

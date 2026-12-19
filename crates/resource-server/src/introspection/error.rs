@@ -11,7 +11,8 @@ pub enum BuildError {
     #[error("client_secret must not be empty")]
     EmptyClientSecret,
     /// A URL breaks the URL rules (`https`, or `http` on loopback; no userinfo, query or
-    /// fragment). `field` is "issuer" or "introspection_endpoint".
+    /// fragment). `field` is "issuer", "introspection_endpoint" or (with a `SignedResponse`)
+    /// "jwks_uri".
     #[error("invalid {field}: {reason}")]
     InvalidUrl {
         /// Which setting.
@@ -25,6 +26,23 @@ pub enum BuildError {
         /// The setter's name, e.g. "leeway".
         name: &'static str,
     },
+    /// The issuer of the `SignedResponse` is empty.
+    #[cfg(feature = "introspection-jwt")]
+    #[error("signed response issuer must not be empty")]
+    EmptyIssuer,
+    /// The `SignedResponse` allows no algorithm.
+    #[cfg(feature = "introspection-jwt")]
+    #[error("at least one algorithm must be allowed for signed responses")]
+    NoAlgorithms,
+    /// The issuer of `IntrospectionEndpoint::Discover` and the one of the `SignedResponse`
+    /// differ.
+    #[cfg(feature = "introspection-jwt")]
+    #[error("the issuer of the endpoint and the one of the signed response must be the same")]
+    IssuerMismatch,
+    /// The static key set of the `SignedResponse` has no key of an allowed algorithm.
+    #[cfg(feature = "introspection-jwt")]
+    #[error("the static key set has no key of an allowed algorithm")]
+    NoUsableStaticKey,
     /// The HTTP client could not be built.
     #[error("failed to build HTTP client: {0}")]
     HttpClient(String),
@@ -85,6 +103,10 @@ pub enum IntrospectionError {
         /// Why it was rejected.
         reason: &'static str,
     },
+    /// The keys that verify signed responses could not be fetched.
+    #[cfg(feature = "introspection-jwt")]
+    #[error(transparent)]
+    KeyFetch(#[from] crate::keys::KeyFetchError),
     /// There is no valid metadata, and the last fetch started less than
     /// `min_refetch_interval` ago.
     #[error(

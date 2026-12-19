@@ -64,13 +64,17 @@
 //!
 //! If you use `ClientSecretPost`, also register the client with `--auth-method client_secret_post`. komainu checks the method the client registered, so a mismatch is answered with `401`, which this module reports as `IntrospectionError::Status`. A `401` also means a wrong secret or a client that may not introspect. The `--introspection-resource` value should be the same as the one you give `BearerConfig::new`: komainu answers `active: true` only for a token whose audience has one of the client's resources.
 //!
+//! # Signed responses
+//!
+//! By default the verifier asks for a JSON answer (`Accept: application/json`). With the feature `introspection-jwt`, `IntrospectionVerifierBuilder::signed_response` asks for a signed JWT answer ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)) instead and verifies it with the keys of the authorization server; FAPI 2.0 Message Signing §5.5.2 asks a resource server to do this. The setting is opt-in and there is no fallback to JSON: an answer that is not a valid signed JWT is an error. The feature adds the dependency `komainu-jose`; the feature `introspection` alone does not. `SignedResponse` has the details and an example. It also says that TLS is still needed, and that requests can get a 500 for a short time while the keys are being fetched after a key change.
+//!
 //! # No cache
 //!
 //! Every request with a token costs one round trip to the authorization server, and the answer is used once. The upside is that a revocation (`POST /revoke`, a reused authorization code, a disabled client or user) reaches the resource server on the next request. If you can live with a token that stays valid until `exp`, and want to avoid the round trip, use the `jwt` feature (`jwt::JwtVerifier`), which checks JWT access tokens locally.
 //!
 //! # What is checked
 //!
-//! A token is accepted when the answer has `"active": true` and the following hold. An answer with `"active": false`, or an `active: true` answer that breaks one of them, is `Ok(None)` from `verify`, which `BearerLayer` answers with `401 invalid_token`. A body that is not a JSON object, or an `active` that is not a boolean, is an `InvalidResponse` error instead (see Errors). The token is never written to a log or an error.
+//! A token is accepted when the answer has `"active": true` and the following hold. An answer with `"active": false`, or an `active: true` answer that breaks one of them, is `Ok(None)` from `verify`, which `BearerLayer` answers with `401 invalid_token`. A body that is not a JSON object, or an `active` that is not a boolean, is an `InvalidResponse` error instead (see Errors). The same holds for a signed answer (see Signed responses) that fails a check. The token is never written to a log or an error.
 //!
 //! - `token_type`, when present, is `Bearer` or `DPoP` (compared without regard to case). A `DPoP` answer must also have `cnf.jkt`.
 //! - `client_id` is a non-empty string.
@@ -84,7 +88,7 @@
 //!
 //! # Errors
 //!
-//! If the authorization server cannot be asked or its answer cannot be used, `verify` returns an error and `BearerLayer` answers **500**, not 401, because the token itself was not judged. `IntrospectionError` is the source of that error: a timeout, a transport failure, a status other than 200 (redirects are not followed), a body over `max_body_bytes`, metadata or an answer that is not valid, or metadata that cannot be fetched now (`Unavailable`). It never holds the token or the client secret. `BuildError` reports a setting that is not valid when you call `build`, before anything is fetched.
+//! If the authorization server cannot be asked or its answer cannot be used, `verify` returns an error and `BearerLayer` answers **500**, not 401, because the token itself was not judged. `IntrospectionError` is the source of that error: a timeout, a transport failure, a status other than 200 (redirects are not followed), a body over `max_body_bytes`, metadata or an answer that is not valid, metadata that cannot be fetched now (`Unavailable`), or, with a `SignedResponse`, keys that cannot be fetched (`KeyFetch`). It never holds the token or the client secret. `BuildError` reports a setting that is not valid when you call `build`, before anything is fetched.
 //!
 //! # URLs
 //!
@@ -101,6 +105,8 @@
 mod endpoint;
 mod error;
 mod response;
+#[cfg(feature = "introspection-jwt")]
+mod signed;
 mod verifier;
 
 pub use error::{BuildError, IntrospectionError};
@@ -108,3 +114,10 @@ pub use verifier::{
     ClientAuthMethod, ClientCredentials, IntrospectionEndpoint, IntrospectionVerifier,
     IntrospectionVerifierBuilder,
 };
+
+#[cfg(feature = "introspection-jwt")]
+pub use crate::keys::{KeyFetchError, KeySource};
+#[cfg(feature = "introspection-jwt")]
+pub use komainu_jose::{Algorithm, JwkSet};
+#[cfg(feature = "introspection-jwt")]
+pub use signed::SignedResponse;

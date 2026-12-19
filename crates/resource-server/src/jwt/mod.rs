@@ -76,11 +76,10 @@
 
 mod claims;
 mod error;
-mod fetch;
-mod keys;
 mod verifier;
 
 pub use komainu_jose::{Algorithm, JwkSet};
 
-pub use error::{BuildError, KeyFetchError};
-pub use verifier::{JwtVerifier, JwtVerifierBuilder, KeySource};
+pub use crate::keys::{KeyFetchError, KeySource};
+pub use error::BuildError;
+pub use verifier::{JwtVerifier, JwtVerifierBuilder};
