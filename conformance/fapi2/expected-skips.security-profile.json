@@ -3,7 +3,7 @@
         "test-name": "fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint",
         "variant": "*",
         "configuration-filename": "*",
-        "comment": "This variant (DPoP, private_key_jwt, plain_fapi) never uses a TLS client certificate at the token endpoint, so the suite skips the test: start() skips when isDpop() && !isClientAuthMtls() && !profileRequiresMtlsEverywhere. The skip does not depend on komainu's mutual TLS support. The mTLS plans (security-profile-mtls, security-profile-private-key-jwt-mtls, security-profile-mtls-dpop) run this test against mtls_endpoint_aliases; see docs/conformance/fapi2.md."
+        "comment": "This variant (DPoP, private_key_jwt, plain_fapi) never uses a TLS client certificate at the token endpoint, so the suite skips the test: start() skips when isDpop() && !isClientAuthMtls() && !profileRequiresMtlsEverywhere. The skip does not depend on komainu's mutual TLS support. The mTLS plans (security-profile-mtls, security-profile-private-key-jwt-mtls, security-profile-mtls-dpop) run this test: komainu publishes mtls_endpoint_aliases, and the suite checks that the token endpoint that is not an alias refuses a request without a certificate; see docs/conformance/fapi2.md."
     },
     {
         "test-name": "fapi2-security-profile-final-ensure-signed-client-assertion-with-RS256-fails",

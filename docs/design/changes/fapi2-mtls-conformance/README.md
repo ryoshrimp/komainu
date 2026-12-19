@@ -1,6 +1,6 @@
 # FAPI 2.0 の適合テストの mTLS のバリアント 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-20
 - 関連: [#40](https://github.com/ryoshrimp/komainu/issues/40)、[FAPI 2.0 の適合テストの設計](../../conformance/fapi2.md)、[mTLS クライアント認証](../mtls/README.md)、[証明書に結び付いたアクセストークン](../mtls-bound-tokens/README.md)、[FAPI 2.0 Message Signing の適合テスト](../fapi2-message-signing/README.md)、[RFC 8705](https://www.rfc-editor.org/rfc/rfc8705)、[RFC 9440](https://www.rfc-editor.org/rfc/rfc9440)
 

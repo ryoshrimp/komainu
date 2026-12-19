@@ -7,7 +7,7 @@
 
 ## 1. 概要
 
-`conformance` は、komainu-server を OpenID Foundation の適合テストスイート（以下スイート）に向けて走らせる環境の設計を扱う。スイートがウォレット役になり、komainu-server が Credential Issuer と認可サーバーを兼ねる。環境は 2 つある。OpenID4VCI の環境（`conformance/vci/`）は、HAIP の発行者プラン（`oid4vci-1_0-issuer-haip-test-plan`）を、SD-JWT VC と mdoc の 2 形式、wallet_initiated と issuer_initiated の 2 つの流れの 4 プランで走らせる。FAPI 2.0 の環境（`conformance/fapi2/`）は、スイートが FAPI クライアント役になり、`komainu-resource-server` の example をリソースサーバーにして、FAPI 2.0 Security Profile のプラン（`fapi2-security-profile-final-test-plan`）と Message Signing のプラン（`fapi2-message-signing-final-test-plan`）の 2 つを走らせる（→ [FAPI 2.0 の環境](fapi2.md)）。どちらも手元と GitHub Actions で走らせる。
+`conformance` は、komainu-server を OpenID Foundation の適合テストスイート（以下スイート）に向けて走らせる環境の設計を扱う。スイートがウォレット役になり、komainu-server が Credential Issuer と認可サーバーを兼ねる。環境は 2 つある。OpenID4VCI の環境（`conformance/vci/`）は、HAIP の発行者プラン（`oid4vci-1_0-issuer-haip-test-plan`）を、SD-JWT VC と mdoc の 2 形式、wallet_initiated と issuer_initiated の 2 つの流れの 4 プランで走らせる。FAPI 2.0 の環境（`conformance/fapi2/`）は、スイートが FAPI クライアント役になり、`komainu-resource-server` の example をリソースサーバーにして、FAPI 2.0 Security Profile のプラン（`fapi2-security-profile-final-test-plan`）を認証方式と送信者制約の 4 つの組み合わせで、Message Signing のプラン（`fapi2-message-signing-final-test-plan`）を 1 つ、合わせて 5 つ走らせる（→ [FAPI 2.0 の環境](fapi2.md)）。どちらも手元と GitHub Actions で走らせる。
 
 コードは `crates/` にはなく、`conformance/vci/`（docker compose、設定、テスト用 PKI、実行スクリプト）、`.github/workflows/conformance-vci.yml`、英語の手順書 `docs/conformance/oid4vci.md` にある。FAPI 2.0 の環境は `conformance/fapi2/`、`.github/workflows/conformance-fapi2.yml`、英語の手順書 `docs/conformance/fapi2.md` にあり、2 つの環境が使う共通の部品（スイートの版の固定、runtime イメージ、`render.py`、`jwk.py`、`conditions.py`）は `conformance/common/` にある。手順（走らせ方、結果の見方、公開スイートでの手作業、既知の失敗）は英語の手順書が正で、この設計書は写さない（→ [vci の手順書](../../conformance/oid4vci.md)、[conformance/vci/README.md](../../../conformance/vci/README.md)、[fapi2 の手順書](../../conformance/fapi2.md)、[conformance/fapi2/README.md](../../../conformance/fapi2/README.md)）。この設計書には、環境をそう作った理由と、結果をどう扱うかの判断を書く。
 
@@ -196,7 +196,7 @@ graph LR
 
 ### リソースサーバーは Introspection の example
 
-- 決めたこと: FAPI 2.0 の環境のリソースサーバーは、`komainu-resource-server` の example `fapi_resource_server`（`IntrospectionVerifier`、DPoP 必須）にする。
+- 決めたこと: FAPI 2.0 の環境のリソースサーバーは、`komainu-resource-server` の example `fapi_resource_server`（`IntrospectionVerifier`。DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書）にする。
 - 理由: 毎回 komainu に問い合わせるので、認可コードの再利用による取り消しが次の要求に反映される。本体を変えずに済む（→ [fapi2.md](fapi2.md)）。
 - 却下した案: `JwtVerifier`（取り消しが `exp` まで反映されず、モジュールが `WARNING` になる）。komainu 本体に検証用のエンドポイントを足す（範囲が広い）。
 - 出どころ: #40
