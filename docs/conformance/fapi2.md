@@ -2,28 +2,37 @@
 
 `komainu-server` can be tested with the OpenID Foundation conformance suite, with two plans for an
 authorization server: `fapi2-security-profile-final-test-plan` (FAPI 2.0 Security Profile) and
-`fapi2-message-signing-final-test-plan` (FAPI 2.0 Message Signing). The suite plays the FAPI client:
-it pushes authorization requests, signs in, exchanges the code with a DPoP proof and calls a
-protected resource. komainu-server is the authorization server, and the `fapi_resource_server`
-example of `komainu-resource-server` is the resource server.
+`fapi2-message-signing-final-test-plan` (FAPI 2.0 Message Signing). The Security Profile plan runs
+with four combinations of client authentication and sender constraint, so there are five runs in all.
+The suite plays the FAPI client: it pushes authorization requests, signs in, exchanges the code (with
+a DPoP proof, or over mutual TLS) and calls a protected resource. komainu-server is the authorization
+server, and the `fapi_resource_server` example of `komainu-resource-server` is the resource server.
 
 ## What can be tested
 
-Both plans use these variants: `openid=plain_oauth`, `client_auth_type=private_key_jwt`,
-`sender_constrain=dpop`, `fapi_profile=plain_fapi`.
+All five runs use `openid=plain_oauth` and `fapi_profile=plain_fapi`. They differ in
+`client_auth_type` and `sender_constrain`:
 
-| Name for `run.sh` | Plan | Other variants |
-|---|---|---|
-| `security-profile` | `fapi2-security-profile-final-test-plan` | `fapi_request_method=unsigned` and `fapi_response_mode=plain_response` (fixed by the plan) |
-| `message-signing` | `fapi2-message-signing-final-test-plan` | `fapi_request_method=signed_non_repudiation` (signed Request Objects, JAR) and `fapi_response_mode=jarm` (signed authorization responses) |
+| Name for `run.sh` | Plan | `client_auth_type` | `sender_constrain` | Other variants |
+|---|---|---|---|---|
+| `security-profile` | `fapi2-security-profile-final-test-plan` | `private_key_jwt` | `dpop` | `fapi_request_method=unsigned` and `fapi_response_mode=plain_response` (fixed by the plan) |
+| `security-profile-mtls` | `fapi2-security-profile-final-test-plan` | `mtls` (komainu: `tls_client_auth`) | `mtls` | the same |
+| `security-profile-private-key-jwt-mtls` | `fapi2-security-profile-final-test-plan` | `private_key_jwt` | `mtls` | the same |
+| `security-profile-mtls-dpop` | `fapi2-security-profile-final-test-plan` | `mtls` (komainu: `self_signed_tls_client_auth`) | `dpop` | the same |
+| `message-signing` | `fapi2-message-signing-final-test-plan` | `private_key_jwt` | `dpop` | `fapi_request_method=signed_non_repudiation` (signed Request Objects, JAR) and `fapi_response_mode=jarm` (signed authorization responses) |
+
+The suite does not tell the two mutual TLS authentication methods apart, so the plans share them out:
+the CA-issued certificate (`tls_client_auth`) in `security-profile-mtls`, and the registered
+self-signed certificate (`self_signed_tls_client_auth`) in `security-profile-mtls-dpop`.
 
 The Message Signing plan runs JAR and JARM together in one plan, so one run checks both. It does not
 check signed introspection responses (RFC 9701); the suite has no module for them in this plan.
 
 These variants are not run:
 
-- `sender_constrain=mtls` and `client_auth_type=mtls`: komainu supports both, but the TLS proxy and
-  the test PKI of this environment do not handle client certificates (#40).
+- Message Signing with `client_auth_type=mtls` or `sender_constrain=mtls`: the JAR and JARM checks do
+  not depend on either, and the three Security Profile runs with mutual TLS already cover them.
+- The same combination twice, once with `tls_client_auth` and once with `self_signed_tls_client_auth`.
 - `openid_connect`: komainu does not support OpenID Connect.
 - `authorization_request_type=rar` and `grant_management=enabled`.
 
@@ -33,15 +42,18 @@ Certification with the public suite is out of scope; the environment runs locall
 
 You need Docker (with Compose), `python3`, `openssl`, `git`, `curl` and a Rust toolchain. `run.sh`
 builds komainu (`cargo build --release -p komainu-server`) and the resource server
-(`cargo build --release -p komainu-resource-server --features introspection,dpop --example fapi_resource_server`)
-when they are missing.
+(`cargo build --release -p komainu-resource-server --features introspection,dpop,mtls --example fapi_resource_server`)
+when they are missing. `run.sh` uses the binaries that exist and does not rebuild them. After you
+update the source, build both again (or delete `target/release/komainu` and
+`target/release/examples/fapi_resource_server`); an example built without the feature `mtls` does not
+work with the mTLS plans.
 
 ```sh
-conformance/fapi2/run.sh                   # both plans, security-profile first
-conformance/fapi2/run.sh message-signing   # one plan (security-profile, message-signing or all)
+conformance/fapi2/run.sh                   # all five plans, about 14 minutes
+conformance/fapi2/run.sh message-signing   # one plan, about 2.5 minutes
 ```
 
-`run.sh [security-profile|message-signing|all]... [--keep|--down]`: `--keep` leaves the containers
+`run.sh [security-profile|security-profile-mtls|security-profile-private-key-jwt-mtls|security-profile-mtls-dpop|message-signing|all]... [--keep|--down]`: `--keep` leaves the containers
 running, `--down` removes them (and ignores the plan names). You can give several plan names.
 Without a plan name it runs `all`. An unknown name prints the usage and exits with `2`. `run.sh`
 runs the selected plans one after the other, always in the order above. A failed plan does not
@@ -49,7 +61,7 @@ stop the next one.
 
 `run.sh` starts the suite (pinned in `conformance/common/versions.env`, the same version as the
 [OpenID4VCI environment](oid4vci.md)), Postgres, komainu, the resource server and a TLS proxy for
-`https://komainu.test` in Docker. It creates a test PKI under `conformance/fapi2/.work/pki` (keys
+`https://komainu.test` and `https://mtls.komainu.test` in Docker. It creates a test PKI under `conformance/fapi2/.work/pki` (keys
 never leave this ignored directory), prepares komainu with its own CLI and runs the selected plans
 with the suite's `run-test-plan.py`. Environment variables: `KOMAINU_BIN` (default
 `target/release/komainu`), `RS_BIN` (default `target/release/examples/fapi_resource_server`),
@@ -61,30 +73,60 @@ unexpected failure, warning or skip in any plan, `1` `run-test-plan.py` reported
 expected files do not list (or an expected entry that did not happen) in at least one plan, `2` the
 environment failed or the argument is unknown.
 
-The proxy sends `https://komainu.test/resource` to the resource server and everything else to
-komainu. The resource server asks komainu to introspect the access token on every request and
-requires DPoP. The resource server shares the network namespace of the komainu container, so it
-reaches komainu at the loopback address `http://127.0.0.1:8080/introspect`.
+The proxy serves two hosts with the same paths. It sends `/resource*` to the resource server and
+everything else to komainu.
+
+| Host | Client certificate | What the proxy sends in `Client-Cert` |
+|---|---|---|
+| `https://komainu.test` | never asked for | removed (and `Client-Cert-Chain`) |
+| `https://mtls.komainu.test` | asked for, not verified (`client_auth { mode request }`; komainu verifies it) | overwritten with the certificate of the connection, `::` when the client sent none (and `Client-Cert-Chain` removed) |
+
+The suite uses `mtls.komainu.test` where it needs a certificate: komainu publishes it as
+`mtls_endpoint_aliases` (`[proxy] mtls_base_url` in `komainu.toml`), and the resource URL of the two plans with
+`sender_constrain=mtls` is `https://mtls.komainu.test/resource`. The access token
+audience stays `https://komainu.test/resource`. Keeping the certificate request off `komainu.test`
+(the host of `/authorize`) is the setup that the [operations notes](../getting-started.md#operations-notes)
+recommend, and it makes the suite run the module for the token endpoint that is not an alias. One
+`komainu.toml` serves all plans, with the CA of the client certificates in
+`tls_client_auth_trust_anchors`. The `Client-Cert` headers are trusted only from the private address
+ranges of the compose network.
+
+The resource server asks komainu to introspect the access token on every request. It requires DPoP,
+unless `RS_TRUSTED_PROXIES` is set (the compose file sets it to the same private ranges); then it
+accepts a DPoP-bound token or a certificate-bound token, with the certificate from `Client-Cert`.
+Without the variable it keeps requiring DPoP. The resource server shares the network namespace of the
+komainu container, so it reaches komainu at the loopback address `http://127.0.0.1:8080/introspect`.
 
 Each plan has its own pair of test clients (the suite's `client` and `client2`); `run.sh` creates all
-four whichever plan you select. They have `security_profile = "fapi2"`: confidential,
-`private_key_jwt` with ES256, DPoP-bound tokens and PAR required. They show the consent screen. The
-keys and the suite alias are shared, because the plans do not run at the same time.
+ten whichever plan you select. They have `security_profile = "fapi2"`: confidential, ES256 keys
+and PAR required, and they show the consent screen. The keys and the suite alias are shared, because
+the plans do not run at the same time. The default binding of the `fapi2` profile follows the
+authentication method: certificate-bound tokens for `tls_client_auth` and `self_signed_tls_client_auth`, DPoP-bound
+tokens for `private_key_jwt`. Only the clients of `security-profile-private-key-jwt-mtls` and
+`security-profile-mtls-dpop` need the other binding, so they set it explicitly.
 
 | Plan | Clients | Extra settings |
 |---|---|---|
-| `security-profile` | `komainu-fapi2-1`, `komainu-fapi2-2` | none |
-| `message-signing` | `komainu-fapi2-ms-1`, `komainu-fapi2-ms-2` | `--require-signed-request-object --response-mode jwt` |
+| `security-profile` | `komainu-fapi2-1`, `komainu-fapi2-2` | `private_key_jwt`, DPoP-bound tokens |
+| `security-profile-mtls` | `komainu-fapi2-mtls-1`, `komainu-fapi2-mtls-2` | `tls_client_auth` with the SAN `client<N>.komainu.test`, certificate-bound tokens |
+| `security-profile-private-key-jwt-mtls` | `komainu-fapi2-pkjwt-mtls-1`, `komainu-fapi2-pkjwt-mtls-2` | `private_key_jwt`, `--tls-client-certificate-bound-access-tokens true` |
+| `security-profile-mtls-dpop` | `komainu-fapi2-mtls-dpop-1`, `komainu-fapi2-mtls-dpop-2` | `self_signed_tls_client_auth` with a registered self-signed certificate, `--dpop-bound-access-tokens true` |
+| `message-signing` | `komainu-fapi2-ms-1`, `komainu-fapi2-ms-2` | `private_key_jwt`, DPoP-bound tokens, `--require-signed-request-object --response-mode jwt` |
 
 The Message Signing clients need signed Request Objects and take only signed responses, so they
-cannot be used for the Security Profile plan, which sends unsigned requests and takes plain
+cannot be used for the Security Profile plans, which send unsigned requests and take plain
 responses.
+
+The test PKI has a CA for the client certificates (`.work/pki/client-ca`), two leaves that it issues
+(`suite/tls{1,2}`) and two self-signed certificates (`suite/self{1,2}`), all ES256, besides the TLS
+certificate of the two hosts. The plan's suite configuration gets the pair that its method needs as
+`mtls` and `mtls2`.
 
 `run.sh` also creates the users `alice` and `bob`; `bob` denies consent in
 `fapi2-security-profile-final-user-rejects-authentication`. The `override` in
-`conformance/fapi2/plans/fapi2.json` (the one template for both plans) replaces the scripted
+`conformance/fapi2/plans/fapi2.json` (the one template for all plans) replaces the scripted
 browser for five modules (the same ones as in the OpenID4VCI plans; the module names are the same
-in both plans). A module that captured komainu's error page ends with `REVIEW`, which
+in every plan). A module that captured komainu's error page ends with `REVIEW`, which
 `run-test-plan.py` does not count as unexpected.
 
 Results are in `conformance/fapi2/.work/results/`: for each plan `<plan>.log` (the summary list) and
@@ -101,33 +143,45 @@ file per plan, because the suite fails on an entry that no module used.
 ## CI
 
 `.github/workflows/conformance-fapi2.yml` runs `run.sh` from the Actions tab ("Run workflow") and
-every Monday at 04:00 UTC. It has one job per plan (a matrix over `security-profile` and
-`message-signing`, with `fail-fast: false`, so a failure in one plan does not stop the other). Each
+every Monday at 04:00 UTC. It has one job per plan (a matrix over the five plans, with
+`fail-fast: false`, so a failure in one plan does not stop the others). Each
 job builds komainu and the example, runs its plan, and uploads `conformance/fapi2/.work/results` as
 the artifact `conformance-fapi2-<plan>` (also when the run fails). It is not a required check and
 does not run on pull requests. A job fails only for results that the expected files do not list. The
-Security Profile plan ran in GitHub Actions (the earlier one-job workflow, on 2026-12-14, and it
-passed). The Message Signing plan and the one-job-per-plan workflow have not run there yet.
+`security-profile` plan ran in GitHub Actions (the earlier one-job workflow, on 2026-12-14, and it
+passed). The other four plans and the five-job workflow have not run there yet.
 
 ## Known failures
 
-None. Suite `release-v5.3.5`, local run of `conformance/fapi2/run.sh all` on 2026-12-19 (12:53 to
-12:59 UTC, exit status 0). No Issue was needed for either plan.
+None. Suite `release-v5.3.5`, local run of `conformance/fapi2/run.sh all` on 2026-12-19 (15:45 to
+15:58 UTC, exit status 0, about 14 minutes in all and about 2.5 minutes per plan). No Issue was
+needed for any plan.
 
 | Plan | Modules | `PASSED` | `REVIEW` | `SKIPPED` as expected | `FAILED` and `WARNING` |
 |---|---|---|---|---|---|
 | `security-profile` | 47 | 42 | 3 | 2 | 0 |
+| `security-profile-mtls` | 32 | 29 | 3 | 0 | 0 |
+| `security-profile-private-key-jwt-mtls` | 38 | 34 | 3 | 1 | 0 |
+| `security-profile-mtls-dpop` | 41 | 38 | 3 | 0 | 0 |
 | `message-signing` | 61 | 55 | 3 | 3 | 0 |
 
-In both plans the suite's summary line counts one module more than ran ("ran 48 test modules" for
-`security-profile`, "ran 62 test modules" for `message-signing`).
+In every plan the suite's summary line counts one module more than ran ("ran 48 test modules" for
+`security-profile`, then 33, 39, 42 and 62).
+
+A request with a forged `Client-Cert` header, sent without a client certificate, was checked once by
+hand: it gets `401 invalid_client` on both hosts.
 
 `SKIPPED` as expected (`expected-skips.<plan>.json`, with the reasons in its `comment`). The first
-two are in both files; the third is only in `expected-skips.message-signing.json`:
+is in the files of `security-profile` and `message-signing`; the second is in those two and in the
+file of `security-profile-private-key-jwt-mtls` (the plans with `client_auth_type=mtls` do not
+contain the module); the third is only in the file of `message-signing`. `security-profile-mtls` and
+`security-profile-mtls-dpop` skip nothing:
 
-- `fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint`: this
-  variant never uses a TLS client certificate at the token endpoint, so the suite skips it. The skip
-  does not depend on komainu's mutual TLS support.
+- `fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint`: with
+  DPoP and `private_key_jwt` the client never presents a TLS client certificate at the token
+  endpoint, so the suite skips it. The skip does not depend on komainu's mutual TLS support. The
+  three mTLS plans run it, and it passes: komainu publishes `mtls_endpoint_aliases`, and the suite checks that
+  `https://komainu.test/token` (not an alias) refuses a request without a certificate.
 - `fapi2-security-profile-final-ensure-signed-client-assertion-with-RS256-fails`: the suite runs it
   only when the client key is PS256. komainu supports ES256 only for FAPI clients, so the test
   clients use ES256. The refusal of RS256 is covered by the test `a_fapi_client_cannot_present_an_rs256_assertion`
@@ -141,7 +195,7 @@ two are in both files; the third is only in `expected-skips.message-signing.json
   [the checklist](../security/fapi2-message-signing.md).
 
 `REVIEW` (the script captured komainu's error page for the `request_uri`), the same three modules in
-both plans:
+every plan:
 
 - `fapi2-security-profile-final-par-attempt-reuse-request_uri`
 - `fapi2-security-profile-final-par-attempt-to-use-expired-request_uri`

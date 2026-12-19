@@ -1,6 +1,9 @@
 //! A resource server of komainu for FAPI 2.0 (Security Profile). It has one protected resource,
 //! `GET /resource`. It checks the access tokens by introspection (RFC 7662) on every request and
-//! requires DPoP (RFC 9449): the token must be sender-constrained to the key of the DPoP proof.
+//! accepts only sender-constrained tokens. By default the token must be bound to the key of the
+//! DPoP proof (RFC 9449). If `RS_TRUSTED_PROXIES` is set, it may instead be bound to the client
+//! certificate (RFC 8705): a reverse proxy that ends mutual TLS passes the certificate in the
+//! `Client-Cert` header (RFC 9440).
 //!
 //! The resource returns the `client_id`, the `sub` (or `null`) and the scopes of the token as
 //! JSON, with an `x-fapi-interaction-id` header. It does not check any scope.
@@ -31,7 +34,7 @@
 //!
 //! ```text
 //! RS_CLIENT_ID=<client_id> RS_CLIENT_SECRET=<client_secret> \
-//!     cargo run -p komainu-resource-server --features introspection,dpop \
+//!     cargo run -p komainu-resource-server --features introspection,dpop,mtls \
 //!     --example fapi_resource_server
 //! ```
 //!
@@ -43,11 +46,27 @@
 //! | `RS_RESOURCE` | no | `http://127.0.0.1:8090/resource` |
 //! | `RS_ORIGIN` | no | the origin of `RS_RESOURCE` |
 //! | `RS_LISTEN` | no | `127.0.0.1:8090` |
+//! | `RS_TRUSTED_PROXIES` | no | not set (DPoP only) |
 //!
 //! `RS_RESOURCE` is the Resource URI: it must equal the audience of the tokens and the
 //! `--introspection-resource` of the introspection client. The `htu` of a DPoP proof is checked
 //! against `RS_ORIGIN` joined with the path of the request, so `RS_ORIGIN` is the origin the
 //! client sees (for example behind a reverse proxy) and the proxy must not rewrite the path.
+//!
+//! `RS_TRUSTED_PROXIES` is a comma-separated list of CIDRs or addresses (for example
+//! `10.0.0.0/8,192.168.1.5`) of the reverse proxies whose `Client-Cert` header is believed.
+//! If it is not set or is an empty string, there are no proxies and only DPoP is accepted.
+//! Otherwise an empty entry (`a,,b`, a trailing comma, a value of only spaces) is an error, and
+//! so is a `/0` range. With proxies, the server accepts a token bound to a DPoP key or to a
+//! client certificate, and nothing else.
+//!
+//! A certificate is public, so anyone can send a forged `Client-Cert` header. Use
+//! `RS_TRUSTED_PROXIES` only when the following hold.
+//!
+//! - The proxy always removes or overwrites the `Client-Cert` and `Client-Cert-Chain` headers
+//!   that come from outside.
+//! - The listed ranges hold only such proxies, and the proxy checks in the TLS handshake that
+//!   the client holds the private key of the certificate.
 //!
 //! Exit code 2: a required variable is missing or a setting is invalid. Exit code 1: any other
 //! failure (for example the port is in use).
@@ -67,6 +86,7 @@ use komainu_resource_server::introspection::{
 };
 use komainu_resource_server::{
     Authenticated, BearerConfig, BearerLayer, DpopConfig, DpopMode, InMemoryDpopReplayCache,
+    MtlsConfig, MtlsMode,
 };
 
 const INTERACTION_ID: &str = "x-fapi-interaction-id";
@@ -149,15 +169,31 @@ async fn run() -> Result<(), Failure> {
     )
     .build()
     .map_err(|e| config_err(&e))?;
+    // Not set or an empty string means "no proxies". Otherwise entries are not filtered: an
+    // empty one (`a,,b`, a trailing comma, a value of only spaces) is an error.
+    let proxies = var("RS_TRUSTED_PROXIES", None).ok().map(|v| {
+        v.split(',')
+            .map(|e| e.trim().to_owned())
+            .collect::<Vec<_>>()
+    });
     let dpop = DpopConfig::new(
-        DpopMode::Required,
+        if proxies.is_some() {
+            DpopMode::Allowed
+        } else {
+            DpopMode::Required
+        },
         origin,
         Arc::new(InMemoryDpopReplayCache::default()),
     )
     .map_err(|e| config_err(&e))?;
-    let config = BearerConfig::new(&resource_uri)
+    let mut config = BearerConfig::new(&resource_uri)
         .map_err(|e| config_err(&e))?
         .with_dpop(dpop);
+    if let Some(proxies) = proxies {
+        let mtls = MtlsConfig::new(MtlsMode::Required, proxies)
+            .map_err(|e| Failure::Config(format!("RS_TRUSTED_PROXIES: {e}")))?;
+        config = config.with_mtls(mtls);
+    }
 
     let app = Router::new()
         .route("/resource", get(resource))
@@ -167,9 +203,13 @@ async fn run() -> Result<(), Failure> {
         .await
         .map_err(|e| runtime_err(&e))?;
     eprintln!("FAPI resource server on http://{listen} (resource {resource_uri})");
-    axum::serve(listener, app)
-        .await
-        .map_err(|e| runtime_err(&e))
+    // `ConnectInfo<SocketAddr>` tells the layer which peer is connected.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await
+    .map_err(|e| runtime_err(&e))
 }
 
 #[tokio::main]

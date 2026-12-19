@@ -115,7 +115,7 @@ The metadata (RFC 8414) describes the whole server, so it does not become narrow
 
 komainu supports mutual TLS (RFC 8705) for client authentication (`tls_client_auth` and `self_signed_tls_client_auth`) and for sender-constrained tokens (certificate-bound access tokens). See the [RFC 8705 checklist](rfc8705.md). §5.3.2.1-5 is met with DPoP or with a certificate, and §5.3.2.1-6 with `private_key_jwt` or either mutual TLS method. A FAPI client that uses mutual TLS gets certificate-bound tokens by default, and may ask for DPoP too. A trusted proxy terminates TLS and forwards the certificate in `Client-Cert`; `komainu-resource-server` (feature `mtls`) checks it at the resource server.
 
-The FAPI 2.0 conformance suite has not been run with the `mtls` variant (`sender_constrain=mtls`) yet. See the [conformance guide](../conformance/fapi2.md).
+The FAPI 2.0 conformance suite is run with three combinations that use mutual TLS: `tls_client_auth` with certificate-bound tokens, `private_key_jwt` with certificate-bound tokens, and `self_signed_tls_client_auth` with DPoP. All three pass, without failures or warnings. See the [conformance guide](../conformance/fapi2.md).
 
 ### HAIP
 

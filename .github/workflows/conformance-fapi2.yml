@@ -1,7 +1,8 @@
 name: Conformance (FAPI 2.0)
 
-# Runs the OpenID Foundation FAPI 2.0 Security Profile and Message Signing test plans against komainu-server,
-# one job per plan, so a failure in one does not stop the other.
+# Runs the OpenID Foundation FAPI 2.0 test plans (Security Profile in four combinations of client authentication and
+# sender constraint, and Message Signing) against komainu-server, one job per plan, so a failure in one does not
+# stop the others.
 # Manual or weekly; it is not a required check and does not run on pull requests.
 on:
   workflow_dispatch:
@@ -22,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plan: [security-profile, message-signing]
+        plan: [security-profile, security-profile-mtls, security-profile-private-key-jwt-mtls, security-profile-mtls-dpop, message-signing]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -34,7 +35,7 @@ jobs:
       - name: Build komainu
         run: cargo build --release -p komainu-server
       - name: Build the resource server example
-        run: cargo build --release -p komainu-resource-server --features introspection,dpop --example fapi_resource_server
+        run: cargo build --release -p komainu-resource-server --features introspection,dpop,mtls --example fapi_resource_server
       - name: Run the plan
         env:
           PLAN: ${{ matrix.plan }}

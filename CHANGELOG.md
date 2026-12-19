@@ -68,15 +68,19 @@ a breaking change bumps the minor version.
   `ProtectedResourceMetadata` publishes `tls_client_certificate_bound_access_tokens`. Without
   `with_mtls`, a token with `x5t#S256` is still refused.
 - `conformance/fapi2/`: a script that runs the OpenID Foundation
-  `fapi2-security-profile-final-test-plan` (`plain_oauth`, `private_key_jwt`, DPoP) and
-  `fapi2-message-signing-final-test-plan` (the same variants, with JAR and JARM) against
-  `komainu-server` and the `fapi_resource_server` example in Docker, the manual and weekly workflow
-  `conformance-fapi2.yml` (one job per plan), and the guide
-  [docs/conformance/fapi2.md](docs/conformance/fapi2.md). `run.sh` takes `security-profile`,
-  `message-signing` or `all` (the default); the skips that are expected are in one file per plan
-  (#41).
+  `fapi2-security-profile-final-test-plan` (`plain_oauth`) with four combinations of client
+  authentication and sender constraint (`private_key_jwt` with DPoP, `mtls` with mTLS,
+  `private_key_jwt` with mTLS, and `mtls` with DPoP) and `fapi2-message-signing-final-test-plan`
+  (`private_key_jwt`, DPoP, with JAR and JARM) against `komainu-server` and the
+  `fapi_resource_server` example in Docker, the manual and weekly workflow `conformance-fapi2.yml`
+  (one job per plan), and the guide [docs/conformance/fapi2.md](docs/conformance/fapi2.md). The
+  proxy serves a second host, `mtls.komainu.test`, that asks for a client certificate. `run.sh`
+  takes `security-profile`, `security-profile-mtls`, `security-profile-private-key-jwt-mtls`,
+  `security-profile-mtls-dpop`, `message-signing` or `all` (the default); the skips that are
+  expected are in one file per plan (#40, #41).
 - `komainu-resource-server`: the example `fapi_resource_server`, a resource server that checks
-  access tokens by introspection and requires DPoP (features `introspection` and `dpop`).
+  access tokens by introspection (features `introspection`, `dpop` and `mtls`). It requires DPoP;
+  with `RS_TRUSTED_PROXIES` set it accepts a DPoP-bound or a certificate-bound token (#40).
 - `komainu serve` logs a warning at start-up for each introspection client whose
   `introspection_signed_response_alg` is not in `[signing].algorithms` (signing on), because every
   request of that client for a JWT answer gets a `500`.
