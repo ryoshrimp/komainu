@@ -52,6 +52,7 @@ listen = "127.0.0.1:9090"
 trusted = []
 client_ip_header = "x-forwarded-for"
 client_cert = false
+mtls_base_url = ""
 
 [database]
 max_connections = 10
@@ -204,6 +205,8 @@ pub struct ProxyConfig {
     pub client_ip_header: ClientIpHeaderSetting,
     /// Read RFC 9440 `Client-Cert` and `Client-Cert-Chain` from the trusted proxies.
     pub client_cert: bool,
+    /// The base URL clients use for mutual TLS (RFC 8705 §5); empty: none.
+    pub mtls_base_url: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -308,7 +311,7 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
     } else {
         HttpConfig::new(&server.public_base_url)
     };
-    if let Err(error) = checked {
+    if let Err(error) = &checked {
         return Err(match error {
             HttpConfigError::NotAbsolute(e) => invalid(format!(
                 "server.public_base_url is not an absolute URL: {e}"
@@ -330,6 +333,17 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
     }
     let trimmed_len = server.public_base_url.trim_end_matches('/').len();
     server.public_base_url.truncate(trimmed_len);
+    if !config.proxy.mtls_base_url.is_empty() {
+        if !config.proxy.client_cert {
+            return Err(invalid("proxy.mtls_base_url requires proxy.client_cert"));
+        }
+        checked
+            .expect("checked above")
+            .with_mtls_base_url(&config.proxy.mtls_base_url)
+            .map_err(|e| invalid(format!("proxy.{e}")))?;
+        let trimmed_len = config.proxy.mtls_base_url.trim_end_matches('/').len();
+        config.proxy.mtls_base_url.truncate(trimmed_len);
+    }
     if let Some(policy) = &server.content_security_policy
         && let Err(error) = ContentSecurityPolicy::custom(policy)
     {

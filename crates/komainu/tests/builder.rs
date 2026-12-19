@@ -479,6 +479,48 @@ mod flow {
     }
 
     #[tokio::test]
+    async fn mtls_base_url_of_the_http_config_overrides_the_application_one() {
+        let aliases = |komainu: &Komainu| {
+            serde_json::to_value(komainu.metadata()).unwrap()["mtls_endpoint_aliases"].clone()
+        };
+        let proxies = komainu::http::TrustedProxies::new(
+            ["10.0.0.0/8"],
+            komainu::http::ClientIpHeader::default(),
+        )
+        .unwrap()
+        .with_client_certificates(true);
+        let http = HttpConfig::new(BASE)
+            .unwrap()
+            .with_trusted_proxies(proxies)
+            .with_mtls_base_url("https://mtls.auth.example.com")
+            .unwrap();
+        let komainu = builder().http_config(http.clone()).build().unwrap();
+        assert_eq!(
+            aliases(&komainu)["token_endpoint"],
+            "https://mtls.auth.example.com/token"
+        );
+        // The HTTP side wins, also when it has no alias.
+        let plain = HttpConfig::new(BASE).unwrap().with_trusted_proxies(
+            komainu::http::TrustedProxies::new(
+                ["10.0.0.0/8"],
+                komainu::http::ClientIpHeader::default(),
+            )
+            .unwrap()
+            .with_client_certificates(true),
+        );
+        let komainu = builder()
+            .application_config(
+                config()
+                    .with_client_certificates(true)
+                    .with_mtls_base_url(Some("https://other.example.com".to_owned())),
+            )
+            .http_config(plain)
+            .build()
+            .unwrap();
+        assert!(aliases(&komainu).is_null());
+    }
+
+    #[tokio::test]
     async fn default_application_config_enables_private_key_jwt_in_the_metadata() {
         let komainu = Komainu::builder()
             .store(InMemoryUnitOfWorkFactory::new())

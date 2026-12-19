@@ -39,7 +39,9 @@ use tower_http::trace::TraceLayer;
 pub use bearer::TokenServiceVerifier;
 pub use client_cert::strip_client_certificate_headers;
 pub use csp::{ContentSecurityPolicy, CspError};
-pub use metadata::{AuthorizationServerMetadata, MetadataConfig, MetadataConfigError};
+pub use metadata::{
+    AuthorizationServerMetadata, MetadataConfig, MetadataConfigError, MtlsEndpointAliases,
+};
 pub use proxy::{ClientIpHeader, TrustedProxies, TrustedProxiesError};
 pub use screens::{
     ConsentScreen, DefaultScreens, ErrorKind, ErrorRedirectScreen, ErrorScreen, FormTarget,

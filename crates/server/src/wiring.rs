@@ -184,6 +184,12 @@ impl Settings {
         .with_cookie_secure(session.cookie_secure)
         .with_max_body_bytes(MAX_BODY_BYTES)
         .with_trusted_proxies(trusted_proxies(&proxy)?);
+        let http = if proxy.mtls_base_url.is_empty() {
+            http
+        } else {
+            http.with_mtls_base_url(&proxy.mtls_base_url)
+                .map_err(|e| anyhow::anyhow!("proxy.{e}"))?
+        };
         let http = match &server.content_security_policy {
             Some(policy) => http.with_content_security_policy(
                 ContentSecurityPolicy::custom(policy)
@@ -205,6 +211,7 @@ impl Settings {
             .with_login_session_ttl(secs(session.ttl_secs))
             .with_require_state(oauth.require_state)
             .with_client_certificates(proxy.client_cert)
+            .with_mtls_base_url(http.mtls_base_url().map(str::to_owned))
             .with_tls_client_auth_trust_anchors(crate::config::tls_client_auth_trust_anchors(
                 &oauth,
             )?)
@@ -479,6 +486,29 @@ mod tests {
         let default = settings("", "").expect("ok");
         assert!(!default.application.client_certificates);
         assert!(default.application.tls_client_auth_trust_anchors.is_none());
+    }
+
+    #[test]
+    fn mtls_base_url_reaches_the_application_and_the_http_config() {
+        Jail::expect_with(|jail| {
+            let file = EXAMPLE
+                .replace("trusted = []", "trusted = [\"10.0.0.0/8\"]")
+                .replace(
+                    "client_cert = false",
+                    "client_cert = true\nmtls_base_url = \"https://mtls.auth.example.com/\"",
+                );
+            jail.create_file("komainu.toml", &file)?;
+            let mut config = config::load(None).expect("load");
+            config::validate(&mut config).expect("validate");
+            let set = Settings::from_config(config).expect("settings");
+            let expected = Some("https://mtls.auth.example.com");
+            assert_eq!(set.http.mtls_base_url(), expected);
+            assert_eq!(set.application.mtls_base_url.as_deref(), expected);
+            Ok(())
+        });
+        let default = settings("", "").expect("ok");
+        assert_eq!(default.http.mtls_base_url(), None);
+        assert_eq!(default.application.mtls_base_url, None);
     }
 
     #[test]

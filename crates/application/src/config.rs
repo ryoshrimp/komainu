@@ -365,6 +365,12 @@ pub struct ApplicationConfig {
     /// methods are unavailable. `KomainuBuilder` overwrites it with
     /// `HttpConfig::trusted_proxies().client_certificates()`.
     pub client_certificates: bool,
+    /// The base URL of the endpoints that ask for a client certificate (RFC 8705 §5), without a
+    /// trailing `/`. Default `None`. Used only while `client_certificates` is on: it is
+    /// advertised as `mtls_endpoint_aliases`, and a DPoP proof `htu` or a client assertion `aud`
+    /// may name it. `KomainuBuilder` overwrites it with `HttpConfig::mtls_base_url()`; a caller
+    /// that builds `AppState` directly sets it with [`ApplicationConfig::with_mtls_base_url`].
+    pub mtls_base_url: Option<String>,
     /// Trust anchors of `tls_client_auth`. Default `None`: `tls_client_auth` is unavailable.
     pub tls_client_auth_trust_anchors: Option<TrustAnchors>,
     /// Dynamic client registration. Defaults to [`RegistrationMode::Disabled`].
@@ -524,6 +530,22 @@ impl ApplicationConfig {
     pub fn with_client_certificates(mut self, value: bool) -> Self {
         self.client_certificates = value;
         self
+    }
+
+    /// Sets `mtls_base_url`.
+    #[must_use]
+    pub fn with_mtls_base_url(mut self, value: Option<String>) -> Self {
+        self.mtls_base_url = value;
+        self
+    }
+
+    /// The `mtls_base_url` that is in force: `None` unless `client_certificates` is on. The
+    /// metadata, the DPoP `htu` check and the assertion `aud` check all use this value, so that
+    /// the aliases that are advertised and the aliases that are accepted never differ.
+    pub(crate) fn effective_mtls_base_url(&self) -> Option<&str> {
+        self.mtls_base_url
+            .as_deref()
+            .filter(|_| self.client_certificates)
     }
 
     /// Sets `tls_client_auth_trust_anchors`.
@@ -788,6 +810,7 @@ impl ApplicationConfig {
             disabled_grant_types: BTreeSet::new(),
             disabled_auth_methods: BTreeSet::new(),
             client_certificates: false,
+            mtls_base_url: None,
             tls_client_auth_trust_anchors: None,
             registration: RegistrationPolicy::default(),
             client_metadata_document: ClientMetadataDocumentPolicy::default(),

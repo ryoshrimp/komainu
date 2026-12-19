@@ -17,7 +17,7 @@ use komainu_domain::{
     RotateRefreshTokenError, ScopeSet, Secret, SecurityProfile, Subject, TokenEndpointAuthMethod,
     UserId,
 };
-use komainu_jose::dpop::{DpopValidation, normalize_htu, verify_proof};
+use komainu_jose::dpop::{DpopError, DpopValidation, normalize_htu, verify_proof};
 use komainu_jose::jwe::{self, EncryptOptions};
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
 use komainu_jose::{JwkSet, jwt};
@@ -108,16 +108,17 @@ pub(crate) enum Endpoint {
 }
 
 impl Endpoint {
-    /// The endpoint's URL under `issuer` (no trailing `/`). Used for the `aud` of a client
-    /// assertion and handed to extension client authentication.
-    pub(crate) fn url(self, issuer: &str) -> String {
+    /// The endpoint's URL under `base` (no trailing `/`): the issuer, or the `mtls_base_url` for
+    /// the alias. Used for the `aud` of a client assertion and handed to extension client
+    /// authentication.
+    pub(crate) fn url(self, base: &str) -> String {
         let path = match self {
             Self::Token => "token",
             Self::Revocation => "revoke",
             Self::Introspection => "introspect",
             Self::PushedAuthorization => "par",
         };
-        format!("{issuer}/{path}")
+        format!("{base}/{path}")
     }
 
     /// `/par` registers a metadata document client that is not stored yet, as `/authorize`
@@ -334,20 +335,27 @@ impl TokenService {
         let now = deps.clock.now();
         let uri =
             normalize_htu(&endpoint.url(self.own_issuer())).ok_or(TokenError::InvalidDpopProof)?;
+        // The `mtls_base_url` alias of the endpoint (RFC 8705 §5), tried only when the proof
+        // names another URL than the endpoint's own.
+        let alias = deps
+            .config
+            .effective_mtls_base_url()
+            .and_then(|base| normalize_htu(&endpoint.url(base)));
         // The client is not known yet: the widest leeway any client can have. The client's own
         // leeway is checked by `check_dpop_for_client`.
         let pre_leeway =
             fapi2_dpop_leeway(std::time::Duration::ZERO).max(deps.config.dpop.iat_leeway());
-        let proof = verify_proof(
-            raw,
-            &DpopValidation {
-                method: "POST",
-                uri: &uri,
-                now,
-                iat_leeway: pre_leeway,
-                access_token: None,
-            },
-        )
+        let validation = |uri| DpopValidation {
+            method: "POST",
+            uri,
+            now,
+            iat_leeway: pre_leeway,
+            access_token: None,
+        };
+        let proof = match (verify_proof(raw, &validation(&uri)), &alias) {
+            (Err(DpopError::UriMismatch), Some(alias)) => verify_proof(raw, &validation(alias)),
+            (result, _) => result,
+        }
         .map_err(|_| TokenError::InvalidDpopProof)?;
         if let Some(cfg) = deps.config.dpop.nonce() {
             match proof.nonce() {
@@ -1162,16 +1170,20 @@ impl TokenService {
             None => return Err("invalid_jwks".into()),
         };
         let now = deps.clock.now();
-        let token_endpoint = Endpoint::Token.url(issuer);
-        let this_endpoint = endpoint.url(issuer);
-        let audiences = if fapi {
-            vec![issuer]
-        } else {
-            match endpoint {
-                Endpoint::Token => vec![issuer, &token_endpoint],
-                _ => vec![issuer, &token_endpoint, &this_endpoint],
+        // A FAPI client names the issuer string only. Others may also name the token endpoint
+        // and this endpoint, and (RFC 8705 §5) their aliases.
+        let mut audiences = vec![issuer.to_owned()];
+        if !fapi {
+            let mut endpoints = vec![Endpoint::Token];
+            if !matches!(endpoint, Endpoint::Token) {
+                endpoints.push(endpoint);
             }
-        };
+            let bases = [Some(issuer), deps.config.effective_mtls_base_url()];
+            for base in bases.into_iter().flatten() {
+                audiences.extend(endpoints.iter().map(|e| e.url(base)));
+            }
+        }
+        let audiences: Vec<&str> = audiences.iter().map(String::as_str).collect();
         let expected = Expected {
             issuer: &iss,
             subject: Some(&iss),
@@ -1763,10 +1775,16 @@ impl TokenService {
             .map_err(|_| AssertionRejected::from("invalid_jwks"))?;
         let now = deps.clock.now();
         let token_endpoint = format!("{own_issuer}/token");
+        let mtls_token = deps
+            .config
+            .effective_mtls_base_url()
+            .map(|base| Endpoint::Token.url(base));
+        let mut audiences = vec![own_issuer, token_endpoint.as_str()];
+        audiences.extend(mtls_token.as_deref());
         let expected = Expected {
             issuer: &iss,
             subject: None,
-            audiences: &[own_issuer, &token_endpoint],
+            audiences: &audiences,
             single_audience: false,
         };
         let verified = verify_assertion(assertion, keys.keys(), &expected, now)

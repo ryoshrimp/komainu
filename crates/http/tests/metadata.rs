@@ -73,6 +73,59 @@ async fn serves_the_document_with_headers() {
     assert_eq!(json_body(&with_query.body), expected);
 }
 
+/// A harness whose application configuration is `app`.
+fn harness_for(app: komainu_application::ApplicationConfig) -> Harness {
+    Harness::from_config(TestEnv::new(app), HttpConfig::new(common::BASE).unwrap())
+}
+
+#[tokio::test]
+async fn certificate_bound_tokens_and_aliases_follow_client_certificates() {
+    // F-9, F-10: certificates and an alias base URL.
+    let on = harness_for(
+        app_config()
+            .with_client_certificates(true)
+            .with_mtls_base_url(Some("https://mtls.auth.example.com".to_owned())),
+    );
+    let body = json_body(&on.send(get(PATH, "")).await.body);
+    assert_eq!(body["tls_client_certificate_bound_access_tokens"], true);
+    assert_eq!(
+        body["mtls_endpoint_aliases"],
+        json!({
+            "token_endpoint": "https://mtls.auth.example.com/token",
+            "revocation_endpoint": "https://mtls.auth.example.com/revoke",
+            "introspection_endpoint": "https://mtls.auth.example.com/introspect",
+            "pushed_authorization_request_endpoint": "https://mtls.auth.example.com/par",
+        })
+    );
+    // The members come right after `dpop_signing_alg_values_supported`.
+    let raw = on.send(get(PATH, "")).await.body;
+    let at = |name: &str| raw.find(&format!("\"{name}\"")).unwrap();
+    assert!(
+        at("dpop_signing_alg_values_supported") < at("tls_client_certificate_bound_access_tokens")
+    );
+    assert!(at("tls_client_certificate_bound_access_tokens") < at("mtls_endpoint_aliases"));
+    assert!(at("mtls_endpoint_aliases") < at("request_object_signing_alg_values_supported"));
+
+    // Certificates without an alias.
+    let plain = harness_for(app_config().with_client_certificates(true));
+    let body = json_body(&plain.send(get(PATH, "")).await.body);
+    assert_eq!(body["tls_client_certificate_bound_access_tokens"], true);
+    assert!(body.get("mtls_endpoint_aliases").is_none());
+
+    // No certificates: neither member, also when an alias is configured.
+    for app in [
+        app_config(),
+        app_config().with_mtls_base_url(Some("https://mtls.auth.example.com".to_owned())),
+    ] {
+        let body = json_body(&harness_for(app).send(get(PATH, "")).await.body);
+        assert!(
+            body.get("tls_client_certificate_bound_access_tokens")
+                .is_none()
+        );
+        assert!(body.get("mtls_endpoint_aliases").is_none());
+    }
+}
+
 #[tokio::test]
 async fn issuer_keeps_the_path_of_public_base_url() {
     let mut config = app_config();
@@ -216,9 +269,16 @@ mod config {
     }
 
     fn signing_harness(config: MetadataConfig) -> Harness {
+        signing_harness_for(app_config(), config)
+    }
+
+    fn signing_harness_for(
+        app: komainu_application::ApplicationConfig,
+        config: MetadataConfig,
+    ) -> Harness {
         let signing =
             SigningConfig::new(vec![SigningAlgorithm::Es256], SigningPolicy::default()).unwrap();
-        let env = TestEnv::new(app_config()).with_signing(signing);
+        let env = TestEnv::new(app).with_signing(signing);
         let service = env.deps.signing_keys.clone().unwrap();
         let harness = Harness::from_config(env, HttpConfig::new(BASE).unwrap());
         let state = harness
@@ -374,6 +434,27 @@ mod config {
         assert_eq!(
             body_of(&harness_with(MetadataConfig::new())).await["scopes_supported"],
             json!(["read", "write"])
+        );
+    }
+
+    #[tokio::test]
+    async fn signed_metadata_carries_the_certificate_members() {
+        let app = app_config()
+            .with_client_certificates(true)
+            .with_mtls_base_url(Some("https://mtls.auth.example.com".to_owned()));
+        let h = signing_harness_for(app, signed_config());
+        activate(&h).await;
+        let body = json_body(&h.send(get(PATH, "")).await.body);
+        let jwt = body["signed_metadata"].as_str().unwrap();
+        let claims = verified_claims(&h, jwt).await;
+        assert_eq!(claims["tls_client_certificate_bound_access_tokens"], true);
+        assert_eq!(
+            claims["mtls_endpoint_aliases"],
+            body["mtls_endpoint_aliases"]
+        );
+        assert_eq!(
+            claims["mtls_endpoint_aliases"]["token_endpoint"],
+            "https://mtls.auth.example.com/token"
         );
     }
 

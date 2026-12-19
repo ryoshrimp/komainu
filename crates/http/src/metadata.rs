@@ -11,6 +11,16 @@ use url::Url;
 use crate::oauth_error::JSON_CONTENT_TYPE;
 use crate::state::{AppState, HttpConfig};
 
+/// RFC 8705 §5: the endpoints a client reaches with mutual TLS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct MtlsEndpointAliases {
+    pub token_endpoint: String,
+    pub revocation_endpoint: String,
+    pub introspection_endpoint: String,
+    pub pushed_authorization_request_endpoint: String,
+}
+
 /// RFC 8414 authorization server metadata, serialized as the response body.
 ///
 /// Field names are the RFC 8414 / RFC 7009 / RFC 7636 / RFC 7662 / RFC 9396 / RFC 9449 / RFC 9701
@@ -67,6 +77,13 @@ pub struct AuthorizationServerMetadata {
     pub authorization_response_iss_parameter_supported: bool,
     /// RFC 9449 §5.1. The algorithms of a DPoP proof; always present.
     pub dpop_signing_alg_values_supported: Vec<&'static str>,
+    /// RFC 8705 §3.3: `true` when access tokens can be bound to a client certificate
+    /// (`proxy.client_cert`); omitted otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tls_client_certificate_bound_access_tokens: bool,
+    /// RFC 8705 §5. Set when `ServerCapabilities::mtls_base_url` is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mtls_endpoint_aliases: Option<MtlsEndpointAliases>,
     /// RFC 8414 §2 / RFC 9101 §4: the algorithms of a request object at `/par`. Always set.
     pub request_object_signing_alg_values_supported: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -183,6 +200,16 @@ impl AuthorizationServerMetadata {
                 .iter()
                 .map(|v| v.as_str())
                 .collect(),
+            tls_client_certificate_bound_access_tokens: capabilities
+                .tls_client_certificate_bound_access_tokens,
+            mtls_endpoint_aliases: capabilities.mtls_base_url.as_deref().map(|base| {
+                MtlsEndpointAliases {
+                    token_endpoint: format!("{base}/token"),
+                    revocation_endpoint: format!("{base}/revoke"),
+                    introspection_endpoint: format!("{base}/introspect"),
+                    pushed_authorization_request_endpoint: format!("{base}/par"),
+                }
+            }),
             request_object_signing_alg_values_supported: capabilities
                 .request_object_signing_algs
                 .iter()
@@ -495,6 +522,13 @@ mod reserved_members {
         m.authorization_signing_alg_values_supported = vec!["x"];
         m.code_challenge_methods_supported = vec!["x"];
         m.dpop_signing_alg_values_supported = vec!["x"];
+        m.tls_client_certificate_bound_access_tokens = true;
+        m.mtls_endpoint_aliases = Some(MtlsEndpointAliases {
+            token_endpoint: text(),
+            revocation_endpoint: text(),
+            introspection_endpoint: text(),
+            pushed_authorization_request_endpoint: text(),
+        });
         m.request_object_signing_alg_values_supported = vec!["x"];
         m.scopes_supported = vec![text()];
         m.authorization_details_types_supported = vec![text()];

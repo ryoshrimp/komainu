@@ -20,6 +20,7 @@ use crate::screens::{DefaultScreens, ScreenRenderer};
 pub struct HttpConfig {
     // All fields are private so that the validated `public_base_url` cannot be replaced.
     public_base_url: String,
+    mtls_base_url: Option<String>,
     cookie_secure: bool,
     max_body_bytes: usize,
     csrf_cookie_ttl: time::Duration,
@@ -71,6 +72,7 @@ impl HttpConfig {
         }
         Ok(Self {
             public_base_url: public_base_url.trim_end_matches('/').to_owned(),
+            mtls_base_url: None,
             cookie_secure: !allow_http,
             max_body_bytes: 16 * 1024,
             csrf_cookie_ttl: time::Duration::seconds(600),
@@ -120,6 +122,48 @@ impl HttpConfig {
         self
     }
 
+    /// Sets the base URL that clients use for mutual TLS (RFC 8705 §5), for the
+    /// `mtls_endpoint_aliases` of the metadata. The rules are those of `public_base_url`
+    /// (see [`HttpConfig::new`]); `http` is accepted only when `public_base_url` is `http`. It
+    /// must differ from `public_base_url`. A trailing '/' is removed.
+    ///
+    /// It takes effect only while client certificates are enabled
+    /// (`TrustedProxies::with_client_certificates`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HttpConfigError::InvalidMtlsBaseUrl`] when the URL breaks one of the rules above.
+    pub fn with_mtls_base_url(mut self, url: &str) -> Result<Self, HttpConfigError> {
+        let invalid = |reason: String| HttpConfigError::InvalidMtlsBaseUrl(reason);
+        let parsed =
+            url::Url::parse(url).map_err(|e| invalid(format!("is not an absolute URL: {e}")))?;
+        // Parsed by `build`, so it is valid.
+        let public = url::Url::parse(&self.public_base_url).expect("public_base_url is valid");
+        if parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err(invalid("must not have a query or a fragment".to_owned()));
+        }
+        match parsed.scheme() {
+            "https" => {}
+            "http" if public.scheme() == "http" => {}
+            "http" => return Err(invalid("must use https".to_owned())),
+            other => return Err(invalid(format!("has an unsupported scheme: {other}"))),
+        }
+        if !parsed.has_host() {
+            return Err(invalid("must have a host".to_owned()));
+        }
+        let url = url.trim_end_matches('/');
+        if public.as_str().trim_end_matches('/') == parsed.as_str().trim_end_matches('/') {
+            return Err(invalid("must differ from public_base_url".to_owned()));
+        }
+        self.mtls_base_url = Some(url.to_owned());
+        Ok(self)
+    }
+
+    /// The base URL for mutual TLS without a trailing '/', if one is set.
+    pub fn mtls_base_url(&self) -> Option<&str> {
+        self.mtls_base_url.as_deref()
+    }
+
     /// The external base URL without a trailing '/'.
     pub fn public_base_url(&self) -> &str {
         &self.public_base_url
@@ -151,7 +195,8 @@ impl HttpConfig {
     }
 }
 
-/// Why a `public_base_url` was rejected by [`HttpConfig::new`] or [`HttpConfig::new_insecure`].
+/// Why a `public_base_url` was rejected by [`HttpConfig::new`] or [`HttpConfig::new_insecure`],
+/// or an `mtls_base_url` by [`HttpConfig::with_mtls_base_url`].
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum HttpConfigError {
@@ -170,6 +215,9 @@ pub enum HttpConfigError {
     /// The URL has no host.
     #[error("public_base_url must have a host")]
     MissingHost,
+    /// [`HttpConfig::with_mtls_base_url`]: the reason, such as "must use https".
+    #[error("mtls_base_url {0}")]
+    InvalidMtlsBaseUrl(String),
 }
 
 /// Why [`AppState::new`] failed.
