@@ -11,7 +11,7 @@ categories = ["authentication", "web-programming::http-server"]
 
 [features]
 default = ["http", "postgres", "std", "reqwest"]
-http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server", "komainu-resource-server/dpop"]
+http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server", "komainu-resource-server/dpop", "komainu-resource-server/mtls"]
 postgres = ["dep:komainu-adapter-postgres", "dep:komainu-vc-postgres"]
 std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]

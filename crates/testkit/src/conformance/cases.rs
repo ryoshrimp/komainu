@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 46] = [
+pub(super) static CASES: [StoreCase; 47] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -82,6 +82,7 @@ pub(super) static CASES: [StoreCase; 46] = [
     case!(resource_server_roundtrip),
     case!(used_assertion_replay),
     case!(dpop_client_and_jkt_updates_roundtrip),
+    case!(certificate_bound_client_and_tokens_roundtrip),
     case!(signing_key_roundtrip_and_order),
     case!(signing_key_duplicate_kid_is_conflict),
     case!(signing_key_update_schedule_and_delete),
@@ -281,6 +282,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         updated_at: t(0),
     };
     let access = AccessTokenRecord {
+        x5t_s256: None,
         dpop_jkt: Some(jkt()),
         id: hash(3),
         grant_id: gid(1),
@@ -294,6 +296,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         jti: Some("jti-1".to_owned()),
     };
     let refresh = RefreshTokenRecord {
+        x5t_s256: None,
         dpop_jkt: Some(jkt()),
         instance_jkt: Some(jkt()),
         id: hash(4),
@@ -706,6 +709,7 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
     let mut grant = grant_record(1, "c1");
     grant.resources = resources.clone();
     let access = AccessTokenRecord {
+        x5t_s256: None,
         dpop_jkt: None,
         id: hash(3),
         grant_id: gid(1),
@@ -852,6 +856,7 @@ async fn authorization_details_roundtrip(store: Store) -> CaseResult {
     let mut grant = grant_record(1, "c1");
     grant.authorization_details = details.clone();
     let access = AccessTokenRecord {
+        x5t_s256: None,
         dpop_jkt: None,
         id: hash(3),
         grant_id: gid(1),
@@ -1369,6 +1374,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     new_grant.created_at = t(2000);
     let access = |n: u8, grant: u128, expires: i64| {
         AccessToken::from_record(AccessTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             id: hash(n),
             grant_id: gid(grant),
@@ -1402,6 +1408,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     };
     let refresh = |n: u8, expires: i64| {
         RefreshToken::from_record(RefreshTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             instance_jkt: None,
             id: hash(n),
@@ -1896,6 +1903,7 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
         expires_at: t(60),
     };
     let mut refresh = RefreshTokenRecord {
+        x5t_s256: None,
         dpop_jkt: None,
         instance_jkt: None,
         id: hash(4),
@@ -1975,6 +1983,93 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
             .map(|r| r.to_record()),
         Some(refresh.clone()),
         "refresh_tokens().find_for_update after update of dpop_jkt and instance_jkt"
+    );
+    Ok(())
+}
+
+async fn certificate_bound_client_and_tokens_roundtrip(store: Store) -> CaseResult {
+    let mut client = client_record("c1");
+    ensure_eq!(
+        client.tls_client_certificate_bound_access_tokens,
+        false,
+        "fixture default"
+    );
+    client.tls_client_certificate_bound_access_tokens = true;
+    let x5t = X5tS256::of_der(b"certificate");
+    let access = AccessTokenRecord {
+        dpop_jkt: None,
+        x5t_s256: Some(x5t.clone()),
+        id: hash(3),
+        grant_id: gid(1),
+        client_id: cid("c1"),
+        subject: None,
+        scope: scope("read"),
+        audiences: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        issued_at: t(0),
+        expires_at: t(3600),
+        jti: None,
+    };
+    let mut refresh = RefreshTokenRecord {
+        dpop_jkt: None,
+        x5t_s256: Some(x5t.clone()),
+        instance_jkt: None,
+        id: hash(4),
+        grant_id: gid(1),
+        client_id: cid("c1"),
+        status: RefreshTokenStatus::Active,
+        issued_at: t(0),
+        expires_at: t(7200),
+    };
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(client.clone()))
+            .await?;
+        uow.grants()
+            .insert(&Grant::from_record(grant_record(1, "c1")))
+            .await?;
+        uow.access_tokens()
+            .insert(&AccessToken::from_record(access.clone()))
+            .await?;
+        uow.refresh_tokens()
+            .insert(&RefreshToken::from_record(refresh.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&client.id).await?.map(|c| c.to_record()),
+        Some(client),
+        "clients().find with tls_client_certificate_bound_access_tokens"
+    );
+    ensure_eq!(
+        uow.access_tokens()
+            .find(&access.id)
+            .await?
+            .map(|t| t.to_record()),
+        Some(access),
+        "access_tokens().find with x5t_s256"
+    );
+    ensure_eq!(
+        uow.refresh_tokens()
+            .find_for_update(&refresh.id)
+            .await?
+            .map(|t| t.to_record()),
+        Some(refresh.clone()),
+        "refresh_tokens().find_for_update with x5t_s256"
+    );
+    refresh.x5t_s256 = Some(X5tS256::of_der(b"another"));
+    uow.refresh_tokens()
+        .update(&RefreshToken::from_record(refresh.clone()))
+        .await?;
+    ensure_eq!(
+        uow.refresh_tokens()
+            .find_for_update(&refresh.id)
+            .await?
+            .map(|t| t.to_record()),
+        Some(refresh),
+        "refresh_tokens().find_for_update after update of x5t_s256"
     );
     Ok(())
 }
@@ -2837,6 +2932,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
         .await?;
     uow.access_tokens()
         .insert(&AccessToken::from_record(AccessTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             id: hash(81),
             grant_id: gid(1),
@@ -2877,6 +2973,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
         .await?;
     uow.refresh_tokens()
         .insert(&RefreshToken::from_record(RefreshTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             instance_jkt: None,
             id: hash(82),
@@ -3188,6 +3285,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         .await?;
     uow.access_tokens()
         .insert(&AccessToken::from_record(AccessTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             id: hash(61),
             grant_id: gid(1),
@@ -3203,6 +3301,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         .await?;
     uow.refresh_tokens()
         .insert(&RefreshToken::from_record(RefreshTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             instance_jkt: None,
             id: hash(62),

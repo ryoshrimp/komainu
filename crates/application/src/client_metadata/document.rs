@@ -247,6 +247,20 @@ pub(crate) fn interpret(
     )
     .map_err(invalid)?;
 
+    // The document is shared by several authorization servers, so a server without client
+    // certificates ignores the member instead of refusing the document.
+    let dpop = boolean(&members, "dpop_bound_access_tokens")?;
+    let certificate = if config.client_certificates {
+        boolean(&members, "tls_client_certificate_bound_access_tokens")?
+    } else {
+        None
+    };
+    let (dpop_bound_access_tokens, tls_client_certificate_bound_access_tokens) = if fapi2 {
+        SecurityProfile::fapi2_sender_constraint(&auth_method, dpop, certificate)
+    } else {
+        (dpop.unwrap_or(false), certificate.unwrap_or(false))
+    };
+
     // 12. Everything the document cannot say is fixed.
     let new = NewClient {
         id: url.clone(),
@@ -280,8 +294,8 @@ pub(crate) fn interpret(
         },
         introspection_encryption: None,
         introspection_resources: Vec::new(),
-        dpop_bound_access_tokens: boolean(&members, "dpop_bound_access_tokens")?
-            .unwrap_or(fapi2 && SecurityProfile::FAPI2_DPOP_BOUND_ACCESS_TOKENS),
+        dpop_bound_access_tokens,
+        tls_client_certificate_bound_access_tokens,
         require_pushed_authorization_requests,
         security_profile,
         require_signed_request_object,

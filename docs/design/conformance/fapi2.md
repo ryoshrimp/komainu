@@ -9,7 +9,7 @@ komainu-server を、スイートの FAPI 2.0 Security Profile と Message Signi
 
 ## 振る舞いの決定
 
-- **バリアント**: どちらのプランも `openid=plain_oauth`、`client_auth_type=private_key_jwt`、`sender_constrain=dpop`、`fapi_profile=plain_fapi`。Security Profile のプラン（`security-profile`）は `fapi_request_method` と `fapi_response_mode` をプランが固定する（署名なしの要求、平文の応答）。Message Signing のプラン（`message-signing`）は `fapi_request_method=signed_non_repudiation` と `fapi_response_mode=jarm` を指定し、JAR と JARM を両方有効にした 1 つのプランにする。1 回で両方の検査が走り、クライアントの設定も 1 種類で済む。JAR だけ、JARM だけの個別のプランや、両方と個別の 3 プランは、重なるモジュールが多いので見送った。`sender_constrain=mtls` は証明書に結び付いたトークンが未対応（#40）、`client_auth_type=mtls` は komainu が対応しているが、この環境のプロキシと PKI がクライアント証明書を扱わないので走らせない。`openid_connect`、`authorization_request_type=rar`、`grant_management=enabled` も走らせない。ディスカバリは RFC 8414 のメタデータを使う。署名付きの Introspection 応答（RFC 9701）は、このプランに該当するモジュールがないので確かめない。
+- **バリアント**: どちらのプランも `openid=plain_oauth`、`client_auth_type=private_key_jwt`、`sender_constrain=dpop`、`fapi_profile=plain_fapi`。Security Profile のプラン（`security-profile`）は `fapi_request_method` と `fapi_response_mode` をプランが固定する（署名なしの要求、平文の応答）。Message Signing のプラン（`message-signing`）は `fapi_request_method=signed_non_repudiation` と `fapi_response_mode=jarm` を指定し、JAR と JARM を両方有効にした 1 つのプランにする。1 回で両方の検査が走り、クライアントの設定も 1 種類で済む。JAR だけ、JARM だけの個別のプランや、両方と個別の 3 プランは、重なるモジュールが多いので見送った。`sender_constrain=mtls`（[証明書に結び付いたアクセストークンの設計書](../changes/mtls-bound-tokens/README.md)）と `client_auth_type=mtls` は komainu が対応しているが、この環境のプロキシと PKI がクライアント証明書を扱わないので走らせない（#40）。`openid_connect`、`authorization_request_type=rar`、`grant_management=enabled` も走らせない。ディスカバリは RFC 8414 のメタデータを使う。署名付きの Introspection 応答（RFC 9701）は、このプランに該当するモジュールがないので確かめない。
 - **リソースサーバー**: `komainu-resource-server` の example `fapi_resource_server`（`IntrospectionVerifier`、`DpopMode::Required`）を Caddy の `https://komainu.test/resource*` に置く。TLS の葉と名前を vci と同じにできる。scope は確かめない。スイートが scope 不足の否定系を試さないため。
 - **Introspection を選んだ理由**: 毎回 komainu に問い合わせるので、認可コードの再利用による取り消しが次の要求に反映され、`attempt-reuse-authorization-code-after-one-second` を実際に試せる。JWT の手元検証だと取り消しが `exp` まで見えず、そのモジュールが `WARNING` になる。
 - **Introspection の宛先**: `resource` サービスを `network_mode: "service:komainu"` にし、`http://127.0.0.1:8080/introspect` に送る。`komainu-resource-server` は `https` かループバックの `http` しか受けないので、ループバックなら本体も example の HTTP クライアントも変えずに済む。
@@ -23,5 +23,4 @@ komainu-server を、スイートの FAPI 2.0 Security Profile と Message Signi
 
 ## 未対応
 
-- `sender_constrain=mtls` のバリアント（#40）。komainu が証明書に結び付いたトークンに対応したら足す。
-- `client_auth_type=mtls` のバリアント。プロキシと PKI がクライアント証明書を扱えるようにしたら足す。
+- `sender_constrain=mtls` と `client_auth_type=mtls` のバリアント（#40）。プロキシと PKI がクライアント証明書を扱えるようにしたら足す。

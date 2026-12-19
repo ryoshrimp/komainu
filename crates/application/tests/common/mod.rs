@@ -96,6 +96,7 @@ pub fn grants(list: &[GrantType]) -> BTreeSet<GrantType> {
 /// Registration input of a confidential client using `client_secret_basic`.
 pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
     RegisterClient {
+        tls_client_certificate_bound_access_tokens: false,
         client_id: None,
         authorization_details_types: Vec::new(),
         name: ClientName::try_new("Example App".to_owned()).unwrap(),
@@ -197,6 +198,7 @@ fn insert_dynamic(
     let id = ClientId::try_new(id.to_owned()).unwrap();
     let client = Client::register_dynamic(
         NewClient {
+            tls_client_certificate_bound_access_tokens: false,
             id: id.clone(),
             name: ClientName::try_new("Dynamic App".to_owned()).unwrap(),
             client_type: template.client_type,
@@ -510,7 +512,15 @@ pub fn register_fapi2(fx: &Fixture, key: &SigningKey) -> ClientId {
 
 /// Like [`register_fapi2`], with every key of `keys` registered.
 pub fn register_fapi2_with(fx: &Fixture, keys: &[&SigningKey]) -> ClientId {
-    let input = RegisterClient {
+    block_on(fx.admin.register_client(&ctx(), fapi2_input(keys)))
+        .unwrap()
+        .client
+        .id
+}
+
+/// The registration of a FAPI 2.0 `private_key_jwt` client with every key of `keys`.
+pub fn fapi2_input(keys: &[&SigningKey]) -> RegisterClient {
+    RegisterClient {
         dpop_bound_access_tokens: true,
         require_pushed_authorization_requests: true,
         require_signed_request_object: false,
@@ -521,11 +531,7 @@ pub fn register_fapi2_with(fx: &Fixture, keys: &[&SigningKey]) -> ClientId {
         introspection_signed_response_alg: SigningAlgorithm::Es256,
         security_profile: Some(komainu_domain::SecurityProfile::Fapi2),
         ..private_key_jwt(jwks_keys(keys))
-    };
-    block_on(fx.admin.register_client(&ctx(), input))
-        .unwrap()
-        .client
-        .id
+    }
 }
 
 /// A client assertion for `client` that expires `lifetime` from now.

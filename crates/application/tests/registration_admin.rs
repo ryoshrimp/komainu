@@ -153,6 +153,7 @@ fn insert_dynamic(fx: &Fixture, id: &str) -> ClientId {
     let id = ClientId::try_new(id.to_owned()).unwrap();
     let client = Client::register_dynamic(
         NewClient {
+            tls_client_certificate_bound_access_tokens: false,
             id: id.clone(),
             name: ClientName::try_new("Dynamic".to_owned()).unwrap(),
             client_type: template.client_type,

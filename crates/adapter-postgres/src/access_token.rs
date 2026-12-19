@@ -5,7 +5,7 @@ use komainu_domain::*;
 
 use crate::codec::{
     col, details_from_db, details_to_db, hash_from_db, hash_to_db, jkt_from_db, jkt_to_db,
-    resources_from_db, resources_to_db, scope_from_db, scope_to_db, valid,
+    resources_from_db, resources_to_db, scope_from_db, scope_to_db, valid, x5t_from_db, x5t_to_db,
 };
 use crate::error::map_sqlx;
 use crate::uow::PgUnitOfWork;
@@ -16,7 +16,7 @@ impl AccessTokenRepository for PgUnitOfWork {
         Box::pin(async move {
             let row = sqlx::query(
                 "SELECT id, grant_id, client_id, subject, scope, audiences, \
-                 authorization_details, issued_at, expires_at, dpop_jkt, jti \
+                 authorization_details, issued_at, expires_at, dpop_jkt, x5t_s256, jti \
                  FROM access_tokens WHERE id = $1",
             )
             .bind(hash_to_db(&id))
@@ -29,6 +29,7 @@ impl AccessTokenRepository for PgUnitOfWork {
                     .transpose()?;
                 Ok(AccessToken::from_record(AccessTokenRecord {
                     dpop_jkt: jkt_from_db(col(&row, "dpop_jkt")?, "access_tokens.dpop_jkt")?,
+                    x5t_s256: x5t_from_db(col(&row, "x5t_s256")?, "access_tokens.x5t_s256")?,
                     id: hash_from_db(col(&row, "id")?, "access_tokens.id")?,
                     grant_id: GrantId::new(col(&row, "grant_id")?),
                     client_id: valid(
@@ -59,8 +60,8 @@ impl AccessTokenRepository for PgUnitOfWork {
         Box::pin(async move {
             sqlx::query(
                 "INSERT INTO access_tokens (id, grant_id, client_id, subject, scope, issued_at, \
-                 expires_at, audiences, authorization_details, dpop_jkt, jti) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                 expires_at, audiences, authorization_details, dpop_jkt, x5t_s256, jti) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             )
             .bind(hash_to_db(&r.id))
             .bind(r.grant_id.as_inner())
@@ -72,6 +73,7 @@ impl AccessTokenRepository for PgUnitOfWork {
             .bind(resources_to_db(&r.audiences))
             .bind(details_to_db(&r.authorization_details))
             .bind(jkt_to_db(&r.dpop_jkt))
+            .bind(x5t_to_db(&r.x5t_s256))
             .bind(r.jti.as_deref())
             .execute(&mut *self.tx)
             .await

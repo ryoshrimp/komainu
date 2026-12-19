@@ -194,6 +194,10 @@ pub(super) fn client_information(
         "dpop_bound_access_tokens".to_owned(),
         json!(client.dpop_bound_access_tokens()),
     );
+    body.insert(
+        "tls_client_certificate_bound_access_tokens".to_owned(),
+        json!(client.tls_client_certificate_bound_access_tokens()),
+    );
     body.insert("client_name".to_owned(), json!(client.name().as_inner()));
     if let Some(profile) = client.security_profile() {
         body.insert("security_profile".to_owned(), json!(profile.as_str()));

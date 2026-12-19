@@ -1251,6 +1251,45 @@ mod par {
     }
 
     #[test]
+    fn a_proof_for_the_mtls_alias_of_par_is_accepted_only_when_aliases_are_on() {
+        const MTLS: &str = "https://mtls.as.example.com";
+        let alias = |fx: &Fixture, key: &DpopKey, path: &str, jti: &str| {
+            key.proof_for("POST", &format!("{MTLS}/{path}"), jti, now(fx), None)
+        };
+        let key = DpopKey::new();
+        // Aliases on: `/par` at `/par`; the alias of `/token` is not accepted.
+        let fx = Fixture::with_config(
+            config()
+                .with_client_certificates(true)
+                .with_mtls_base_url(Some(MTLS.to_owned())),
+        );
+        let client = register(&fx, confidential(&ALL_GRANTS));
+        let wrong = alias(&fx, &key, "token", "j0");
+        assert!(matches!(
+            push_dpop(&fx, client.basic(), body(&client.id, &[]), &wrong),
+            Err(PushedAuthorizationError::InvalidDpopProof)
+        ));
+        let proof = alias(&fx, &key, "par", "j1");
+        push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof).unwrap();
+        assert_eq!(stored_dpop_jkt(&fx).as_deref(), Some(key.jkt.as_str()));
+        // The `jti` is recorded once: a replay is refused.
+        assert!(matches!(
+            push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof),
+            Err(PushedAuthorizationError::InvalidDpopProof)
+        ));
+        // Aliases off (no URL, or certificates off): refused.
+        for config in [config(), config().with_mtls_base_url(Some(MTLS.to_owned()))] {
+            let fx = Fixture::with_config(config);
+            let client = register(&fx, confidential(&ALL_GRANTS));
+            let proof = alias(&fx, &key, "par", "j1");
+            assert!(matches!(
+                push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof),
+                Err(PushedAuthorizationError::InvalidDpopProof)
+            ));
+        }
+    }
+
+    #[test]
     fn a_body_dpop_jkt_without_a_proof_is_stored_and_audited() {
         let (fx, client) = setup();
         let key = DpopKey::new();

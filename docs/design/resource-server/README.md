@@ -42,12 +42,12 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - 取得先アドレスの制限（SSRF 対策）。URL は RS の運用者が設定する値で、プライベートアドレスの AS も使えるようにする。
 - ファサード crate `komainu` からの JWT・Introspection の検証器の再エクスポート。別プロセスの RS が AS 一式に依存しなくて済むようにする。
 - 認証が任意の（匿名を許す）エンドポイント。
-- PRM の `jwks_uri`、`resource_signing_alg_values_supported`、`tls_client_certificate_bound_access_tokens`、`authorization_details_types_supported`。RS は署名せず、mTLS と RAR に対応しない。
+- PRM の `jwks_uri`、`resource_signing_alg_values_supported`、`authorization_details_types_supported`。RS は署名せず、RAR に対応しない。`tls_client_certificate_bound_access_tokens` は feature `mtls` で出す（下記）。
 - PRM の `signed_metadata` と言語タグ付きメンバー、リソースにパスがあるときのルートの well-known での配信、`Router::nest` のパス書き換え、AS メタデータの `protected_resources`（RFC 9728 §4。単独の AS には RS がない）。
 - MCP クライアント側の要件の確認、OIDC Discovery、CIMD の結合確認（komainu は SSRF 対策でグローバルな https の文書しか取りに行かず、ローカルの文書を取得できない）。
 - Introspection で `iss`・`iat`・`nbf`・`jti`・`username` を検査・読み取りすること、取得に失敗したときに期限切れのメタデータを使い続けること。
 - JWT 検証で `nbf`・`iat`・`jti` を必須にすること、`auth_time` と `acr` を読むこと、RS256 と ES256 以外のアルゴリズム。
-- 相互 TLS による結び付け（RFC 8705、`cnf.x5t#S256`）。値は読むが、照合しない。`x5t#S256` のトークンは DPoP モードでも受け付けない（#40）
+- ~~相互 TLS による結び付け（RFC 8705、`cnf.x5t#S256`）~~ 解決: feature `mtls` で `Client-Cert` と照合する（[証明書に結び付いたアクセストークンの設計書](../changes/mtls-bound-tokens/README.md#55-リソースサーバー)）。`BearerConfig::with_mtls` がなければ、今までどおり `x5t#S256` のトークンは Bearer としても DPoP モードでも受け付けない。
 - DPoP の Proof の ES256 と RS256 以外の署名アルゴリズム
 - `DpopReplayCache` の共有ストア（Redis など）の同梱。複数台構成の利用者は trait を実装する
 - Introspection の応答を JWT で受けること（RFC 9701）と、`private_key_jwt` での RS のクライアント認証（#152、#153）
@@ -103,7 +103,7 @@ MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_s
 
 1. トークンを取り出す。なければ 401。
 2. `TokenVerifier::verify` を呼ぶ。`Ok(None)` は 401 `invalid_token`。`Err` は 500（本文なし、challenge なし）で、`tracing::error` に原因を残し、トークンは記録しない。
-3. `VerifiedToken` の `confirmation` が `Some`（`cnf` 付きの送信者制約付きトークン）なら 401 `invalid_token`。値は問わない。Bearer として受け付けると、盗まれたトークンが鍵なしで使えるからである（RFC 9449 §7）。DPoP のトークンは `Authorization: DPoP` で提示させ、§4.12 の流れで検証する。
+3. `VerifiedToken` の `confirmation` が `Some`（`cnf` 付きの送信者制約付きトークン）なら 401 `invalid_token`。値は問わない。Bearer として受け付けると、盗まれたトークンが鍵なしで使えるからである（RFC 9449 §7）。DPoP のトークンは `Authorization: DPoP` で提示させ、§4.12 の流れで検証する。ただし feature `mtls` の `BearerConfig::with_mtls` があれば、`X5tS256` のトークンは信頼するプロキシが渡した `Client-Cert` の証明書と照合し、一致すれば通す（[設計書 §5.5](../changes/mtls-bound-tokens/README.md#55-リソースサーバー) の表）。
 4. `VerifiedToken` の `audiences` が空か、Resource URI を含まなければ 401 `invalid_token`。比較はバイト単位で完全一致である。
 5. `Authenticated` を request の extension に入れる。
 
@@ -407,7 +407,7 @@ AS は、リソースサーバー（RS）の登録簿に載せた RS 向けの J
 | 内容 | Issue |
 |------|-------|
 | ~~DPoP（`dpop_*` の PRM メンバーを含む）~~ 解決: 対応した（§4.12） | #32 |
-| 相互 TLS による結び付け（`cnf.x5t#S256` の照合と、PRM の `tls_client_certificate_bound_access_tokens`） | #40 |
+| ~~相互 TLS による結び付け（`cnf.x5t#S256` の照合と、PRM の `tls_client_certificate_bound_access_tokens`）~~ 解決: 対応した（[設計書](../changes/mtls-bound-tokens/README.md#55-リソースサーバー)） | #40 |
 | `resource` の scheme と host の大文字小文字が違う URL を別の Resource として扱う件（audience のバイト比較による。`docs/mcp.md` の既知の不足） | #104 |
 | `mcp-e2e` のジョブに `timeout-minutes` を設定する | #120 |
 | AS が JWT 形式の Introspection 応答を出せる（#29。既定の設定で 500 になる不具合は #118）ので、RS でも受けるかを決める。§5 の判断は、今の JSON だけの受け取りの理由である | #152 |

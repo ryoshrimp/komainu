@@ -20,7 +20,8 @@ pub(crate) struct AccessTokenClaims {
     /// RFC 9396 §9. Omitted when there is no element.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authorization_details: Option<serde_json::Value>,
-    /// RFC 9449 §6.1: `{"jkt": ...}` for a DPoP-bound token.
+    /// `{"jkt": ...}` for a DPoP-bound token (RFC 9449 §6.1), `{"x5t#S256": ...}` for a
+    /// certificate-bound one (RFC 8705 §3.1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cnf: Option<serde_json::Value>,
 }
@@ -80,6 +81,35 @@ impl AccessTokenSigners {
     }
 }
 
+/// What the tokens of a request are bound to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SenderBinding<'a> {
+    None,
+    /// The key of the DPoP proof (RFC 9449).
+    Dpop(&'a komainu_domain::Jkt),
+    /// The leaf certificate (RFC 8705 §3).
+    Certificate(&'a komainu_domain::X5tS256),
+}
+
+impl<'a> SenderBinding<'a> {
+    /// The key, for a DPoP binding.
+    pub(crate) fn dpop(self) -> Option<&'a komainu_domain::Jkt> {
+        match self {
+            Self::Dpop(jkt) => Some(jkt),
+            Self::None | Self::Certificate(_) => None,
+        }
+    }
+
+    /// The `cnf` claim or member of a bound token.
+    pub(crate) fn confirmation(self) -> Option<serde_json::Value> {
+        match self {
+            Self::None => None,
+            Self::Dpop(jkt) => Some(serde_json::json!({ "jkt": jkt.as_str() })),
+            Self::Certificate(x5t) => Some(serde_json::json!({ "x5t#S256": x5t.as_str() })),
+        }
+    }
+}
+
 /// When and with which keys `issue_tokens` issues.
 #[derive(Clone, Copy)]
 pub(crate) struct IssueAt<'a> {
@@ -87,10 +117,10 @@ pub(crate) struct IssueAt<'a> {
     pub grant_type: &'a komainu_domain::GrantType,
     pub now: OffsetDateTime,
     pub signers: &'a AccessTokenSigners,
-    /// The key the access token is bound to (DPoP).
-    pub access_jkt: Option<&'a komainu_domain::Jkt>,
-    /// The key the refresh token is bound to (DPoP, public clients only).
-    pub refresh_jkt: Option<&'a komainu_domain::Jkt>,
+    /// What the access token is bound to.
+    pub access: SenderBinding<'a>,
+    /// What the refresh token is bound to (public clients only).
+    pub refresh: SenderBinding<'a>,
     /// The client instance key the refresh token is bound to (extension client authentication).
     pub instance_jkt: Option<&'a komainu_domain::Jkt>,
 }

@@ -215,7 +215,7 @@ impl KomainuBuilder {
     /// without `http`.
     ///
     /// With `http`, `client_certificates` is overwritten by the value of the `HttpConfig`
-    /// trusted proxies.
+    /// trusted proxies, and `mtls_base_url` by `HttpConfig::mtls_base_url`.
     pub fn application_config(mut self, config: ApplicationConfig) -> Self {
         self.application_config = Some(config);
         self
@@ -439,7 +439,8 @@ impl KomainuBuilder {
             .application_config
             .unwrap_or_else(|| ApplicationConfig::new(http_config.public_base_url()))
             // One switch, on the HTTP side, so that the two configurations cannot disagree.
-            .with_client_certificates(http_config.trusted_proxies().client_certificates());
+            .with_client_certificates(http_config.trusted_proxies().client_certificates())
+            .with_mtls_base_url(http_config.mtls_base_url().map(str::to_owned));
         #[cfg(not(feature = "http"))]
         let application_config = self
             .application_config

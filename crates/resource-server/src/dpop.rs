@@ -19,7 +19,8 @@ const DEFAULT_CACHE_LIMIT: usize = 100_000;
 #[non_exhaustive]
 pub enum DpopMode {
     /// The `DPoP` scheme is not recognized. A token with a `cnf` claim is refused as a Bearer
-    /// token.
+    /// token, except a certificate-bound token that `BearerConfig::with_mtls` (feature `mtls`)
+    /// accepts.
     #[default]
     Disabled,
     /// `Authorization: DPoP` is verified; Bearer tokens are accepted as before.

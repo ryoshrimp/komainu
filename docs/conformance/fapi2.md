@@ -22,9 +22,8 @@ check signed introspection responses (RFC 9701); the suite has no module for the
 
 These variants are not run:
 
-- `sender_constrain=mtls`: komainu does not support certificate-bound access tokens yet (#40).
-- `client_auth_type=mtls`: komainu supports it, but the TLS proxy and the test PKI of this
-  environment do not handle client certificates.
+- `sender_constrain=mtls` and `client_auth_type=mtls`: komainu supports both, but the TLS proxy and
+  the test PKI of this environment do not handle client certificates (#40).
 - `openid_connect`: komainu does not support OpenID Connect.
 - `authorization_request_type=rar` and `grant_management=enabled`.
 

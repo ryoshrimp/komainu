@@ -49,7 +49,7 @@
 - 認可エンドポイントと `/revoke`・`/introspect` で `DPoP` ヘッダーを読まない。RFC 9449 は認可要求に Proof を求めず（`dpop_jkt` で鍵を渡す）、`/revoke` と `/introspect` は Proof で認証しない。`POST /par` は読む（[core の PAR](../core/par.md#par-の-dpop-proof)）
 - DPoP の Proof の署名アルゴリズムは ES256 と RS256 だけである。`komainu-jose` がほかを扱わない
 - `dpop_bound_access_tokens` のクライアントの Proof を `/par` で必須にしない。強制は `/token` で行う
-- 相互 TLS による結び付け（RFC 8705、`cnf.x5t#S256`）。#40
+- ~~相互 TLS による結び付け（RFC 8705、`cnf.x5t#S256`）。#40~~ 解決: 対応した（[証明書に結び付いたアクセストークンの設計書](../changes/mtls-bound-tokens/README.md)）。`token_type` は `Bearer` で、DPoP の Proof があれば Proof を優先する
 - DPoP の Proof の失敗を監査に残さない。メトリクスのエラーコード別の数だけで数える（#221）
 
 ## 3. 構成
@@ -107,7 +107,7 @@ flowchart LR
 | `client_id` | 発行先のクライアント |
 | `scope` | 空白区切り。空なら省く |
 | `authorization_details` | 発行した要素（RFC 9396）の配列。なければ省く（§4.10） |
-| `cnf` | DPoP トークンのときだけ `{"jkt": <Proof の鍵のサムプリント>}`（RFC 9449 §6.1。§4.11） |
+| `cnf` | DPoP トークンのときは `{"jkt": <Proof の鍵のサムプリント>}`（RFC 9449 §6.1。§4.11）、証明書に結び付いたトークンのときは `{"x5t#S256": <葉の証明書の DER の SHA-256>}`（RFC 8705 §3.1。[設計書](../changes/mtls-bound-tokens/README.md)） |
 
 `client_credentials` の `sub` は `client_id` そのままである。リソースサーバーは `sub == client_id` のとき、利用者のトークンではないと見分けられる。
 
@@ -680,4 +680,4 @@ RS の鍵を DB の登録簿に持つこと、暗号化する RS を含む audie
 | ~~JWT アクセストークンと JWT 形式の Introspection 応答の暗号化に対応するかを決める~~ 解決: 対応した（[encryption.md](encryption.md)） | #145 |
 | JWT アクセストークンの `authorization_details` を、トークンの audience に関係する要素だけに絞る（RFC 9396 §9.1 の RECOMMENDED）。`locations` のない要素の扱いも決める | #171 |
 | DPoP の Proof の失敗（`invalid_dpop_proof`、`use_dpop_nonce`）を監査に残すかを決める。今はメトリクスのエラーコード別の数だけを残す。PKCE の失敗（#97）、`/par` の失敗（#219）と合わせて考える | #221 |
-| 相互 TLS による結び付け（RFC 8705）。`cnf.x5t#S256` は値として読むだけで、証明書との照合はしない | #40 |
+| ~~相互 TLS による結び付け（RFC 8705）。`cnf.x5t#S256` は値として読むだけで、証明書との照合はしない~~ 解決: AS が結び付けて発行し、`komainu-resource-server`（feature `mtls`）が `Client-Cert` と照合する（[設計書](../changes/mtls-bound-tokens/README.md)） | #40 |

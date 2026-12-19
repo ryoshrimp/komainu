@@ -13,6 +13,7 @@ mod scope;
 mod state;
 mod subject;
 mod token;
+mod x5t;
 
 pub use authorization_details::{
     AuthorizationDetail, AuthorizationDetailType, AuthorizationDetails, InvalidAuthorizationDetails,
@@ -31,3 +32,4 @@ pub use subject::{
     AuthorizationRequestId, GrantId, NewPassword, Password, PasswordHash, Subject, UserId, Username,
 };
 pub use token::{OpaqueToken, TokenHash};
+pub use x5t::{InvalidX5tS256, X5tS256};

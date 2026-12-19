@@ -207,6 +207,10 @@ impl RegistrationService {
         checks::check_scopes(deps, &new.allowed_scopes)?;
         checks::check_keys(deps, &new.auth_method, new.keys.as_ref(), None)?;
         checks::check_tls_client_auth_subject(new.tls_client_auth_subject.as_ref())?;
+        checks::check_certificate_bound(
+            &deps.config,
+            new.tls_client_certificate_bound_access_tokens,
+        )?;
 
         let secret = matches!(
             &new.auth_method,
@@ -341,6 +345,10 @@ impl RegistrationService {
         checks::check_scopes(deps, &new.allowed_scopes)?;
         checks::check_keys(deps, &new.auth_method, new.keys.as_ref(), None)?;
         checks::check_tls_client_auth_subject(new.tls_client_auth_subject.as_ref())?;
+        checks::check_certificate_bound(
+            &deps.config,
+            new.tls_client_certificate_bound_access_tokens,
+        )?;
 
         let rat = new_opaque_token(deps.random.as_ref());
         client

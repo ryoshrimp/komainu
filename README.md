@@ -108,8 +108,10 @@ Grants and endpoints:
   (`Confirmation`), the JWK Thumbprint types and the JWK Thumbprint URI, and
   `komainu-resource-server` reads `cnf` into `VerifiedToken::confirmation`. `BearerLayer` answers
   `401 invalid_token` to a token that has `cnf`, because it does not accept a sender-constrained
-  token as a Bearer token. The authorization server issues DPoP-bound tokens, and `BearerLayer`
-  accepts them in its DPoP mode (`BearerConfig::with_dpop`, feature `dpop`)
+  token as a Bearer token. The authorization server issues DPoP-bound tokens and certificate-bound
+  tokens (`x5t#S256`). `BearerLayer` accepts DPoP-bound tokens in its DPoP mode
+  (`BearerConfig::with_dpop`, feature `dpop`), and certificate-bound tokens when the `Client-Cert`
+  header of a trusted proxy holds the certificate (`BearerConfig::with_mtls`, feature `mtls`)
 - HTTP Message Signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421), with the
   `Content-Digest` field of [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530), checklist
   [docs/security/rfc9421.md](docs/security/rfc9421.md)) for a resource server, in the feature
@@ -187,8 +189,15 @@ Grants and endpoints:
   is checked against the CAs in `oauth.tls_client_auth_trust_anchors`, and its subject DN or SAN
   must match the one registered) and `self_signed_tls_client_auth` (the certificate must be one of
   the `x5c` certificates in the client's `jwks` or `jwks_uri`). A reverse proxy that terminates TLS
-  forwards the certificate in the RFC 9440 `Client-Cert` header (`[proxy] client_cert`).
-  Certificate-bound access tokens (§3) are not supported yet. See
+  forwards the certificate in the RFC 9440 `Client-Cert` header (`[proxy] client_cert`). See
+  [docs/security/rfc8705.md](docs/security/rfc8705.md)
+- Certificate-bound access tokens ([RFC 8705](https://www.rfc-editor.org/rfc/rfc8705) §3): a client
+  that uses mutual TLS, or has `tls_client_certificate_bound_access_tokens`
+  (`--tls-client-certificate-bound-access-tokens`), gets access tokens with `cnf` `x5t#S256`,
+  also in introspection responses. The refresh token of a public client is bound to the
+  certificate too. The metadata has `tls_client_certificate_bound_access_tokens`, and
+  `mtls_endpoint_aliases` when `[proxy] mtls_base_url` is set. `komainu-resource-server` (feature
+  `mtls`) checks the certificate at the resource server. See
   [docs/security/rfc8705.md](docs/security/rfc8705.md)
 - Wallet Attestation client authentication
   ([draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-attestation-based-client-auth-12),
@@ -206,9 +215,9 @@ Grants and endpoints:
   [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md)
 - [FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html)
   (authorization server): a checklist of the requirements of §5.3.2 and §5.4, with the status of each.
-  Most are met as shipped; the others are met by registering the client (DPoP-bound tokens, PAR,
-  `private_key_jwt`, `tls_client_auth` or `self_signed_tls_client_auth`) and by server settings
-  (lifetimes, TLS). A client with
+  Most are met as shipped; the others are met by registering the client (DPoP-bound or
+  certificate-bound tokens, PAR, `private_key_jwt`, `tls_client_auth` or
+  `self_signed_tls_client_auth`) and by server settings (lifetimes, TLS). A client with
   `security_profile = "fapi2"` (FAPI mode) gets the client-side constraints and the lifetimes at
   once. See
   [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md)
@@ -399,6 +408,7 @@ komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--access-token-signing-alg RS256|ES256]
                       [--authorization-details-types "type1 type2"]
                       [--dpop-bound-access-tokens true|false] [--security-profile fapi2]
+                      [--tls-client-certificate-bound-access-tokens true|false]
 komainu client create --name NAME --auth-method private_key_jwt --grant-type client_credentials
                       (--jwks-file PATH | --jwks-uri URL) [--scope "a b"]
 komainu client create --name NAME --auth-method tls_client_auth --grant-type client_credentials
@@ -661,7 +671,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-postgres` | PostgreSQL implementation of the ports, with migrations |
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-adapter-reqwest` | `ReqwestJwksFetcher`, `ReqwestMetadataDocumentFetcher` and `ReqwestStatusListFetcher`, which fetch client `jwks_uri`, client ID metadata documents and Status List Tokens, and `StatusListAttestationCheck`, the `AttestationStatusCheck` that checks the `status` of an attestation against a Status List Token |
-| `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
+| `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token (`mtls` feature: it accepts a certificate-bound token when the `Client-Cert` header of a trusted proxy matches); `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
 | `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder for the metadata served at `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`); the Credential Endpoint (immediate issuance of `dc+sd-jwt`, and `mso_mdoc` with the feature `mdoc`), the Credential Offer endpoint and store; with `qr`, `qr_svg`; with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` and `komainu-sd-jwt` (plus `komainu-mdoc` and `komainu-cose` with the feature `mdoc`, and `komainu-status-list` with the feature `status-list`); no HTTP framework |
 | `komainu-vc-postgres` | PostgreSQL stores (sqlx) with migrations for `komainu-vci` (`PostgresIssuanceStore`, `PostgresCredentialOfferStore`, feature `vci`) and `komainu-status-list` (`PostgresStatusListStore`, feature `status-list`) |
 | `komainu-vc-http` | axum `Router`s for `komainu-vci` (Credential Issuer metadata, JWT VC Issuer Metadata, Nonce Endpoint, Credential, Deferred Credential and Notification Endpoints behind a `BearerLayer`, Credential Offer) and, with the feature `status-list`, for `komainu-status-list` (Status List Tokens and the Aggregation) |

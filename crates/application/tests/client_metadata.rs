@@ -263,6 +263,64 @@ fn dpop_bound_access_tokens_defaults_off_and_must_be_a_boolean() {
 }
 
 #[test]
+fn certificate_bound_flag_is_read_only_with_client_certificates() {
+    let members = || {
+        json!({
+            "token_endpoint_auth_method": "private_key_jwt",
+            "jwks": jwks_member(),
+            "tls_client_certificate_bound_access_tokens": true,
+        })
+    };
+    let s = setup_with(base_config().with_client_certificates(true));
+    s.set(ok(doc(members())));
+    s.authorize().unwrap();
+    assert!(
+        s.client(URL)
+            .unwrap()
+            .tls_client_certificate_bound_access_tokens()
+    );
+
+    // Without client certificates the member is ignored, even a value of the wrong type.
+    for value in [json!(true), json!("true")] {
+        let s = setup();
+        let mut m = members();
+        m["tls_client_certificate_bound_access_tokens"] = value;
+        s.set(ok(doc(m)));
+        s.authorize().unwrap();
+        assert!(
+            !s.client(URL)
+                .unwrap()
+                .tls_client_certificate_bound_access_tokens()
+        );
+    }
+
+    // With them, a wrong type is an invalid document.
+    let s = setup_with(base_config().with_client_certificates(true));
+    let mut m = members();
+    m["tls_client_certificate_bound_access_tokens"] = json!("true");
+    s.set(ok(doc(m)));
+    assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+}
+
+#[test]
+fn fapi2_document_with_only_the_certificate_flag_needs_dpop_without_client_certificates() {
+    let flag = || fapi2_doc(json!({ "tls_client_certificate_bound_access_tokens": true }));
+    let s = setup_with(base_config().with_client_certificates(true));
+    s.set(ok(flag()));
+    s.authorize().unwrap();
+    let client = s.client(URL).unwrap();
+    assert!(!client.dpop_bound_access_tokens());
+    assert!(client.tls_client_certificate_bound_access_tokens());
+
+    let s = setup();
+    s.set(ok(flag()));
+    s.authorize().unwrap();
+    let client = s.client(URL).unwrap();
+    assert!(client.dpop_bound_access_tokens());
+    assert!(!client.tls_client_certificate_bound_access_tokens());
+}
+
+#[test]
 fn name_defaults_to_the_host() {
     let s = setup();
     s.set(ok(doc(json!({"client_name": null}))));

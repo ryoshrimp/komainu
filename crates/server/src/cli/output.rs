@@ -107,6 +107,7 @@ struct ClientJson<'a> {
     introspection_encrypted_response_enc: Option<&'static str>,
     introspection_resources: Vec<&'a str>,
     dpop_bound_access_tokens: bool,
+    tls_client_certificate_bound_access_tokens: bool,
     require_pushed_authorization_requests: bool,
     require_signed_request_object: bool,
     response_modes: Option<Vec<&'static str>>,
@@ -167,6 +168,8 @@ impl<'a> ClientJson<'a> {
                 .map(|u| u.as_str())
                 .collect(),
             dpop_bound_access_tokens: view.dpop_bound_access_tokens,
+            tls_client_certificate_bound_access_tokens: view
+                .tls_client_certificate_bound_access_tokens,
             require_pushed_authorization_requests: view.require_pushed_authorization_requests,
             require_signed_request_object: view.require_signed_request_object,
             response_modes: view
@@ -446,6 +449,10 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
             println!(
                 "dpop_bound_access_tokens: {}",
                 view.dpop_bound_access_tokens
+            );
+            println!(
+                "tls_client_certificate_bound_access_tokens: {}",
+                view.tls_client_certificate_bound_access_tokens
             );
             println!(
                 "require_pushed_authorization_requests: {}",

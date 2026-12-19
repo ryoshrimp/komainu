@@ -62,8 +62,6 @@ impl SecurityProfile {
         TokenEndpointAuthMethod::TlsClientAuth,
         TokenEndpointAuthMethod::SelfSignedTlsClientAuth,
     ];
-    /// `dpop_bound_access_tokens` of a FAPI client.
-    pub const FAPI2_DPOP_BOUND_ACCESS_TOKENS: bool = true;
     /// `require_pushed_authorization_requests` of a FAPI client.
     pub const FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS: bool = true;
     /// The JWS algorithm of the access tokens, introspection responses and authorization
@@ -77,6 +75,33 @@ impl SecurityProfile {
     pub const FAPI2_MIN_DPOP_IAT_LEEWAY_SECS: u64 = 10;
     /// The largest DPoP proof `iat` leeway applied to a FAPI client, in seconds.
     pub const FAPI2_MAX_DPOP_IAT_LEEWAY_SECS: u64 = 60;
+
+    /// `(dpop_bound_access_tokens, tls_client_certificate_bound_access_tokens)` of a FAPI client
+    /// that is registered with `method`, filling the omitted values.
+    ///
+    /// The default is `(false, true)` for a mutual TLS method and `(true, false)` for any other.
+    /// Setting one value to `false` while omitting the other keeps the other's default. A result
+    /// of `(false, false)` is not rejected here; the client invariants do that.
+    pub fn fapi2_sender_constraint(
+        method: &TokenEndpointAuthMethod,
+        dpop: Option<bool>,
+        certificate: Option<bool>,
+    ) -> (bool, bool) {
+        let mtls = matches!(
+            method,
+            TokenEndpointAuthMethod::TlsClientAuth
+                | TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+        );
+        let (default_dpop, default_certificate) = (!mtls, mtls);
+        match (dpop, certificate) {
+            (None, None) => (default_dpop, default_certificate),
+            (Some(true), None) => (true, false),
+            (None, Some(true)) => (false, true),
+            (Some(false), None) => (false, default_certificate),
+            (None, Some(false)) => (default_dpop, false),
+            (Some(dpop), Some(certificate)) => (dpop, certificate),
+        }
+    }
 
     /// "fapi2"
     pub fn as_str(&self) -> &'static str {
@@ -706,6 +731,8 @@ pub struct NewClient {
     pub introspection_resources: Vec<ResourceUri>,
     /// RFC 9449 `dpop_bound_access_tokens`.
     pub dpop_bound_access_tokens: bool,
+    /// RFC 8705 `tls_client_certificate_bound_access_tokens`.
+    pub tls_client_certificate_bound_access_tokens: bool,
     /// Requests to `/authorize` must use a `request_uri` from `/par` (RFC 9126 §6).
     pub require_pushed_authorization_requests: bool,
     /// FAPI mode. `Some` makes `check_invariants` enforce the profile's values.
@@ -757,10 +784,14 @@ pub struct ClientUpdate {
     pub introspection_resources: Option<Vec<ResourceUri>>,
     /// `Some` replaces `dpop_bound_access_tokens`.
     pub dpop_bound_access_tokens: Option<bool>,
+    /// `Some` replaces `tls_client_certificate_bound_access_tokens`.
+    pub tls_client_certificate_bound_access_tokens: Option<bool>,
     /// `Some` replaces whether PAR is required.
     pub require_pushed_authorization_requests: Option<bool>,
     /// `Some(Some(..))` sets the security profile, `Some(None)` removes it. Setting `fapi2`
-    /// fills the omitted FAPI values.
+    /// fills the omitted FAPI values; the sender constraint is filled by
+    /// [`SecurityProfile::fapi2_sender_constraint`] only while the client has neither
+    /// `dpop_bound_access_tokens` nor `tls_client_certificate_bound_access_tokens`.
     pub security_profile: Option<Option<SecurityProfile>>,
     /// `Some` replaces whether a signed request object is required.
     pub require_signed_request_object: Option<bool>,
@@ -811,6 +842,7 @@ pub struct Client {
     introspection_encryption: Option<JweSettings>,
     introspection_resources: Vec<ResourceUri>,
     dpop_bound_access_tokens: bool,
+    tls_client_certificate_bound_access_tokens: bool,
     require_pushed_authorization_requests: bool,
     security_profile: Option<SecurityProfile>,
     require_signed_request_object: bool,
@@ -858,6 +890,8 @@ pub struct ClientRecord {
     pub introspection_resources: Vec<ResourceUri>,
     /// RFC 9449 §5.2: every access token issued to the client is DPoP-bound.
     pub dpop_bound_access_tokens: bool,
+    /// RFC 8705 §3: every access token issued to the client is bound to its certificate.
+    pub tls_client_certificate_bound_access_tokens: bool,
     /// Requests to `/authorize` must use a `request_uri` from `/par` (RFC 9126 §6).
     pub require_pushed_authorization_requests: bool,
     /// FAPI mode; `None`: no profile.
@@ -973,6 +1007,8 @@ impl Client {
             introspection_encryption: new.introspection_encryption,
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
+            tls_client_certificate_bound_access_tokens: new
+                .tls_client_certificate_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             security_profile: new.security_profile,
             require_signed_request_object: new.require_signed_request_object,
@@ -1058,6 +1094,8 @@ impl Client {
             introspection_encryption: new.introspection_encryption,
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
+            tls_client_certificate_bound_access_tokens: new
+                .tls_client_certificate_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             security_profile: new.security_profile,
             require_signed_request_object: new.require_signed_request_object,
@@ -1129,6 +1167,8 @@ impl Client {
             introspection_encryption: new.introspection_encryption,
             introspection_resources: new.introspection_resources,
             dpop_bound_access_tokens: new.dpop_bound_access_tokens,
+            tls_client_certificate_bound_access_tokens: new
+                .tls_client_certificate_bound_access_tokens,
             require_pushed_authorization_requests: new.require_pushed_authorization_requests,
             security_profile: new.security_profile,
             require_signed_request_object: new.require_signed_request_object,
@@ -1303,6 +1343,27 @@ impl Client {
         };
         let security_profile = update.security_profile.unwrap_or(self.security_profile);
         let fapi2 = security_profile == Some(SecurityProfile::Fapi2);
+        // Omitted values stay. A FAPI client with neither constraint (a client that just got the
+        // profile) gets the profile's defaults.
+        let (dpop_bound_access_tokens, tls_client_certificate_bound_access_tokens) = if fapi2
+            && !self.dpop_bound_access_tokens
+            && !self.tls_client_certificate_bound_access_tokens
+        {
+            SecurityProfile::fapi2_sender_constraint(
+                update.auth_method.as_ref().unwrap_or(&self.auth_method),
+                update.dpop_bound_access_tokens,
+                update.tls_client_certificate_bound_access_tokens,
+            )
+        } else {
+            (
+                update
+                    .dpop_bound_access_tokens
+                    .unwrap_or(self.dpop_bound_access_tokens),
+                update
+                    .tls_client_certificate_bound_access_tokens
+                    .unwrap_or(self.tls_client_certificate_bound_access_tokens),
+            )
+        };
         let mut next = Client {
             id: self.id.clone(),
             name: update.name.unwrap_or_else(|| self.name.clone()),
@@ -1361,11 +1422,8 @@ impl Client {
             introspection_resources: update
                 .introspection_resources
                 .unwrap_or_else(|| self.introspection_resources.clone()),
-            dpop_bound_access_tokens: update.dpop_bound_access_tokens.unwrap_or(if fapi2 {
-                SecurityProfile::FAPI2_DPOP_BOUND_ACCESS_TOKENS
-            } else {
-                self.dpop_bound_access_tokens
-            }),
+            dpop_bound_access_tokens,
+            tls_client_certificate_bound_access_tokens,
             require_pushed_authorization_requests: update
                 .require_pushed_authorization_requests
                 .unwrap_or(if fapi2 {
@@ -1588,6 +1646,11 @@ impl Client {
         self.dpop_bound_access_tokens
     }
 
+    /// RFC 8705 §3: every access token issued to the client is bound to its certificate.
+    pub fn tls_client_certificate_bound_access_tokens(&self) -> bool {
+        self.tls_client_certificate_bound_access_tokens
+    }
+
     pub fn require_pushed_authorization_requests(&self) -> bool {
         self.require_pushed_authorization_requests
     }
@@ -1729,6 +1792,8 @@ impl Client {
             introspection_encryption: self.introspection_encryption,
             introspection_resources: self.introspection_resources.clone(),
             dpop_bound_access_tokens: self.dpop_bound_access_tokens,
+            tls_client_certificate_bound_access_tokens: self
+                .tls_client_certificate_bound_access_tokens,
             require_pushed_authorization_requests: self.require_pushed_authorization_requests,
             security_profile: self.security_profile,
             require_signed_request_object: self.require_signed_request_object,
@@ -1772,6 +1837,8 @@ impl Client {
             introspection_encryption: record.introspection_encryption,
             introspection_resources: record.introspection_resources,
             dpop_bound_access_tokens: record.dpop_bound_access_tokens,
+            tls_client_certificate_bound_access_tokens: record
+                .tls_client_certificate_bound_access_tokens,
             require_pushed_authorization_requests: record.require_pushed_authorization_requests,
             security_profile: record.security_profile,
             require_signed_request_object: record.require_signed_request_object,
@@ -2082,8 +2149,10 @@ impl Client {
                     "fapi2 client must use private_key_jwt, tls_client_auth or self_signed_tls_client_auth",
                 ));
             }
-            if self.dpop_bound_access_tokens != SecurityProfile::FAPI2_DPOP_BOUND_ACCESS_TOKENS {
-                return Err(violation("fapi2 client must have dpop_bound_access_tokens"));
+            if !self.dpop_bound_access_tokens && !self.tls_client_certificate_bound_access_tokens {
+                return Err(violation(
+                    "fapi2 client must have dpop_bound_access_tokens or tls_client_certificate_bound_access_tokens",
+                ));
             }
             if self.require_pushed_authorization_requests
                 != SecurityProfile::FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS
@@ -2164,6 +2233,7 @@ mod tests {
             introspection_encryption: None,
             introspection_resources: Vec::new(),
             dpop_bound_access_tokens: false,
+            tls_client_certificate_bound_access_tokens: false,
             require_pushed_authorization_requests: false,
             security_profile: None,
             require_signed_request_object: false,
@@ -4082,7 +4152,7 @@ mod tests {
         );
         violation(
             |n| n.dpop_bound_access_tokens = false,
-            "fapi2 client must have dpop_bound_access_tokens",
+            "fapi2 client must have dpop_bound_access_tokens or tls_client_certificate_bound_access_tokens",
         );
         violation(
             |n| n.require_pushed_authorization_requests = false,
@@ -4198,6 +4268,98 @@ mod tests {
             client.authorization_signed_response_alg(),
             SigningAlgorithm::Rs256
         );
+    }
+
+    #[test]
+    fn fapi2_sender_constraint_fills_the_omitted_values() {
+        let cases = [
+            (None, None, (true, false), (false, true)),
+            (Some(true), None, (true, false), (true, false)),
+            (None, Some(true), (false, true), (false, true)),
+            (Some(false), None, (false, false), (false, true)),
+            (None, Some(false), (true, false), (false, false)),
+            (Some(true), Some(true), (true, true), (true, true)),
+            (Some(false), Some(false), (false, false), (false, false)),
+        ];
+        for (dpop, cert, jwt, mtls) in cases {
+            assert_eq!(
+                SecurityProfile::fapi2_sender_constraint(
+                    &TokenEndpointAuthMethod::PrivateKeyJwt,
+                    dpop,
+                    cert
+                ),
+                jwt,
+                "private_key_jwt {dpop:?} {cert:?}"
+            );
+            assert_eq!(
+                SecurityProfile::fapi2_sender_constraint(
+                    &TokenEndpointAuthMethod::TlsClientAuth,
+                    dpop,
+                    cert
+                ),
+                mtls,
+                "tls_client_auth {dpop:?} {cert:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fapi2_update_handles_the_sender_constraint() {
+        let mut client = fapi2_client();
+        let off = |dpop, cert| ClientUpdate {
+            dpop_bound_access_tokens: dpop,
+            tls_client_certificate_bound_access_tokens: cert,
+            ..Default::default()
+        };
+        // Both false violates the invariant and leaves the client as it was.
+        let before = client.to_record();
+        assert!(matches!(
+            client.update(off(Some(false), Some(false)), now()),
+            Err(DomainError::ClientInvariant(_))
+        ));
+        assert_eq!(client.to_record(), before);
+        // Omitting both keeps the values.
+        client.update(off(None, None), now()).unwrap();
+        assert_eq!(client.to_record(), before);
+        // A FAPI client may use the certificate alone.
+        client.update(off(Some(false), Some(true)), now()).unwrap();
+        assert!(!client.dpop_bound_access_tokens());
+        assert!(client.tls_client_certificate_bound_access_tokens());
+
+        // Setting the profile fills the sender constraint from the authentication method.
+        for (method, expected) in [
+            (TokenEndpointAuthMethod::PrivateKeyJwt, (true, false)),
+            (TokenEndpointAuthMethod::TlsClientAuth, (false, true)),
+        ] {
+            let mut new = fapi2_input();
+            new.security_profile = None;
+            new.tls_client_auth_subject =
+                (method == TokenEndpointAuthMethod::TlsClientAuth).then(dn);
+            new.auth_method = method;
+            new.dpop_bound_access_tokens = false;
+            new.tls_client_certificate_bound_access_tokens = false;
+            new.require_pushed_authorization_requests = false;
+            new.access_token_signing_alg = SigningAlgorithm::Rs256;
+            new.introspection_signed_response_alg = SigningAlgorithm::Rs256;
+            new.authorization_signed_response_alg = SigningAlgorithm::Rs256;
+            let mut plain = Client::register(new, None, now()).unwrap();
+            plain
+                .update(
+                    ClientUpdate {
+                        security_profile: Some(Some(SecurityProfile::Fapi2)),
+                        ..Default::default()
+                    },
+                    now(),
+                )
+                .unwrap();
+            assert_eq!(
+                (
+                    plain.dpop_bound_access_tokens(),
+                    plain.tls_client_certificate_bound_access_tokens()
+                ),
+                expected
+            );
+        }
     }
 
     #[test]

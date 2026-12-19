@@ -36,3 +36,101 @@ fn trailing_slash_of_issuer_is_not_normalized() {
         Err(AppStateError::IssuerMismatch { .. })
     ));
 }
+
+// ---- HttpConfig::with_mtls_base_url (RFC 8705 §5) ----
+
+mod mtls_base_url {
+    use komainu_http::{HttpConfig, HttpConfigError};
+
+    fn reason(config: Result<HttpConfig, HttpConfigError>, url: &str) -> String {
+        match config.unwrap().with_mtls_base_url(url) {
+            Err(HttpConfigError::InvalidMtlsBaseUrl(reason)) => reason,
+            other => panic!("{url}: {other:?}"),
+        }
+    }
+
+    fn https() -> Result<HttpConfig, HttpConfigError> {
+        HttpConfig::new("https://auth.example.com")
+    }
+
+    #[test]
+    fn none_by_default_and_a_trailing_slash_is_dropped() {
+        assert_eq!(https().unwrap().mtls_base_url(), None);
+        let config = https()
+            .unwrap()
+            .with_mtls_base_url("https://mtls.auth.example.com/")
+            .unwrap();
+        assert_eq!(
+            config.mtls_base_url(),
+            Some("https://mtls.auth.example.com")
+        );
+        let path = https()
+            .unwrap()
+            .with_mtls_base_url("https://example.com/mtls")
+            .unwrap();
+        assert_eq!(path.mtls_base_url(), Some("https://example.com/mtls"));
+    }
+
+    #[test]
+    fn invalid_urls_give_the_reason() {
+        assert!(reason(https(), "mtls").starts_with("is not an absolute URL: "));
+        assert_eq!(
+            reason(https(), "https://mtls.example.com?a=b"),
+            "must not have a query or a fragment"
+        );
+        assert_eq!(
+            reason(https(), "https://mtls.example.com#f"),
+            "must not have a query or a fragment"
+        );
+        assert_eq!(reason(https(), "http://mtls.example.com"), "must use https");
+        assert_eq!(
+            reason(https(), "ftp://mtls.example.com"),
+            "has an unsupported scheme: ftp"
+        );
+        // The same as `public_base_url`, up to a trailing '/', the case of the host and the
+        // default port.
+        for same in [
+            "https://auth.example.com",
+            "https://auth.example.com/",
+            "https://AUTH.example.com",
+            "https://auth.example.com:443",
+        ] {
+            assert_eq!(
+                reason(https(), same),
+                "must differ from public_base_url",
+                "{same}"
+            );
+        }
+        assert_eq!(
+            HttpConfigError::InvalidMtlsBaseUrl("must use https".into()).to_string(),
+            "mtls_base_url must use https"
+        );
+    }
+
+    #[test]
+    fn http_is_accepted_only_with_an_http_public_base_url() {
+        let insecure = HttpConfig::new_insecure("http://localhost:8080").unwrap();
+        let config = insecure
+            .with_mtls_base_url("http://localhost:8443")
+            .unwrap();
+        assert_eq!(config.mtls_base_url(), Some("http://localhost:8443"));
+        // An https alias of an http server is fine too.
+        let insecure = HttpConfig::new_insecure("http://localhost:8080").unwrap();
+        assert!(
+            insecure
+                .with_mtls_base_url("https://localhost:8443")
+                .is_ok()
+        );
+        // The scheme of `public_base_url` is compared after parsing: `HTTP://` is `http`.
+        let upper = HttpConfig::new_insecure("HTTP://localhost:8080").unwrap();
+        assert!(upper.with_mtls_base_url("http://localhost:8443").is_ok());
+        // An https public URL (also with `new_insecure`) does not accept `http`.
+        assert_eq!(
+            reason(
+                HttpConfig::new_insecure("https://auth.example.com"),
+                "http://mtls.example.com"
+            ),
+            "must use https"
+        );
+    }
+}

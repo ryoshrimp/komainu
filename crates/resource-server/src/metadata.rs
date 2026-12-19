@@ -56,9 +56,12 @@ pub struct ProtectedResourceMetadata {
     #[cfg(feature = "dpop")]
     #[serde(skip_serializing_if = "is_false")]
     dpop_bound_access_tokens_required: bool,
+    #[cfg(feature = "mtls")]
+    #[serde(skip_serializing_if = "is_false")]
+    tls_client_certificate_bound_access_tokens: bool,
 }
 
-#[cfg(feature = "dpop")]
+#[cfg(any(feature = "dpop", feature = "mtls"))]
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -158,6 +161,8 @@ impl ProtectedResourceMetadata {
             dpop_signing_alg_values_supported: Vec::new(),
             #[cfg(feature = "dpop")]
             dpop_bound_access_tokens_required: false,
+            #[cfg(feature = "mtls")]
+            tls_client_certificate_bound_access_tokens: false,
         })
     }
 
@@ -340,6 +345,22 @@ impl ProtectedResourceMetadata {
                 .collect()
         };
         self.dpop_bound_access_tokens_required = mode == DpopMode::Required;
+    }
+
+    /// Keeps `tls_client_certificate_bound_access_tokens` in step with
+    /// [`BearerConfig::with_mtls`](crate::BearerConfig::with_mtls).
+    #[cfg(feature = "mtls")]
+    pub(crate) fn set_mtls(&mut self, on: bool) {
+        self.tls_client_certificate_bound_access_tokens = on;
+    }
+
+    /// `tls_client_certificate_bound_access_tokens` (RFC 8705 §3.3): true when
+    /// [`BearerConfig::with_mtls`](crate::BearerConfig::with_mtls) is set, and then the
+    /// member is serialized. Otherwise it is false and left out.
+    #[cfg(feature = "mtls")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mtls")))]
+    pub fn tls_client_certificate_bound_access_tokens(&self) -> bool {
+        self.tls_client_certificate_bound_access_tokens
     }
 
     /// `dpop_signing_alg_values_supported`: empty unless DPoP is enabled with

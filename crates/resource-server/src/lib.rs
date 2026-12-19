@@ -13,6 +13,8 @@ mod error;
 mod extract;
 mod layer;
 mod metadata;
+#[cfg(feature = "mtls")]
+mod mtls;
 #[cfg(any(
     feature = "jwt",
     feature = "introspection",
@@ -51,6 +53,8 @@ pub use error::{BearerError, InvalidRequestReason};
 pub use extract::{BearerToken, bearer_from_form, bearer_from_headers};
 pub use layer::{BearerLayer, BearerService};
 pub use metadata::{ProtectedResourceMetadata, ProtectedResourceMetadataError};
+#[cfg(feature = "mtls")]
+pub use mtls::{MtlsConfig, MtlsConfigError, MtlsMode};
 pub use verifier::{BoxFuture, TokenVerifier, VerifiedToken, VerifyError};
 
 #[cfg(doctest)]

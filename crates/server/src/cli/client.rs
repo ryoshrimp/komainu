@@ -140,10 +140,16 @@ pub struct CreateArgs {
     /// The JWE `enc` for encrypted introspection responses.
     #[arg(long, value_enum, requires = "introspection_encrypted_response_alg")]
     introspection_encrypted_response_enc: Option<Enc>,
-    /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`). Default: false,
-    /// or true with --security-profile fapi2.
+    /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`). Default: false;
+    /// with --security-profile fapi2, true unless the authentication method is tls_client_auth
+    /// or self_signed_tls_client_auth.
     #[arg(long, value_name = "true|false")]
     dpop_bound_access_tokens: Option<bool>,
+    /// Bind access tokens to the client certificate (RFC 8705
+    /// `tls_client_certificate_bound_access_tokens`). Needs `proxy.client_cert`. Default: false; with --security-profile fapi2, true for
+    /// tls_client_auth and self_signed_tls_client_auth.
+    #[arg(long, value_name = "true|false")]
+    tls_client_certificate_bound_access_tokens: Option<bool>,
     /// Require the client to push its authorization requests to /par (RFC 9126).
     #[arg(long)]
     require_pushed_authorization_requests: bool,
@@ -158,8 +164,9 @@ pub struct CreateArgs {
     /// when the client uses jwt. Default: ES256.
     #[arg(long, value_parser = ACCESS_TOKEN_ALGS)]
     authorization_signed_response_alg: Option<String>,
-    /// FAPI mode. fapi2 defaults the authentication method to private_key_jwt, DPoP binding and
-    /// PAR to on, and both signing algorithms to ES256.
+    /// FAPI mode. fapi2 defaults the authentication method to private_key_jwt, DPoP binding (or
+    /// certificate binding for tls_client_auth and self_signed_tls_client_auth) and PAR to on,
+    /// and both signing algorithms to ES256.
     #[arg(long, value_parser = SECURITY_PROFILES)]
     security_profile: Option<String>,
     /// JWK Set file with the public keys (private_key_jwt, or encrypted introspection responses).
@@ -292,8 +299,14 @@ pub struct UpdateArgs {
     /// Require DPoP-bound access tokens (RFC 9449 `dpop_bound_access_tokens`).
     #[arg(long, value_name = "true|false")]
     dpop_bound_access_tokens: Option<bool>,
-    /// FAPI mode. fapi2 fills the omitted DPoP, PAR and signing algorithm values with the
-    /// profile's; none removes the profile and leaves the values as they are.
+    /// Bind access tokens to the client certificate (RFC 8705
+    /// `tls_client_certificate_bound_access_tokens`). Needs `proxy.client_cert` to change it from
+    /// false to true.
+    #[arg(long, value_name = "true|false")]
+    tls_client_certificate_bound_access_tokens: Option<bool>,
+    /// FAPI mode. fapi2 fills the omitted PAR and signing algorithm values with the profile's,
+    /// and the sender constraint (DPoP, or the certificate for mutual TLS) only when the client
+    /// has neither now; none removes the profile and leaves the values as they are.
     #[arg(long, value_parser = SECURITY_PROFILES_OR_NONE)]
     security_profile: Option<String>,
     #[arg(long, value_parser = AUTH_METHODS)]
@@ -480,6 +493,19 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     "exactly one of --jwks-file and --jwks-uri is required with, and only allowed with, --auth-method private_key_jwt, --auth-method self_signed_tls_client_auth or --introspection-encrypted-response-alg (optional with --auth-method tls_client_auth)",
                 ));
             }
+            let (dpop_bound_access_tokens, tls_client_certificate_bound_access_tokens) = if fapi2 {
+                SecurityProfile::fapi2_sender_constraint(
+                    &auth_method,
+                    args.dpop_bound_access_tokens,
+                    args.tls_client_certificate_bound_access_tokens,
+                )
+            } else {
+                (
+                    args.dpop_bound_access_tokens.unwrap_or(false),
+                    args.tls_client_certificate_bound_access_tokens
+                        .unwrap_or(false),
+                )
+            };
             let input = RegisterClient {
                 client_id: args.client_id.as_deref().map(client_id).transpose()?,
                 name: ClientName::try_new(args.name).map_err(Exit::usage)?,
@@ -511,7 +537,8 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                 },
                 introspection_encryption,
                 introspection_resources: resource_uris(&args.introspection_resources)?,
-                dpop_bound_access_tokens: args.dpop_bound_access_tokens.unwrap_or(fapi2),
+                dpop_bound_access_tokens,
+                tls_client_certificate_bound_access_tokens,
                 require_pushed_authorization_requests: fapi2
                     || args.require_pushed_authorization_requests,
                 security_profile,
@@ -642,6 +669,8 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                     Some(resource_uris(&args.introspection_resources)?)
                 },
                 dpop_bound_access_tokens: args.dpop_bound_access_tokens,
+                tls_client_certificate_bound_access_tokens: args
+                    .tls_client_certificate_bound_access_tokens,
                 require_pushed_authorization_requests: args.require_pushed_authorization_requests,
                 security_profile: match args.security_profile.as_deref() {
                     None => None,

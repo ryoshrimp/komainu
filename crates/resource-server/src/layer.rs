@@ -27,6 +27,11 @@ use crate::{
 /// proof's key. The challenges then include `DPoP`, and a replayed proof or a replay cache
 /// that fails is answered with 401 or 503.
 ///
+/// With the `mtls` feature and `BearerConfig::with_mtls`, a Bearer token with `cnf.x5t#S256`
+/// is accepted when the `Client-Cert` header of a trusted proxy holds that certificate (RFC 8705
+/// §3). Without it, a token with any `cnf` is refused as a Bearer token. The layer removes
+/// `Client-Cert` and `Client-Cert-Chain` from requests of other peers.
+///
 /// ```no_run
 /// use std::sync::Arc;
 /// use axum::{Router, routing::get};
@@ -117,6 +122,12 @@ async fn authenticate(layer: &BearerLayer, req: Request) -> Result<Request, Box<
     let challenge = &layer.challenge;
     let reject = |e: BearerError| Box::new(challenge.response_for(&e, AuthScheme::Bearer));
 
+    #[cfg(feature = "mtls")]
+    let (req, peer) = match layer.config.mtls() {
+        Some(mtls) => crate::mtls::screen(mtls, req),
+        None => (req, crate::mtls::Peer::Unknown),
+    };
+
     let from_header = bearer_from_headers(req.headers()).map_err(reject)?;
 
     #[cfg(feature = "dpop")]
@@ -183,8 +194,16 @@ async fn authenticate(layer: &BearerLayer, req: Request) -> Result<Request, Box<
         Ok(None) => return Err(reject(BearerError::InvalidToken)),
         Ok(Some(v)) => v,
     };
-    if verified.confirmation.is_some() {
-        tracing::debug!("sender-constrained token presented as a bearer token");
+    #[cfg(feature = "mtls")]
+    let confirmed = match layer.config.mtls() {
+        Some(mtls) => {
+            crate::mtls::accepts(mtls, verified.confirmation.as_ref(), peer, req.headers())
+        }
+        None => bearer_without_cnf(&verified),
+    };
+    #[cfg(not(feature = "mtls"))]
+    let confirmed = bearer_without_cnf(&verified);
+    if !confirmed {
         return Err(reject(BearerError::InvalidToken));
     }
     if !verified
@@ -201,6 +220,15 @@ async fn authenticate(layer: &BearerLayer, req: Request) -> Result<Request, Box<
         AuthScheme::Bearer,
     ));
     Ok(req)
+}
+
+/// A Bearer credential must have no `cnf` unless `with_mtls` says otherwise.
+fn bearer_without_cnf(verified: &crate::VerifiedToken) -> bool {
+    let ok = verified.confirmation.is_none();
+    if !ok {
+        tracing::debug!("sender-constrained token presented as a bearer token");
+    }
+    ok
 }
 
 /// The steps of `Authorization: DPoP` (design 5.8); `Err` is the response to send.

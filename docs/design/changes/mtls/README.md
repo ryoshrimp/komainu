@@ -14,7 +14,7 @@ RFC 8705 §2 の 2 つのクライアント認証方式、`tls_client_auth`（PK
 
 - FAPI 2.0 Security Profile §5.3.2.1-6 の「mTLS か `private_key_jwt`」の mTLS の側を使いたいクライアントと運用者。
 - 共有シークレットも署名付きのアサーションも持たず、TLS のクライアント証明書だけで認証したいクライアント（社内 PKI の証明書を持つサービスなど）。
-- 次の PR（RFC 8705 §3）。受け取った証明書を `RequestContext` から読む。
+- 次の PR（RFC 8705 §3）。受け取った証明書を `RequestContext` から読む。解決: [証明書に結び付いたアクセストークンの設計書](../mtls-bound-tokens/README.md)で実装した。
 
 ### 2.2 スコープ
 
@@ -26,8 +26,8 @@ RFC 8705 §2 の 2 つのクライアント認証方式、`tls_client_auth`（PK
   - komainu-server: `[proxy] client_cert`、`[oauth] tls_client_auth_trust_anchors`、CLI（§5.6）。
   - 準拠表 `docs/security/rfc8705.md` の新設と、関係する文書・サイトの更新（§5.7）。
 - やらないこと
-  - 証明書に結び付いたアクセストークン（RFC 8705 §3）、`tls_client_certificate_bound_access_tokens`（クライアント属性と AS メタデータ）、komainu-resource-server での `cnf.x5t#S256` の検証。次の PR で行う。
-  - `mtls_endpoint_aliases`（RFC 8705 §5）。プロキシは同じリスナーで証明書を任意に求める前提なので（[§6](../trusted-proxies/README.md#6-クライアント証明書の受け取り決定実装は次の-pr)）、別名のエンドポイントは要らない。
+  - 証明書に結び付いたアクセストークン（RFC 8705 §3）、`tls_client_certificate_bound_access_tokens`（クライアント属性と AS メタデータ）、komainu-resource-server での `cnf.x5t#S256` の検証。次の PR で行う。解決: [証明書に結び付いたアクセストークンの設計書](../mtls-bound-tokens/README.md)で実装した。
+  - `mtls_endpoint_aliases`（RFC 8705 §5）。プロキシは同じリスナーで証明書を任意に求める前提なので（[§6](../trusted-proxies/README.md#6-クライアント証明書の受け取り決定実装は次の-pr)）、別名のエンドポイントは要らない。解決: 証明書を求めるホストを `/authorize` のホストと分けたい運用のために、`[proxy] mtls_base_url` を設定したときだけ出すことにした（[証明書に結び付いたアクセストークンの設計書 §5.4](../mtls-bound-tokens/README.md#54-メタデータと別名)）。
   - CRL・OCSP による失効の確認。
   - komainu 自身による TLS の終端。nginx の URL エンコードした PEM や Envoy の `x-forwarded-client-cert` などの独自形式。
   - Client ID Metadata Document（CIMD）のクライアントの mTLS。CIMD のクライアントは今の不変条件どおり `none` か `private_key_jwt` だけである。

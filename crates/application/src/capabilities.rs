@@ -1,4 +1,5 @@
-//! What the authorization server supports, independent of URLs.
+//! What the authorization server supports. Only the mTLS base URL is a URL; the endpoint paths are
+//! added by the HTTP layer.
 
 use komainu_domain::{CodeChallengeMethod, GrantType, ScopeToken, TokenEndpointAuthMethod};
 use komainu_jose::Algorithm;
@@ -36,6 +37,8 @@ pub const RESERVED_METADATA_MEMBERS: &[&str] = &[
     "code_challenge_methods_supported",
     "authorization_response_iss_parameter_supported",
     "dpop_signing_alg_values_supported",
+    "tls_client_certificate_bound_access_tokens",
+    "mtls_endpoint_aliases",
     "request_object_signing_alg_values_supported",
     "scopes_supported",
     "authorization_details_types_supported",
@@ -48,7 +51,7 @@ pub const RESERVED_METADATA_MEMBERS: &[&str] = &[
     "signed_metadata",
 ];
 
-/// What this authorization server supports, independent of URLs.
+/// What this authorization server supports.
 ///
 /// Every list is in a fixed order and has no duplicates. The grant type and client
 /// authentication lists are built from the registered handlers (not from all variants of the
@@ -96,6 +99,12 @@ pub struct ServerCapabilities {
     pub request_object_signing_algs: Vec<Algorithm>,
     /// `ApplicationConfig::require_signed_request_object`.
     pub require_signed_request_object: bool,
+    /// `ApplicationConfig::client_certificates`: access tokens can be bound to a client
+    /// certificate (RFC 8705 §3).
+    pub tls_client_certificate_bound_access_tokens: bool,
+    /// `ApplicationConfig::mtls_base_url` while `client_certificates` is on, else `None`. The one
+    /// value that the metadata, the DPoP `htu` check and the assertion `aud` check use.
+    pub mtls_base_url: Option<String>,
 }
 
 impl ServerCapabilities {
@@ -134,6 +143,8 @@ impl ServerCapabilities {
             require_pushed_authorization_requests: config.require_pushed_authorization_requests,
             request_object_signing_algs: vec![Algorithm::Rs256, Algorithm::Es256],
             require_signed_request_object: config.require_signed_request_object,
+            tls_client_certificate_bound_access_tokens: config.client_certificates,
+            mtls_base_url: config.effective_mtls_base_url().map(str::to_owned),
         }
     }
 

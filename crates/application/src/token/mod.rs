@@ -17,7 +17,7 @@ use komainu_domain::{
     RotateRefreshTokenError, ScopeSet, Secret, SecurityProfile, Subject, TokenEndpointAuthMethod,
     UserId,
 };
-use komainu_jose::dpop::{DpopValidation, normalize_htu, verify_proof};
+use komainu_jose::dpop::{DpopError, DpopValidation, normalize_htu, verify_proof};
 use komainu_jose::jwe::{self, EncryptOptions};
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
 use komainu_jose::{JwkSet, jwt};
@@ -41,6 +41,7 @@ use crate::assertion::verify::{AssertionError, Expected, verify_assertion};
 use crate::assertion::{ASSERTION_LEEWAY, ASSERTION_MAX_LEN};
 use crate::audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 use crate::authorization_details::{narrow, validate_new};
+use crate::client_certificate::ClientCertificate;
 use crate::client_metadata::{ResolveEndpoint, ResolveError};
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
@@ -62,7 +63,7 @@ use time::OffsetDateTime;
 
 use access_jwt::{
     ACCESS_TOKEN_TYP, AccessTokenClaims, AccessTokenSigners, IssueAt, MAX_ISSUED_ACCESS_TOKEN_LEN,
-    within_issue_limit,
+    SenderBinding, within_issue_limit,
 };
 use auth::presented_method;
 pub(crate) use auth::{AuthMethodRegistry, AuthenticatedClient};
@@ -107,16 +108,17 @@ pub(crate) enum Endpoint {
 }
 
 impl Endpoint {
-    /// The endpoint's URL under `issuer` (no trailing `/`). Used for the `aud` of a client
-    /// assertion and handed to extension client authentication.
-    pub(crate) fn url(self, issuer: &str) -> String {
+    /// The endpoint's URL under `base` (no trailing `/`): the issuer, or the `mtls_base_url` for
+    /// the alias. Used for the `aud` of a client assertion and handed to extension client
+    /// authentication.
+    pub(crate) fn url(self, base: &str) -> String {
         let path = match self {
             Self::Token => "token",
             Self::Revocation => "revoke",
             Self::Introspection => "introspect",
             Self::PushedAuthorization => "par",
         };
-        format!("{issuer}/{path}")
+        format!("{base}/{path}")
     }
 
     /// `/par` registers a metadata document client that is not stored yet, as `/authorize`
@@ -333,20 +335,27 @@ impl TokenService {
         let now = deps.clock.now();
         let uri =
             normalize_htu(&endpoint.url(self.own_issuer())).ok_or(TokenError::InvalidDpopProof)?;
+        // The `mtls_base_url` alias of the endpoint (RFC 8705 §5), tried only when the proof
+        // names another URL than the endpoint's own.
+        let alias = deps
+            .config
+            .effective_mtls_base_url()
+            .and_then(|base| normalize_htu(&endpoint.url(base)));
         // The client is not known yet: the widest leeway any client can have. The client's own
         // leeway is checked by `check_dpop_for_client`.
         let pre_leeway =
             fapi2_dpop_leeway(std::time::Duration::ZERO).max(deps.config.dpop.iat_leeway());
-        let proof = verify_proof(
-            raw,
-            &DpopValidation {
-                method: "POST",
-                uri: &uri,
-                now,
-                iat_leeway: pre_leeway,
-                access_token: None,
-            },
-        )
+        let validation = |uri| DpopValidation {
+            method: "POST",
+            uri,
+            now,
+            iat_leeway: pre_leeway,
+            access_token: None,
+        };
+        let proof = match (verify_proof(raw, &validation(&uri)), &alias) {
+            (Err(DpopError::UriMismatch), Some(alias)) => verify_proof(raw, &validation(alias)),
+            (result, _) => result,
+        }
         .map_err(|_| TokenError::InvalidDpopProof)?;
         if let Some(cfg) = deps.config.dpop.nonce() {
             match proof.nonce() {
@@ -442,6 +451,32 @@ impl TokenService {
         if client.dpop_bound_access_tokens() && dpop.is_none() {
             return Err(TokenError::InvalidDpopProof);
         }
+        let certificate = ctx
+            .client_certificate
+            .as_deref()
+            .map(ClientCertificate::thumbprint);
+        // Decided before the handler runs, so a failure consumes no code or refresh token.
+        let binding = match (&dpop, &certificate) {
+            (Some(proof), _) => SenderBinding::Dpop(&proof.jkt),
+            (None, Some(x5t))
+                if client.tls_client_certificate_bound_access_tokens()
+                    || matches!(
+                        client.auth_method(),
+                        TokenEndpointAuthMethod::TlsClientAuth
+                            | TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+                    ) =>
+            {
+                SenderBinding::Certificate(x5t)
+            }
+            (None, None) if client.tls_client_certificate_bound_access_tokens() => {
+                tracing::debug!(
+                    request_id = %ctx.request_id,
+                    "a certificate-bound client sent neither a certificate nor a DPoP proof"
+                );
+                return Err(TokenError::InvalidRequest);
+            }
+            _ => SenderBinding::None,
+        };
         let step = handler
             .handle(
                 self,
@@ -450,7 +485,7 @@ impl TokenService {
                 &client,
                 &request,
                 &signers,
-                dpop.as_ref().map(|p| &p.jkt),
+                binding,
                 instance_key.as_ref(),
             )
             .await?;
@@ -780,6 +815,7 @@ impl TokenService {
             .collect();
         let introspection = Introspection::Active(IntrospectedToken {
             dpop_jkt: access.dpop_jkt().cloned(),
+            x5t_s256: access.x5t_s256().cloned(),
             scope: access.scope().clone(),
             client_id: access.client_id().clone(),
             subject,
@@ -822,6 +858,7 @@ impl TokenService {
         };
         Ok(Some(AccessTokenInfo {
             dpop_jkt: access.dpop_jkt().cloned(),
+            x5t_s256: access.x5t_s256().cloned(),
             grant_id: access.grant_id(),
             client_id: access.client_id().clone(),
             subject: access.subject().cloned(),
@@ -1133,16 +1170,20 @@ impl TokenService {
             None => return Err("invalid_jwks".into()),
         };
         let now = deps.clock.now();
-        let token_endpoint = Endpoint::Token.url(issuer);
-        let this_endpoint = endpoint.url(issuer);
-        let audiences = if fapi {
-            vec![issuer]
-        } else {
-            match endpoint {
-                Endpoint::Token => vec![issuer, &token_endpoint],
-                _ => vec![issuer, &token_endpoint, &this_endpoint],
+        // A FAPI client names the issuer string only. Others may also name the token endpoint
+        // and this endpoint, and (RFC 8705 §5) their aliases.
+        let mut audiences = vec![issuer.to_owned()];
+        if !fapi {
+            let mut endpoints = vec![Endpoint::Token];
+            if !matches!(endpoint, Endpoint::Token) {
+                endpoints.push(endpoint);
             }
-        };
+            let bases = [Some(issuer), deps.config.effective_mtls_base_url()];
+            for base in bases.into_iter().flatten() {
+                audiences.extend(endpoints.iter().map(|e| e.url(base)));
+            }
+        }
+        let audiences: Vec<&str> = audiences.iter().map(String::as_str).collect();
         let expected = Expected {
             issuer: &iss,
             subject: Some(&iss),
@@ -1187,7 +1228,15 @@ impl TokenService {
     }
 
     /// A `token.issued` event without the grant-specific details.
-    fn issued_event(&self, ctx: &RequestContext, client: &Client, grant: &Grant) -> AuditEvent {
+    /// `access` is what the access token was bound to, which can differ from the request's binding
+    /// (a refresh of a certificate-bound token).
+    fn issued_event(
+        &self,
+        ctx: &RequestContext,
+        client: &Client,
+        grant: &Grant,
+        access: SenderBinding<'_>,
+    ) -> AuditEvent {
         let mut event = audit_event(
             &self.deps,
             ctx,
@@ -1198,6 +1247,9 @@ impl TokenService {
         .client(client.id());
         if let Some(subject) = grant.subject() {
             event = event.subject(subject);
+        }
+        if let SenderBinding::Certificate(x5t) = access {
+            event = event.detail("x5t_s256", x5t.as_str());
         }
         event
     }
@@ -1265,7 +1317,7 @@ impl TokenService {
         client: &Client,
         request: &TokenRequest,
         signers: &AccessTokenSigners,
-        dpop: Option<&Jkt>,
+        binding: SenderBinding<'_>,
         instance_key: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
@@ -1290,7 +1342,7 @@ impl TokenService {
             None => None,
         };
         // Checked before redeem: a wrong key must not consume the code (design 5.4, code key binding).
-        if !dpop_matches(code.dpop_jkt(), dpop) {
+        if !dpop_matches(code.dpop_jkt(), binding.dpop()) {
             return Err(TokenError::InvalidGrant);
         }
         let grant_id = GrantId::new(new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()));
@@ -1352,8 +1404,8 @@ impl TokenService {
                     grant_type: &GrantType::AuthorizationCode,
                     now,
                     signers,
-                    access_jkt: dpop,
-                    refresh_jkt: dpop.filter(|_| is_public(client)),
+                    access: binding,
+                    refresh: refresh_binding(client, binding),
                     instance_jkt: instance_key,
                 },
             )
@@ -1362,7 +1414,7 @@ impl TokenService {
             Ok(response) => response,
             Err(error) => return error.into_step(),
         };
-        Ok(self.issued(ctx, client, &grant, response))
+        Ok(self.issued(ctx, client, &grant, response, binding))
     }
 
     /// Pre-Authorized Code grant (OID4VCI 1.0 §3.5).
@@ -1377,7 +1429,7 @@ impl TokenService {
         client: &Client,
         request: &TokenRequest,
         signers: &AccessTokenSigners,
-        dpop: Option<&Jkt>,
+        binding: SenderBinding<'_>,
         instance_key: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
@@ -1493,8 +1545,8 @@ impl TokenService {
                     grant_type: &GrantType::PreAuthorizedCode,
                     now,
                     signers,
-                    access_jkt: dpop,
-                    refresh_jkt: dpop.filter(|_| is_public(client)),
+                    access: binding,
+                    refresh: refresh_binding(client, binding),
                     instance_jkt: instance_key,
                 },
             )
@@ -1503,7 +1555,7 @@ impl TokenService {
             Ok(response) => response,
             Err(error) => return error.into_step(),
         };
-        Ok(self.issued(ctx, client, &grant, response))
+        Ok(self.issued(ctx, client, &grant, response, binding))
     }
 
     #[expect(
@@ -1517,7 +1569,7 @@ impl TokenService {
         client: &Client,
         request: &TokenRequest,
         signers: &AccessTokenSigners,
-        dpop: Option<&Jkt>,
+        binding: SenderBinding<'_>,
         instance_key: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
@@ -1561,8 +1613,8 @@ impl TokenService {
                     grant_type: &GrantType::ClientCredentials,
                     now,
                     signers,
-                    access_jkt: dpop,
-                    refresh_jkt: None,
+                    access: binding,
+                    refresh: SenderBinding::None,
                     instance_jkt: instance_key,
                 },
             )
@@ -1571,7 +1623,7 @@ impl TokenService {
             Ok(response) => response,
             Err(error) => return error.into_step(),
         };
-        Ok(self.issued(ctx, client, &grant, response))
+        Ok(self.issued(ctx, client, &grant, response, binding))
     }
 
     /// RFC 7523 jwt-bearer grant: an assertion from a trusted external issuer.
@@ -1586,7 +1638,7 @@ impl TokenService {
         client: &Client,
         request: &TokenRequest,
         signers: &AccessTokenSigners,
-        dpop: Option<&Jkt>,
+        binding: SenderBinding<'_>,
         instance_key: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
@@ -1667,8 +1719,8 @@ impl TokenService {
                     grant_type: &GrantType::JwtBearer,
                     now,
                     signers,
-                    access_jkt: dpop,
-                    refresh_jkt: None,
+                    access: binding,
+                    refresh: SenderBinding::None,
                     instance_jkt: instance_key,
                 },
             )
@@ -1678,7 +1730,7 @@ impl TokenService {
             Err(error) => return error.into_step(),
         };
         let audit = self
-            .issued_event(ctx, client, &grant)
+            .issued_event(ctx, client, &grant, binding)
             .detail("issuer", verified.issuer);
         Ok(Step::Issued {
             audit: Box::new(audit),
@@ -1723,10 +1775,16 @@ impl TokenService {
             .map_err(|_| AssertionRejected::from("invalid_jwks"))?;
         let now = deps.clock.now();
         let token_endpoint = format!("{own_issuer}/token");
+        let mtls_token = deps
+            .config
+            .effective_mtls_base_url()
+            .map(|base| Endpoint::Token.url(base));
+        let mut audiences = vec![own_issuer, token_endpoint.as_str()];
+        audiences.extend(mtls_token.as_deref());
         let expected = Expected {
             issuer: &iss,
             subject: None,
-            audiences: &[own_issuer, &token_endpoint],
+            audiences: &audiences,
             single_audience: false,
         };
         let verified = verify_assertion(assertion, keys.keys(), &expected, now)
@@ -1771,7 +1829,7 @@ impl TokenService {
         client: &Client,
         request: &TokenRequest,
         signers: &AccessTokenSigners,
-        dpop: Option<&Jkt>,
+        binding: SenderBinding<'_>,
         instance_key: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
@@ -1786,7 +1844,18 @@ impl TokenService {
             .find_for_update(&presented.hash())
             .await?
             .ok_or(TokenError::InvalidGrant)?;
-        if !dpop_matches(old.dpop_jkt(), dpop) {
+        if !dpop_matches(old.dpop_jkt(), binding.dpop()) {
+            return Err(TokenError::InvalidGrant);
+        }
+        // The certificate itself, not `binding`: a proof does not stand in for it (RFC 8705 §3).
+        let certificate = ctx
+            .client_certificate
+            .as_deref()
+            .map(ClientCertificate::thumbprint);
+        if old
+            .x5t_s256()
+            .is_some_and(|bound| certificate.as_ref() != Some(bound))
+        {
             return Err(TokenError::InvalidGrant);
         }
         // A token bound to a client instance key (extension client authentication) is refreshed
@@ -1872,6 +1941,11 @@ impl TokenService {
             client.access_token_audiences(),
             client.access_token_format() == AccessTokenFormat::Jwt,
         )?;
+        // A token bound to a certificate stays bound when the client no longer asks for it.
+        let access = match (binding, old.x5t_s256()) {
+            (SenderBinding::None, Some(x5t)) => SenderBinding::Certificate(x5t),
+            _ => binding,
+        };
         let response = match self
             .issue_tokens(
                 ctx,
@@ -1884,10 +1958,12 @@ impl TokenService {
                     grant_type: &GrantType::RefreshToken,
                     now,
                     signers,
-                    access_jkt: dpop,
-                    refresh_jkt: old
-                        .dpop_jkt()
-                        .or_else(|| dpop.filter(|_| is_public(client))),
+                    access,
+                    refresh: match (old.dpop_jkt(), old.x5t_s256()) {
+                        (Some(jkt), _) => SenderBinding::Dpop(jkt),
+                        (None, Some(x5t)) => SenderBinding::Certificate(x5t),
+                        (None, None) => refresh_binding(client, binding),
+                    },
                     instance_jkt: old.instance_jkt(),
                 },
             )
@@ -1899,7 +1975,7 @@ impl TokenService {
         if rotate {
             uow.refresh_tokens().update(&old).await?;
         }
-        Ok(self.issued(ctx, client, &grant, response))
+        Ok(self.issued(ctx, client, &grant, response, access))
     }
 
     /// Creates and stores the access token for `(scope, audiences, details)` (and the refresh token
@@ -1936,11 +2012,16 @@ impl TokenService {
             scope.clone(),
             audiences.clone(),
             details.clone(),
-            at.access_jkt.cloned(),
+            at.access.dpop().cloned(),
             now,
             deps.config.access_token_ttl,
         )
         .map_err(domain_failure)?;
+        if let SenderBinding::Certificate(x5t) = at.access {
+            record = record
+                .with_certificate(x5t.clone())
+                .map_err(domain_failure)?;
+        }
         if let Some(jti) = jti {
             record = record.with_jti(jti).map_err(domain_failure)?;
         }
@@ -1951,22 +2032,27 @@ impl TokenService {
             && self.grants.is_registered(GrantType::RefreshToken)
         {
             let token = new_opaque_token(deps.random.as_ref());
-            let record = RefreshToken::issue(
+            let mut record = RefreshToken::issue(
                 token.hash(),
                 grant,
                 now,
                 deps.config.refresh_token_ttl,
                 deps.config.refresh_token_max_lifetime,
-                at.refresh_jkt.cloned(),
+                at.refresh.dpop().cloned(),
                 at.instance_jkt.cloned(),
             )
             .map_err(domain_failure)?;
+            if let SenderBinding::Certificate(x5t) = at.refresh {
+                record = record
+                    .with_certificate(x5t.clone())
+                    .map_err(domain_failure)?;
+            }
             uow.refresh_tokens().insert(&record).await?;
             refresh_token = Some(token);
         }
         Ok(TokenResponse {
             access_token: access,
-            token_type: if at.access_jkt.is_some() {
+            token_type: if at.access.dpop().is_some() {
                 "DPoP"
             } else {
                 "Bearer"
@@ -2062,9 +2148,7 @@ impl TokenService {
                 client_id: client.id().as_inner().clone(),
                 scope: (!scope.is_empty()).then_some(scope),
                 authorization_details: (!details.is_empty()).then(|| details.to_json()),
-                cnf: at
-                    .access_jkt
-                    .map(|jkt| serde_json::json!({ "jkt": jkt.as_str() })),
+                cnf: at.access.confirmation(),
             },
         };
         let key = at
@@ -2159,9 +2243,10 @@ impl TokenService {
         client: &Client,
         grant: &Grant,
         response: TokenResponse,
+        access: SenderBinding<'_>,
     ) -> Step {
         Step::Issued {
-            audit: Box::new(self.issued_event(ctx, client, grant)),
+            audit: Box::new(self.issued_event(ctx, client, grant, access)),
             grant_id: *grant.id(),
             response,
         }
@@ -2272,10 +2357,23 @@ fn dpop_matches(bound: Option<&Jkt>, presented: Option<&Jkt>) -> bool {
     bound.is_none_or(|bound| presented == Some(bound))
 }
 
-/// A refresh token is sender-constrained when it is bound to a key or its client authenticates;
-/// such a token is used in place, not rotated (FAPI 2.0 Security Profile 5.3.2.1).
+/// What the refresh token of a request is bound to: the request's binding for a public client
+/// (which has no secret to protect the token), nothing otherwise.
+fn refresh_binding<'a>(client: &Client, binding: SenderBinding<'a>) -> SenderBinding<'a> {
+    if is_public(client) {
+        binding
+    } else {
+        SenderBinding::None
+    }
+}
+
+/// A refresh token is sender-constrained when it is bound to a key or a certificate, or its client
+/// authenticates; such a token is used in place, not rotated (FAPI 2.0 Security Profile 5.3.2.1).
 fn is_sender_constrained(token: &RefreshToken, client: &Client) -> bool {
-    token.dpop_jkt().is_some() || token.instance_jkt().is_some() || !is_public(client)
+    token.dpop_jkt().is_some()
+        || token.x5t_s256().is_some()
+        || token.instance_jkt().is_some()
+        || !is_public(client)
 }
 
 /// A public client has no secret to protect its refresh token, so the token is bound to the key.

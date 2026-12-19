@@ -322,3 +322,58 @@ fn client_cert_is_off_by_default_and_needs_a_bounded_proxy_list() {
         assert!(error.contains("proxy.client_cert"), "{trusted}: {error}");
     }
 }
+
+/// The example with `client_cert` set to `cert` and `mtls_base_url` set to `url`.
+fn with_mtls_base_url(cert: bool, url: &str) -> String {
+    with_proxy(r#"["10.0.0.0/8"]"#, "x-forwarded-for").replace(
+        "client_cert = false",
+        &format!("client_cert = {cert}\nmtls_base_url = \"{url}\""),
+    )
+}
+
+#[test]
+fn mtls_base_url_is_empty_by_default_and_normalized() {
+    let config = load_text(EXAMPLE).expect("valid");
+    assert_eq!(config.proxy.mtls_base_url, "");
+    let config =
+        load_text(&with_mtls_base_url(true, "https://mtls.auth.example.com/")).expect("valid");
+    assert_eq!(config.proxy.mtls_base_url, "https://mtls.auth.example.com");
+    // An empty value is "none", also with `client_cert` off.
+    let config = load_text(&with_mtls_base_url(false, "")).expect("valid");
+    assert_eq!(config.proxy.mtls_base_url, "");
+}
+
+#[test]
+fn mtls_base_url_errors_name_the_key() {
+    let error = load_text(&with_mtls_base_url(false, "https://mtls.auth.example.com"))
+        .expect_err("needs client_cert")
+        .to_string();
+    assert!(
+        error.contains("proxy.mtls_base_url requires proxy.client_cert"),
+        "{error}"
+    );
+    for (url, reason) in [
+        ("mtls", "proxy.mtls_base_url is not an absolute URL: "),
+        (
+            "http://mtls.example.com",
+            "proxy.mtls_base_url must use https",
+        ),
+        (
+            "ftp://mtls.example.com",
+            "proxy.mtls_base_url has an unsupported scheme: ftp",
+        ),
+        (
+            "https://mtls.example.com?a=1",
+            "proxy.mtls_base_url must not have a query or a fragment",
+        ),
+        (
+            "https://auth.example.com/",
+            "proxy.mtls_base_url must differ from public_base_url",
+        ),
+    ] {
+        let error = load_text(&with_mtls_base_url(true, url))
+            .expect_err(url)
+            .to_string();
+        assert!(error.contains(reason), "{url}: {error}");
+    }
+}

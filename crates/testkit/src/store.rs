@@ -1343,6 +1343,7 @@ mod tests {
     fn client(id: &str) -> Client {
         Client::register(
             NewClient {
+                tls_client_certificate_bound_access_tokens: false,
                 id: ClientId::try_new(id.to_owned()).unwrap(),
                 name: ClientName::try_new("App".to_owned()).unwrap(),
                 client_type: ClientType::Public,
