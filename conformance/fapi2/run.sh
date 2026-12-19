@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Runs the OpenID Foundation FAPI 2.0 test plans (Security Profile and Message Signing) against komainu and the
-# fapi_resource_server example. See docs/conformance/fapi2.md.
+# Runs the OpenID Foundation FAPI 2.0 test plans (Security Profile with four combinations of client authentication
+# and sender constraint, and Message Signing) against komainu and the fapi_resource_server example.
+# See docs/conformance/fapi2.md.
 #
-#   conformance/fapi2/run.sh [security-profile|message-signing|all]... [--keep|--down]
-#     plans: the plans to run (default: all). They always run in the order security-profile, message-signing,
-#            whatever the order of the arguments; a plan named twice runs once. --down ignores them.
+#   conformance/fapi2/run.sh [PLAN|all]... [--keep|--down]
+#     PLAN: security-profile (private_key_jwt, DPoP), security-profile-mtls (mtls, mTLS),
+#           security-profile-private-key-jwt-mtls (private_key_jwt, mTLS), security-profile-mtls-dpop (mtls, DPoP)
+#           or message-signing (private_key_jwt, DPoP). The pairs are the client authentication and the sender
+#           constraint. Without a plan, or with `all`, every plan runs. They always run in the order above,
+#           whatever the order of the arguments; a plan named twice runs once. --down ignores them.
 #     --keep: leave the containers running (to look around; stop them with `run.sh --down`)
 #     --down: stop and remove the containers and volumes of an earlier run
 #   Environment:
@@ -36,27 +40,29 @@ export WORK
 KOMAINU_BIN="${KOMAINU_BIN:-$REPO/target/release/komainu}"
 RS_BIN="${RS_BIN:-$REPO/target/release/examples/fapi_resource_server}"
 RUNTIME_IMAGE="${RUNTIME_IMAGE:-ubuntu:24.04}"
-BASE_VARIANTS="[openid=plain_oauth][client_auth_type=private_key_jwt][sender_constrain=dpop][fapi_profile=plain_fapi]"
 KEEP=0
 DOWN=0
-WANT_SP=0
-WANT_MS=0
-USAGE="usage: run.sh [security-profile|message-signing|all]... [--keep|--down]"
+ALL_PLANS=(security-profile security-profile-mtls security-profile-private-key-jwt-mtls security-profile-mtls-dpop message-signing)
+WANTED=" "
+USAGE="usage: run.sh [$(IFS='|'; echo "${ALL_PLANS[*]}")|all]... [--keep|--down]"
 
 for arg in "$@"; do
   case "$arg" in
     --keep) KEEP=1 ;;
     --down) DOWN=1 ;;
-    security-profile) WANT_SP=1 ;;
-    message-signing) WANT_MS=1 ;;
-    all) WANT_SP=1; WANT_MS=1 ;;
-    *) echo "$USAGE" >&2; exit 2 ;;
+    all) WANTED=" ${ALL_PLANS[*]} " ;;
+    *)
+      case " ${ALL_PLANS[*]} " in
+        *" $arg "*) WANTED="$WANTED$arg " ;;
+        *) echo "$USAGE" >&2; exit 2 ;;
+      esac ;;
   esac
 done
-if [ "$WANT_SP" = 0 ] && [ "$WANT_MS" = 0 ]; then WANT_SP=1; WANT_MS=1; fi
+if [ "$WANTED" = " " ]; then WANTED=" ${ALL_PLANS[*]} "; fi
 PLANS=()
-if [ "$WANT_SP" = 1 ]; then PLANS+=(security-profile); fi
-if [ "$WANT_MS" = 1 ]; then PLANS+=(message-signing); fi
+for p in "${ALL_PLANS[@]}"; do
+  case "$WANTED" in *" $p "*) PLANS+=("$p") ;; esac
+done
 
 compose() {
   KOMAINU_BIN="$KOMAINU_BIN" RS_BIN="$RS_BIN" RUNTIME_IMAGE="$RUNTIME_IMAGE" WORK_DIR="$WORK" \
@@ -95,7 +101,7 @@ if [ ! -x "$KOMAINU_BIN" ]; then
   (cd "$REPO" && cargo build --release -p komainu-server)
 fi
 if [ ! -x "$RS_BIN" ]; then
-  (cd "$REPO" && cargo build --release -p komainu-resource-server --features introspection,dpop --example fapi_resource_server)
+  (cd "$REPO" && cargo build --release -p komainu-resource-server --features introspection,dpop,mtls --example fapi_resource_server)
 fi
 KOMAINU_BIN="$(cd "$(dirname "$KOMAINU_BIN")" && pwd)/$(basename "$KOMAINU_BIN")"
 RS_BIN="$(cd "$(dirname "$RS_BIN")" && pwd)/$(basename "$RS_BIN")"
@@ -145,23 +151,33 @@ stage="prepare komainu"
 kcli migrate
 printf 'alice-password\n' | kcli user create alice
 printf 'bob-password\n' | kcli user create bob
-# Four clients, two per plan, whichever plans run. The Message Signing clients require a signed Request Object and
-# a JARM response, which the Security Profile plan (unsigned requests, plain responses) could not use.
-# Both pairs share the keys (.work/pki/suite/client{1,2}) and the suite alias komainu-fapi2.
+# Ten clients, two per plan, whichever plans run. They differ in how they authenticate and how their access tokens
+# are bound (see docs/conformance/fapi2.md); the Message Signing clients require a signed Request Object and a JARM
+# response, which the Security Profile plans (unsigned requests, plain responses) could not use.
+# The suite alias is komainu-fapi2 in every plan, so the redirect URIs are the same.
+# client_create <client id> <name> <client options>...
+client_create() {
+  local id="$1" name="$2"
+  shift 2
+  kcli client create --name "$name" --type confidential --client-id "$id" --security-profile fapi2 \
+    --grant-type authorization_code --grant-type refresh_token \
+    --redirect-uri "https://localhost.emobix.co.uk:8443/test/a/komainu-fapi2/callback" \
+    --redirect-uri "https://localhost.emobix.co.uk:8443/test/a/komainu-fapi2/callback?dummy1=lorem&dummy2=ipsum" \
+    --access-token-audience https://komainu.test/resource --scope fapi "$@" >/dev/null
+}
+# Keys: client{N} (private_key_jwt), tls{N} (issued by client-ca), self{N} (self-signed) in .work/pki/suite.
 for n in 1 2; do
-  kcli client create --name "fapi2 conformance client $n" --type confidential --client-id "komainu-fapi2-$n" \
-    --security-profile fapi2 --auth-method private_key_jwt --jwks-file "/pki/suite/client$n.public.jwks" \
-    --grant-type authorization_code --grant-type refresh_token \
-    --redirect-uri "https://localhost.emobix.co.uk:8443/test/a/komainu-fapi2/callback" \
-    --redirect-uri "https://localhost.emobix.co.uk:8443/test/a/komainu-fapi2/callback?dummy1=lorem&dummy2=ipsum" \
-    --access-token-audience https://komainu.test/resource --scope fapi >/dev/null
-  kcli client create --name "fapi2 message signing conformance client $n" --type confidential --client-id "komainu-fapi2-ms-$n" \
-    --security-profile fapi2 --auth-method private_key_jwt --jwks-file "/pki/suite/client$n.public.jwks" \
-    --grant-type authorization_code --grant-type refresh_token \
-    --redirect-uri "https://localhost.emobix.co.uk:8443/test/a/komainu-fapi2/callback" \
-    --redirect-uri "https://localhost.emobix.co.uk:8443/test/a/komainu-fapi2/callback?dummy1=lorem&dummy2=ipsum" \
-    --access-token-audience https://komainu.test/resource --scope fapi \
-    --require-signed-request-object --response-mode jwt >/dev/null
+  client_create "komainu-fapi2-$n" "fapi2 conformance client $n" \
+    --auth-method private_key_jwt --jwks-file "/pki/suite/client$n.public.jwks"
+  client_create "komainu-fapi2-mtls-$n" "fapi2 mtls conformance client $n" \
+    --auth-method tls_client_auth --tls-client-auth-san-dns "client$n.komainu.test"
+  client_create "komainu-fapi2-pkjwt-mtls-$n" "fapi2 private_key_jwt mtls conformance client $n" \
+    --auth-method private_key_jwt --jwks-file "/pki/suite/client$n.public.jwks" --tls-client-certificate-bound-access-tokens true
+  client_create "komainu-fapi2-mtls-dpop-$n" "fapi2 mtls dpop conformance client $n" \
+    --auth-method self_signed_tls_client_auth --jwks-file "/pki/suite/self$n.public.jwks" --dpop-bound-access-tokens true
+  client_create "komainu-fapi2-ms-$n" "fapi2 message signing conformance client $n" \
+    --auth-method private_key_jwt --jwks-file "/pki/suite/client$n.public.jwks" \
+    --require-signed-request-object --response-mode jwt
 done
 # The client of the resource server (introspection). Its id and secret go to resource.env.
 # (umask 077 and a pipe: the secret never sits in a world-readable or temporary file)
@@ -204,18 +220,31 @@ runner python3 -I -c 'import ssl,sys,urllib.request as u; c=ssl.create_default_c
 
 failed=0
 run_plan() { # plan
-  local plan="$1" variants prefix profile_name
+  local plan="$1" suite_plan=security-profile prefix profile_name="Security Profile" auth sender variant_name extra_variants=""
+  local resource_url=https://komainu.test/resource cert=tls
   case "$plan" in
     security-profile)
-      variants="$BASE_VARIANTS"
-      prefix=komainu-fapi2; profile_name="Security Profile" ;;
+      prefix=komainu-fapi2; auth=private_key_jwt; sender=dpop; variant_name="private_key_jwt, DPoP" ;;
+    security-profile-mtls)
+      prefix=komainu-fapi2-mtls; auth=mtls; sender=mtls; variant_name="tls_client_auth, mTLS"
+      resource_url=https://mtls.komainu.test/resource ;;
+    security-profile-private-key-jwt-mtls)
+      prefix=komainu-fapi2-pkjwt-mtls; auth=private_key_jwt; sender=mtls; variant_name="private_key_jwt, mTLS"
+      resource_url=https://mtls.komainu.test/resource ;;
+    security-profile-mtls-dpop)
+      prefix=komainu-fapi2-mtls-dpop; auth=mtls; sender=dpop; variant_name="self_signed_tls_client_auth, DPoP"
+      cert=self ;;
     message-signing)
-      variants="$BASE_VARIANTS[fapi_request_method=signed_non_repudiation][fapi_response_mode=jarm]"
-      prefix=komainu-fapi2-ms; profile_name="Message Signing with JAR and JARM" ;;
+      suite_plan=message-signing; prefix=komainu-fapi2-ms; profile_name="Message Signing with JAR and JARM"
+      auth=private_key_jwt; sender=dpop; variant_name="private_key_jwt, DPoP"
+      extra_variants="[fapi_request_method=signed_non_repudiation][fapi_response_mode=jarm]" ;;
   esac
+  local variants="[openid=plain_oauth][client_auth_type=$auth][sender_constrain=$sender][fapi_profile=plain_fapi]$extra_variants"
   echo "== $plan"
   python3 -I "$HERE/../common/lib/render.py" "$HERE/plans/fapi2.json" "$WORK/plans/$plan.json" \
-    "client_prefix=$prefix" "profile_name=$profile_name" \
+    "client_prefix=$prefix" "profile_name=$profile_name" "variant_name=$variant_name" "resource_url=$resource_url" \
+    "mtls1_cert=@@$PKI/suite/${cert}1.crt" "mtls1_key=@@$PKI/suite/${cert}1.key" \
+    "mtls2_cert=@@$PKI/suite/${cert}2.crt" "mtls2_key=@@$PKI/suite/${cert}2.key" \
     "client1_jwk=@$PKI/suite/client1.jwk" "client2_jwk=@$PKI/suite/client2.jwk"
   python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$WORK/plans/$plan.json"
   local extra=() ef="${EXPECTED_FAILURES-$HERE/expected-failures.json}" es="${EXPECTED_SKIPS-$HERE/expected-skips.$plan.json}"
@@ -229,7 +258,7 @@ run_plan() { # plan
   fi
   printf 'expected failures: %s\nexpected skips: %s\n' "${ef:-none}" "${es:-none}" | tee "$WORK/results/$plan.log"
   if runner python3 run-test-plan.py --no-parallel --verbose --export-dir "/results/$plan" ${extra[@]+"${extra[@]}"} \
-       "fapi2-$plan-final-test-plan$variants" "/plans/$plan.json" 2>&1 | tee -a "$WORK/results/$plan.log"; then :; else failed=1; fi
+       "fapi2-$suite_plan-final-test-plan$variants" "/plans/$plan.json" 2>&1 | tee -a "$WORK/results/$plan.log"; then :; else failed=1; fi
 }
 
 stage=plans

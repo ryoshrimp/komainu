@@ -1,15 +1,44 @@
-# TLS for https://komainu.test with the test CA (conformance/fapi2/.work/pki/tls).
+# TLS for the two hosts of the conformance run, with the test CA (conformance/fapi2/.work/pki/tls):
+#   https://komainu.test       never asks for a client certificate
+#   https://mtls.komainu.test  asks for one (`mode request`: it does not verify it; komainu does)
+# Both hosts serve the same paths. The suite uses mtls.komainu.test where it needs a client certificate, as the
+# mtls_endpoint_aliases of komainu say (proxy.mtls_base_url in komainu.toml).
 {
 	auto_https off
 }
 
-https://komainu.test {
-	tls /pki/tls/komainu.test.crt /pki/tls/komainu.test.key
+(app) {
 	# The resource server shares the network namespace of komainu (compose.yml), so it is reached at komainu:8090.
 	handle /resource* {
-		reverse_proxy komainu:8090
+		reverse_proxy komainu:8090 {
+			{block}
+		}
 	}
 	handle {
-		reverse_proxy komainu:8080
+		reverse_proxy komainu:8080 {
+			{block}
+		}
+	}
+}
+
+https://komainu.test {
+	tls /pki/tls/komainu.test.crt /pki/tls/komainu.test.key
+	import app {
+		# Remove what a client sent: komainu and the resource server trust these headers from Caddy.
+		header_up -Client-Cert
+		header_up -Client-Cert-Chain
+	}
+}
+
+https://mtls.komainu.test {
+	tls /pki/tls/komainu.test.crt /pki/tls/komainu.test.key {
+		client_auth {
+			mode request
+		}
+	}
+	import app {
+		# Overwrite Client-Cert with the certificate of this connection (`::` when the client presented none).
+		header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"
+		header_up -Client-Cert-Chain
 	}
 }

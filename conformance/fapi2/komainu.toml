@@ -16,6 +16,14 @@ ttl_secs = 3600
 [oauth]
 # The suite has a module that succeeds without state. PAR is required per client by security_profile = "fapi2".
 require_state = false
+# CA of the client certificates (tls_client_auth).
+tls_client_auth_trust_anchors = "/pki/client-ca/ca.crt"
+
+# Caddy (private addresses) sets Client-Cert; mtls.komainu.test is the host that asks for a certificate.
+[proxy]
+trusted = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+client_cert = true
+mtls_base_url = "https://mtls.komainu.test"
 
 [signing]
 algorithms = ["ES256"]

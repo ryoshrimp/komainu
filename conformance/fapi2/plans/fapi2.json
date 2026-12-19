@@ -1,6 +1,6 @@
 {
   "alias": "komainu-fapi2",
-  "description": "komainu FAPI 2.0 @profile_name@ (private_key_jwt, DPoP, plain OAuth)",
+  "description": "komainu FAPI 2.0 @profile_name@ (@variant_name@, plain OAuth)",
   "server": {
     "discoveryUrl": "https://komainu.test/.well-known/oauth-authorization-server"
   },
@@ -16,8 +16,10 @@
     "jwks": { "keys": [ @client2_jwk@ ] },
     "dpop_signing_alg": "ES256"
   },
+  "mtls": { "cert": "@mtls1_cert@", "key": "@mtls1_key@" },
+  "mtls2": { "cert": "@mtls2_cert@", "key": "@mtls2_key@" },
   "resource": {
-    "resourceUrl": "https://komainu.test/resource",
+    "resourceUrl": "@resource_url@",
     "resourceMethod": "GET"
   },
   "browser": [

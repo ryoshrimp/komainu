@@ -5,7 +5,7 @@
 
 PKI="${WORK:?}/pki"
 # Bump when the way the PKI is made changes: an older .work/pki is made again.
-PKI_VERSION=1
+PKI_VERSION=2
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMMON_LIB="$LIB_DIR/../../common/lib"
 
@@ -29,11 +29,11 @@ pki_init() {
   rm -rf "$PKI"
   mkdir -p "$PKI/tls" "$PKI/suite"
 
-  # TLS: a CA and the certificate of komainu.test (Caddy), trusted by the suite JVM.
+  # TLS: a CA and the certificate of komainu.test and mtls.komainu.test (Caddy), trusted by the suite JVM.
   _ca "$PKI/tls" "/CN=komainu conformance TLS CA" http://example.com/komainu-conformance.crl
   _ec_key "$PKI/tls/komainu.test.key"
   openssl req -new -key "$PKI/tls/komainu.test.key" -subj "/CN=komainu.test" -out "$PKI/tls/komainu.test.csr"
-  printf 'subjectAltName=DNS:komainu.test\nextendedKeyUsage=serverAuth\n' > "$PKI/tls/ext.cnf"
+  printf 'subjectAltName=DNS:komainu.test,DNS:mtls.komainu.test\nextendedKeyUsage=serverAuth\n' > "$PKI/tls/ext.cnf"
   openssl x509 -req -in "$PKI/tls/komainu.test.csr" -CA "$PKI/tls/ca.crt" -CAkey "$PKI/tls/ca.key" \
     -CAcreateserial -days 400 -sha256 -extfile "$PKI/tls/ext.cnf" -out "$PKI/tls/komainu.test.crt" 2>/dev/null
 
@@ -45,6 +45,24 @@ pki_init() {
     python3 -I "$COMMON_LIB/jwk.py" "$PKI/suite/client$n.key" "komainu-fapi2-client-$n" > "$PKI/suite/client$n.jwk"
     printf '{"keys":[%s]}\n' "$(JWK_PUBLIC=1 python3 -I "$COMMON_LIB/jwk.py" "$PKI/suite/client$n.key" "komainu-fapi2-client-$n")" \
       > "$PKI/suite/client$n.public.jwks"
+  done
+
+  # Client certificates for mTLS (the suite presents them; mtls.cert/mtls.key of the suite configuration):
+  #  tls{1,2}   issued by client-ca (tls_client_auth, and the certificate-bound tokens of private_key_jwt)
+  #  self{1,2}  self-signed (self_signed_tls_client_auth); self{N}.public.jwks holds the certificate in x5c
+  _ca "$PKI/client-ca" "/CN=komainu conformance client CA" http://example.com/komainu-conformance.crl
+  printf 'keyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n' > "$PKI/client-ca/ext.cnf"
+  for n in 1 2; do
+    _ec_key "$PKI/suite/tls$n.key"
+    openssl req -new -key "$PKI/suite/tls$n.key" -subj "/CN=komainu FAPI client $n" -out "$PKI/suite/tls$n.csr"
+    { printf 'subjectAltName=DNS:client%s.komainu.test\n' "$n"; cat "$PKI/client-ca/ext.cnf"; } > "$PKI/suite/tls$n.cnf"
+    openssl x509 -req -in "$PKI/suite/tls$n.csr" -CA "$PKI/client-ca/ca.crt" -CAkey "$PKI/client-ca/ca.key" \
+      -CAcreateserial -days 400 -sha256 -extfile "$PKI/suite/tls$n.cnf" -out "$PKI/suite/tls$n.crt" 2>/dev/null
+    _ec_key "$PKI/suite/self$n.key"
+    openssl req -x509 -new -key "$PKI/suite/self$n.key" -subj "/CN=komainu FAPI self-signed client $n" -days 400 -sha256 \
+      -addext "keyUsage=critical,digitalSignature" -out "$PKI/suite/self$n.crt"
+    printf '{"keys":[%s]}\n' "$(JWK_PUBLIC=1 python3 -I "$COMMON_LIB/jwk.py" "$PKI/suite/self$n.key" "komainu-fapi2-self-$n" "$PKI/suite/self$n.crt")" \
+      > "$PKI/suite/self$n.public.jwks"
   done
   echo "$PKI_VERSION" > "$PKI/.done"
 }
