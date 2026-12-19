@@ -1,6 +1,6 @@
 # FAPI 2.0 Message Signing の準拠表と適合テスト 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-19
 - 関連: [#41](https://github.com/ryoshrimp/komainu/issues/41)、[FAPI 2.0 Message Signing（Final）](https://openid.net/specs/fapi-message-signing-2_0-final.html)、[FAPI 2.0 の適合テストの設計](../../conformance/fapi2.md)、[JAR](../jar/README.md)、[JARM](../jarm/README.md)、[Introspection の署名アルゴリズム](../introspection-signing-alg/README.md)、[チェックリストの書き方](../../../security/README.md)
 

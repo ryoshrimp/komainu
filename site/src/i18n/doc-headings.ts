@@ -57,6 +57,7 @@ const ja: Record<string, string> = {
 
   // docs/security/fapi2-message-signing.md
   'Requiring signed messages': '署名を必須にする',
+  'Conformance suite': '適合テスト',
 
   // docs/security/fapi2-security-profile.md
   'Per-client profile': 'クライアント単位のプロファイル',

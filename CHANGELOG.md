@@ -45,9 +45,13 @@ a breaking change bumps the minor version.
   access tokens (§3) are not supported yet. The PostgreSQL schema needs migration 0033 (run
   `komainu migrate`). The checklist is [docs/security/rfc8705.md](docs/security/rfc8705.md).
 - `conformance/fapi2/`: a script that runs the OpenID Foundation
-  `fapi2-security-profile-final-test-plan` (`plain_oauth`, `private_key_jwt`, DPoP) against
+  `fapi2-security-profile-final-test-plan` (`plain_oauth`, `private_key_jwt`, DPoP) and
+  `fapi2-message-signing-final-test-plan` (the same variants, with JAR and JARM) against
   `komainu-server` and the `fapi_resource_server` example in Docker, the manual and weekly workflow
-  `conformance-fapi2.yml`, and the guide [docs/conformance/fapi2.md](docs/conformance/fapi2.md).
+  `conformance-fapi2.yml` (one job per plan), and the guide
+  [docs/conformance/fapi2.md](docs/conformance/fapi2.md). `run.sh` takes `security-profile`,
+  `message-signing` or `all` (the default); the skips that are expected are in one file per plan
+  (#41).
 - `komainu-resource-server`: the example `fapi_resource_server`, a resource server that checks
   access tokens by introspection and requires DPoP (features `introspection` and `dpop`).
 - `komainu serve` logs a warning at start-up for each introspection client whose

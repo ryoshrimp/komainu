@@ -63,3 +63,25 @@ komainu client create --security-profile fapi2 --require-signed-request-object -
 and `/authorize` refuse a request that carries its parameters in the clear (§5.3.1-1).
 `--response-mode jwt` makes the client take only signed authorization responses (§5.4.1). To
 require signed Request Objects for every client, set `oauth.require_signed_request_object = true`.
+
+### Conformance suite
+
+The [conformance guide](../conformance/fapi2.md) describes how to run the OpenID Foundation plan
+`fapi2-message-signing-final-test-plan` against komainu. It runs JAR and JARM in one plan
+(`fapi_request_method=signed_non_repudiation`, `fapi_response_mode=jarm`) with clients that need
+signed Request Objects and take only signed responses.
+
+- §5.3.1 is checked by these modules, each named `fapi2-security-profile-final-<name>`:
+  `ensure-unsigned-request-at-par-endpoint-fails`, `ensure-request-object-with-bad-aud-fails`,
+  `ensure-request-object-with-multiple-aud-succeeds`, `ensure-request-object-without-nbf-fails`,
+  `ensure-request-object-with-nbf-over-60-fails`, `ensure-request-object-without-exp-fails`,
+  `ensure-request-object-with-exp-over-60-fails`, `ensure-request-object-signature-algorithm-is-not-none`,
+  `ensure-request-object-with-invalid-signature-fails` and `ensure-matching-key-in-authorization-request`.
+- §5.4.1 has no module of its own. It is checked inside the modules that receive an authorization
+  response, such as `happy-flow` and `user-rejects-authentication`.
+- Signed introspection responses (§5.5.1) are not checked by this plan.
+- The module `ensure-signed-request-object-with-RS256-fails` is skipped, because komainu's FAPI
+  clients use ES256 only; the tests named in §5.3.1-1 cover the refusal.
+
+The HTTP Message Signatures of #41 (RFC 9421) are not part of this specification; see the
+[RFC 9421 checklist](rfc9421.md).
