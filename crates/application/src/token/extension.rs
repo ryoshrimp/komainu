@@ -16,7 +16,7 @@ use komainu_domain::{
 };
 use time::OffsetDateTime;
 
-use super::access_jwt::{AccessTokenSigners, IssueAt};
+use super::access_jwt::{AccessTokenSigners, IssueAt, SenderBinding};
 use super::auth::AuthenticatedClient;
 use super::grant::GrantHandler;
 use super::{Endpoint, Step, TokenError, TokenRequest, TokenService, enrich_details};
@@ -500,7 +500,7 @@ impl GrantHandler for ExtensionGrantAdapter {
         client: &'a Client,
         request: &'a TokenRequest,
         signers: &'a AccessTokenSigners,
-        dpop: Option<&'a Jkt>,
+        binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
         Box::pin(service.extension_grant(
@@ -509,7 +509,7 @@ impl GrantHandler for ExtensionGrantAdapter {
             client,
             request,
             signers,
-            (dpop, instance_key),
+            (binding, instance_key),
             (self.inner.as_ref(), &self.name),
         ))
     }
@@ -587,7 +587,7 @@ impl TokenService {
         client: &Client,
         request: &TokenRequest,
         signers: &AccessTokenSigners,
-        (dpop, instance_key): (Option<&Jkt>, Option<&Jkt>),
+        (binding, instance_key): (SenderBinding<'_>, Option<&Jkt>),
         (extension, name): (&dyn ExtensionGrant, &ExtensionName),
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
@@ -687,8 +687,8 @@ impl TokenService {
                     grant_type: &GrantType::Extension(name.clone()),
                     now,
                     signers,
-                    access_jkt: dpop,
-                    refresh_jkt: None,
+                    access: binding,
+                    refresh: SenderBinding::None,
                     instance_jkt: instance_key,
                 },
             )
@@ -697,7 +697,7 @@ impl TokenService {
             Ok(response) => response,
             Err(error) => return error.into_step(),
         };
-        Ok(self.issued(ctx, client, &grant, response))
+        Ok(self.issued(ctx, client, &grant, response, binding))
     }
 
     /// A refusal by the extension: only the audit is committed.

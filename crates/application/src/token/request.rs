@@ -2,7 +2,7 @@ use std::fmt;
 
 use komainu_domain::{
     AuthorizationDetails, ClientId, GrantId, Jkt, OpaqueToken, ResourceUri, ScopeSet, Secret,
-    Subject,
+    Subject, X5tS256,
 };
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
@@ -200,7 +200,8 @@ impl fmt::Debug for TokenRequest {
 #[derive(Debug)]
 pub struct TokenResponse {
     pub access_token: OpaqueToken,
-    /// "Bearer", or "DPoP" when the request carried a DPoP proof (RFC 9449).
+    /// "Bearer", or "DPoP" when the request carried a DPoP proof (RFC 9449). A token bound to a
+    /// certificate (RFC 8705 §3) is "Bearer".
     pub token_type: &'static str,
     pub expires_in: u64,
     pub refresh_token: Option<OpaqueToken>,
@@ -228,6 +229,8 @@ pub struct AccessTokenInfo {
     pub expires_at: OffsetDateTime,
     /// The thumbprint of the key the token is bound to (RFC 9449). `None` for a Bearer token.
     pub dpop_jkt: Option<Jkt>,
+    /// The thumbprint of the certificate the token is bound to (RFC 8705). `None` when it is not.
+    pub x5t_s256: Option<X5tS256>,
 }
 
 /// The `token_type_hint` values (RFC 7009 §2.1).
@@ -380,6 +383,8 @@ impl Serialize for Introspection {
         }
         if let Some(jkt) = &token.dpop_jkt {
             map.serialize_entry("cnf", &serde_json::json!({ "jkt": jkt.as_str() }))?;
+        } else if let Some(x5t) = &token.x5t_s256 {
+            map.serialize_entry("cnf", &serde_json::json!({ "x5t#S256": x5t.as_str() }))?;
         }
         map.end()
     }
@@ -405,6 +410,9 @@ pub struct IntrospectedToken {
     pub jti: Option<String>,
     /// The thumbprint of the key the token is bound to (RFC 9449). `None` for a Bearer token.
     pub dpop_jkt: Option<Jkt>,
+    /// The thumbprint of the certificate the token is bound to (RFC 8705 §3.1). `None` when it is
+    /// not.
+    pub x5t_s256: Option<X5tS256>,
 }
 
 #[cfg(test)]
@@ -427,6 +435,7 @@ mod tests {
             authorization_details: AuthorizationDetails::none(),
             jti: jti.map(str::to_owned),
             dpop_jkt: None,
+            x5t_s256: None,
         })
     }
 

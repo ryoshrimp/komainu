@@ -1,5 +1,6 @@
 //! The TLS client certificate a trusted proxy forwarded (RFC 8705, RFC 9440).
 
+use komainu_domain::X5tS256;
 use komainu_jose::CertificateChain;
 use komainu_jose::JoseError;
 
@@ -26,6 +27,12 @@ impl ClientCertificate {
     #[must_use]
     pub fn leaf_der(&self) -> &[u8] {
         &self.chain.certificates()[0]
+    }
+
+    /// `x5t#S256` of the leaf (RFC 8705 §3.1).
+    #[must_use]
+    pub fn thumbprint(&self) -> X5tS256 {
+        X5tS256::of_der(self.leaf_der())
     }
 
     /// The leaf first, then the intermediates.

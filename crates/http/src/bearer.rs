@@ -56,11 +56,14 @@ impl TokenVerifier for TokenServiceVerifier {
                             .collect(),
                     )
                 };
-                match info.dpop_jkt {
-                    Some(jkt) => {
+                match (info.dpop_jkt, info.x5t_s256) {
+                    (Some(jkt), _) => {
                         verified.with_confirmation(Confirmation::Jkt(jkt.as_str().to_owned()))
                     }
-                    None => verified,
+                    (None, Some(x5t)) => {
+                        verified.with_confirmation(Confirmation::X5tS256(x5t.as_str().to_owned()))
+                    }
+                    (None, None) => verified,
                 }
             }))
         })
