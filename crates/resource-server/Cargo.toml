@@ -61,7 +61,7 @@ required-features = ["jwt"]
 
 [[example]]
 name = "fapi_resource_server"
-required-features = ["introspection", "dpop", "mtls"]
+required-features = ["introspection-jwt", "dpop", "mtls"]
 
 [[test]]
 name = "layer"

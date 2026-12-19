@@ -35,7 +35,7 @@ jobs:
       - name: Build komainu
         run: cargo build --release -p komainu-server
       - name: Build the resource server example
-        run: cargo build --release -p komainu-resource-server --features introspection,dpop,mtls --example fapi_resource_server
+        run: cargo build --release -p komainu-resource-server --features introspection-jwt,dpop,mtls --example fapi_resource_server
       - name: Run the plan
         env:
           PLAN: ${{ matrix.plan }}

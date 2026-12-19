@@ -1,9 +1,10 @@
 //! A resource server of komainu for FAPI 2.0 (Security Profile). It has one protected resource,
 //! `GET /resource`. It checks the access tokens by introspection (RFC 7662) on every request and
-//! accepts only sender-constrained tokens. By default the token must be bound to the key of the
-//! DPoP proof (RFC 9449). If `RS_TRUSTED_PROXIES` is set, it may instead be bound to the client
-//! certificate (RFC 8705): a reverse proxy that ends mutual TLS passes the certificate in the
-//! `Client-Cert` header (RFC 9440).
+//! accepts only sender-constrained tokens. The answers of the introspection endpoint are JSON by
+//! default; with two more variables they are signed JWTs (RFC 9701). By default the token must
+//! be bound to the key of the DPoP proof (RFC 9449). If `RS_TRUSTED_PROXIES` is set, it may
+//! instead be bound to the client certificate (RFC 8705): a reverse proxy that ends mutual TLS
+//! passes the certificate in the `Client-Cert` header (RFC 9440).
 //!
 //! The resource returns the `client_id`, the `sub` (or `null`) and the scopes of the token as
 //! JSON, with an `x-fapi-interaction-id` header. It does not check any scope.
@@ -34,7 +35,7 @@
 //!
 //! ```text
 //! RS_CLIENT_ID=<client_id> RS_CLIENT_SECRET=<client_secret> \
-//!     cargo run -p komainu-resource-server --features introspection,dpop,mtls \
+//!     cargo run -p komainu-resource-server --features introspection-jwt,dpop,mtls \
 //!     --example fapi_resource_server
 //! ```
 //!
@@ -47,6 +48,8 @@
 //! | `RS_ORIGIN` | no | the origin of `RS_RESOURCE` |
 //! | `RS_LISTEN` | no | `127.0.0.1:8090` |
 //! | `RS_TRUSTED_PROXIES` | no | not set (DPoP only) |
+//! | `RS_INTROSPECTION_JWT_ISSUER` | no | not set (JSON answers) |
+//! | `RS_JWKS_URL` | if the issuer is set | |
 //!
 //! `RS_RESOURCE` is the Resource URI: it must equal the audience of the tokens and the
 //! `--introspection-resource` of the introspection client. The `htu` of a DPoP proof is checked
@@ -68,6 +71,13 @@
 //! - The listed ranges hold only such proxies, and the proxy checks in the TLS handshake that
 //!   the client holds the private key of the certificate.
 //!
+//! `RS_INTROSPECTION_JWT_ISSUER` and `RS_JWKS_URL` turn on signed introspection answers
+//! (RFC 9701): the server asks for `application/token-introspection+jwt` and checks the
+//! signature (`ES256` only), the issuer (`iss`, compared with `RS_INTROSPECTION_JWT_ISSUER`) and
+//! the audience (`aud`, the `client_id` of this server). `RS_JWKS_URL` is the `jwks_uri` of the
+//! authorization server: https, or http on a loopback address. Set both or neither. An empty
+//! string is the same as not set. A JSON answer is then an error, and the resource answers 500.
+//!
 //! Exit code 2: a required variable is missing or a setting is invalid. Exit code 1: any other
 //! failure (for example the port is in use).
 //!
@@ -82,7 +92,8 @@ use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use komainu_resource_server::introspection::{
-    ClientCredentials, IntrospectionEndpoint, IntrospectionVerifier,
+    Algorithm, ClientCredentials, IntrospectionEndpoint, IntrospectionVerifier, KeySource,
+    SignedResponse,
 };
 use komainu_resource_server::{
     Authenticated, BearerConfig, BearerLayer, DpopConfig, DpopMode, InMemoryDpopReplayCache,
@@ -163,12 +174,37 @@ async fn run() -> Result<(), Failure> {
         }
     };
 
-    let verifier = IntrospectionVerifier::builder(
+    // Both or neither: a signed answer needs the issuer and the keys.
+    let signed = match (
+        var("RS_INTROSPECTION_JWT_ISSUER", None),
+        var("RS_JWKS_URL", None),
+    ) {
+        (Ok(issuer), Ok(jwks_url)) => Some(SignedResponse::new(
+            issuer,
+            KeySource::JwksUri(jwks_url),
+            [Algorithm::Es256],
+        )),
+        (Err(_), Err(_)) => None,
+        (Ok(_), Err(_)) => {
+            return Err(Failure::Config(
+                "RS_JWKS_URL is required when RS_INTROSPECTION_JWT_ISSUER is set".to_owned(),
+            ));
+        }
+        (Err(_), Ok(_)) => {
+            return Err(Failure::Config(
+                "RS_INTROSPECTION_JWT_ISSUER is required when RS_JWKS_URL is set".to_owned(),
+            ));
+        }
+    };
+    let format = if signed.is_some() { "jwt" } else { "json" };
+    let mut builder = IntrospectionVerifier::builder(
         IntrospectionEndpoint::Url(introspection_url),
         ClientCredentials::new(client_id, client_secret),
-    )
-    .build()
-    .map_err(|e| config_err(&e))?;
+    );
+    if let Some(signed) = signed {
+        builder = builder.signed_response(signed);
+    }
+    let verifier = builder.build().map_err(|e| config_err(&e))?;
     // Not set or an empty string means "no proxies". Otherwise entries are not filtered: an
     // empty one (`a,,b`, a trailing comma, a value of only spaces) is an error.
     let proxies = var("RS_TRUSTED_PROXIES", None).ok().map(|v| {
@@ -202,7 +238,9 @@ async fn run() -> Result<(), Failure> {
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .map_err(|e| runtime_err(&e))?;
-    eprintln!("FAPI resource server on http://{listen} (resource {resource_uri})");
+    eprintln!(
+        "FAPI resource server on http://{listen} (resource {resource_uri}, introspection {format})"
+    );
     // `ConnectInfo<SocketAddr>` tells the layer which peer is connected.
     axum::serve(
         listener,
