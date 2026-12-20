@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use axum::http::header::{FORWARDED, HeaderName};
 use axum::http::{HeaderMap, HeaderValue};
-use ipnet::{IpNet, Ipv4Net};
+use komainu_resource_server::proxy::{TrustedNetworks, TrustedNetworksError};
 
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 
@@ -22,7 +22,7 @@ pub enum ClientIpHeader {
 /// The reverse proxies whose forwarding header is believed, and the header they set.
 #[derive(Debug, Clone, Default)]
 pub struct TrustedProxies {
-    nets: Vec<IpNet>,
+    nets: TrustedNetworks,
     header: ClientIpHeader,
     client_certificates: bool,
 }
@@ -37,18 +37,6 @@ pub enum TrustedProxiesError {
     /// A CIDR with host bits set, such as `10.0.0.1/8`.
     #[error("host bits are set in {0}; did you mean {1}?")]
     HostBitsSet(String, String),
-}
-
-/// Rewrites an IPv4-mapped IPv6 range (`::ffff:0:0/96` and below) as an IPv4 range.
-fn canonical_net(net: IpNet) -> IpNet {
-    if let IpNet::V6(v6) = net
-        && v6.prefix_len() >= 96
-        && let Some(v4) = v6.addr().to_ipv4_mapped()
-        && let Ok(v4net) = Ipv4Net::new(v4, v6.prefix_len() - 96)
-    {
-        return IpNet::V4(v4net);
-    }
-    net
 }
 
 impl TrustedProxies {
@@ -66,21 +54,12 @@ impl TrustedProxies {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let mut nets = Vec::new();
-        for entry in entries {
-            let entry = entry.as_ref();
-            let net = entry
-                .parse::<IpNet>()
-                .or_else(|_| entry.parse::<IpAddr>().map(IpNet::from))
-                .map_err(|_| TrustedProxiesError::Invalid(entry.to_owned()))?;
-            if net.trunc() != net {
-                return Err(TrustedProxiesError::HostBitsSet(
-                    entry.to_owned(),
-                    canonical_net(net.trunc()).to_string(),
-                ));
+        let nets = TrustedNetworks::new(entries).map_err(|e| match e {
+            TrustedNetworksError::Invalid(entry) => TrustedProxiesError::Invalid(entry),
+            TrustedNetworksError::HostBitsSet(entry, range) => {
+                TrustedProxiesError::HostBitsSet(entry, range)
             }
-            nets.push(canonical_net(net));
-        }
+        })?;
         Ok(Self {
             nets,
             header,
@@ -95,7 +74,7 @@ impl TrustedProxies {
 
     /// Whether an entry has prefix length 0 (`0.0.0.0/0` or `::/0`).
     pub fn trusts_every_address(&self) -> bool {
-        self.nets.iter().any(|net| net.prefix_len() == 0)
+        self.nets.contains_every_address()
     }
 
     /// The header that is read.
@@ -118,8 +97,7 @@ impl TrustedProxies {
 
     /// Whether `peer` (normalized with `IpAddr::to_canonical`) is in a trusted range.
     pub fn trusts(&self, peer: IpAddr) -> bool {
-        let peer = peer.to_canonical();
-        self.nets.iter().any(|net| net.contains(&peer))
+        self.nets.contains(peer)
     }
 
     /// The client address of a request from `peer` with `headers`.

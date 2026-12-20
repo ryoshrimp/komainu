@@ -49,11 +49,11 @@ fn form(uri: &str, auth: Option<&str>, body: &str) -> Request<Body> {
 fn cc(allowed: bool) -> komainu_application::RegisterClient {
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
-    input.introspection_allowed = allowed;
+    input.introspection.allowed = allowed;
     if allowed {
-        input.introspection_resources = vec![ResourceUri::try_new(AUD).unwrap()];
+        input.introspection.resources = vec![ResourceUri::try_new(AUD).unwrap()];
     } else {
-        input.access_token_audiences = vec![ResourceUri::try_new(AUD).unwrap()];
+        input.access_token.audiences = vec![ResourceUri::try_new(AUD).unwrap()];
     }
     input
 }
@@ -138,8 +138,8 @@ async fn jwt_token_has_string_aud_and_jti() {
     let h = signing_harness().await;
     let rs = h.register(cc(true)).await;
     let mut input = cc(false);
-    input.access_token_format = AccessTokenFormat::Jwt;
-    input.access_token_audiences = vec![ResourceUri::try_new(AUD).unwrap()];
+    input.access_token.format = AccessTokenFormat::Jwt;
+    input.access_token.audiences = vec![ResourceUri::try_new(AUD).unwrap()];
     let owner = h.register(input).await;
     let token = issue(&h, &owner).await;
     let reply = h

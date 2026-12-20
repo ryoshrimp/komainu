@@ -16,7 +16,7 @@ use komainu_domain::{
 };
 use time::OffsetDateTime;
 
-use super::access_jwt::{AccessTokenSigners, IssueAt, SenderBinding};
+use super::access_jwt::{IssueAt, SenderBinding};
 use super::auth::AuthenticatedClient;
 use super::grant::GrantHandler;
 use super::{Endpoint, Step, TokenError, TokenRequest, TokenService, enrich_details};
@@ -30,6 +30,7 @@ use crate::port::{
     AssertionKind, AuthorizationDetailEnrichContext, AuthorizationDetailStage, BoxFuture,
     RecordOutcome, StoreError, UnitOfWork, UsedAssertion,
 };
+use crate::signing::PreparedSigners;
 use crate::support::{AuditEventExt, audit_event, truncate_chars};
 
 /// The names of the credentials every built-in client authentication method owns. An extension
@@ -499,7 +500,7 @@ impl GrantHandler for ExtensionGrantAdapter {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
-        signers: &'a AccessTokenSigners,
+        signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
@@ -586,7 +587,7 @@ impl TokenService {
         uow: &mut dyn UnitOfWork,
         client: &Client,
         request: &TokenRequest,
-        signers: &AccessTokenSigners,
+        signers: &PreparedSigners,
         (binding, instance_key): (SenderBinding<'_>, Option<&Jkt>),
         (extension, name): (&dyn ExtensionGrant, &ExtensionName),
     ) -> Result<Step, TokenError> {

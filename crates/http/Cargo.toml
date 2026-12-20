@@ -12,7 +12,7 @@ categories = ["authentication", "web-programming::http-server"]
 [dependencies]
 komainu-application.workspace = true
 komainu-domain.workspace = true
-komainu-resource-server.workspace = true
+komainu-resource-server = { workspace = true, features = ["mtls"] }
 axum.workspace = true
 tower.workspace = true
 tower-http.workspace = true
@@ -28,7 +28,6 @@ tracing.workspace = true
 metrics.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
-ipnet.workspace = true
 
 [dev-dependencies]
 komainu-testkit.workspace = true

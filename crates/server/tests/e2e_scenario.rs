@@ -11,6 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use common::field;
 use komainu::adapter_postgres::PgUnitOfWorkFactory;
 use komainu_server::{config, wiring};
 use reqwest::header::{CACHE_CONTROL, LOCATION, PRAGMA, SET_COOKIE, WWW_AUTHENTICATE};
@@ -125,13 +126,6 @@ fn base64_encode(input: &[u8]) -> String {
         }
     }
     out
-}
-
-fn field(out: &str, name: &str) -> String {
-    out.lines()
-        .find_map(|l| l.strip_prefix(&format!("{name}: ")))
-        .unwrap_or_else(|| panic!("no {name} in {out}"))
-        .to_owned()
 }
 
 /// Registers a client with the CLI and returns `(client_id, client_secret)`.

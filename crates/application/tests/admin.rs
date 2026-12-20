@@ -8,9 +8,10 @@ use komainu_application::{
     UnitOfWorkFactory,
 };
 use komainu_domain::{
-    AccessTokenFormat, Client, ClientId, ClientName, ClientType, ClientUpdate, DomainError,
-    GrantType, NewPassword, Origin, RedirectUri, ResourceUri, ScopeSet, Secret, SigningAlgorithm,
-    SigningPolicy, TokenEndpointAuthMethod, Username,
+    AccessTokenFormat, AccessTokenUpdate, AuthorizationUpdate, Client, ClientId, ClientName,
+    ClientType, ClientUpdate, DomainError, GrantType, IntrospectionUpdate, NewPassword, Origin,
+    RedirectUri, ResourceUri, ScopeSet, Secret, SigningAlgorithm, SigningPolicy,
+    TokenEndpointAuthMethod, Username,
 };
 use komainu_testkit::TestEnv;
 
@@ -329,8 +330,8 @@ fn allowed_origins_on_a_confidential_client_are_rejected() {
 fn introspection_allowed_is_registered_updated_and_refused_for_public_clients() {
     let fx = Fixture::with_config(config().with_allow_public_clients(true));
     let mut input = confidential(&[GrantType::AuthorizationCode]);
-    input.introspection_allowed = true;
-    input.introspection_resources = vec![resource("https://api.example")];
+    input.introspection.allowed = true;
+    input.introspection.resources = vec![resource("https://api.example")];
     let id = block_on(fx.admin.register_client(&ctx(), input))
         .unwrap()
         .client
@@ -338,26 +339,30 @@ fn introspection_allowed_is_registered_updated_and_refused_for_public_clients() 
     assert!(
         block_on(fx.admin.get_client(&ctx(), &id))
             .unwrap()
-            .introspection_allowed
+            .introspection
+            .allowed
     );
     let update = |value| ClientUpdate {
-        introspection_allowed: Some(value),
-        introspection_resources: Some(if value {
-            vec![resource("https://api.example")]
-        } else {
-            Vec::new()
-        }),
+        introspection: IntrospectionUpdate {
+            allowed: Some(value),
+            resources: Some(if value {
+                vec![resource("https://api.example")]
+            } else {
+                Vec::new()
+            }),
+            ..Default::default()
+        },
         ..ClientUpdate::default()
     };
     let view = block_on(fx.admin.update_client(&ctx(), &id, update(false))).unwrap();
-    assert!(!view.introspection_allowed);
+    assert!(!view.introspection.allowed);
     let view = block_on(fx.admin.update_client(&ctx(), &id, update(true))).unwrap();
-    assert!(view.introspection_allowed);
+    assert!(view.introspection.allowed);
     let view = block_on(fx.admin.update_client(&ctx(), &id, update(false))).unwrap();
-    assert!(!view.introspection_allowed);
+    assert!(!view.introspection.allowed);
 
     let mut public = public_input(Vec::new());
-    public.introspection_allowed = true;
+    public.introspection.allowed = true;
     let err = block_on(fx.admin.register_client(&ctx(), public)).unwrap_err();
     assert!(matches!(err, AdminError::Invalid(_)), "{err:?}");
 }
@@ -366,8 +371,8 @@ fn introspection_allowed_is_registered_updated_and_refused_for_public_clients() 
 fn introspection_resources_are_registered_read_back_and_updated() {
     let fx = Fixture::new();
     let mut input = confidential(&[GrantType::AuthorizationCode]);
-    input.introspection_allowed = true;
-    input.introspection_resources =
+    input.introspection.allowed = true;
+    input.introspection.resources =
         vec![resource("https://b.example"), resource("https://a.example")];
     let id = block_on(fx.admin.register_client(&ctx(), input))
         .unwrap()
@@ -376,21 +381,28 @@ fn introspection_resources_are_registered_read_back_and_updated() {
     let resources = |fx: &Fixture| {
         block_on(fx.admin.get_client(&ctx(), &id))
             .unwrap()
-            .introspection_resources
+            .introspection
+            .resources
     };
     assert_eq!(
         resources(&fx),
         [resource("https://b.example"), resource("https://a.example")]
     );
     let replace = ClientUpdate {
-        introspection_resources: Some(vec![resource("https://c.example")]),
+        introspection: IntrospectionUpdate {
+            resources: Some(vec![resource("https://c.example")]),
+            ..Default::default()
+        },
         ..ClientUpdate::default()
     };
     block_on(fx.admin.update_client(&ctx(), &id, replace)).unwrap();
     assert_eq!(resources(&fx), [resource("https://c.example")]);
     // Clearing while introspection_allowed stays true is refused and keeps the state.
     let clear = ClientUpdate {
-        introspection_resources: Some(Vec::new()),
+        introspection: IntrospectionUpdate {
+            resources: Some(Vec::new()),
+            ..Default::default()
+        },
         ..ClientUpdate::default()
     };
     let err = block_on(fx.admin.update_client(&ctx(), &id, clear)).unwrap_err();
@@ -398,7 +410,7 @@ fn introspection_resources_are_registered_read_back_and_updated() {
     assert_eq!(resources(&fx), [resource("https://c.example")]);
     // Registering an introspection client without resources is refused.
     let mut empty = confidential(&[GrantType::AuthorizationCode]);
-    empty.introspection_allowed = true;
+    empty.introspection.allowed = true;
     let err = block_on(fx.admin.register_client(&ctx(), empty)).unwrap_err();
     assert!(matches!(err, AdminError::Invalid(_)), "{err:?}");
 }
@@ -407,8 +419,8 @@ fn introspection_resources_are_registered_read_back_and_updated() {
 fn introspection_clients_without_resources_lists_only_the_empty_ones() {
     let fx = Fixture::new();
     let mut ok = confidential(&[GrantType::AuthorizationCode]);
-    ok.introspection_allowed = true;
-    ok.introspection_resources = vec![resource("https://api.example")];
+    ok.introspection.allowed = true;
+    ok.introspection.resources = vec![resource("https://api.example")];
     block_on(fx.admin.register_client(&ctx(), ok)).unwrap();
     block_on(
         fx.admin
@@ -423,15 +435,15 @@ fn introspection_clients_without_resources_lists_only_the_empty_ones() {
     // A pre-feature client: introspection_allowed without resources, stored as is.
     let legacy = block_on(fx.admin.register_client(&ctx(), {
         let mut i = confidential(&[GrantType::AuthorizationCode]);
-        i.introspection_allowed = true;
-        i.introspection_resources = vec![resource("https://old.example")];
+        i.introspection.allowed = true;
+        i.introspection.resources = vec![resource("https://old.example")];
         i
     }))
     .unwrap()
     .client
     .id;
     let mut record = fx.env.store.state().clients[&legacy].clone();
-    record.introspection_resources = Vec::new();
+    record.introspection.resources = Vec::new();
     block_on(async {
         let mut uow = fx.env.store.begin().await.unwrap();
         uow.clients()
@@ -451,23 +463,26 @@ fn introspection_signed_response_alg_is_registered_read_back_and_updated() {
     // No `[signing]` in this environment: registering is not checked against it.
     let fx = Fixture::new();
     let mut input = confidential(&[GrantType::AuthorizationCode]);
-    input.introspection_signed_response_alg = SigningAlgorithm::Es256;
+    input.introspection.signed_response_alg = SigningAlgorithm::Es256;
     let id = block_on(fx.admin.register_client(&ctx(), input))
         .unwrap()
         .client
         .id;
     let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
     assert_eq!(
-        view.introspection_signed_response_alg,
+        view.introspection.signed_response_alg,
         SigningAlgorithm::Es256
     );
     let update = ClientUpdate {
-        introspection_signed_response_alg: Some(SigningAlgorithm::Rs256),
+        introspection: IntrospectionUpdate {
+            signed_response_alg: Some(SigningAlgorithm::Rs256),
+            ..Default::default()
+        },
         ..ClientUpdate::default()
     };
     let view = block_on(fx.admin.update_client(&ctx(), &id, update)).unwrap();
     assert_eq!(
-        view.introspection_signed_response_alg,
+        view.introspection.signed_response_alg,
         SigningAlgorithm::Rs256
     );
 }
@@ -536,28 +551,31 @@ fn user_and_client_crud_and_listing() {
 fn require_pushed_authorization_requests_is_registered_and_updated_by_option() {
     let fx = Fixture::new();
     let mut input = confidential(&ALL_GRANTS);
-    input.require_pushed_authorization_requests = true;
+    input.authorization.require_pushed_requests = true;
     let client = register(&fx, input);
     let get = || block_on(fx.admin.get_client(&ctx(), &client.id)).unwrap();
-    assert!(get().require_pushed_authorization_requests);
+    assert!(get().authorization.require_pushed_requests);
     let update = |value: Option<bool>| {
         block_on(fx.admin.update_client(
             &ctx(),
             &client.id,
             komainu_domain::ClientUpdate {
-                require_pushed_authorization_requests: value,
+                authorization: AuthorizationUpdate {
+                    require_pushed_requests: value,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         ))
         .unwrap()
     };
     // None leaves it as it is.
-    assert!(update(None).require_pushed_authorization_requests);
-    assert!(!update(Some(false)).require_pushed_authorization_requests);
-    assert!(!get().require_pushed_authorization_requests);
-    assert!(!update(None).require_pushed_authorization_requests);
-    assert!(update(Some(true)).require_pushed_authorization_requests);
-    assert!(get().require_pushed_authorization_requests);
+    assert!(update(None).authorization.require_pushed_requests);
+    assert!(!update(Some(false)).authorization.require_pushed_requests);
+    assert!(!get().authorization.require_pushed_requests);
+    assert!(!update(None).authorization.require_pushed_requests);
+    assert!(update(Some(true)).authorization.require_pushed_requests);
+    assert!(get().authorization.require_pushed_requests);
 }
 
 // ---- private_key_jwt keys (F-1) ----
@@ -609,17 +627,18 @@ mod keys {
         use komainu_domain::{SecurityProfile, SigningAlgorithm};
         let fx = Fixture::new();
         let key = key_with_kid("k1");
-        let fapi2 = || RegisterClient {
-            dpop_bound_access_tokens: true,
-            require_pushed_authorization_requests: true,
-            require_signed_request_object: false,
-            response_modes: None,
-            authorization_signed_response_alg: SigningAlgorithm::Es256,
-            tls_client_auth_subject: None,
-            access_token_signing_alg: SigningAlgorithm::Es256,
-            introspection_signed_response_alg: SigningAlgorithm::Es256,
-            security_profile: Some(SecurityProfile::Fapi2),
-            ..private_key_jwt(jwks_keys(&[&key]))
+        let fapi2 = || {
+            let mut v = private_key_jwt(jwks_keys(&[&key]));
+            v.access_token.dpop_bound = true;
+            v.access_token.signing_alg = SigningAlgorithm::Es256;
+            v.introspection.signed_response_alg = SigningAlgorithm::Es256;
+            v.authorization.require_pushed_requests = true;
+            v.authorization.require_signed_request_object = false;
+            v.authorization.response_modes = None;
+            v.authorization.signed_response_alg = SigningAlgorithm::Es256;
+            v.tls_client_auth_subject = None;
+            v.security_profile = Some(SecurityProfile::Fapi2);
+            v
         };
         let registered = block_on(fx.admin.register_client(&ctx(), fapi2())).unwrap();
         assert_eq!(
@@ -631,9 +650,10 @@ mod keys {
         assert_eq!(shown.security_profile, Some(SecurityProfile::Fapi2));
 
         // A value that breaks the profile is refused and nothing is stored.
-        let bad = RegisterClient {
-            dpop_bound_access_tokens: false,
-            ..fapi2()
+        let bad = {
+            let mut v = fapi2();
+            v.access_token.dpop_bound = false;
+            v
         };
         let err = block_on(fx.admin.register_client(&ctx(), bad)).unwrap_err();
         assert!(
@@ -648,7 +668,7 @@ mod keys {
         };
         let view = block_on(fx.admin.update_client(&ctx(), &id, remove)).unwrap();
         assert_eq!(view.security_profile, None);
-        assert!(view.dpop_bound_access_tokens);
+        assert!(view.access_token.dpop_bound);
 
         // A client without the profile gets it, and the omitted values are filled in.
         let plain = register_private_key_jwt(&fx, jwks_keys(&[&key]));
@@ -658,11 +678,11 @@ mod keys {
         };
         let view = block_on(fx.admin.update_client(&ctx(), &plain, add.clone())).unwrap();
         assert_eq!(view.security_profile, Some(SecurityProfile::Fapi2));
-        assert!(view.dpop_bound_access_tokens);
-        assert!(view.require_pushed_authorization_requests);
-        assert_eq!(view.access_token_signing_alg, SigningAlgorithm::Es256);
+        assert!(view.access_token.dpop_bound);
+        assert!(view.authorization.require_pushed_requests);
+        assert_eq!(view.access_token.signing_alg, SigningAlgorithm::Es256);
         assert_eq!(
-            view.introspection_signed_response_alg,
+            view.introspection.signed_response_alg,
             SigningAlgorithm::Es256
         );
         let secret = register(&fx, confidential(&ALL_GRANTS)).id;
@@ -978,9 +998,9 @@ fn signing_fixture(algorithms: Vec<SigningAlgorithm>) -> Fixture {
 
 fn jwt_input(alg: SigningAlgorithm) -> komainu_application::RegisterClient {
     let mut input = confidential(&[GrantType::AuthorizationCode]);
-    input.access_token_format = AccessTokenFormat::Jwt;
-    input.access_token_audiences = vec![resource("https://api.example")];
-    input.access_token_signing_alg = alg;
+    input.access_token.format = AccessTokenFormat::Jwt;
+    input.access_token.audiences = vec![resource("https://api.example")];
+    input.access_token.signing_alg = alg;
     input
 }
 
@@ -995,12 +1015,12 @@ fn jwt_client_is_registered_and_read_back_when_its_algorithm_is_enabled() {
     .client
     .id;
     let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
-    assert_eq!(view.access_token_format, AccessTokenFormat::Jwt);
+    assert_eq!(view.access_token.format, AccessTokenFormat::Jwt);
     assert_eq!(
-        view.access_token_audiences,
+        view.access_token.audiences,
         vec![resource("https://api.example")]
     );
-    assert_eq!(view.access_token_signing_alg, SigningAlgorithm::Rs256);
+    assert_eq!(view.access_token.signing_alg, SigningAlgorithm::Rs256);
 }
 
 #[test]
@@ -1046,8 +1066,11 @@ fn jwt_client_without_signing_is_rejected_but_opaque_is_not() {
 #[test]
 fn an_opaque_client_becomes_jwt_only_when_signing_is_enabled() {
     let to_jwt = ClientUpdate {
-        access_token_format: Some(AccessTokenFormat::Jwt),
-        access_token_audiences: Some(vec![resource("https://api.example")]),
+        access_token: AccessTokenUpdate {
+            format: Some(AccessTokenFormat::Jwt),
+            audiences: Some(vec![resource("https://api.example")]),
+            ..Default::default()
+        },
         ..ClientUpdate::default()
     };
     let fx = signing_fixture(vec![SigningAlgorithm::Rs256]);
@@ -1059,7 +1082,7 @@ fn an_opaque_client_becomes_jwt_only_when_signing_is_enabled() {
     .client
     .id;
     let view = block_on(fx.admin.update_client(&ctx(), &id, to_jwt.clone())).unwrap();
-    assert_eq!(view.access_token_format, AccessTokenFormat::Jwt);
+    assert_eq!(view.access_token.format, AccessTokenFormat::Jwt);
 
     let fx = Fixture::new();
     let id = block_on(
@@ -1076,9 +1099,9 @@ fn an_opaque_client_becomes_jwt_only_when_signing_is_enabled() {
         "{err:?}"
     );
     let after = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
-    assert_eq!(after.access_token_format, before.access_token_format);
-    assert_eq!(after.access_token_audiences, before.access_token_audiences);
-    assert!(after.access_token_audiences.is_empty());
+    assert_eq!(after.access_token.format, before.access_token.format);
+    assert_eq!(after.access_token.audiences, before.access_token.audiences);
+    assert!(after.access_token.audiences.is_empty());
     assert_eq!(after.updated_at, before.updated_at);
 }
 
@@ -1096,11 +1119,11 @@ fn disabled_algorithm_listing_returns_only_jwt_clients_with_a_disabled_algorithm
     let record = |id: &str, format, alg| {
         let mut r = base.clone();
         r.id = komainu_domain::ClientId::try_new(id.to_owned()).unwrap();
-        r.access_token_format = format;
+        r.access_token.format = format;
         if format == AccessTokenFormat::Jwt {
-            r.access_token_audiences = vec![resource("https://api.example")];
+            r.access_token.audiences = vec![resource("https://api.example")];
         }
-        r.access_token_signing_alg = alg;
+        r.access_token.signing_alg = alg;
         r
     };
     let records = [
@@ -1132,10 +1155,10 @@ fn introspection_input(
     allowed: bool,
 ) -> komainu_application::RegisterClient {
     let mut input = confidential(&ALL_GRANTS);
-    input.introspection_allowed = allowed;
-    input.introspection_signed_response_alg = alg;
+    input.introspection.allowed = allowed;
+    input.introspection.signed_response_alg = alg;
     if allowed {
-        input.introspection_resources = vec![resource("https://api.example")];
+        input.introspection.resources = vec![resource("https://api.example")];
     }
     input
 }
@@ -1164,9 +1187,9 @@ fn store_introspection_clients(fx: &Fixture, specs: &[(&str, SigningAlgorithm, b
         for (id, alg, allowed) in specs {
             let mut r = base.clone();
             r.id = ClientId::try_new((*id).to_owned()).unwrap();
-            r.introspection_allowed = *allowed;
-            r.introspection_signed_response_alg = *alg;
-            r.introspection_resources = if *allowed {
+            r.introspection.allowed = *allowed;
+            r.introspection.signed_response_alg = *alg;
+            r.introspection.resources = if *allowed {
                 vec![resource("https://api.example")]
             } else {
                 Vec::new()
@@ -1175,6 +1198,37 @@ fn store_introspection_clients(fx: &Fixture, specs: &[(&str, SigningAlgorithm, b
         }
         uow.commit().await.unwrap();
     });
+}
+
+#[test]
+fn client_scans_read_every_page_of_a_thousand() {
+    let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
+    let ids: Vec<String> = (0..1001).map(|i| format!("c-{i:04}")).collect();
+    // The first id (page 1) and the last one (the only one on page 2) have a disabled algorithm.
+    let specs: Vec<(&str, SigningAlgorithm, bool)> = ids
+        .iter()
+        .map(|id| {
+            let alg = if id == "c-0000" || id == "c-1000" {
+                SigningAlgorithm::Rs256
+            } else {
+                SigningAlgorithm::Es256
+            };
+            (id.as_str(), alg, true)
+        })
+        .collect();
+    store_introspection_clients(&fx, &specs);
+    let found = block_on(fx.admin.introspection_clients_with_disabled_alg(&ctx())).unwrap();
+    let found: Vec<_> = found
+        .into_iter()
+        .map(|(id, alg)| (id.as_inner().to_string(), alg))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("c-0000".to_owned(), SigningAlgorithm::Rs256),
+            ("c-1000".to_owned(), SigningAlgorithm::Rs256),
+        ]
+    );
 }
 
 #[test]
@@ -1214,7 +1268,10 @@ fn updating_an_introspection_client_to_a_disabled_algorithm_is_rejected() {
         &ctx(),
         &id,
         ClientUpdate {
-            introspection_signed_response_alg: Some(SigningAlgorithm::Rs256),
+            introspection: IntrospectionUpdate {
+                signed_response_alg: Some(SigningAlgorithm::Rs256),
+                ..Default::default()
+            },
             ..ClientUpdate::default()
         },
     ))
@@ -1225,7 +1282,7 @@ fn updating_an_introspection_client_to_a_disabled_algorithm_is_rejected() {
     );
     let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
     assert_eq!(
-        view.introspection_signed_response_alg,
+        view.introspection.signed_response_alg,
         SigningAlgorithm::Es256
     );
 }
@@ -1235,8 +1292,11 @@ fn allowing_introspection_checks_the_algorithm() {
     let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
     let id = register_introspection(&fx, SigningAlgorithm::Rs256, false);
     let allow = ClientUpdate {
-        introspection_allowed: Some(true),
-        introspection_resources: Some(vec![resource("https://api.example")]),
+        introspection: IntrospectionUpdate {
+            allowed: Some(true),
+            resources: Some(vec![resource("https://api.example")]),
+            ..Default::default()
+        },
         ..ClientUpdate::default()
     };
     let err = block_on(fx.admin.update_client(&ctx(), &id, allow.clone())).unwrap_err();
@@ -1245,16 +1305,19 @@ fn allowing_introspection_checks_the_algorithm() {
         "{err:?}"
     );
     let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
-    assert!(!view.introspection_allowed);
+    assert!(!view.introspection.allowed);
 
     let fixed = ClientUpdate {
-        introspection_signed_response_alg: Some(SigningAlgorithm::Es256),
+        introspection: IntrospectionUpdate {
+            signed_response_alg: Some(SigningAlgorithm::Es256),
+            ..allow.introspection.clone()
+        },
         ..allow
     };
     let view = block_on(fx.admin.update_client(&ctx(), &id, fixed)).unwrap();
-    assert!(view.introspection_allowed);
+    assert!(view.introspection.allowed);
     assert_eq!(
-        view.introspection_signed_response_alg,
+        view.introspection.signed_response_alg,
         SigningAlgorithm::Es256
     );
 }
@@ -1277,22 +1340,28 @@ fn a_stored_mismatch_blocks_unrelated_updates_until_fixed() {
     assert_eq!(view.name.as_inner(), "Example App");
 
     let fix_alg = ClientUpdate {
-        introspection_signed_response_alg: Some(SigningAlgorithm::Es256),
+        introspection: IntrospectionUpdate {
+            signed_response_alg: Some(SigningAlgorithm::Es256),
+            ..Default::default()
+        },
         ..rename.clone()
     };
     block_on(fx.admin.update_client(&ctx(), &id, fix_alg)).unwrap();
     let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
     assert_eq!(view.name.as_inner(), "Renamed");
     assert_eq!(
-        view.introspection_signed_response_alg,
+        view.introspection.signed_response_alg,
         SigningAlgorithm::Es256
     );
 
     store_introspection_clients(&fx, &[("c-rs2", SigningAlgorithm::Rs256, true)]);
     let id = ClientId::try_new("c-rs2".to_owned()).unwrap();
     let turn_off = ClientUpdate {
-        introspection_allowed: Some(false),
-        introspection_resources: Some(Vec::new()),
+        introspection: IntrospectionUpdate {
+            allowed: Some(false),
+            resources: Some(Vec::new()),
+            ..Default::default()
+        },
         ..rename
     };
     block_on(fx.admin.update_client(&ctx(), &id, turn_off)).unwrap();
@@ -1303,7 +1372,10 @@ fn introspection_algorithm_is_not_checked_without_signing() {
     let fx = Fixture::new();
     let id = register_introspection(&fx, SigningAlgorithm::Rs256, true);
     let set = |alg| ClientUpdate {
-        introspection_signed_response_alg: Some(alg),
+        introspection: IntrospectionUpdate {
+            signed_response_alg: Some(alg),
+            ..Default::default()
+        },
         ..ClientUpdate::default()
     };
     block_on(
@@ -1555,8 +1627,8 @@ fn resource_server_registry_lifecycle_and_audit() {
 
 fn jwt_response_input(alg: SigningAlgorithm) -> komainu_application::RegisterClient {
     let mut input = confidential(&[GrantType::AuthorizationCode]);
-    input.response_modes = Some(vec![komainu_domain::ResponseMode::Jwt]);
-    input.authorization_signed_response_alg = alg;
+    input.authorization.response_modes = Some(vec![komainu_domain::ResponseMode::Jwt]);
+    input.authorization.signed_response_alg = alg;
     input
 }
 
@@ -1594,11 +1666,11 @@ fn jwt_response_mode_needs_an_enabled_authorization_response_algorithm() {
     .unwrap()
     .client;
     assert_eq!(
-        view.response_modes,
+        view.authorization.response_modes,
         Some(vec![komainu_domain::ResponseMode::Jwt])
     );
     assert_eq!(
-        view.authorization_signed_response_alg,
+        view.authorization.signed_response_alg,
         SigningAlgorithm::Es256
     );
 }
@@ -1617,7 +1689,10 @@ fn updating_a_client_to_jwt_is_refused_when_signing_is_off() {
         &ctx(),
         &id,
         ClientUpdate {
-            response_modes: Some(Some(vec![komainu_domain::ResponseMode::Jwt])),
+            authorization: AuthorizationUpdate {
+                response_modes: Some(Some(vec![komainu_domain::ResponseMode::Jwt])),
+                ..Default::default()
+            },
             ..ClientUpdate::default()
         },
     ))
@@ -1627,7 +1702,7 @@ fn updating_a_client_to_jwt_is_refused_when_signing_is_off() {
         "{err:?}"
     );
     let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
-    assert_eq!(view.response_modes, None);
+    assert_eq!(view.authorization.response_modes, None);
 }
 
 fn store_response_clients(
@@ -1651,8 +1726,8 @@ fn store_response_clients(
         for (id, modes, alg) in specs {
             let mut r = base.clone();
             r.id = ClientId::try_new((*id).to_owned()).unwrap();
-            r.response_modes = modes.clone();
-            r.authorization_signed_response_alg = *alg;
+            r.authorization.response_modes = modes.clone();
+            r.authorization.signed_response_alg = *alg;
             uow.clients().insert(&Client::from_record(r)).await.unwrap();
         }
         uow.commit().await.unwrap();
@@ -1780,9 +1855,10 @@ mod mtls {
 
     #[test]
     fn certificate_bound_tokens_need_client_certificates() {
-        let bound = || RegisterClient {
-            tls_client_certificate_bound_access_tokens: true,
-            ..confidential(&ALL_GRANTS)
+        let bound = || {
+            let mut v = confidential(&ALL_GRANTS);
+            v.access_token.tls_client_certificate_bound = true;
+            v
         };
         let off = Fixture::new();
         let err = block_on(off.admin.register_client(&ctx(), bound())).unwrap_err();
@@ -1792,7 +1868,10 @@ mod mtls {
         );
         let off_client = register_private_key_jwt(&off, jwks_keys(&[&key_with_kid("k1")]));
         let enable = ClientUpdate {
-            tls_client_certificate_bound_access_tokens: Some(true),
+            access_token: AccessTokenUpdate {
+                tls_client_certificate_bound: Some(true),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let err =
@@ -1804,14 +1883,14 @@ mod mtls {
 
         let on = Fixture::with_config(mtls_config());
         let registered = block_on(on.admin.register_client(&ctx(), bound())).unwrap();
-        assert!(registered.client.tls_client_certificate_bound_access_tokens);
+        assert!(registered.client.access_token.tls_client_certificate_bound);
         let id = registered.client.id;
         let shown = block_on(on.admin.get_client(&ctx(), &id)).unwrap();
-        assert!(shown.tls_client_certificate_bound_access_tokens);
+        assert!(shown.access_token.tls_client_certificate_bound);
         let plain = block_on(on.admin.register_client(&ctx(), confidential(&ALL_GRANTS))).unwrap();
-        assert!(!plain.client.tls_client_certificate_bound_access_tokens);
+        assert!(!plain.client.access_token.tls_client_certificate_bound);
         let view = block_on(on.admin.update_client(&ctx(), &plain.client.id, enable)).unwrap();
-        assert!(view.tls_client_certificate_bound_access_tokens);
+        assert!(view.access_token.tls_client_certificate_bound);
 
         // A client that is already bound stays editable while client certificates are off.
         let mut deps = on.env.deps.clone();
@@ -1823,7 +1902,7 @@ mod mtls {
         };
         let view = block_on(admin.update_client(&ctx(), &id, rename)).unwrap();
         assert!(view.skip_consent);
-        assert!(view.tls_client_certificate_bound_access_tokens);
+        assert!(view.access_token.tls_client_certificate_bound);
     }
 
     #[test]

@@ -557,14 +557,14 @@ fn par_revoke_and_introspect_accept_tls_client_auth() {
     };
     assert!(block_on(m.fx.token.revoke(&c, public_id(&id), revoke)).is_ok());
 
-    let introspector = m.register(RegisterClient {
-        auth_method: TokenEndpointAuthMethod::TlsClientAuth,
-        tls_client_auth_subject: Some(subject),
-        introspection_allowed: true,
-        introspection_resources: vec![
-            ResourceUri::try_new("https://api.example".to_owned()).unwrap(),
-        ],
-        ..confidential(&ALL_GRANTS)
+    let introspector = m.register({
+        let mut v = confidential(&ALL_GRANTS);
+        v.introspection.allowed = true;
+        v.introspection.resources =
+            vec![ResourceUri::try_new("https://api.example".to_owned()).unwrap()];
+        v.auth_method = TokenEndpointAuthMethod::TlsClientAuth;
+        v.tls_client_auth_subject = Some(subject);
+        v
     });
     let request = IntrospectionRequest {
         token: Some("whatever".to_owned()),
@@ -578,17 +578,18 @@ fn par_revoke_and_introspect_accept_tls_client_auth() {
 #[test]
 fn a_fapi2_tls_client_auth_client_gets_a_dpop_bound_token() {
     let m = Mtls::new();
-    let id = m.register(RegisterClient {
-        auth_method: TokenEndpointAuthMethod::TlsClientAuth,
-        tls_client_auth_subject: Some(TlsClientAuthSubject::SanDns(
+    let id = m.register({
+        let mut v = confidential(&ALL_GRANTS);
+        v.access_token.dpop_bound = true;
+        v.access_token.signing_alg = SigningAlgorithm::Es256;
+        v.introspection.signed_response_alg = SigningAlgorithm::Es256;
+        v.authorization.require_pushed_requests = true;
+        v.auth_method = TokenEndpointAuthMethod::TlsClientAuth;
+        v.tls_client_auth_subject = Some(TlsClientAuthSubject::SanDns(
             "client.example.com".to_owned(),
-        )),
-        dpop_bound_access_tokens: true,
-        require_pushed_authorization_requests: true,
-        access_token_signing_alg: SigningAlgorithm::Es256,
-        introspection_signed_response_alg: SigningAlgorithm::Es256,
-        security_profile: Some(SecurityProfile::Fapi2),
-        ..confidential(&ALL_GRANTS)
+        ));
+        v.security_profile = Some(SecurityProfile::Fapi2);
+        v
     });
     let cert = m.leaf(&dns_options("client.example.com"));
     let key = DpopKey::new();

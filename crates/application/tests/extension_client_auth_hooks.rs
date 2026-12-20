@@ -346,6 +346,12 @@ fn metadata_members_are_exposed_and_collisions_are_refused() {
     };
     assert!(!invalid(vec![Meta("a", member("x_member"))]));
     assert!(invalid(vec![Meta("a", member("issuer"))]));
+    for name in [
+        "introspection_encryption_alg_values_supported",
+        "introspection_encryption_enc_values_supported",
+    ] {
+        assert!(invalid(vec![Meta("a", member(name))]), "{name}");
+    }
     assert!(invalid(vec![Meta(
         "a",
         member(RESERVED_METADATA_MEMBERS[0])
@@ -397,8 +403,8 @@ fn the_new_rejections_map_at_every_endpoint() {
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.auth_method = METHOD.parse().unwrap();
     input.redirect_uris.clear();
-    input.introspection_allowed = true;
-    input.introspection_resources =
+    input.introspection.allowed = true;
+    input.introspection.resources =
         vec![komainu_domain::ResourceUri::try_new("https://api.example.com").unwrap()];
     let view = block_on(fx.admin.register_client(&ctx(), input)).unwrap();
     let id = view.client.id.as_inner().to_owned();

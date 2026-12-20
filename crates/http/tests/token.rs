@@ -324,7 +324,7 @@ async fn oversized_body_is_rejected_with_413() {
 async fn resource_client(h: &Harness) -> Registered {
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
-    input.access_token_audiences = ["https://a.example", "https://b.example"]
+    input.access_token.audiences = ["https://a.example", "https://b.example"]
         .map(|r| komainu_domain::ResourceUri::try_new(r).unwrap())
         .to_vec();
     h.register(input).await
@@ -391,7 +391,7 @@ async fn details_client() -> (Harness, Registered) {
     let h = Harness::from_config(env, config);
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
-    input.access_token_audiences = vec![ResourceUri::try_new("https://a.example").unwrap()];
+    input.access_token.audiences = vec![ResourceUri::try_new("https://a.example").unwrap()];
     let c = h.register(input).await;
     h.admin
         .update_client(

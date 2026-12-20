@@ -39,7 +39,7 @@ fn setup_with(allowed: &[&str], skip_consent: bool) -> (Fixture, ClientId) {
     let fx = Fixture::with_config(config);
     let mut input = confidential(&ALL_GRANTS);
     input.skip_consent = skip_consent;
-    input.access_token_audiences = vec![
+    input.access_token.audiences = vec![
         ResourceUri::try_new(RES_A).unwrap(),
         ResourceUri::try_new(RES_B).unwrap(),
     ];

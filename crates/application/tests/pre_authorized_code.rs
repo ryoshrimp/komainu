@@ -507,7 +507,7 @@ fn purge_removes_expired_codes() {
 
 fn world_with_audiences(audiences: &[&str]) -> World {
     let mut input = credential_client(&[GrantType::PreAuthorizedCode]);
-    input.access_token_audiences = audiences
+    input.access_token.audiences = audiences
         .iter()
         .map(|a| komainu_domain::ResourceUri::try_new(*a).unwrap())
         .collect();
@@ -559,10 +559,10 @@ fn encrypting_world(keys: komainu_domain::ClientKeys) -> World {
     block_on(service.rotate_due(&ctx())).unwrap();
     register_encrypting_rs(&fx, keys);
     let mut input = credential_client(&[GrantType::PreAuthorizedCode]);
-    input.access_token_format = komainu_domain::AccessTokenFormat::Jwt;
-    input.access_token_audiences =
+    input.access_token.format = komainu_domain::AccessTokenFormat::Jwt;
+    input.access_token.audiences =
         vec![komainu_domain::ResourceUri::try_new(ENCRYPTING_RS).unwrap()];
-    input.access_token_signing_alg = komainu_domain::SigningAlgorithm::Rs256;
+    input.access_token.signing_alg = komainu_domain::SigningAlgorithm::Rs256;
     let client = register(&fx, input);
     let pre = PreAuthorizationService::new(fx.env.deps.clone());
     World { fx, client, pre }

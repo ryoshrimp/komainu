@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use komainu_domain::{Client, GrantType, Jkt};
 
-use super::access_jwt::{AccessTokenSigners, SenderBinding};
+use super::access_jwt::SenderBinding;
 use super::extension::{ExtensionGrant, ExtensionGrantAdapter};
 use super::{Step, TokenError, TokenRequest, TokenService};
 use crate::config::ApplicationConfig;
 use crate::context::RequestContext;
 use crate::port::{BoxFuture, UnitOfWork};
+use crate::signing::PreparedSigners;
 
 /// One grant type of the token endpoint.
 pub(crate) trait GrantHandler: Send + Sync {
@@ -33,7 +34,7 @@ pub(crate) trait GrantHandler: Send + Sync {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
-        signers: &'a AccessTokenSigners,
+        signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>>;
@@ -129,7 +130,7 @@ impl GrantHandler for AuthorizationCodeGrant {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
-        signers: &'a AccessTokenSigners,
+        signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
@@ -159,7 +160,7 @@ impl GrantHandler for ClientCredentialsGrant {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
-        signers: &'a AccessTokenSigners,
+        signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
@@ -189,7 +190,7 @@ impl GrantHandler for RefreshTokenGrant {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
-        signers: &'a AccessTokenSigners,
+        signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
@@ -211,7 +212,7 @@ impl GrantHandler for JwtBearerGrant {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
-        signers: &'a AccessTokenSigners,
+        signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
@@ -234,7 +235,7 @@ impl GrantHandler for PreAuthorizedCodeGrant {
         uow: &'a mut dyn UnitOfWork,
         client: &'a Client,
         request: &'a TokenRequest,
-        signers: &'a AccessTokenSigners,
+        signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {

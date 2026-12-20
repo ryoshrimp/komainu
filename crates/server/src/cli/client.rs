@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use komainu::application::{AdminService, ListPage, RegisterClient};
 use komainu::domain::{
-    AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientName, ClientType,
-    ClientUpdate, GrantType, JweSettings, JwksDocument, JwksUri, Origin, RedirectUri, ResourceUri,
-    ResponseMode, ScopeSet, SecurityProfile, SigningAlgorithm, TlsClientAuthSubject,
-    TokenEndpointAuthMethod,
+    AccessTokenFormat, AccessTokenSettings, AccessTokenUpdate, AuthorizationDetailType,
+    AuthorizationSettings, AuthorizationUpdate, ClientId, ClientKeys, ClientName, ClientType,
+    ClientUpdate, GrantType, IntrospectionSettings, IntrospectionUpdate, JweSettings, JwksDocument,
+    JwksUri, Origin, RedirectUri, ResourceUri, ResponseMode, ScopeSet, SecurityProfile,
+    SigningAlgorithm, TlsClientAuthSubject, TokenEndpointAuthMethod,
 };
 
 use super::admin_exit;
@@ -506,53 +507,75 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
                         .unwrap_or(false),
                 )
             };
+            // The arguments are parsed in this order, so that the first invalid one is the error
+            // the user sees. Keep it when a field moves.
+            let client_id = args.client_id.as_deref().map(client_id).transpose()?;
+            let name = ClientName::try_new(args.name).map_err(Exit::usage)?;
+            let redirect_uris = redirect_uris(&args.redirect_uris)?;
+            let allowed_scopes = scopes(args.scope.as_deref().unwrap_or(""))?;
+            let default_scopes = scopes(args.default_scope.as_deref().unwrap_or(""))?;
+            let allowed_origins = origins(&args.allowed_origins)?;
+            let frame_ancestors = origins(&args.frame_ancestors)?;
+            let access_token_format = parse::<AccessTokenFormat>(&args.access_token_format)?;
+            let access_token_audiences = resource_uris(&args.access_token_audiences)?;
+            let authorization_details_types =
+                detail_types(args.authorization_details_types.as_deref().unwrap_or(""))?;
+            let access_token_signing_alg = match &args.access_token_signing_alg {
+                Some(value) => parse::<SigningAlgorithm>(value)?,
+                None if fapi2 => SecurityProfile::FAPI2_SIGNING_ALG,
+                None => SigningAlgorithm::Rs256,
+            };
+            let introspection_signed_response_alg = match &args.introspection_signed_response_alg {
+                Some(value) => parse::<SigningAlgorithm>(value)?,
+                None if fapi2 => SecurityProfile::FAPI2_SIGNING_ALG,
+                None => SigningAlgorithm::Es256,
+            };
+            let introspection_resources = resource_uris(&args.introspection_resources)?;
+            let response_modes = if args.response_modes.is_empty() {
+                None
+            } else {
+                Some(response_modes(&args.response_modes)?)
+            };
+            let authorization_signed_response_alg = match &args.authorization_signed_response_alg {
+                Some(value) => parse::<SigningAlgorithm>(value)?,
+                None => SigningAlgorithm::Es256,
+            };
+            let tls_client_auth_subject = args.tls_client_auth.subject()?;
             let input = RegisterClient {
-                client_id: args.client_id.as_deref().map(client_id).transpose()?,
-                name: ClientName::try_new(args.name).map_err(Exit::usage)?,
+                client_id,
+                name,
                 client_type,
                 auth_method,
-                redirect_uris: redirect_uris(&args.redirect_uris)?,
+                redirect_uris,
                 grant_types,
-                allowed_scopes: scopes(args.scope.as_deref().unwrap_or(""))?,
-                default_scopes: scopes(args.default_scope.as_deref().unwrap_or(""))?,
+                allowed_scopes,
+                default_scopes,
                 skip_consent: args.skip_consent,
                 keys,
-                allowed_origins: origins(&args.allowed_origins)?,
-                frame_ancestors: origins(&args.frame_ancestors)?,
-                access_token_format: parse::<AccessTokenFormat>(&args.access_token_format)?,
-                access_token_audiences: resource_uris(&args.access_token_audiences)?,
-                authorization_details_types: detail_types(
-                    args.authorization_details_types.as_deref().unwrap_or(""),
-                )?,
-                access_token_signing_alg: match &args.access_token_signing_alg {
-                    Some(value) => parse::<SigningAlgorithm>(value)?,
-                    None if fapi2 => SecurityProfile::FAPI2_SIGNING_ALG,
-                    None => SigningAlgorithm::Rs256,
-                },
-                introspection_allowed: args.introspection_allowed,
-                introspection_signed_response_alg: match &args.introspection_signed_response_alg {
-                    Some(value) => parse::<SigningAlgorithm>(value)?,
-                    None if fapi2 => SecurityProfile::FAPI2_SIGNING_ALG,
-                    None => SigningAlgorithm::Es256,
-                },
-                introspection_encryption,
-                introspection_resources: resource_uris(&args.introspection_resources)?,
-                dpop_bound_access_tokens,
-                tls_client_certificate_bound_access_tokens,
-                require_pushed_authorization_requests: fapi2
-                    || args.require_pushed_authorization_requests,
+                allowed_origins,
+                frame_ancestors,
+                authorization_details_types,
                 security_profile,
-                require_signed_request_object: args.require_signed_request_object,
-                response_modes: if args.response_modes.is_empty() {
-                    None
-                } else {
-                    Some(response_modes(&args.response_modes)?)
+                tls_client_auth_subject,
+                access_token: AccessTokenSettings {
+                    format: access_token_format,
+                    audiences: access_token_audiences,
+                    signing_alg: access_token_signing_alg,
+                    dpop_bound: dpop_bound_access_tokens,
+                    tls_client_certificate_bound: tls_client_certificate_bound_access_tokens,
                 },
-                authorization_signed_response_alg: match &args.authorization_signed_response_alg {
-                    Some(value) => parse::<SigningAlgorithm>(value)?,
-                    None => SigningAlgorithm::Es256,
+                introspection: IntrospectionSettings {
+                    allowed: args.introspection_allowed,
+                    signed_response_alg: introspection_signed_response_alg,
+                    encryption: introspection_encryption,
+                    resources: introspection_resources,
                 },
-                tls_client_auth_subject: args.tls_client_auth.subject()?,
+                authorization: AuthorizationSettings {
+                    require_pushed_requests: fapi2 || args.require_pushed_authorization_requests,
+                    require_signed_request_object: args.require_signed_request_object,
+                    response_modes,
+                    signed_response_alg: authorization_signed_response_alg,
+                },
             };
             let registered = admin
                 .register_client(&ctx, input)
@@ -584,113 +607,139 @@ pub async fn run(admin: &AdminService, command: ClientCommand) -> Result<(), Exi
         }
         ClientCommand::Update(args) => {
             let id = client_id(&args.client_id)?;
+            // The arguments are parsed in this order, so that the first invalid one is the error
+            // the user sees. Keep it when a field moves.
+            let name = args
+                .name
+                .map(|name| ClientName::try_new(name).map_err(Exit::usage))
+                .transpose()?;
+            let redirect_uris = if args.clear_redirect_uris {
+                Some(Vec::new())
+            } else if args.redirect_uris.is_empty() {
+                None
+            } else {
+                Some(redirect_uris(&args.redirect_uris)?)
+            };
+            let grant_types = if args.grant_types.is_empty() {
+                None
+            } else {
+                Some(grant_types(&args.grant_types)?)
+            };
+            let allowed_scopes = args.scope.as_deref().map(scopes).transpose()?;
+            let default_scopes = args.default_scope.as_deref().map(scopes).transpose()?;
+            let auth_method = args
+                .auth_method
+                .as_deref()
+                .map(|v| v.parse::<TokenEndpointAuthMethod>().map_err(Exit::usage))
+                .transpose()?;
+            let keys = client_keys(args.jwks_file.as_ref(), args.jwks_uri.as_ref())?;
+            let allowed_origins = if args.clear_allowed_origins {
+                Some(Vec::new())
+            } else if args.allowed_origins.is_empty() {
+                None
+            } else {
+                Some(origins(&args.allowed_origins)?)
+            };
+            let frame_ancestors = if args.clear_frame_ancestors {
+                Some(Vec::new())
+            } else if args.frame_ancestors.is_empty() {
+                None
+            } else {
+                Some(origins(&args.frame_ancestors)?)
+            };
+            let access_token_format = args
+                .access_token_format
+                .as_deref()
+                .map(parse::<AccessTokenFormat>)
+                .transpose()?;
+            let access_token_audiences = if args.clear_access_token_audiences {
+                Some(Vec::new())
+            } else if args.access_token_audiences.is_empty() {
+                None
+            } else {
+                Some(resource_uris(&args.access_token_audiences)?)
+            };
+            let authorization_details_types = args
+                .authorization_details_types
+                .as_deref()
+                .map(detail_types)
+                .transpose()?;
+            let access_token_signing_alg = args
+                .access_token_signing_alg
+                .as_deref()
+                .map(parse::<SigningAlgorithm>)
+                .transpose()?;
+            let introspection_signed_response_alg = args
+                .introspection_signed_response_alg
+                .as_deref()
+                .map(parse::<SigningAlgorithm>)
+                .transpose()?;
+            let introspection_resources = if args.clear_introspection_resources {
+                Some(Vec::new())
+            } else if args.introspection_resources.is_empty() {
+                None
+            } else {
+                Some(resource_uris(&args.introspection_resources)?)
+            };
+            let security_profile = match args.security_profile.as_deref() {
+                None => None,
+                Some("none") => Some(None),
+                Some(value) => Some(Some(parse::<SecurityProfile>(value)?)),
+            };
+            let response_modes = if args.clear_response_modes {
+                Some(None)
+            } else if args.response_modes.is_empty() {
+                None
+            } else {
+                Some(Some(response_modes(&args.response_modes)?))
+            };
+            let authorization_signed_response_alg = args
+                .authorization_signed_response_alg
+                .as_deref()
+                .map(parse::<SigningAlgorithm>)
+                .transpose()?;
+            let tls_client_auth_subject = args.tls_client_auth.subject()?;
             let update = ClientUpdate {
-                name: args
-                    .name
-                    .map(|name| ClientName::try_new(name).map_err(Exit::usage))
-                    .transpose()?,
-                redirect_uris: if args.clear_redirect_uris {
-                    Some(Vec::new())
-                } else if args.redirect_uris.is_empty() {
-                    None
-                } else {
-                    Some(redirect_uris(&args.redirect_uris)?)
-                },
-                grant_types: if args.grant_types.is_empty() {
-                    None
-                } else {
-                    Some(grant_types(&args.grant_types)?)
-                },
-                allowed_scopes: args.scope.as_deref().map(scopes).transpose()?,
-                default_scopes: args.default_scope.as_deref().map(scopes).transpose()?,
+                name,
+                redirect_uris,
+                grant_types,
+                allowed_scopes,
+                default_scopes,
                 skip_consent: args.skip_consent,
-                auth_method: args
-                    .auth_method
-                    .as_deref()
-                    .map(|v| v.parse::<TokenEndpointAuthMethod>().map_err(Exit::usage))
-                    .transpose()?,
-                keys: client_keys(args.jwks_file.as_ref(), args.jwks_uri.as_ref())?,
-                allowed_origins: if args.clear_allowed_origins {
-                    Some(Vec::new())
-                } else if args.allowed_origins.is_empty() {
-                    None
-                } else {
-                    Some(origins(&args.allowed_origins)?)
+                auth_method,
+                keys,
+                allowed_origins,
+                frame_ancestors,
+                authorization_details_types,
+                security_profile,
+                tls_client_auth_subject,
+                access_token: AccessTokenUpdate {
+                    format: access_token_format,
+                    audiences: access_token_audiences,
+                    signing_alg: access_token_signing_alg,
+                    dpop_bound: args.dpop_bound_access_tokens,
+                    tls_client_certificate_bound: args.tls_client_certificate_bound_access_tokens,
                 },
-                frame_ancestors: if args.clear_frame_ancestors {
-                    Some(Vec::new())
-                } else if args.frame_ancestors.is_empty() {
-                    None
-                } else {
-                    Some(origins(&args.frame_ancestors)?)
+                introspection: IntrospectionUpdate {
+                    allowed: args.introspection_allowed,
+                    signed_response_alg: introspection_signed_response_alg,
+                    encryption: if args.no_introspection_encryption {
+                        Some(None)
+                    } else {
+                        introspection_encryption(
+                            args.introspection_encrypted_response_alg,
+                            args.introspection_encrypted_response_enc,
+                        )
+                        .map(Some)
+                    },
+                    resources: introspection_resources,
                 },
-                access_token_format: args
-                    .access_token_format
-                    .as_deref()
-                    .map(parse::<AccessTokenFormat>)
-                    .transpose()?,
-                access_token_audiences: if args.clear_access_token_audiences {
-                    Some(Vec::new())
-                } else if args.access_token_audiences.is_empty() {
-                    None
-                } else {
-                    Some(resource_uris(&args.access_token_audiences)?)
+                authorization: AuthorizationUpdate {
+                    require_pushed_requests: args.require_pushed_authorization_requests,
+                    require_signed_request_object: args.require_signed_request_object,
+                    response_modes,
+                    signed_response_alg: authorization_signed_response_alg,
                 },
-                authorization_details_types: args
-                    .authorization_details_types
-                    .as_deref()
-                    .map(detail_types)
-                    .transpose()?,
-                access_token_signing_alg: args
-                    .access_token_signing_alg
-                    .as_deref()
-                    .map(parse::<SigningAlgorithm>)
-                    .transpose()?,
-                introspection_allowed: args.introspection_allowed,
-                introspection_signed_response_alg: args
-                    .introspection_signed_response_alg
-                    .as_deref()
-                    .map(parse::<SigningAlgorithm>)
-                    .transpose()?,
-                introspection_encryption: if args.no_introspection_encryption {
-                    Some(None)
-                } else {
-                    introspection_encryption(
-                        args.introspection_encrypted_response_alg,
-                        args.introspection_encrypted_response_enc,
-                    )
-                    .map(Some)
-                },
-                introspection_resources: if args.clear_introspection_resources {
-                    Some(Vec::new())
-                } else if args.introspection_resources.is_empty() {
-                    None
-                } else {
-                    Some(resource_uris(&args.introspection_resources)?)
-                },
-                dpop_bound_access_tokens: args.dpop_bound_access_tokens,
-                tls_client_certificate_bound_access_tokens: args
-                    .tls_client_certificate_bound_access_tokens,
-                require_pushed_authorization_requests: args.require_pushed_authorization_requests,
-                security_profile: match args.security_profile.as_deref() {
-                    None => None,
-                    Some("none") => Some(None),
-                    Some(value) => Some(Some(parse::<SecurityProfile>(value)?)),
-                },
-                require_signed_request_object: args.require_signed_request_object,
-                response_modes: if args.clear_response_modes {
-                    Some(None)
-                } else if args.response_modes.is_empty() {
-                    None
-                } else {
-                    Some(Some(response_modes(&args.response_modes)?))
-                },
-                authorization_signed_response_alg: args
-                    .authorization_signed_response_alg
-                    .as_deref()
-                    .map(parse::<SigningAlgorithm>)
-                    .transpose()?,
-                tls_client_auth_subject: args.tls_client_auth.subject()?,
             };
             let view = admin
                 .update_client(&ctx, &id, update)

@@ -1,58 +1,25 @@
 //! The `Location` of an authorization response, plain (RFC 6749, RFC 9207) or signed (JARM).
 
-use std::sync::Arc;
-
 use komainu_domain::{ClientId, RedirectUri, SigningAlgorithm};
-use komainu_jose::SigningKey;
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
 use time::OffsetDateTime;
 
 use super::AuthorizeError;
-use crate::signing::SigningKeyService;
+use crate::signing::{PreparedSigners, SignerUnavailable, SigningKeyService};
 
 /// The lifetime of a signed authorization response (JARM §2.1 recommends at most 10 minutes).
 pub(crate) const AUTHORIZATION_RESPONSE_TTL: time::Duration = time::Duration::minutes(5);
 
-type SignerEntry = (SigningAlgorithm, Result<Arc<SigningKey>, String>);
-
-/// Signing keys taken out before the unit of work opens, one entry per algorithm of
-/// `SigningConfig::algorithms()` (same shape as `AccessTokenSigners`).
-pub(crate) struct ResponseSigners {
-    /// `None` when `Dependencies::signing_keys` is `None`.
-    entries: Option<Vec<SignerEntry>>,
-}
-
-impl ResponseSigners {
-    /// Calls `SigningKeyService::signer` for each enabled algorithm. A failure is kept as its
-    /// `Display` and only reported when that algorithm is used.
-    pub(crate) async fn prepare(signing_keys: Option<&SigningKeyService>) -> ResponseSigners {
-        let Some(service) = signing_keys else {
-            return ResponseSigners { entries: None };
-        };
-        let mut entries = Vec::new();
-        for &algorithm in service.config().algorithms() {
-            let key = service.signer(algorithm).await.map_err(|e| e.to_string());
-            entries.push((algorithm, key));
+/// The message of `AuthorizeError::ResponseSigning` when `PreparedSigners::get` has no key.
+fn signer_message(unavailable: SignerUnavailable) -> String {
+    match unavailable {
+        SignerUnavailable::NotConfigured => {
+            "authorization response signing is not configured".to_owned()
         }
-        ResponseSigners {
-            entries: Some(entries),
+        SignerUnavailable::NotEnabled(alg) => {
+            format!("signing algorithm is not enabled: {}", alg.as_str())
         }
-    }
-
-    /// The key of `alg`. `Err` holds the message of `AuthorizeError::ResponseSigning`.
-    pub(crate) fn get(&self, alg: SigningAlgorithm) -> Result<&SigningKey, String> {
-        let entries = self
-            .entries
-            .as_ref()
-            .ok_or_else(|| "authorization response signing is not configured".to_owned())?;
-        match entries.iter().find(|(a, _)| *a == alg) {
-            None => Err(format!(
-                "signing algorithm is not enabled: {}",
-                alg.as_str()
-            )),
-            Some((_, Err(message))) => Err(message.clone()),
-            Some((_, Ok(key))) => Ok(key),
-        }
+        SignerUnavailable::Failed(message) => message,
     }
 }
 
@@ -77,7 +44,7 @@ pub(crate) struct ResponseTarget<'a> {
 /// # Errors
 /// `AuthorizeError::ResponseSigning` when `signed` and the key or the signing fails.
 pub(crate) fn location(
-    signers: &ResponseSigners,
+    signers: &PreparedSigners,
     target: &ResponseTarget<'_>,
     params: &[(&str, &str)],
     now: OffsetDateTime,
@@ -89,7 +56,7 @@ pub(crate) fn location(
     }
     let key = signers
         .get(target.alg)
-        .map_err(AuthorizeError::ResponseSigning)?;
+        .map_err(|u| AuthorizeError::ResponseSigning(signer_message(u)))?;
     let claims = Claims {
         registered: RegisteredClaims {
             iss: Some(target.issuer.to_owned()),
@@ -105,4 +72,25 @@ pub(crate) fn location(
     let jwt = SigningKeyService::encode_jwt(key, &claims, None)
         .map_err(|e| AuthorizeError::ResponseSigning(e.to_string()))?;
     Ok(target.redirect_uri.with_query_params(&[("response", &jwt)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_signers_are_worded_for_authorization_responses() {
+        assert_eq!(
+            signer_message(SignerUnavailable::NotConfigured),
+            "authorization response signing is not configured"
+        );
+        assert_eq!(
+            signer_message(SignerUnavailable::NotEnabled(SigningAlgorithm::Rs256)),
+            "signing algorithm is not enabled: RS256"
+        );
+        assert_eq!(
+            signer_message(SignerUnavailable::Failed("no key".to_owned())),
+            "no key"
+        );
+    }
 }

@@ -11,6 +11,17 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu` has a feature `http-signatures` (off by default). It enables
+  `komainu::resource_server::http_signatures` (RFC 9421 HTTP Message Signatures,
+  `HttpSignatureLayer`) without the features `http` or `vci`. It pulls in `reqwest` for
+  `JwksUriClientKeys`, even if the feature `reqwest` is off.
+- `komainu_resource_server::proxy` (feature `mtls`): `TrustedNetworks` (the trusted address
+  ranges), and `client_certificate`, `client_certificate_chain` and `remove_client_certificate`
+  (RFC 9440 `Client-Cert` and `Client-Cert-Chain`). `komainu-http` and `MtlsConfig` use them, so
+  the parsing of trusted proxies and certificate headers is in one place and `komainu-http` no
+  longer depends on `ipnet`. Two inputs that were refused are now read: a `Client-Cert` whose
+  base64 has trailing bits that are not zero (the authorization server; the DER is still
+  checked), and a `Client-Cert` with a tab around the value (the resource server).
 - Signed introspection responses for `IntrospectionVerifier` ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701);
   FAPI 2.0 Message Signing §5.5.2; #152). `komainu-resource-server` has a feature
   `introspection-jwt` (it adds the dependency `komainu-jose`; `introspection` alone does not) and
@@ -162,6 +173,34 @@ a breaking change bumps the minor version.
 
 ### Changed
 
+- Breaking (grouped fields): thirteen attributes of a client move into three types in
+  `komainu_domain`, `AccessTokenSettings`, `IntrospectionSettings` and `AuthorizationSettings`.
+  `NewClient`, `ClientRecord` (`komainu_domain`), `RegisterClient` and `ClientView`
+  (`komainu_application`) have the fields `access_token`, `introspection` and `authorization` in
+  place of the thirteen. `ClientUpdate` has the fields of the same names, of the types
+  `AccessTokenUpdate`, `IntrospectionUpdate` and `AuthorizationUpdate`, which hold the old
+  `Option` fields (`None` leaves the value, `Some(None)` removes `encryption` and
+  `response_modes`). The three settings types implement `Default`, with the values of the
+  database column defaults; the update types implement `Default` too. `Client` has the new
+  readers `access_token()`, `introspection()` and `authorization()`; its other readers are
+  unchanged. The registration members, the error messages, the CLI and the database do not
+  change. The old names and the new ones (the same on `NewClient`, `ClientRecord`,
+  `RegisterClient`, `ClientView` and, in the update types, `ClientUpdate`):
+  - `access_token`: `access_token_format` is `format`, `access_token_audiences` is `audiences`,
+    `access_token_signing_alg` is `signing_alg`, `dpop_bound_access_tokens` is `dpop_bound`,
+    `tls_client_certificate_bound_access_tokens` is `tls_client_certificate_bound`.
+  - `introspection`: `introspection_allowed` is `allowed`, `introspection_signed_response_alg`
+    is `signed_response_alg`, `introspection_encryption` is `encryption`,
+    `introspection_resources` is `resources`.
+  - `authorization`: `require_pushed_authorization_requests` is `require_pushed_requests`,
+    `require_signed_request_object` is the same, `response_modes` is the same,
+    `authorization_signed_response_alg` is `signed_response_alg`.
+
+- Breaking: `RESERVED_METADATA_MEMBERS` has two more names,
+  `introspection_encryption_alg_values_supported` and
+  `introspection_encryption_enc_values_supported`, which komainu already served. An
+  `ExtensionClientAuth` whose `metadata` returns one of them now fails `build` with
+  `metadata member collides`.
 - `ProtectedResourceMetadataError` has a new variant, `InvalidJwksUri`. The enum is
   `#[non_exhaustive]`.
 - `/authorize` reads `response_mode` (also from `/par` and from a Request Object). A value other

@@ -1141,9 +1141,9 @@ async fn client_frame_ancestors_roundtrip(store: Store) -> CaseResult {
 async fn client_access_token_format_roundtrip(store: Store) -> CaseResult {
     let uri = |v: &str| ResourceUri::try_new(v).unwrap();
     let mut record = client_record("c1");
-    record.access_token_format = AccessTokenFormat::Jwt;
-    record.access_token_audiences = vec![uri("https://b.example"), uri("https://a.example/v1")];
-    record.access_token_signing_alg = SigningAlgorithm::Es256;
+    record.access_token.format = AccessTokenFormat::Jwt;
+    record.access_token.audiences = vec![uri("https://b.example"), uri("https://a.example/v1")];
+    record.access_token.signing_alg = SigningAlgorithm::Es256;
     {
         let mut uow = store.begin().await?;
         uow.clients()
@@ -1157,9 +1157,9 @@ async fn client_access_token_format_roundtrip(store: Store) -> CaseResult {
         Some(record.clone()),
         "clients().find after insert with access token format"
     );
-    record.access_token_format = AccessTokenFormat::Opaque;
-    record.access_token_audiences = Vec::new();
-    record.access_token_signing_alg = SigningAlgorithm::Rs256;
+    record.access_token.format = AccessTokenFormat::Opaque;
+    record.access_token.audiences = Vec::new();
+    record.access_token.signing_alg = SigningAlgorithm::Rs256;
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1173,8 +1173,8 @@ async fn client_access_token_format_roundtrip(store: Store) -> CaseResult {
 
 async fn client_introspection_allowed_roundtrip(store: Store) -> CaseResult {
     let mut record = client_record("c1");
-    record.introspection_allowed = true;
-    record.introspection_resources = vec![ResourceUri::try_new("https://api.example").unwrap()];
+    record.introspection.allowed = true;
+    record.introspection.resources = vec![ResourceUri::try_new("https://api.example").unwrap()];
     {
         let mut uow = store.begin().await?;
         uow.clients()
@@ -1188,8 +1188,8 @@ async fn client_introspection_allowed_roundtrip(store: Store) -> CaseResult {
         Some(record.clone()),
         "clients().find after insert with introspection_allowed"
     );
-    record.introspection_allowed = false;
-    record.introspection_resources = Vec::new();
+    record.introspection.allowed = false;
+    record.introspection.resources = Vec::new();
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1203,7 +1203,7 @@ async fn client_introspection_allowed_roundtrip(store: Store) -> CaseResult {
 
 async fn client_require_pushed_authorization_requests_roundtrip(store: Store) -> CaseResult {
     let mut record = client_record("c1");
-    record.require_pushed_authorization_requests = true;
+    record.authorization.require_pushed_requests = true;
     {
         let mut uow = store.begin().await?;
         uow.clients()
@@ -1217,7 +1217,7 @@ async fn client_require_pushed_authorization_requests_roundtrip(store: Store) ->
         Some(record.clone()),
         "clients().find after insert with require_pushed_authorization_requests"
     );
-    record.require_pushed_authorization_requests = false;
+    record.authorization.require_pushed_requests = false;
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1231,7 +1231,7 @@ async fn client_require_pushed_authorization_requests_roundtrip(store: Store) ->
 
 async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> CaseResult {
     let mut record = client_record("c1");
-    record.introspection_signed_response_alg = SigningAlgorithm::Es256;
+    record.introspection.signed_response_alg = SigningAlgorithm::Es256;
     {
         let mut uow = store.begin().await?;
         uow.clients()
@@ -1245,7 +1245,7 @@ async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> Cas
         Some(record.clone()),
         "clients().find after insert with introspection_signed_response_alg"
     );
-    record.introspection_signed_response_alg = SigningAlgorithm::Rs256;
+    record.introspection.signed_response_alg = SigningAlgorithm::Rs256;
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1260,7 +1260,7 @@ async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> Cas
 async fn client_introspection_encryption_roundtrip(store: Store) -> CaseResult {
     let mut record = client_record("c1");
     record.keys = Some(ClientKeys::Jwks(jwks_document()));
-    record.introspection_encryption = Some(JweSettings {
+    record.introspection.encryption = Some(JweSettings {
         alg: JweAlgorithm::EcdhEsA128Kw,
         enc: JweEncryption::A256Gcm,
     });
@@ -1277,7 +1277,7 @@ async fn client_introspection_encryption_roundtrip(store: Store) -> CaseResult {
         Some(record.clone()),
         "clients().find after insert with introspection_encryption"
     );
-    record.introspection_encryption = Some(JweSettings {
+    record.introspection.encryption = Some(JweSettings {
         alg: JweAlgorithm::RsaOaep256,
         enc: JweEncryption::A128Gcm,
     });
@@ -1298,17 +1298,20 @@ async fn client_introspection_encryption_roundtrip(store: Store) -> CaseResult {
     client
         .update(
             ClientUpdate {
-                introspection_encryption: Some(None),
+                introspection: IntrospectionUpdate {
+                    encryption: Some(None),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             t(2),
         )
         .map_err(|e| CaseFailure::new(format!("Client::update failed: {e}")))?;
     uow.clients().update(&client).await?;
-    record.introspection_encryption = None;
+    record.introspection.encryption = None;
     let read = uow.clients().find(&record.id).await?.map(|c| c.to_record());
     ensure_eq!(
-        read.as_ref().map(|r| r.introspection_encryption),
+        read.as_ref().map(|r| r.introspection.encryption),
         Some(None),
         "clients().find after removing introspection_encryption"
     );
@@ -1318,8 +1321,8 @@ async fn client_introspection_encryption_roundtrip(store: Store) -> CaseResult {
 async fn client_introspection_resources_roundtrip(store: Store) -> CaseResult {
     let uri = |v: &str| ResourceUri::try_new(v).unwrap();
     let mut record = client_record("c1");
-    record.introspection_allowed = true;
-    record.introspection_resources = vec![uri("https://b.example"), uri("https://a.example/")];
+    record.introspection.allowed = true;
+    record.introspection.resources = vec![uri("https://b.example"), uri("https://a.example/")];
     {
         let mut uow = store.begin().await?;
         uow.clients()
@@ -1333,7 +1336,7 @@ async fn client_introspection_resources_roundtrip(store: Store) -> CaseResult {
         Some(record.clone()),
         "clients().find after insert with introspection_resources"
     );
-    record.introspection_resources = vec![uri("https://c.example")];
+    record.introspection.resources = vec![uri("https://c.example")];
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1342,8 +1345,8 @@ async fn client_introspection_resources_roundtrip(store: Store) -> CaseResult {
         Some(record.clone()),
         "clients().find after update of introspection_resources"
     );
-    record.introspection_allowed = false;
-    record.introspection_resources = Vec::new();
+    record.introspection.allowed = false;
+    record.introspection.resources = Vec::new();
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1862,8 +1865,8 @@ fn jkt() -> Jkt {
 
 async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
     let mut client = client_record("c1");
-    ensure_eq!(client.dpop_bound_access_tokens, false, "fixture default");
-    client.dpop_bound_access_tokens = true;
+    ensure_eq!(client.access_token.dpop_bound, false, "fixture default");
+    client.access_token.dpop_bound = true;
     let grant = grant_record(1, "c1");
     let mut request = AuthorizationRequestRecord {
         dpop_jkt: None,
@@ -1938,7 +1941,7 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
         Some(client.clone()),
         "clients().find with dpop_bound_access_tokens"
     );
-    client.dpop_bound_access_tokens = false;
+    client.access_token.dpop_bound = false;
     uow.clients()
         .update(&Client::from_record(client.clone()))
         .await?;
@@ -1990,11 +1993,11 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
 async fn certificate_bound_client_and_tokens_roundtrip(store: Store) -> CaseResult {
     let mut client = client_record("c1");
     ensure_eq!(
-        client.tls_client_certificate_bound_access_tokens,
+        client.access_token.tls_client_certificate_bound,
         false,
         "fixture default"
     );
-    client.tls_client_certificate_bound_access_tokens = true;
+    client.access_token.tls_client_certificate_bound = true;
     let x5t = X5tS256::of_der(b"certificate");
     let access = AccessTokenRecord {
         dpop_jkt: None,

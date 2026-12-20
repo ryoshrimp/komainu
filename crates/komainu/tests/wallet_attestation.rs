@@ -14,8 +14,9 @@ use komainu::application::{
     RegisterClient, RequestContext, ScopeDefinition, StatusListReference, WalletAttestationConfig,
 };
 use komainu::domain::{
-    AccessTokenFormat, ClientId, ClientName, ClientType, GrantType, RedirectUri, ScopeSet,
-    ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
+    AccessTokenFormat, AccessTokenSettings, AuthorizationSettings, ClientId, ClientName,
+    ClientType, GrantType, IntrospectionSettings, RedirectUri, ScopeSet, ScopeToken,
+    SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use komainu::http::HttpConfig;
 use komainu::jose::SigningKey;
@@ -112,7 +113,6 @@ async fn register_wallet(komainu: &Komainu, method: TokenEndpointAuthMethod) {
                 client_certificate: None,
             },
             RegisterClient {
-                tls_client_certificate_bound_access_tokens: false,
                 client_id: Some(ClientId::try_new(WALLET.to_owned()).unwrap()),
                 name: ClientName::try_new("Wallet".to_owned()).unwrap(),
                 client_type: ClientType::Confidential,
@@ -129,21 +129,28 @@ async fn register_wallet(komainu: &Komainu, method: TokenEndpointAuthMethod) {
                 keys: None,
                 allowed_origins: Vec::new(),
                 frame_ancestors: Vec::new(),
-                access_token_format: AccessTokenFormat::Opaque,
-                access_token_audiences: Vec::new(),
                 authorization_details_types: Vec::new(),
-                access_token_signing_alg: SigningAlgorithm::Rs256,
-                introspection_allowed: false,
-                introspection_signed_response_alg: SigningAlgorithm::Rs256,
-                introspection_encryption: None,
-                introspection_resources: Vec::new(),
-                dpop_bound_access_tokens: false,
-                require_pushed_authorization_requests: false,
-                require_signed_request_object: false,
-                response_modes: None,
-                authorization_signed_response_alg: SigningAlgorithm::Es256,
                 tls_client_auth_subject: None,
                 security_profile: None,
+                access_token: AccessTokenSettings {
+                    tls_client_certificate_bound: false,
+                    format: AccessTokenFormat::Opaque,
+                    audiences: Vec::new(),
+                    signing_alg: SigningAlgorithm::Rs256,
+                    dpop_bound: false,
+                },
+                introspection: IntrospectionSettings {
+                    allowed: false,
+                    signed_response_alg: SigningAlgorithm::Rs256,
+                    encryption: None,
+                    resources: Vec::new(),
+                },
+                authorization: AuthorizationSettings {
+                    require_pushed_requests: false,
+                    require_signed_request_object: false,
+                    response_modes: None,
+                    signed_response_alg: SigningAlgorithm::Es256,
+                },
             },
         )
         .await

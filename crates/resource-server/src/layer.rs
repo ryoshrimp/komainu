@@ -21,7 +21,7 @@ use crate::{
 /// Errors become `WWW-Authenticate: Bearer` responses (400, 401), 413 for a form body over
 /// the limit, or 500 when the verifier fails.
 ///
-/// With the `dpop` feature and [`BearerConfig::with_dpop`], the layer also accepts
+/// With the `dpop` feature and `BearerConfig::with_dpop`, the layer also accepts
 /// `Authorization: DPoP` with a proof (RFC 9449 §7): it checks the proof against the method and
 /// the URI of the request and against the access token, and that the token is bound to the
 /// proof's key. The challenges then include `DPoP`, and a replayed proof or a replay cache

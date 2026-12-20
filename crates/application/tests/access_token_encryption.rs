@@ -48,15 +48,14 @@ fn resource(value: &str) -> ResourceUri {
 }
 
 fn client(audiences: &[&str]) -> RegisterClient {
-    RegisterClient {
-        authorization_details_types: Vec::new(),
-        access_token_format: AccessTokenFormat::Jwt,
-        access_token_audiences: audiences.iter().map(|a| resource(a)).collect(),
-        access_token_signing_alg: SigningAlgorithm::Rs256,
-        introspection_allowed: true,
-        introspection_resources: audiences.iter().map(|a| resource(a)).collect(),
-        ..confidential(&ALL_GRANTS)
-    }
+    let mut v = confidential(&ALL_GRANTS);
+    v.access_token.format = AccessTokenFormat::Jwt;
+    v.access_token.audiences = audiences.iter().map(|a| resource(a)).collect();
+    v.access_token.signing_alg = SigningAlgorithm::Rs256;
+    v.introspection.allowed = true;
+    v.introspection.resources = audiences.iter().map(|a| resource(a)).collect();
+    v.authorization_details_types = Vec::new();
+    v
 }
 
 fn ecdh_key() -> DecryptionKey {
@@ -554,13 +553,11 @@ fn introspection_jti_comes_from_the_stored_value() {
         Introspection::Inactive => panic!("expected active"),
     }
 
-    let opaque = register(
-        &w.fx,
-        RegisterClient {
-            access_token_audiences: vec![resource(RS)],
-            ..confidential(&ALL_GRANTS)
-        },
-    );
+    let opaque = register(&w.fx, {
+        let mut v = confidential(&ALL_GRANTS);
+        v.access_token.audiences = vec![resource(RS)];
+        v
+    });
     let opaque_token = access_of(
         &exchange(
             &w.fx,
@@ -569,15 +566,13 @@ fn introspection_jti_comes_from_the_stored_value() {
         )
         .unwrap(),
     );
-    let introspector = register(
-        &w.fx,
-        RegisterClient {
-            authorization_details_types: Vec::new(),
-            introspection_allowed: true,
-            introspection_resources: vec![resource(RS)],
-            ..confidential(&ALL_GRANTS)
-        },
-    );
+    let introspector = register(&w.fx, {
+        let mut v = confidential(&ALL_GRANTS);
+        v.introspection.allowed = true;
+        v.introspection.resources = vec![resource(RS)];
+        v.authorization_details_types = Vec::new();
+        v
+    });
     match introspect(&w, &introspector, &opaque_token) {
         Introspection::Active(t) => assert!(t.jti.is_none()),
         Introspection::Inactive => panic!("expected active"),

@@ -57,10 +57,10 @@ fn client(introspector: bool) -> RegisterClient {
     input.redirect_uris.clear();
     let resource = vec![ResourceUri::try_new(RESOURCE).unwrap()];
     if introspector {
-        input.introspection_allowed = true;
-        input.introspection_resources = resource;
+        input.introspection.allowed = true;
+        input.introspection.resources = resource;
     } else {
-        input.access_token_audiences = resource;
+        input.access_token.audiences = resource;
     }
     input
 }

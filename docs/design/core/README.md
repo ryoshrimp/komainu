@@ -487,9 +487,9 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 
 ### 技術の選定
 
-- 決めたこと: HTTP は `axum` と `tower-http`、DB は `sqlx`（マイグレーションを同梱）、画面は `askama`、パスワードは `argon2`（Argon2id）、トークンのハッシュは `sha2`（SHA-256）、時刻は `time`、ID は `uuid`（UUIDv7）、設定は `figment`（TOML と環境変数）、CLI は `clap`、メトリクスは `metrics` と `metrics-exporter-prometheus`、DB テストは `testcontainers-modules`、エラーは `thiserror`（`anyhow` は `run()` と CLI の最上位だけ）。
-- 理由: `axum` は `tokio` と親和性が高く組み込みやすい。`askama` はコンパイル時に検査され、自動でエスケープする。トークンは十分に長い乱数なので、遅いハッシュは要らず、リクエストごとのコストを避けるため SHA-256 にする。UUIDv7 は時刻順で索引に効く。`metrics` は記録と出力が分かれていて組み込みやすい。DB のテストは、原子性を確かめるため本物の PostgreSQL を使う。
-- 却下した案: `actix-web`、`diesel`・`sea-orm`、`tera`、`bcrypt`（OWASP が Argon2id を推奨）、`chrono`（`sqlx` との相性）、ULID、`config-rs`、`prometheus` crate、共有 DB でのテスト、ライブラリ crate での `anyhow`。
+- 決めたこと: HTTP は `axum` と `tower-http`、DB は `sqlx`（マイグレーションを同梱）、画面は `askama`、パスワードは `argon2`（Argon2id）、トークンのハッシュは `sha2`（SHA-256）、時刻は `time`、ID は `uuid`（UUIDv7）、設定は `figment`（TOML と環境変数）、CLI は `clap`、メトリクスは `metrics` と `metrics-exporter-prometheus`、DB テストは `testcontainers`（非公開の crate `komainu-test-support` が共有のコンテナを用意する）、エラーは `thiserror`（`anyhow` は `run()` と CLI の最上位だけ）。
+- 理由: `axum` は `tokio` と親和性が高く組み込みやすい。`askama` はコンパイル時に検査され、自動でエスケープする。トークンは十分に長い乱数なので、遅いハッシュは要らず、リクエストごとのコストを避けるため SHA-256 にする。UUIDv7 は時刻順で索引に効く。`metrics` は記録と出力が分かれていて組み込みやすい。DB のテストは、原子性を確かめるため本物の PostgreSQL を使う。コンテナは 1 つを全テストで使い回し（テストが終わっても止めない。片付けは `docker rm -f -v komainu-test-postgres-16-v1`）、テストごとに空の DB を作って、終わりに `DROP DATABASE ... WITH (FORCE)` で消す。テストごとにコンテナを起動する形は、並列数を上げると起動の負荷が重なるので採らない。
+- 却下した案: `actix-web`、`diesel`・`sea-orm`、`tera`、`bcrypt`（OWASP が Argon2id を推奨）、`chrono`（`sqlx` との相性）、ULID、`config-rs`、`prometheus` crate、共有 DB でのテスト（共有するのはコンテナだけで、DB はテストごとに分ける）、ライブラリ crate での `anyhow`。
 - 出どころ: PR #1
 
 ### Grant という集約

@@ -3,6 +3,8 @@
 
 mod common;
 
+use common::field;
+
 use komainu::adapter_postgres::PgUnitOfWorkFactory;
 use komainu::application::{ClientAuthentication, TokenRequest};
 use komainu::domain::Secret;
@@ -65,12 +67,6 @@ impl Env {
     }
 }
 
-fn field<'a>(out: &'a str, name: &str) -> &'a str {
-    out.lines()
-        .find_map(|l| l.strip_prefix(&format!("{name}: ")))
-        .unwrap_or_else(|| panic!("no {name} in {out}"))
-}
-
 const CREATE: [&str; 7] = [
     "client",
     "create",
@@ -93,8 +89,8 @@ async fn cli_client_create_prints_credentials_that_work_and_audits() {
     let output = env.run(&create_args("read"));
     assert_eq!(output.status.code(), Some(0));
     let out = common::stdout(&output);
-    let id = field(&out, "client_id").to_owned();
-    let secret = field(&out, "client_secret").to_owned();
+    let id = field(&out, "client_id");
+    let secret = field(&out, "client_secret");
     // Exactly the two lines `client_id:` and `client_secret:`.
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 2, "{out}");
@@ -128,8 +124,8 @@ async fn cli_client_create_prints_credentials_that_work_and_audits() {
 async fn cli_client_show_hides_secret_and_unknown_id_exits_3() {
     let env = env().await;
     let out = common::stdout(&env.run(&create_args("read")));
-    let id = field(&out, "client_id").to_owned();
-    let secret = field(&out, "client_secret").to_owned();
+    let id = field(&out, "client_id");
+    let secret = field(&out, "client_secret");
     let shown = env.run(&["client", "show", &id]);
     assert_eq!(shown.status.code(), Some(0));
     // `auth_method` legitimately prints `client_secret_basic`; the secret itself has its own key.
@@ -177,7 +173,7 @@ async fn cli_allowed_origins_are_created_cleared_and_exclusive() {
         "--allowed-origin",
         "https://b.example:8443",
     ]));
-    let id = field(&out, "client_id").to_owned();
+    let id = field(&out, "client_id");
     let shown = common::stdout(&env.run(&["client", "show", &id]));
     assert_eq!(
         field(&shown, "allowed_origins"),
@@ -214,7 +210,7 @@ async fn cli_frame_ancestors_are_created_replaced_cleared_and_exclusive() {
         "--frame-ancestor",
         "https://b.example",
     ]));
-    let id = field(&out, "client_id").to_owned();
+    let id = field(&out, "client_id");
     let shown = common::stdout(&env.run(&["client", "show", &id]));
     assert_eq!(
         field(&shown, "frame_ancestors"),
@@ -275,7 +271,7 @@ async fn cli_access_token_format_is_created_shown_and_reset() {
         "--access-token-audience",
         "https://b.example",
     ]));
-    let id = field(&out, "client_id").to_owned();
+    let id = field(&out, "client_id");
     let created = common::stdout(&env.run(&[
         "client",
         "create",
@@ -352,7 +348,7 @@ async fn cli_introspection_allowed_is_created_updated_and_refused_for_public() {
         "https://api.example",
     ]));
     // `create` prints only the id and secret in text; the flag shows in `show`.
-    let shown = common::stdout(&env.run(&["client", "show", field(&text, "client_id")]));
+    let shown = common::stdout(&env.run(&["client", "show", &field(&text, "client_id")]));
     assert_eq!(field(&shown, "introspection_allowed"), "true");
     let json = common::stdout(&env.run(&[
         "client",
@@ -457,7 +453,7 @@ async fn cli_introspection_resources_are_created_replaced_cleared_and_shown() {
         "--introspection-resource",
         "https://b.example",
     ]));
-    let id = field(&out, "client_id").to_owned();
+    let id = field(&out, "client_id");
     let shown = common::stdout(&env.run(&["client", "show", &id]));
     assert_eq!(
         field(&shown, "introspection_resources"),
@@ -788,8 +784,8 @@ async fn cli_user_create_twice_exits_4_and_audits() {
 async fn cli_client_disable_invalidates_issued_access_tokens() {
     let env = env().await;
     let out = common::stdout(&env.run(&create_args("read")));
-    let id = field(&out, "client_id").to_owned();
-    let secret = field(&out, "client_secret").to_owned();
+    let id = field(&out, "client_id");
+    let secret = field(&out, "client_secret");
     let services = env.services();
     let token = services
         .komainu
@@ -838,7 +834,7 @@ async fn cli_client_disable_invalidates_issued_access_tokens() {
 async fn cli_each_admin_command_adds_one_audit_row() {
     let env = env().await;
     let out = common::stdout(&env.run(&create_args("read")));
-    let id = field(&out, "client_id").to_owned();
+    let id = field(&out, "client_id");
     let cases: [(&[&str], &str); 4] = [
         (
             &["client", "update", &id, "--name", "renamed"],
@@ -890,7 +886,7 @@ async fn cli_private_key_jwt_client_create_show_and_misuse() {
     assert_eq!(created.status.code(), Some(0));
     let out = common::stdout(&created);
     assert!(!out.contains("client_secret"), "{out}");
-    let id = field(&out, "client_id").to_owned();
+    let id = field(&out, "client_id");
     let shown = common::stdout(&env.run(&["client", "show", &id]));
     assert_eq!(field(&shown, "auth_method"), "private_key_jwt");
     assert_eq!(field(&shown, "keys"), "jwks (1 keys)");
@@ -1131,8 +1127,8 @@ async fn cli_access_token_create_list_revoke() {
     let created = env.run(&["access-token", "create", "--label", "ci", "--max-uses", "3"]);
     assert_eq!(created.status.code(), Some(0));
     let out = common::stdout(&created);
-    let id = field(&out, "id").to_owned();
-    let token = field(&out, "initial_access_token").to_owned();
+    let id = field(&out, "id");
+    let token = field(&out, "initial_access_token");
     assert!(!token.is_empty());
     assert_eq!(env.audit("initial_access_token.issued").await.0, 1);
     // The database holds the hash, not the token.
@@ -1185,8 +1181,8 @@ async fn cli_client_delete_revokes_grants_and_audits() {
     let env = env().await;
     let created = env.run(&create_args("read"));
     let out = common::stdout(&created);
-    let id = field(&out, "client_id").to_owned();
-    let secret = field(&out, "client_secret").to_owned();
+    let id = field(&out, "client_id");
+    let secret = field(&out, "client_secret");
     let issue = |secret: &str| {
         let services = env.services();
         let id = id.clone();
@@ -1404,7 +1400,7 @@ async fn cli_authorization_details_types_are_created_replaced_cleared_and_shown(
         "--redirect-uri",
         "https://app.example/cb",
     ]));
-    let shown = common::stdout(&env.run(&["client", "show", field(&plain, "client_id")]));
+    let shown = common::stdout(&env.run(&["client", "show", &field(&plain, "client_id")]));
     assert_eq!(field(&shown, "authorization_details_types"), "");
 }
 
@@ -1592,7 +1588,7 @@ async fn cli_require_pushed_authorization_requests_is_created_updated_and_shown(
         ];
         full.extend_from_slice(args);
         let text = common::stdout(&env.run(&full));
-        field(&text, "client_id").to_owned()
+        field(&text, "client_id")
     };
     let show = |id: &str| common::stdout(&env.run(&["client", "show", id]));
     let update = |id: &str, value: &str| {
@@ -1888,7 +1884,7 @@ async fn cli_introspection_encryption_is_created_shown_updated_and_misused() {
     let created = create(&[&pair[..], &["--jwks-file", path]].concat());
     assert_eq!(created.status.code(), Some(0), "{created:?}");
     let out = common::stdout(&created);
-    let id = field(&out, "client_id").to_owned();
+    let id = field(&out, "client_id");
     let shown = common::stdout(&env.run(&["client", "show", &id]));
     assert_eq!(
         field(&shown, "introspection_encrypted_response_alg"),
@@ -1994,7 +1990,7 @@ async fn cli_security_profile_fapi2_is_created_shown_and_removed() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(json_of(&id)["security_profile"], "fapi2");
     let secret = common::stdout(&env.run(&create_args("read")));
-    let secret_id = field(&secret, "client_id").to_owned();
+    let secret_id = field(&secret, "client_id");
     let out = env.run(&[
         "client",
         "update",
@@ -2028,7 +2024,7 @@ async fn cli_tls_client_auth_is_created_shown_and_misuse_exits_2() {
     );
     assert_eq!(created.status.code(), Some(0), "{created:?}");
     let out = common::stdout(&created);
-    let id = field(&out, "client_id").to_owned();
+    let id = field(&out, "client_id");
     let shown = common::stdout(&env.run(&["client", "show", &id]));
     assert_eq!(
         field(&shown, "tls_client_auth_san_dns"),
@@ -2062,4 +2058,84 @@ async fn cli_tls_client_auth_is_created_shown_and_misuse_exits_2() {
     self_signed.extend(["--auth-method", "self_signed_tls_client_auth"]);
     assert_eq!(env.run(&self_signed).status.code(), Some(2));
     std::fs::remove_dir_all(env.config.parent().unwrap()).ok();
+}
+
+/// stderr of a command that must exit with 2.
+fn usage_error(env: &Env, args: &[&str]) -> String {
+    let output = env.run(args);
+    assert_eq!(output.status.code(), Some(2));
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_client_create_reports_the_first_invalid_argument_in_a_fixed_order() {
+    let env = env().await;
+    let long_type = "t".repeat(256);
+    let base = [
+        "client",
+        "create",
+        "--name",
+        "rs",
+        "--redirect-uri",
+        "https://app.example/cb",
+    ];
+    let with = |extra: &[&str]| usage_error(&env, &[&base[..], extra].concat());
+    let audience = ["--access-token-audience", "not a uri"];
+    let detail = ["--authorization-details-types", long_type.as_str()];
+    let resource = ["--introspection-resource", "not a uri"];
+    let only_audience = with(&audience);
+    let only_detail = with(&detail);
+    let only_resource = with(&resource);
+    assert_ne!(only_audience, only_detail);
+    assert_ne!(only_detail, only_resource);
+    // audience, then authorization_details_types, then introspection resources.
+    assert_eq!(
+        with(&[&resource[..], &detail[..], &audience[..]].concat()),
+        only_audience
+    );
+    assert_eq!(with(&[&resource[..], &detail[..]].concat()), only_detail);
+    // An invalid tls_client_auth subject comes after the introspection resources.
+    let subject = ["--tls-client-auth-san-ip", "not an ip"];
+    let only_subject = with(&subject);
+    assert_ne!(only_subject, only_resource);
+    assert_eq!(with(&[&subject[..], &resource[..]].concat()), only_resource);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_client_update_reports_the_first_invalid_argument_in_a_fixed_order() {
+    let env = env().await;
+    let out = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "rs",
+        "--redirect-uri",
+        "https://app.example/cb",
+    ]));
+    let id = field(&out, "client_id");
+    let long_type = "t".repeat(256);
+    let with = |extra: &[&str]| {
+        usage_error(
+            &env,
+            &[&["client", "update", id.as_str()][..], extra].concat(),
+        )
+    };
+    let audience = ["--access-token-audience", "not a uri"];
+    let detail = ["--authorization-details-types", long_type.as_str()];
+    let resource = ["--introspection-resource", "not a uri"];
+    let only_audience = with(&audience);
+    let only_detail = with(&detail);
+    let only_resource = with(&resource);
+    assert_ne!(only_audience, only_detail);
+    assert_ne!(only_detail, only_resource);
+    assert_eq!(
+        with(&[&resource[..], &detail[..], &audience[..]].concat()),
+        only_audience
+    );
+    assert_eq!(with(&[&resource[..], &detail[..]].concat()), only_detail);
+    // An invalid tls_client_auth subject comes after the introspection resources.
+    let subject = ["--tls-client-auth-san-ip", "not an ip"];
+    let only_subject = with(&subject);
+    assert_ne!(only_subject, only_resource);
+    assert_eq!(with(&[&subject[..], &resource[..]].concat()), only_resource);
 }

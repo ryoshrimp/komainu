@@ -690,7 +690,7 @@ const RES_B: &str = "https://b.example";
 fn resource_setup() -> (Fixture, Registered) {
     let fx = Fixture::new();
     let mut input = confidential(&ALL_GRANTS);
-    input.access_token_audiences = vec![
+    input.access_token.audiences = vec![
         ResourceUri::try_new(RES_A).unwrap(),
         ResourceUri::try_new(RES_B).unwrap(),
     ];

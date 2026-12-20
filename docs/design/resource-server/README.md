@@ -30,6 +30,9 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - Introspection（RFC 7662）による検証と、AS メタデータからのエンドポイント発見
 - Introspection の署名付きの JWT 形式の応答（RFC 9701）の要求と検証（オプトイン。→ [設計書](../changes/introspection-jwt-verifier/README.md)。FAPI 2.0 Message Signing §5.5.2）
 - DPoP（RFC 9449）の検証。`Authorization: DPoP` と Proof、トークンの `cnf.jkt` との照合、`jti` の再送防止、任意の `DPoP-Nonce`、`WWW-Authenticate: DPoP`、PRM の DPoP のメンバー（§4.12）
+- feature `mtls`: `BearerConfig::with_mtls`（`MtlsConfig`、`MtlsMode`）による、`cnf.x5t#S256` のトークンと `Client-Cert` の照合（RFC 8705 §3）
+- feature `http-signatures`: `HttpSignatureLayer` による HTTP メッセージ署名（RFC 9421、`Content-Digest` は RFC 9530）の検証と応答の署名
+- 信頼するプロキシの範囲の解析と判定、RFC 9440 の `Client-Cert` と `Client-Cert-Chain` の読み取りと除去（`proxy`。feature `mtls`。`komainu-http` も使う）
 - MCP サーバーの example、結合確認（`scripts/mcp-e2e`）、CI のジョブ、手引き `docs/mcp.md`
 - FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。環境変数 2 つで JWT 形式の応答。→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）
 
@@ -41,9 +44,9 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - JWT 検証での、期限切れ鍵の使い続け、`Cache-Control` の解釈、背景での鍵の取得。期限切れの鍵は取得に失敗しても使わない。取得は検証の要求で遅延して行う。
 - `IntrospectionVerifier` が暗号化した Introspection 応答を求めることと、復号すること（JWE が返ったらエラー）。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（§4.13）。
 - 取得先アドレスの制限（SSRF 対策）。URL は RS の運用者が設定する値で、プライベートアドレスの AS も使えるようにする。
-- ファサード crate `komainu` からの JWT・Introspection の検証器の再エクスポート。別プロセスの RS が AS 一式に依存しなくて済むようにする。
+- ファサード crate `komainu` からの JWT・Introspection の検証器の再エクスポート（別プロセスの RS が AS 一式に依存しなくて済むようにする）。例外は `http_signatures` で、同じプロセスの API でも使うので、ファサードの feature `http-signatures` で再エクスポートする。
 - 認証が任意の（匿名を許す）エンドポイント。
-- PRM の `jwks_uri`、`resource_signing_alg_values_supported`、`authorization_details_types_supported`。RS は署名せず、RAR に対応しない。`tls_client_certificate_bound_access_tokens` は feature `mtls` で出す（下記）。
+- PRM の `resource_signing_alg_values_supported` と `authorization_details_types_supported`。RAR に対応しない。`jwks_uri` は `with_jwks_uri` で出せる（`http-signatures` の応答の署名鍵用）。`tls_client_certificate_bound_access_tokens` は feature `mtls` で出す（下記）。
 - PRM の `signed_metadata` と言語タグ付きメンバー、リソースにパスがあるときのルートの well-known での配信、`Router::nest` のパス書き換え、AS メタデータの `protected_resources`（RFC 9728 §4。単独の AS には RS がない）。
 - MCP クライアント側の要件の確認、OIDC Discovery、CIMD の結合確認（komainu は SSRF 対策でグローバルな https の文書しか取りに行かず、ローカルの文書を取得できない）。
 - JSON 形式の Introspection で `iss`・`iat`・`nbf`・`jti`・`username` を検査・読み取りすること（JWT 形式の応答の `iss`・`aud`・`iat` は検査する。§4.6）、取得に失敗したときに期限切れのメタデータを使い続けること。
@@ -70,11 +73,14 @@ komainu が発行したアクセストークンで、リソースサーバー（
 | resource-server（feature `introspection`） | `introspection::IntrospectionVerifier` とそのビルダー、`IntrospectionEndpoint`、`ClientCredentials`、`ClientAuthMethod` | Introspection での検証 |
 | resource-server（feature `introspection-jwt`） | `introspection::SignedResponse`、`IntrospectionVerifierBuilder::signed_response`、`KeySource` | Introspection の署名付きの JWT 形式の応答の要求と検証（`komainu-jose` に依存） |
 | resource-server（feature `dpop`） | `DpopMode`、`DpopConfig`、`DpopReplayCache`、`InMemoryDpopReplayCache`、`DpopNonces`、`BearerConfig::with_dpop`、`AuthScheme` | DPoP モードの設定、再送防止、nonce |
+| resource-server（feature `mtls`） | `MtlsConfig`、`MtlsMode`、`BearerConfig::with_mtls` | `cnf.x5t#S256` のトークンと `Client-Cert` の照合 |
+| resource-server（feature `http-signatures`） | `http_signatures::HttpSignatureLayer`、`HttpSignatureConfig`、`RequestPolicy`、`ClientKeyResolver`、`SignatureNonceCache` | HTTP メッセージ署名の検証と応答の署名（`komainu-jose` に依存） |
+| resource-server（feature `mtls`） | `proxy::TrustedNetworks`、`TrustedNetworksError`、`proxy::client_certificate`、`client_certificate_chain`、`remove_client_certificate`、`ClientCertificateError` | 信頼するプロキシの判定と、RFC 9440 のヘッダーの読み取り・除去。`komainu-http` と `MtlsConfig` が使う |
 | http | `TokenServiceVerifier` | 同一プロセスの AS に対する検証器 |
 | jose | `komainu-jose` | JWT 検証でヘッダーを読む `jws::peek_header` と署名の検証、暗号化したトークンの復号（`jwe`）、DPoP の Proof の検証（`dpop`） |
-| komainu | `komainu::resource_server`、`Komainu::protected_resource_metadata`、`Komainu::dpop_nonces` | `http` feature で再エクスポートされる部品（検証器は含まない）、PRM の既定値つきの入口、AS の nonce を RS で使うための `DpopNonces` |
+| komainu | `komainu::resource_server`、`Komainu::protected_resource_metadata`、`Komainu::dpop_nonces` | `http`（`dpop` と `mtls` つき）、`vci`、`http-signatures` のどれかで再エクスポートされる部品（検証器は含まない。`http_signatures` は `http-signatures` で入る）、PRM の既定値つきの入口、AS の nonce を RS で使うための `DpopNonces` |
 
-`remote`（AS メタデータの発見のキャッシュと HTTP クライアント）、スコープ文字列の解析、サーバー URL の検証は private なモジュールで、公開しない。この非公開は compile_fail の doctest で確かめる。`jwt`、`introspection`、`introspection-jwt` は feature で切り、既定では無効である（`introspection-jwt` は `introspection` と `komainu-jose` を有効にする。`introspection` だけのビルドは `komainu-jose` に依存しない）。ファサードはどれも有効にしない。JWKS の取得とキャッシュは非公開のモジュール `keys` にあり、`JwtVerifier` と `IntrospectionVerifier` が使う。
+`remote`（AS メタデータの発見のキャッシュと HTTP クライアント）、スコープ文字列の解析、サーバー URL の検証は private なモジュールで、公開しない。この非公開は compile_fail の doctest で確かめる。`jwt`、`introspection`、`introspection-jwt` は feature で切り、既定では無効である（`introspection-jwt` は `introspection` と `komainu-jose` を有効にする。`introspection` だけのビルドは `komainu-jose` に依存しない）。ファサードは `jwt`、`introspection`、`introspection-jwt` を有効にしない（`http` は `dpop` と `mtls`、`http-signatures` は `http-signatures` を有効にする）。JWKS の取得とキャッシュは非公開のモジュール `keys` にあり、`JwtVerifier` と `IntrospectionVerifier` が使う。`InMemoryDpopReplayCache` と `InMemorySignatureNonceCache` が共有する、`(String, String)` を期限まで覚える型は、非公開のモジュール `replay` にある。
 
 MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_server` は Introspection、`jwt_mcp_server` は JWT）、結合確認は `scripts/mcp-e2e`、手引きは `docs/mcp.md` にある。FAPI 2.0 の適合テストのリソースサーバーは example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。`RS_INTROSPECTION_JWT_ISSUER` と `RS_JWKS_URL` があれば JWT 形式の応答。詳細は [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）である。
 
@@ -320,7 +326,7 @@ AS は、リソースサーバー（RS）の登録簿に載せた RS 向けの J
 
 ### RS の部品は AS から独立した 1 つの crate にする
 
-- 決めたこと: `BearerLayer`、PRM、JWT・Introspection の検証器を `komainu-resource-server` に置き、JWT と Introspection は feature で切る。application、domain、テンプレートに依存しない。ファサードは検証器を再エクスポートしない。
+- 決めたこと: `BearerLayer`、PRM、JWT・Introspection の検証器を `komainu-resource-server` に置き、JWT と Introspection は feature で切る。application、domain、テンプレートに依存しない。ファサードは検証器を再エクスポートしない（同じプロセスの API でも使う `http-signatures` だけは、ファサードの feature で載せる）。
 - 理由: 別プロセスの RS が AS の実装に依存せずに使える。検証器ごとに crate を分けると、共通の部品の置き場所と公開面が増える。非公開のまま共有できる 1 つの crate が最も小さい。
 - 却下した案: `komainu-http` のモジュールにする（外部の RS が AS 一式に依存する）、`jwt` の検証器を別 crate にし Introspection も別 crate にする（共通の部品を公開するか重複する）、`komainu-jose` に置く（HTTP の層が混ざる）、ファサードで検証器まで再エクスポートする。
 - 出どころ: #11、#70、#71、#113、PR #69、PR #83、PR #99、PR #125

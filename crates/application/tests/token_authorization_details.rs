@@ -12,9 +12,9 @@ use komainu_application::{
     TokenResponse, TokenService,
 };
 use komainu_domain::{
-    AccessTokenFormat, AuthorizationDetail, AuthorizationDetailType, ClientId, ClientUpdate,
-    ExternalSubject, GrantType, InvalidAuthorizationDetails, IssuerId, ResourceUri,
-    SigningAlgorithm, SigningPolicy, Username,
+    AccessTokenFormat, AccessTokenUpdate, AuthorizationDetail, AuthorizationDetailType, ClientId,
+    ClientUpdate, ExternalSubject, GrantType, IntrospectionSettings, InvalidAuthorizationDetails,
+    IssuerId, ResourceUri, SigningAlgorithm, SigningPolicy, Username,
 };
 use komainu_jose::JwkSet;
 use komainu_jose::jwt::{self, Validation};
@@ -48,15 +48,14 @@ fn json_of(s: &str) -> Value {
 }
 
 fn client_input(format: AccessTokenFormat) -> RegisterClient {
-    RegisterClient {
-        client_id: None,
-        authorization_details_types: Vec::new(),
-        skip_consent: true,
-        access_token_format: format,
-        access_token_signing_alg: SigningAlgorithm::Rs256,
-        access_token_audiences: uris(&[A, B]),
-        ..confidential(&ALL_GRANTS)
-    }
+    let mut v = confidential(&ALL_GRANTS);
+    v.access_token.format = format;
+    v.access_token.signing_alg = SigningAlgorithm::Rs256;
+    v.access_token.audiences = uris(&[A, B]);
+    v.client_id = None;
+    v.authorization_details_types = Vec::new();
+    v.skip_consent = true;
+    v
 }
 
 fn set_types(fx: &Fixture, client: &ClientId, types: &[&str]) {
@@ -403,16 +402,14 @@ fn jwt_bearer_accepts_elements() {
     const IDP: &str = "https://idp.example.com";
     const GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
     let (fx, _) = setup();
-    let client = register(
-        &fx,
-        RegisterClient {
-            client_id: None,
-            authorization_details_types: Vec::new(),
-            redirect_uris: vec![],
-            access_token_audiences: uris(&[A, B]),
-            ..confidential(&[GrantType::JwtBearer])
-        },
-    );
+    let client = register(&fx, {
+        let mut v = confidential(&[GrantType::JwtBearer]);
+        v.access_token.audiences = uris(&[A, B]);
+        v.client_id = None;
+        v.authorization_details_types = Vec::new();
+        v.redirect_uris = vec![];
+        v
+    });
     set_types(&fx, &client.id, &["payment"]);
     let key = key_with_kid("idp-1");
     block_on(fx.admin.register_issuer(
@@ -510,7 +507,10 @@ fn removing_a_location_from_the_allow_list_rejects_the_exchange() {
         &ctx(),
         &client.id,
         ClientUpdate {
-            access_token_audiences: Some(uris(&[B])),
+            access_token: AccessTokenUpdate {
+                audiences: Some(uris(&[B])),
+                ..Default::default()
+            },
             ..ClientUpdate::default()
         },
     ))
@@ -561,10 +561,12 @@ fn introspector() -> RegisterClient {
     RegisterClient {
         client_id: None,
         authorization_details_types: Vec::new(),
-        introspection_allowed: true,
-        introspection_resources: uris(&[A]),
-        introspection_signed_response_alg: SigningAlgorithm::Rs256,
-        introspection_encryption: None,
+        introspection: IntrospectionSettings {
+            allowed: true,
+            resources: uris(&[A]),
+            signed_response_alg: SigningAlgorithm::Rs256,
+            encryption: None,
+        },
         ..confidential(&ALL_GRANTS)
     }
 }

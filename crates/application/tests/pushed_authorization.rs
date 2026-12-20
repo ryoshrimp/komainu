@@ -8,8 +8,8 @@ use komainu_application::{
     NonRedirectableError, UnitOfWorkFactory,
 };
 use komainu_domain::{
-    Client, ClientId, ClientRecord, NewPushedAuthorizationRequest, OpaqueToken,
-    PushedAuthorizationRequest, ResourceUri, Secret,
+    AuthorizationSettings, Client, ClientId, ClientRecord, NewPushedAuthorizationRequest,
+    OpaqueToken, PushedAuthorizationRequest, ResourceUri, Secret,
 };
 use time::Duration;
 
@@ -108,7 +108,7 @@ fn assert_invalid_request_uri<T: std::fmt::Debug>(result: Result<T, AuthorizeErr
 fn stored_values_make_the_consent_screen_and_the_code() {
     let fx = Fixture::new();
     let mut input = confidential(&ALL_GRANTS);
-    input.access_token_audiences = vec![
+    input.access_token.audiences = vec![
         ResourceUri::try_new("https://a.example").unwrap(),
         ResourceUri::try_new("https://b.example").unwrap(),
     ];
@@ -467,7 +467,7 @@ fn request_uri_needs_a_single_client_id() {
 
 fn require_flag(fx: &Fixture, client: &ClientId) {
     set_flags(fx, client, |record| {
-        record.require_pushed_authorization_requests = true;
+        record.authorization.require_pushed_requests = true;
     });
 }
 
@@ -479,7 +479,7 @@ fn make_signed_required(fx: &Fixture, client: &ClientId) {
         record.auth_method = komainu_domain::TokenEndpointAuthMethod::PrivateKeyJwt;
         record.secret_hash = None;
         record.keys = Some(jwks_keys(&[&key]));
-        record.require_signed_request_object = true;
+        record.authorization.require_signed_request_object = true;
     });
 }
 
@@ -489,10 +489,12 @@ fn signed_required_setup(par: bool) -> (Fixture, ClientId) {
     let (fx, _fetcher) = assertion_fixture();
     let key = key_with_kid("k1");
     let input = komainu_application::RegisterClient {
-        require_signed_request_object: true,
-        response_modes: None,
-        authorization_signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
-        require_pushed_authorization_requests: par,
+        authorization: AuthorizationSettings {
+            require_signed_request_object: true,
+            response_modes: None,
+            signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
+            require_pushed_requests: par,
+        },
         ..private_key_jwt(jwks_keys(&[&key]))
     };
     let id = block_on(fx.admin.register_client(&ctx(), input))
@@ -1611,7 +1613,6 @@ mod par {
 
     // ---- request objects (RFC 9101) ----
 
-    use komainu_application::RegisterClient;
     use komainu_domain::ClientKeys;
     use komainu_jose::jws::SignOptions;
     use komainu_jose::jwt::{self, Audience, Claims, RegisteredClaims};
@@ -1671,12 +1672,13 @@ mod par {
     }
 
     fn jwks_client(fx: &Fixture, key: &SigningKey) -> ClientId {
-        let input = RegisterClient {
-            access_token_audiences: vec![
+        let input = {
+            let mut v = private_key_jwt(jwks_keys(&[key]));
+            v.access_token.audiences = vec![
                 ResourceUri::try_new("https://a.example").unwrap(),
                 ResourceUri::try_new("https://b.example").unwrap(),
-            ],
-            ..private_key_jwt(jwks_keys(&[key]))
+            ];
+            v
         };
         block_on(fx.admin.register_client(&ctx(), input))
             .unwrap()
@@ -1766,11 +1768,12 @@ mod par {
     fn a_request_uri_pushed_with_request_passes_when_the_attribute_is_set() {
         let (fx, _fetcher) = assertion_fixture();
         let key = key_with_kid("k1");
-        let input = RegisterClient {
-            require_signed_request_object: true,
-            response_modes: None,
-            authorization_signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
-            ..private_key_jwt(jwks_keys(&[&key]))
+        let input = {
+            let mut v = private_key_jwt(jwks_keys(&[&key]));
+            v.authorization.require_signed_request_object = true;
+            v.authorization.response_modes = None;
+            v.authorization.signed_response_alg = komainu_domain::SigningAlgorithm::Es256;
+            v
         };
         let id = block_on(fx.admin.register_client(&ctx(), input))
             .unwrap()
@@ -2232,13 +2235,14 @@ mod par {
         // A `fapi2` client with a `jwks_uri`: refused by `alg` before any fetch.
         let uri = jwks_uri();
         fetcher.set(&uri, Ok(jwks_json(&[&es])));
-        let input = RegisterClient {
-            dpop_bound_access_tokens: true,
-            require_pushed_authorization_requests: true,
-            access_token_signing_alg: komainu_domain::SigningAlgorithm::Es256,
-            introspection_signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
-            security_profile: Some(komainu_domain::SecurityProfile::Fapi2),
-            ..private_key_jwt(ClientKeys::JwksUri(uri.clone()))
+        let input = {
+            let mut v = private_key_jwt(ClientKeys::JwksUri(uri.clone()));
+            v.access_token.dpop_bound = true;
+            v.access_token.signing_alg = komainu_domain::SigningAlgorithm::Es256;
+            v.introspection.signed_response_alg = komainu_domain::SigningAlgorithm::Es256;
+            v.authorization.require_pushed_requests = true;
+            v.security_profile = Some(komainu_domain::SecurityProfile::Fapi2);
+            v
         };
         let fapi = block_on(fx.admin.register_client(&ctx(), input))
             .unwrap()
@@ -2279,11 +2283,12 @@ mod par {
         let (fx, _fetcher) = assertion_fixture();
         let key = key_with_kid("k1");
         // The client's own attribute.
-        let input = RegisterClient {
-            require_signed_request_object: true,
-            response_modes: None,
-            authorization_signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
-            ..private_key_jwt(jwks_keys(&[&key]))
+        let input = {
+            let mut v = private_key_jwt(jwks_keys(&[&key]));
+            v.authorization.require_signed_request_object = true;
+            v.authorization.response_modes = None;
+            v.authorization.signed_response_alg = komainu_domain::SigningAlgorithm::Es256;
+            v
         };
         let required = block_on(fx.admin.register_client(&ctx(), input))
             .unwrap()

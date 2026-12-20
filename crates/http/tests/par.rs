@@ -715,7 +715,7 @@ async fn a_signed_request_object_can_be_required_for_a_client() {
     let h = Harness::new();
     let key = SigningKey::generate_es256().unwrap();
     let mut input = private_key_jwt(&[GrantType::AuthorizationCode], &[&key]);
-    input.require_signed_request_object = true;
+    input.authorization.require_signed_request_object = true;
     let c = h.register(input).await;
     let reply = h.send(par_with_request(&h, &key, &c.id(), "", "")).await;
     // `request=` is empty, so it is absent.

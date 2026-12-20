@@ -119,7 +119,7 @@ pub(crate) async fn client_certificate(
     } else {
         None
     };
-    crate::client_cert::strip(request.headers_mut());
+    komainu_resource_server::proxy::remove_client_certificate(request.headers_mut());
     request.extensions_mut().insert(ClientCert(certificate));
     next.run(request).await
 }

@@ -60,7 +60,9 @@ jobs:
       - run: cargo clippy -p komainu-resource-server --all-targets --features jwt -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features introspection -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features introspection-jwt -- -D warnings
+      - run: cargo clippy -p komainu-resource-server --all-targets --features dpop -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features mtls -- -D warnings
+      - run: cargo clippy -p komainu-resource-server --all-targets --features http-signatures -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --all-features -- -D warnings
       - run: cargo clippy -p komainu-vci --all-targets -- -D warnings
       - run: cargo clippy -p komainu --all-targets --features vci -- -D warnings
@@ -78,6 +80,22 @@ jobs:
         run: |
           deps=$(cargo tree -p komainu-resource-server -e normal --prefix none --features mtls)
           if grep -E '^(reqwest|komainu-jose) ' <<<"$deps"; then exit 1; fi
+      - name: komainu-resource-server with dpop does not depend on reqwest
+        run: |
+          deps=$(cargo tree -p komainu-resource-server -e normal --prefix none --features dpop)
+          if grep -E '^reqwest ' <<<"$deps"; then exit 1; fi
+      - name: komainu-resource-server with all features depends on no komainu crate other than komainu-jose
+        run: |
+          set -o pipefail
+          deps=$(cargo tree -p komainu-resource-server -e normal --prefix none --all-features | tail -n +2)
+          if grep -vE '^komainu-jose ' <<<"$deps" | grep -E '^komainu-[a-z-]+ '; then exit 1; fi
+      - name: komainu-resource-server has no rustdoc warnings with no feature, each feature and all features
+        run: |
+          set -e
+          for features in "" jwt introspection introspection-jwt dpop mtls http-signatures; do
+            RUSTDOCFLAGS="-D warnings" cargo doc -p komainu-resource-server --no-deps --features "$features"
+          done
+          RUSTDOCFLAGS="-D warnings" cargo doc -p komainu-resource-server --no-deps --all-features
       - name: komainu-vci depends on no komainu crate other than komainu-jose and komainu-sd-jwt, and not on reqwest, sqlx, axum or qrcode
         run: |
           set -o pipefail
@@ -153,7 +171,9 @@ jobs:
       - run: cargo test -p komainu-resource-server
       - run: cargo test -p komainu-resource-server --features introspection
       - run: cargo test -p komainu-resource-server --features introspection-jwt
+      - run: cargo test -p komainu-resource-server --features dpop
       - run: cargo test -p komainu-resource-server --features mtls
+      - run: cargo test -p komainu-resource-server --features http-signatures
       - run: cargo test -p komainu-resource-server --all-features
       - run: cargo test -p komainu-vci
       - run: cargo test -p komainu-vci --all-features
@@ -164,6 +184,7 @@ jobs:
       - run: cargo test -p komainu --features vci
       - run: cargo test -p komainu --features mdoc,test-util
       - run: cargo test -p komainu --no-default-features --features http,std,test-util --test wallet_attestation
+      - run: cargo test -p komainu --no-default-features --features http-signatures --test http_signatures_minimal
       - run: cargo check -p komainu --features status-list
       - run: cargo check -p komainu --no-default-features --features vci
       - run: cargo test -p komainu --no-default-features --features vci --test vci_minimal
