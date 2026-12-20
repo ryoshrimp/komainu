@@ -87,7 +87,7 @@
 | `code_challenge_methods_supported` | `["S256"]` | 常にある |
 | `authorization_response_iss_parameter_supported` | `true`（RFC 9207） | 常にある |
 | `dpop_signing_alg_values_supported` | `["ES256", "RS256"]`（RFC 9449 §5.1。[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)） | 常にある |
-| `tls_client_certificate_bound_access_tokens`、`mtls_endpoint_aliases` | `true`（RFC 8705 §3.3）、`[proxy] mtls_base_url` の下の 4 つのエンドポイント（§5）。[設計書 §5.4](../changes/mtls-bound-tokens/README.md#54-メタデータと別名) | 前者は `proxy.client_cert` が真のときだけ、後者は `mtls_base_url` があるときだけ |
+| `tls_client_certificate_bound_access_tokens`、`mtls_endpoint_aliases` | `true`（RFC 8705 §3.3）、`[proxy] mtls_base_url` の下の 4 つのエンドポイント（§5）。[tokens の証明書に結び付いたアクセストークン](../tokens/mtls.md#as-メタデータと別名) | 前者は `proxy.client_cert` が真のときだけ、後者は `mtls_base_url` があるときだけ |
 | `request_object_signing_alg_values_supported` | `["RS256", "ES256"]`（RFC 9101、RFC 8414 §2。`private_key_jwt` を無効にしても変えない。[core の JAR](../core/jar.md#監査とメタデータ)） | 常にある |
 | `scopes_supported` | `[[scopes]]` の順 | スコープがない、または `publish_scopes = false` なら省く |
 | `authorization_details_types_supported` | 対応する `type`（`AuthorizationDetailsPolicy::supported_types()`、RFC 9396 §10） | 1 つ以上あるときだけ（[core の RAR](../core/rar.md#port-と設定)） |

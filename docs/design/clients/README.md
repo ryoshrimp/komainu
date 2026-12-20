@@ -137,7 +137,7 @@ flowchart LR
 - `require_pushed_authorization_requests`: 真偽値で、省略時は偽。ほかの型は `invalid_client_metadata`、CIMD では文書を拒否する。詳細は [core の PAR](../core/par.md#par-の必須化)。
 - `require_signed_request_object`、`response_modes`、`authorization_signed_response_alg`: 署名付きリクエスト（JAR）と署名した認可応答（JARM）のための属性である。型の誤りは `invalid_client_metadata`、CIMD では文書を拒否する。値の意味、省略時の既定、鍵や署名の設定との整合の検査は [JAR](../core/jar.md#必須化)、[JARM](../core/jarm.md#クライアントの属性) が書く。
 - `dpop_bound_access_tokens`（RFC 9449 §5.2）: 真偽値で、省略時は偽。ほかの型は `invalid_client_metadata`、CIMD では文書を拒否する。応答には常に含め、RFC 7592 の更新でも同じ。真のクライアントは、`/token` で DPoP の Proof を必須にする（[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。管理 CLI は `client create` / `client update` の `--dpop-bound-access-tokens true|false` で設定し、`client show` に出る。
-- `tls_client_certificate_bound_access_tokens`（RFC 8705 §3.4）: 真偽値で、省略時は偽（`fapi2` では [設計書 §4.1 の表](../changes/mtls-bound-tokens/README.md#41-komainu-domain)）。登録の入口、`client_cert = false` のときの扱い、CLI の `--tls-client-certificate-bound-access-tokens` は[設計書 §5.2](../changes/mtls-bound-tokens/README.md#52-登録の入口)にある。
+- `tls_client_certificate_bound_access_tokens`（RFC 8705 §3.4）: 真偽値で、省略時は偽（`fapi2` では [FAPI モードの表](fapi2.md#送信者制約の既定)）。登録の入口、`client_cert = false` のときの扱い、CLI の `--tls-client-certificate-bound-access-tokens` は [tokens の登録](../tokens/mtls.md#登録)にある。
 - アクセストークンの形式、audience、署名アルゴリズム: `[registration]` の `access_token_format`、`access_token_audiences`、`access_token_signing_alg` を全クライアントに適用する。クライアントは選べない。
 - `authorization_details_types`（RFC 9396）: 文字列の配列で、各値は `AuthorizationDetailType` として正しく、20 件以下。サーバーが対応していない値と、`[registration]` の `allowed_authorization_details_types`（省略時は対応するすべて）にない値は `invalid_client_metadata`。応答には常に含め、省略時は `[]`。CIMD では同じメンバーを、対応していて許可された値に絞り（先頭 20 件で打ち切り）、文書は拒否しない。管理 CLI は `client create` / `client update` の `--authorization-details-types "a b"`（update で `""` なら空にし、省略すれば現状維持）。管理 API で対応していない値を渡すと `AdminError::UnsupportedAuthorizationDetailsType` で、CLI は使い方の誤り（終了コード 2）として報告する。`authorization_details` の検査と使われ方は [core の RAR](../core/rar.md#振る舞いの決定) が書く。
 
@@ -282,7 +282,7 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
 #### クライアント認証（private_key_jwt）
 
 - アサーションのクレームは `iss` と `sub` がともに `client_id`、`aud`、`exp`、`jti` である。署名の algorithm は `RS256` と `ES256` だけで、`none` と HMAC は拒否する。`typ` ヘッダーは見ない（#89）。
-- `aud` は、発行者の識別子か、エンドポイントの URL である。FAPI のクライアントは、発行者の識別子の文字列だけで、アサーションの署名は `ES256` だけである（[FAPI モード](fapi2.md#制約の一覧)）。URL を受け付けるエンドポイントは、トークンが `{issuer}/token`、失効が `{issuer}/token` と `{issuer}/revoke`、Introspection が `{issuer}/token` と `{issuer}/introspect`、PAR が `{issuer}/token` と `{issuer}/par` である。発行者の末尾の `/` は取り除いて比べる。
+- `aud` は、発行者の識別子か、エンドポイントの URL である。FAPI のクライアントは、発行者の識別子の文字列だけで、アサーションの署名は `ES256` だけである（[FAPI モード](fapi2.md#制約の一覧)）。URL を受け付けるエンドポイントは、トークンが `{issuer}/token`、失効が `{issuer}/token` と `{issuer}/revoke`、Introspection が `{issuer}/token` と `{issuer}/introspect`、PAR が `{issuer}/token` と `{issuer}/par` である。発行者の末尾の `/` は取り除いて比べる。`[proxy] mtls_base_url` を設定したときは、FAPI でないクライアントは、同じ URL の別名も受け付ける（[tokens の別名](../tokens/mtls.md#as-メタデータと別名)）。
 - 時刻と大きさ: `exp` と `nbf` には 60 秒の leeway を許す。`exp` が現在から 300 秒より先なら拒否する（ちょうど 300 秒は通す）。`jti` は必須で、空と 255 バイト超を拒否する。アサーション全体は 8192 バイト以下である。
 - リクエストの形は、`komainu-http` の `client_auth.rs` が次の順で決める。
   1. `client_assertion_type` も `client_assertion` もなければ、ほかの方式の処理へ進む。
@@ -319,7 +319,7 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
 #### jwt-bearer グラント
 
 - リクエスト: クライアントは自分の認証方式で認証する。`assertion` がなければ `400 invalid_request`、クライアントが `jwt-bearer` を許されていなければ `400 unauthorized_client` である。スコープは指定がなければクライアントの既定を使う。スコープとリソースインジケーター（`resource`）はアサーションの検証より前に解決する（`invalid_scope` は監査しない）。
-- アサーションの `aud` は、発行者の識別子か `{issuer}/token` である。`iss` は信頼する発行者に完全一致する。`sub` は必須で、検証の時刻と `exp`・`jti` の規則はクライアント認証と同じである。
+- アサーションの `aud` は、発行者の識別子か `{issuer}/token` である（`mtls_base_url` を設定したときは、別名の `/token` も。[tokens の別名](../tokens/mtls.md#as-メタデータと別名)）。`iss` は信頼する発行者に完全一致する。`sub` は必須で、検証の時刻と `exp`・`jti` の規則はクライアント認証と同じである。
 - 検証の失敗は `400 invalid_grant` で、監査 `assertion.rejected`（`issuer_presented` は 64 文字に切る、`client_id`、reason）を残す。reason は次のとおり。
   - `malformed`、`unknown_issuer`、`issuer_disabled`、`client_not_allowed`（発行者の許可するクライアントにない）、`invalid_jwks`、`algorithm_not_allowed`（FAPI のクライアントが `ES256` 以外で署名した）
   - 検証の reason（`key_not_found`、`signature`、`audience`、`expired`、`not_yet_valid`、`lifetime_too_long`、`missing_sub`、`missing_jti`）

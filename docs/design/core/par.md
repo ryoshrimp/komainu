@@ -11,7 +11,7 @@
 
 ### `POST /par`
 
-- **クライアント認証**は `/token` と同じ方式（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、mTLS の `tls_client_auth` と `self_signed_tls_client_auth`、公開クライアントの `none`）である。失敗は `/token` と同じ `401 invalid_client`（Basic を試したときは `WWW-Authenticate` 付き）。本文の `client_id` は省略でき、あって認証したクライアントと違えば `400 invalid_request` にする。`private_key_jwt` のアサーションの `aud` は、issuer、`{issuer}/token`、`{issuer}/par` のどれかを受け付ける（FAPI のクライアントは issuer の文字列だけ。[FAPI モード](../clients/fapi2.md#制約の一覧)）。
+- **クライアント認証**は `/token` と同じ方式（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、mTLS の `tls_client_auth` と `self_signed_tls_client_auth`、公開クライアントの `none`）である。失敗は `/token` と同じ `401 invalid_client`（Basic を試したときは `WWW-Authenticate` 付き）。本文の `client_id` は省略でき、あって認証したクライアントと違えば `400 invalid_request` にする。`private_key_jwt` のアサーションの `aud` は、issuer、`{issuer}/token`、`{issuer}/par` のどれかを受け付ける（FAPI のクライアントは issuer の文字列だけ。[FAPI モード](../clients/fapi2.md#制約の一覧)。FAPI でないクライアントは、`mtls_base_url` を設定したときの別名の URL も受け付ける。[tokens の別名](../tokens/mtls.md#as-メタデータと別名)）。
 - **未保存の CIMD クライアント**が最初に `/par` を呼んだときも、文書を取得して登録する。`/authorize` と同じ扱いで、`/token`・`/revoke`・`/introspect` は登録しない。文書が一時的に取れなければ `503`（`temporarily_unavailable`）である。
 - **検証**は `/authorize` の、クライアントを見つけた後の検査（`redirect_uri` の解決から PKCE の challenge の再利用の検知まで）をそのまま通る。順序、エラーコード、`error_description` は `/authorize` と同じで、リダイレクトの代わりに `400` の JSON（`error`、`error_description`）で返す。リダイレクトできない誤りは `invalid_request` にして、`a parameter appears more than once`、`redirect_uri is malformed`、`redirect_uri is not registered for this client`、`redirect_uri is required for this client`、`redirect_uri scheme is not allowed` のいずれかを付ける。
 - `redirect_uri` は、FAPI のクライアントと、`attest_jwt_client_auth`・`attest_jwt_client_auth_dpop` の Wallet のクライアントでは必須である。ないと `400 invalid_request`（`redirect_uri is required for this client`）で、`request` の検査の後、`dpop_jkt` の照合の前に確かめる。属性のない `private_key_jwt` のクライアントの扱いは [FAPI モード](../clients/fapi2.md#制約の一覧)が書く。
@@ -53,7 +53,7 @@
 
 RFC 9449 §10.1 は、PAR を持つ AS に、PAR エンドポイントで `DPoP` ヘッダーの Proof と `dpop_jkt` の両方を受け付けることを求める。
 
-- Proof は `/token` と同じ規則と設定（`[dpop]`）で、同じ関数で検証する。`iat` の許容幅と、FAPI のクライアントの `alg` は、クライアント認証の後に認証したクライアントについて確かめ直す（[FAPI モード](../clients/fapi2.md#設計判断の記録)の許容幅の判断）。`htm` は `POST`、`htu` は `{issuer}/par` である。`/par` 向けの Proof は `htu` が違うので `/token` では使えず、`/token` 向けも `/par` では使えない。
+- Proof は `/token` と同じ規則と設定（`[dpop]`）で、同じ関数で検証する。`iat` の許容幅と、FAPI のクライアントの `alg` は、クライアント認証の後に認証したクライアントについて確かめ直す（[FAPI モード](../clients/fapi2.md#設計判断の記録)の許容幅の判断）。`htm` は `POST`、`htu` は `{issuer}/par` である（`mtls_base_url` を設定したときは別名の `/par` も受け付ける。[tokens の別名](../tokens/mtls.md#as-メタデータと別名)）。`/par` 向けの Proof は `htu` が違うので `/token` では使えず、`/token` 向けも `/par` では使えない。
 - 検証と `jti` の記録は、クライアント認証の前に独自の作業単位で確定する。クライアント認証が失敗しても、その Proof は再利用できない。失敗は 400 `invalid_dpop_proof`、nonce が要るのに足りなければ 400 `use_dpop_nonce` である。`DPoP` ヘッダーが 2 個以上か、ASCII でない値のときは、`jti` を記録せずに `invalid_dpop_proof` にする（HTTP 層で判定する）。
 - Proof の鍵のサムプリントを、押し込む要求の `dpop_jkt` にする。本文（`request` を使ったときはそのクレーム）に `dpop_jkt` がなければ Proof の値を入れ、あって Proof の鍵と食い違えば 400 `invalid_dpop_proof` にする。この照合は `/authorize` と同じ検証（`redirect_uri`、scope、PKCE など）より前に行うので、ほかの誤りと重なれば `invalid_dpop_proof` が返る。食い違ったときは PAR の行も監査も残さず、記録済みの `jti` だけが残る。本文の `dpop_jkt` の形が不正なら、Proof の有無にかかわらず `invalid_request`（`dpop_jkt is malformed`）である。
 - 保存した `dpop_jkt` が認可コードに入り、`/token` で同じ鍵の Proof と照合される（[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。

@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-20
 - 関連仕様: [FAPI 2.0 Security Profile（Final）](https://openid.net/specs/fapi-security-profile-2_0-final.html) §5.3.2、§5.4、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 8705](https://www.rfc-editor.org/rfc/rfc8705)（mTLS）、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)（JWT アサーション）、[OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html) §4
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-adapter-postgres`、`komainu-server`、`komainu`
-- 関連する設計書: [clients](README.md)、[mTLS クライアント認証](mtls.md)、[core の PAR](../core/par.md)、[core の JAR](../core/jar.md)、[core の JARM](../core/jarm.md)、[tokens §4.11 DPoP](../tokens/README.md#411-dpoprfc-9449)、[FAPI 2.0 Security Profile の準拠表](../../security/fapi2-security-profile.md)、[HAIP の準拠表](../../security/haip.md)、[conformance の FAPI 2.0 の環境](../conformance/fapi2.md)、（→ `tokens/` の証明書に結び付いたアクセストークン）
+- 関連する設計書: [clients](README.md)、[mTLS クライアント認証](mtls.md)、[core の PAR](../core/par.md)、[core の JAR](../core/jar.md)、[core の JARM](../core/jarm.md)、[tokens §4.11 DPoP](../tokens/README.md#411-dpoprfc-9449)、[FAPI 2.0 Security Profile の準拠表](../../security/fapi2-security-profile.md)、[HAIP の準拠表](../../security/haip.md)、[conformance の FAPI 2.0 の環境](../conformance/fapi2.md)、[tokens の証明書に結び付いたアクセストークン](../tokens/mtls.md)
 
 FAPI 2.0 Security Profile の認可サーバーの制約を、クライアントの属性 `security_profile = "fapi2"` でまとめてかける。制約がかかるかはクライアントごとに決まり、同じサーバーに FAPI のクライアントと、HAIP の Wallet、MCP の公開クライアントが同居できる。属性のないクライアントの振る舞いは変わらない（ただし Wallet は PAR で `redirect_uri` が必須になる）。FAPI 2.0 の要件ごとの対応状況は準拠表が持ち、ここは制約の設計と理由を書く。
 
@@ -24,7 +24,7 @@ FAPI 2.0 Security Profile の認可サーバーの制約を、クライアント
 | 何に | どの値で | いつ | 違反したとき |
 |---|---|---|---|
 | 認証方式（FAPI §5.3.2.1-3、-6） | 機密クライアントの `private_key_jwt`、`tls_client_auth`、`self_signed_tls_client_auth`。CIMD は `private_key_jwt` だけ。公開クライアントは認証方式が `none` なので、この検査で拒まれる | 登録・更新と、要求ごと（`/token`、`/par`、`/revoke`、`/introspect`） | 登録時は上の返り方。要求時に認証が通らなければ `401 invalid_client` |
-| 送信者制約（§5.3.2.1-4、-5） | `dpop_bound_access_tokens` と `tls_client_certificate_bound_access_tokens` の少なくとも一方が真 | 登録・更新と、`/token`（DPoP が必須のとき Proof がなければ `400 invalid_dpop_proof`。証明書だけを必須にしたクライアントが証明書も Proof も送らなければ `400 invalid_request`。→ `tokens/` の証明書に結び付いたアクセストークン） | 両方が偽なら登録時の違反 |
+| 送信者制約（§5.3.2.1-4、-5） | `dpop_bound_access_tokens` と `tls_client_certificate_bound_access_tokens` の少なくとも一方が真 | 登録・更新と、`/token`（DPoP が必須のとき Proof がなければ `400 invalid_dpop_proof`。証明書だけを必須にしたクライアントが証明書も Proof も送らなければ `400 invalid_request`。→ [tokens の証明書に結び付いたアクセストークン](../tokens/mtls.md#結び付けの決定)） | 両方が偽なら登録時の違反 |
 | PAR の必須（§5.3.2.2-3） | `require_pushed_authorization_requests` が真 | 登録・更新と、`/authorize`（`request_uri` のない要求は `invalid_request`） | 偽なら登録時の違反 |
 | アクセストークンの署名（§5.4.1-1.2） | `access_token_signing_alg` は `ES256`（形式が opaque でも） | 登録・更新 | `RS256` の明示は登録時の違反 |
 | Introspection 応答の署名 | `introspection_signed_response_alg` は `ES256` | 登録・更新 | 同上 |
@@ -49,7 +49,7 @@ FAPI 2.0 Security Profile の認可サーバーの制約を、クライアント
 
 ### 送信者制約の既定
 
-FAPI のクライアントは DPoP か証明書のどちらか（両方でもよい）で送信者制約をかける。省略した値は、認証方式が `tls_client_auth` か `self_signed_tls_client_auth` なら証明書、それ以外なら DPoP になる（→ `tokens/` の証明書に結び付いたアクセストークン）。
+FAPI のクライアントは DPoP か証明書のどちらか（両方でもよい）で送信者制約をかける。省略した値は、認証方式が `tls_client_auth` か `self_signed_tls_client_auth` なら証明書、それ以外なら DPoP になる（結び付けの決定は [tokens の証明書に結び付いたアクセストークン](../tokens/mtls.md#結び付けの決定)、登録の入口は[登録](../tokens/mtls.md#登録)）。
 
 | `dpop_bound_access_tokens` | `tls_client_certificate_bound_access_tokens` | 結果（DPoP、証明書） |
 |---|---|---|

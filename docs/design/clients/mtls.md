@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-20
 - 関連仕様: [RFC 8705](https://www.rfc-editor.org/rfc/rfc8705) §2（`tls_client_auth`、`self_signed_tls_client_auth`）、[RFC 9440](https://www.rfc-editor.org/rfc/rfc9440)（`Client-Cert`）、[RFC 5280](https://www.rfc-editor.org/rfc/rfc5280)、[RFC 4514](https://www.rfc-editor.org/rfc/rfc4514)（DN の文字列）、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) §5.3.2.1-6
 - 関連 crate: `komainu-jose`、`komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-postgres`、`komainu-server`、`komainu`
-- 関連する設計書: [clients](README.md)、[FAPI モード](fapi2.md)、[core の信頼するプロキシ](../core/proxy.md#クライアント証明書の受け取り)（証明書の受け取り）、[keys §4.22 X.509 証明書の照合](../keys/README.md#422-x509-証明書の照合と-tls-クライアントのプロファイル)、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)、（→ `tokens/` の証明書に結び付いたアクセストークン）
+- 関連する設計書: [clients](README.md)、[FAPI モード](fapi2.md)、[core の信頼するプロキシ](../core/proxy.md#クライアント証明書の受け取り)（証明書の受け取り）、[keys §4.22 X.509 証明書の照合](../keys/README.md#422-x509-証明書の照合と-tls-クライアントのプロファイル)、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)、[tokens の証明書に結び付いたアクセストークン](../tokens/mtls.md)
 
 TLS のクライアント証明書でクライアント認証する 2 つの方式を持つ。`tls_client_auth`（PKI。CA が発行した証明書を、登録したサブジェクト DN か SAN で確かめる）と、`self_signed_tls_client_auth`（登録した `jwks` / `jwks_uri` の鍵の `x5c` の証明書と照合する）である。komainu は TLS を終端しないので、証明書は TLS を終端するプロキシから RFC 9440 の `Client-Cert` と `Client-Cert-Chain` で受け取る。受け取りの規則、信頼するプロキシ、運用者の責任は [core の信頼するプロキシ](../core/proxy.md#クライアント証明書の受け取り)が書く。ここは、受け取った証明書での認証と、そのための登録を書く。FAPI のクライアントはこの 2 方式も使える（[FAPI モード](fapi2.md)）。
 
@@ -70,7 +70,7 @@ TLS のクライアント証明書でクライアント認証する 2 つの方�
 
 ### やらないこと
 
-- 証明書に結び付いたアクセストークンと、`mtls_endpoint_aliases`（→ `tokens/` の証明書に結び付いたアクセストークン）。
+- 証明書に結び付いたアクセストークンと、`mtls_endpoint_aliases`（[tokens の証明書に結び付いたアクセストークン](../tokens/mtls.md)が扱う）。
 - CRL・OCSP による証明書の失効の確認（起票予定: C-clients-3）。
 - CIMD のクライアントの mTLS（起票予定: C-clients-4）。
 - 拡張の認証方式（`ExtensionClientAuth`）に証明書を渡すこと。`PresentedClientCredentials` は変えず、証明書は `RequestContext` には入るが、拡張の trait は `RequestContext` を受け取らない（起票予定: C-clients-5）。

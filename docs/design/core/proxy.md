@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-20
 - 関連仕様: [RFC 7239](https://www.rfc-editor.org/rfc/rfc7239)（`Forwarded`）、[RFC 9440](https://www.rfc-editor.org/rfc/rfc9440)（`Client-Cert`、`Client-Cert-Chain`）、[RFC 8941 §3.3.5](https://www.rfc-editor.org/rfc/rfc8941#section-3.3.5)（Byte Sequence）、[RFC 8705](https://www.rfc-editor.org/rfc/rfc8705)（mTLS）
 - 関連 crate: `komainu-resource-server`（feature `mtls` の `proxy`）、`komainu-http`、`komainu-application`、`komainu-server`、`komainu`
-- 関連する設計書: [core §4.13](README.md#413-request-id-とメトリクス)、[RFC 9700 の準拠表 §4.13](../../security/rfc9700.md#413-forwarded-headers)、[library の RFC 9440 と信頼するプロキシの置き場所](../library/README.md#rfc-9440-と信頼するプロキシは-komainu-resource-server-に置く)、[clients の mTLS クライアント認証](../clients/mtls.md)、（→ `tokens/` の証明書に結び付いたアクセストークン）
+- 関連する設計書: [core §4.13](README.md#413-request-id-とメトリクス)、[RFC 9700 の準拠表 §4.13](../../security/rfc9700.md#413-forwarded-headers)、[library の RFC 9440 と信頼するプロキシの置き場所](../library/README.md#rfc-9440-と信頼するプロキシは-komainu-resource-server-に置く)、[clients の mTLS クライアント認証](../clients/mtls.md)、[tokens の証明書に結び付いたアクセストークン](../tokens/mtls.md)、[resource-server の証明書に結び付いたアクセストークン](../resource-server/README.md#414-証明書に結び付いたアクセストークンmtls)
 
 komainu は TLS を終端せず、リバースプロキシの後ろに置く。直前の接続元（TCP の相手）が運用者の指定した信頼するプロキシのときだけ、そのプロキシが付けたヘッダーを信じる。使い道は 2 つある。監査ログの `client_ip` を、プロキシのアドレスではなく利用者のアドレスにすること。TLS を終端するプロキシから、クライアント証明書（RFC 8705 の mTLS）を RFC 9440 の `Client-Cert` と `Client-Cert-Chain` で受け取ること。どちらも既定では無効で、信頼するプロキシがなければ接続元のアドレスをそのまま記録し、証明書は読まない。
 
@@ -16,7 +16,7 @@ komainu は TLS を終端せず、リバースプロキシの後ろに置く。�
 | `proxy.trusted` | `[]` | 信頼するプロキシの CIDR か単一のアドレスの配列。空なら信頼するプロキシなし |
 | `proxy.client_ip_header` | `"x-forwarded-for"` | クライアント IP を読むヘッダー。`"x-forwarded-for"` か `"forwarded"` |
 | `proxy.client_cert` | `false` | 信頼するプロキシから `Client-Cert` と `Client-Cert-Chain` を読む |
-| `proxy.mtls_base_url` | 空 | 証明書を求めるホストの URL。メタデータの `mtls_endpoint_aliases` に出る（→ `tokens/` の証明書に結び付いたアクセストークン。環境変数と検査もそこが扱う） |
+| `proxy.mtls_base_url` | 空 | 証明書を求めるホストの URL。メタデータの `mtls_endpoint_aliases` に出る（[tokens の証明書に結び付いたアクセストークン](../tokens/mtls.md#as-メタデータと別名)。環境変数 `KOMAINU_PROXY__MTLS_BASE_URL` と検査もそこが扱う） |
 
 - 環境変数は `KOMAINU_PROXY__TRUSTED`、`KOMAINU_PROXY__CLIENT_IP_HEADER`、`KOMAINU_PROXY__CLIENT_CERT` で、配列は `["10.0.0.0/8"]` の形で書く。角括弧のない値は型エラーである。`[proxy]` の未知のキーは、ほかの表と同じく黙って無視する。
 - 起動時の検査はすべて設定エラー（終了コード 2）である。`trusted` の要素が CIDR でもアドレスでもない（`proxy.trusted: not a CIDR or an IP address: …`）、ホスト部が 0 でない CIDR（`10.0.0.1/8`。直した形の `10.0.0.0/8` を添える）、未知の `client_ip_header`、`client_cert` が真で `trusted` が空、`client_cert` が真で `trusted` に接頭辞長 0 の範囲（`0.0.0.0/0`、`::/0`）がある場合である。`client_cert` が偽のとき `trusted` の `/0` は警告だけで、起動できる（その範囲のどの接続元もクライアント IP を名乗れる）。
@@ -52,7 +52,7 @@ komainu は TLS を終端せず、リバースプロキシの後ろに置く。�
 - **読み方**。前後の SP と HTAB を除いた値を RFC 8941 の Structured Field として読む。`Client-Cert` は 1 行だけで、パラメータのない空でない Byte Sequence の Item である。`Client-Cert-Chain` は全部の行を `, ` でつないだ List で、要素は同じ形の Item（Inner List は不可）で、1〜8 個である。`Client-Cert` がなければ `Client-Cert-Chain` は読まない（証明書なし、ログなし）。葉は `ClientCertificate`（`komainu-application`）として DER を検査し、読める鍵は RSA 2048〜4096 ビットか P-256 に限る。
 - **不正な値**は、証明書なしとして扱い、`request_id` とともに warn ログを出す。`Client-Cert` が複数行、Byte Sequence でない、base64 でない、証明書として読めない、連鎖が不正（空、9 個以上、要素が不正）の場合である。連鎖だけが不正でも証明書なしにする。mTLS を求めるクライアントの認証は `invalid_client` で失敗する（reason `no_client_certificate`。[clients の mTLS クライアント認証](../clients/mtls.md#認証)）。
 - **連鎖の検証は komainu が行う**。プロキシはクライアント証明書を求めるが検証しない（Caddy の `client_auth { mode request }`、nginx の `ssl_verify_client optional_no_ca`）。同じリスナーで 2 つの方式と自己署名の証明書の結び付けが共存するためである。検証と登録内容との照合は [clients の mTLS クライアント認証](../clients/mtls.md#認証)が書く。秘密鍵の所持は、プロキシでの TLS ハンドシェイクで確かめられている前提に立つ。
-- RS（`komainu-resource-server`）も同じ読み取りと除去を使う（→ `resource-server/` の証明書の照合）。
+- RS（`komainu-resource-server`）も同じ読み取りと除去を使う（[resource-server の証明書に結び付いたアクセストークン](../resource-server/README.md#414-証明書に結び付いたアクセストークンmtls)）。
 
 ### 運用者の責任
 

@@ -244,7 +244,7 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 
 - `Confirmation`（RFC 7800）は `#[non_exhaustive]` の enum で、`Jwk(VerifyingKey)`、`Jkt(JwkThumbprint)`（RFC 9449 §6.1）、`X5tS256(CertificateThumbprint)`（RFC 8705 §3.1）を持つ。`from_json` か serde で読み書きする。
 - 鍵メンバー（`jwk`、`jkt`、`x5t#S256`、`jwe`、`jku`）はちょうど 1 つでなければならない。0 個や 2 個以上、`jwe` と `jku`（読めない）、値の形の誤り（秘密鍵を含む `jwk` を含む）は誤りである。`from_json` は `InvalidClaim("cnf")`、serde で直接読むと serde のエラー、`jwt::decode` のカスタムクレームの中では `InvalidClaim("custom claims")` になる。鍵メンバーの横の `kid` など未知のメンバーは無視する。
-- `jwk_thumbprint` は `Jwk` と `Jkt` で値を返し、`matches_key` はその値が鍵のサムプリントと等しいかを返す（`X5tS256` は常に false）。署名の検証と Proof の確認は行わない（Proof は §4.19）。mTLS の照合は解決済みで、`komainu-resource-server`（feature `mtls`）が `Client-Cert` の DER の SHA-256 と `x5t#S256` の文字列を比べる（[設計書 §5.5](../changes/mtls-bound-tokens/README.md#55-リソースサーバー)）。
+- `jwk_thumbprint` は `Jwk` と `Jkt` で値を返し、`matches_key` はその値が鍵のサムプリントと等しいかを返す（`X5tS256` は常に false）。署名の検証と Proof の確認は行わない（Proof は §4.19）。mTLS の照合は解決済みで、`komainu-resource-server`（feature `mtls`）が `Client-Cert` の DER の SHA-256 と `x5t#S256` の文字列を比べる（[resource-server §4.14](../resource-server/README.md#414-証明書に結び付いたアクセストークンmtls)）。
 
 ### 4.17 エラー
 

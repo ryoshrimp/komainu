@@ -13,7 +13,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - `BearerLayer`（axum と tower の層）が `Authorization: Bearer` からトークンを取り出し、差し替え可能な `TokenVerifier` で検証し、RFC 6750 §3 の `WWW-Authenticate` つきで拒否する。トークンの `aud` が RS の Resource URI を含むことは、層が常に確かめる。
 - 検証器は 3 つある。AS と同じプロセスで使う `TokenServiceVerifier`（`komainu-http`）、AS に問い合わせる `IntrospectionVerifier`（feature `introspection`。feature `introspection-jwt` と `signed_response` で、署名付きの JWT 形式の応答も検証できる）、公開鍵で手元検証する `JwtVerifier`（feature `jwt`）。
 - `ProtectedResourceMetadata` が RFC 9728 のメタデータを組み立て、axum の `Router` として配信する。
-- feature `dpop` を有効にして `BearerConfig::with_dpop` を設定すると、`Authorization: DPoP` と Proof を検証する DPoP モードになる（§4.12）。設定しなければ、`cnf` 付きのトークンは Bearer として受け付けない。
+- feature `dpop` を有効にして `BearerConfig::with_dpop` を設定すると、`Authorization: DPoP` と Proof を検証する DPoP モードになる（§4.12）。設定しなければ、`cnf` 付きのトークンは Bearer として受け付けない（`with_mtls` で `x5t#S256` を照合する場合を除く。§4.14）。
 - MCP サーバーの example、公式 TS SDK を使う結合確認、手引き `docs/mcp.md` を持つ。FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。環境変数 2 つで JWT 形式の応答）も持つ（→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）。
 
 ## 2. 責務と範囲
@@ -30,7 +30,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - Introspection（RFC 7662）による検証と、AS メタデータからのエンドポイント発見
 - Introspection の署名付きの JWT 形式の応答（RFC 9701）の要求と検証（オプトイン。→ [設計書](../changes/introspection-jwt-verifier/README.md)。FAPI 2.0 Message Signing §5.5.2）
 - DPoP（RFC 9449）の検証。`Authorization: DPoP` と Proof、トークンの `cnf.jkt` との照合、`jti` の再送防止、任意の `DPoP-Nonce`、`WWW-Authenticate: DPoP`、PRM の DPoP のメンバー（§4.12）
-- feature `mtls`: `BearerConfig::with_mtls`（`MtlsConfig`、`MtlsMode`）による、`cnf.x5t#S256` のトークンと `Client-Cert` の照合（RFC 8705 §3）
+- feature `mtls`: `BearerConfig::with_mtls`（`MtlsConfig`、`MtlsMode`）による、`cnf.x5t#S256` のトークンと `Client-Cert` の照合（RFC 8705 §3。§4.14）
 - feature `http-signatures`: `HttpSignatureLayer` による HTTP メッセージ署名（RFC 9421、`Content-Digest` は RFC 9530）の検証と応答の署名
 - 信頼するプロキシの範囲の解析と判定、RFC 9440 の `Client-Cert` と `Client-Cert-Chain` の読み取りと除去（`proxy`。feature `mtls`。`komainu-http` も使う）
 - MCP サーバーの example、結合確認（`scripts/mcp-e2e`）、CI のジョブ、手引き `docs/mcp.md`
@@ -51,7 +51,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - MCP クライアント側の要件の確認、OIDC Discovery、CIMD の結合確認（komainu は SSRF 対策でグローバルな https の文書しか取りに行かず、ローカルの文書を取得できない）。
 - JSON 形式の Introspection で `iss`・`iat`・`nbf`・`jti`・`username` を検査・読み取りすること（JWT 形式の応答の `iss`・`aud`・`iat` は検査する。§4.6）、取得に失敗したときに期限切れのメタデータを使い続けること。
 - JWT 検証で `nbf`・`iat`・`jti` を必須にすること、`auth_time` と `acr` を読むこと、RS256 と ES256 以外のアルゴリズム。
-- ~~相互 TLS による結び付け（RFC 8705、`cnf.x5t#S256`）~~ 解決: feature `mtls` で `Client-Cert` と照合する（[証明書に結び付いたアクセストークンの設計書](../changes/mtls-bound-tokens/README.md#55-リソースサーバー)）。`BearerConfig::with_mtls` がなければ、今までどおり `x5t#S256` のトークンは Bearer としても DPoP モードでも受け付けない。
+- 証明書に結び付いたトークンの、証明書の連鎖、有効期間、失効の検証。照合は DER の SHA-256 だけで、X.509 としては読まず、`Client-Cert-Chain` も使わない（§4.14）。Bearer としては `with_mtls` がなければ受け付けず、`Authorization: DPoP` では常に受け付けない。
 - DPoP の Proof の ES256 と RS256 以外の署名アルゴリズム
 - `DpopReplayCache` の共有ストア（Redis など）の同梱。複数台構成の利用者は trait を実装する
 - `private_key_jwt` での RS のクライアント認証（#153）
@@ -112,7 +112,7 @@ MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_s
 
 1. トークンを取り出す。なければ 401。
 2. `TokenVerifier::verify` を呼ぶ。`Ok(None)` は 401 `invalid_token`。`Err` は 500（本文なし、challenge なし）で、`tracing::error` に原因を残し、トークンは記録しない。
-3. `VerifiedToken` の `confirmation` が `Some`（`cnf` 付きの送信者制約付きトークン）なら 401 `invalid_token`。値は問わない。Bearer として受け付けると、盗まれたトークンが鍵なしで使えるからである（RFC 9449 §7）。DPoP のトークンは `Authorization: DPoP` で提示させ、§4.12 の流れで検証する。ただし feature `mtls` の `BearerConfig::with_mtls` があれば、`X5tS256` のトークンは信頼するプロキシが渡した `Client-Cert` の証明書と照合し、一致すれば通す（[設計書 §5.5](../changes/mtls-bound-tokens/README.md#55-リソースサーバー) の表）。
+3. `VerifiedToken` の `confirmation` が `Some`（`cnf` 付きの送信者制約付きトークン）なら 401 `invalid_token`。値は問わない。Bearer として受け付けると、盗まれたトークンが鍵なしで使えるからである（RFC 9449 §7）。DPoP のトークンは `Authorization: DPoP` で提示させ、§4.12 の流れで検証する。ただし feature `mtls` の `BearerConfig::with_mtls` があれば、`X5tS256` のトークンは信頼するプロキシが渡した `Client-Cert` の証明書と照合し、一致すれば通す（§4.14 の表）。
 4. `VerifiedToken` の `audiences` が空か、Resource URI を含まなければ 401 `invalid_token`。比較はバイト単位で完全一致である。
 5. `Authenticated` を request の extension に入れる。
 
@@ -276,14 +276,14 @@ FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection
 
 ### 4.12 DPoP
 
-feature `dpop`（`komainu-jose` に依存する）を有効にし、`BearerConfig::with_dpop(DpopConfig)` を設定すると、層が `Authorization: DPoP` と `DPoP` ヘッダーの Proof（RFC 9449 §7）を検証する。設定しなければ DPoP のスキームを認識せず、`cnf` 付きのトークンは Bearer として拒む（§4.2）。Proof の検証は AS と同じ `komainu-jose::dpop` である（[keys §4.19](../keys/README.md#419-dpop-の-proof-の検証)）。AS がトークンを結び付ける側は [tokens §4.11](../tokens/README.md#411-dpoprfc-9449) が書く。
+feature `dpop`（`komainu-jose` に依存する）を有効にし、`BearerConfig::with_dpop(DpopConfig)` を設定すると、層が `Authorization: DPoP` と `DPoP` ヘッダーの Proof（RFC 9449 §7）を検証する。設定しなければ DPoP のスキームを認識せず、`cnf` 付きのトークンは Bearer として拒む（§4.2。`with_mtls` があれば `x5t#S256` のトークンは §4.14 で照合する）。Proof の検証は AS と同じ `komainu-jose::dpop` である（[keys §4.19](../keys/README.md#419-dpop-の-proof-の検証)）。AS がトークンを結び付ける側は [tokens §4.11](../tokens/README.md#411-dpoprfc-9449) が書く。
 
 #### モード
 
 | モード | `Bearer`（ヘッダー、フォーム） | `DPoP` |
 |---|---|---|
-| `Disabled`（設定しない場合） | 受け付ける（`cnf` 付きは拒否） | スキームを認識しない（トークンなしと同じ） |
-| `Allowed` | 受け付ける（`cnf` 付きは拒否） | 検証する |
+| `Disabled`（設定しない場合） | 受け付ける（`cnf` 付きは拒否。`x5t#S256` は §4.14 の例外） | スキームを認識しない（トークンなしと同じ） |
+| `Allowed` | 受け付ける（`cnf` 付きは拒否。`x5t#S256` は §4.14 の例外） | 検証する |
 | `Required` | 検証器を呼ばずに 401（`DPoP error="invalid_token"`） | 検証する |
 
 `DpopConfig` は、モード、外から見えるオリジン（`htu` は、オリジンに要求のパスを足したもの）、再送防止の `DpopReplayCache` を持つ。オリジンは https か、ループバックの http で、パスは空か `/` だけ、クエリ、フラグメント、userinfo を持たない。`iat` の許容幅は既定 60 秒で、1〜600 秒にする。
@@ -321,6 +321,26 @@ AS は、リソースサーバー（RS）の登録簿に載せた RS 向けの J
 - `decryption_keys` を設定していても、暗号化していない JWS も受け付ける。
 - `DecryptionKey`、`KeyManagementAlgorithm`、`ContentEncryptionAlgorithm` は `jwt` feature のときだけ再公開する。`introspection` だけのビルドは `komainu-jose` に依存しない。`dpop` だけのビルドは `komainu-jose` に依存するが、JWE の復号は行わない（行うのは `jwt` feature の `JwtVerifier` だけ）。
 - `IntrospectionVerifier` は、暗号化した Introspection 応答を求めず、復号もしない（§2。JWT 形式の応答に JWE が返ったらエラー）。
+
+### 4.14 証明書に結び付いたアクセストークン（mtls）
+
+feature `mtls` を有効にして `BearerConfig::with_mtls(MtlsConfig)` を設定すると、層が `cnf.x5t#S256` を持つ Bearer トークンを、信頼するプロキシが渡した `Client-Cert`（RFC 9440）の証明書と照合する（RFC 8705 §3）。AS が結び付けて発行する側は [tokens の証明書に結び付いたアクセストークン](../tokens/mtls.md)が書く。feature は `komainu-jose` と `reqwest` に依存しない。
+
+- `MtlsConfig` は、モード（`MtlsMode`）と、`Client-Cert` を信じるプロキシの範囲を持つ。範囲は CIDR か単一のアドレスで、AS の `proxy.trusted` と同じ判定を使う（[core の信頼するプロキシ](../core/proxy.md#信頼するプロキシの範囲)）。作成は、空、CIDR でもアドレスでもない値、ホスト部が 0 でない CIDR、接頭辞長 0 の範囲（IPv4 射影 IPv6 の `::ffff:0:0/96` を含む）を、最初に見つけた要素の入力のままの文字列とともに拒む。
+- 層は、最初に直前の接続元（`ConnectInfo<SocketAddr>` の IP）が信頼する範囲に入るかを決める。入らないか `ConnectInfo` がなければ、`Client-Cert` と `Client-Cert-Chain` を要求から取り除き、内側のサービスにも渡さない。信頼する接続元のヘッダーは内側にも渡す。
+- Bearer の流れでは、検証器の応答の後の `confirmation` の検査を、次の表にする。`Authorization: DPoP` の流れは変えず、証明書は見ない。`MtlsMode::Required` は Bearer の資格情報だけに効く。
+
+  | `confirmation` | `with_mtls` なし | `Allowed` | `Required` |
+  |---|---|---|---|
+  | なし | 通す | 通す | `invalid_token` |
+  | `X5tS256` | `invalid_token` | 証明書と一致すれば通す。それ以外は `invalid_token` | 同じ |
+  | `Jkt`、`Unsupported` | `invalid_token` | `invalid_token` | `invalid_token` |
+
+- 証明書の読み取りは `X5tS256` のトークンのときだけ行う。読み方は [core の信頼するプロキシ](../core/proxy.md#クライアント証明書の受け取り)と同じで、読めなければ証明書なしとして扱う。照合は、DER の SHA-256 のパディングなしの base64url と `cnf` の値の文字列の一致である。違う、ない、壊れている、信頼しない接続元、のどれも 401 `invalid_token` で、JWT と Introspection の検証器は変えない（`cnf.x5t#S256` は読んでいる）。
+- `DpopMode::Required` は Bearer を検証器の前に拒むので、証明書に結び付いたトークンも通らない。DPoP のトークンと証明書に結び付いたトークンの両方を受け付けるには、`DpopMode::Allowed` と `MtlsMode::Required` を使う（DPoP のトークンは Proof で通り、`cnf` のない Bearer は拒まれる）。
+- ログは、信頼する接続元のヘッダーの形が悪いときと、`ConnectInfo` のない要求で証明書に結び付いたトークンが来たとき（`into_make_service_with_connect_info` が要る）に warn、それ以外（信頼しない接続元のヘッダーの除去、ヘッダーなし、不一致）は debug とする。ヘッダーの値とトークンは記録しない。
+- PRM は、`with_mtls` があれば `tls_client_certificate_bound_access_tokens: true` を出し、なければ省く。`with_metadata` との呼び出し順によらない。
+- 運用の前提は rustdoc と crate の README に書く。プロキシは、外から来た `Client-Cert` と `Client-Cert-Chain` を必ず消すか上書きする（RFC 9440 §4）。CIDR にはそのようなプロキシだけを入れ、プロキシはハンドシェイクで秘密鍵の所持を確かめる。サービスは `ConnectInfo<SocketAddr>` を渡して動かす。
 
 ## 5. 設計判断の記録
 
@@ -406,6 +426,13 @@ AS は、リソースサーバー（RS）の登録簿に載せた RS 向けの J
 - 却下した案: 手書きの最小 JSON-RPC、`@modelcontextprotocol/client` 2.4.0（利用例が少なく API が動いている）、MCP Inspector（手動操作が要る）、CIMD での結合確認（ローカルの文書を取りに行けない）、事前登録（SDK の登録処理を確かめられない）、Node での起動役（プロセス管理とクライアントが混ざる）、同一プロセスの検証器を使う example（実運用の形から遠い）。
 - 出どころ: #88、#70、#80、#35、PR #106
 
+### 証明書の照合は、直前の接続元が信頼するプロキシのときだけ行う
+
+- 決めたこと: `Client-Cert` を信じるのは、直前の接続元が `MtlsConfig` の範囲に入るときだけにする。入らない接続元のヘッダーは取り除く。
+- 理由: AS の `proxy.trusted` と同じである。証明書は公開情報なので、偽のヘッダーを信じると結び付けが意味を失う。
+- 却下した案: 常に信じる。利用者の関数に任せる。
+- 出どころ: #40、PR #285
+
 ### DPoP の再送防止を trait にし、メモリ内の実装を同梱する
 
 - 決めたこと: `jti` の再送防止を `DpopReplayCache` trait にし、`InMemoryDpopReplayCache` を同梱する。上限に達したら追い出さずに失敗させ、層は 503 を返す。
@@ -430,7 +457,6 @@ AS は、リソースサーバー（RS）の登録簿に載せた RS 向けの J
 | 内容 | Issue |
 |------|-------|
 | ~~DPoP（`dpop_*` の PRM メンバーを含む）~~ 解決: 対応した（§4.12） | #32 |
-| ~~相互 TLS による結び付け（`cnf.x5t#S256` の照合と、PRM の `tls_client_certificate_bound_access_tokens`）~~ 解決: 対応した（[設計書](../changes/mtls-bound-tokens/README.md#55-リソースサーバー)） | #40 |
 | `resource` の scheme と host の大文字小文字が違う URL を別の Resource として扱う件（audience のバイト比較による。`docs/mcp.md` の既知の不足） | #104 |
 | `mcp-e2e` のジョブに `timeout-minutes` を設定する | #120 |
 | ~~AS が JWT 形式の Introspection 応答を出せる（#29。既定の設定で 500 になる不具合は #118）ので、RS でも受けるかを決める~~ 解決: オプトインで受ける（§4.6、[設計書](../changes/introspection-jwt-verifier/README.md)） | #152 |

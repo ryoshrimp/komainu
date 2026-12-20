@@ -1,9 +1,9 @@
 # トークンの設計
 
-- 最終更新: 2026-12-08
-- 関連仕様: [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)（Resource Indicators）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Token Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)（Token Revocation）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（セキュリティ BCP）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（Rich Authorization Requests）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）
+- 最終更新: 2026-12-20
+- 関連仕様: [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)（Resource Indicators）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Token Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)（Token Revocation）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（セキュリティ BCP）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（Rich Authorization Requests）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 8705](https://www.rfc-editor.org/rfc/rfc8705)（mTLS。§3 の証明書に結び付いたトークン）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-jose`、`komainu-adapter-postgres`、`komainu-server`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[keys](../keys/README.md)、[resource-server](../resource-server/README.md)、[JWE による暗号化](encryption.md)
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[keys](../keys/README.md)、[resource-server](../resource-server/README.md)、[JWE による暗号化](encryption.md)、[証明書に結び付いたアクセストークン](mtls.md)
 
 ## 1. 概要
 
@@ -14,6 +14,7 @@
 - Introspection（`POST /introspect`）。リソースサーバーがトークンの有効性と内容を問い合わせる。応答は JSON か、署名した JWT（RFC 9701）である。
 - 失効（`POST /revoke`）。クライアントが自分のトークンを取り消す。
 - 送信者制約（DPoP、RFC 9449）。`POST /token` の Proof を検証し、その公開鍵に結び付けたアクセストークンとリフレッシュトークンを発行する（§4.11）。
+- 送信者制約（証明書、RFC 8705 §3）。mTLS で認証したクライアントなどのアクセストークンとリフレッシュトークンを、TLS クライアント証明書に結び付けて発行する（§4.13）。
 - 暗号化（JWE）。JWT アクセストークンを、登録したリソースサーバーの鍵で暗号化して発行できる。JWT 形式の Introspection 応答は、クライアントの鍵で暗号化できる（§4.12）。
 
 クライアントの登録内容の検証と管理 CLI は [core](../core/README.md)、DCR と CIMD で作るクライアントは [clients](../clients/README.md) が扱う。署名鍵の管理と `/jwks`、メタデータの公開内容、リソースサーバー側の検証ライブラリは、それぞれ別の領域の文書（[`keys/`](../keys/README.md)、[`metadata/`](../metadata/README.md)、[`resource-server/`](../resource-server/README.md)）が扱う。
@@ -29,6 +30,7 @@
 - `Accept: application/token-introspection+jwt` による JWT 形式の応答（RFC 9701）と、クライアントごとの署名アルゴリズム `introspection_signed_response_alg`
 - `authorization_details`（RFC 9396）の JWT アクセストークンと Introspection への反映、`locations` の audience への反映（§4.10）
 - DPoP（RFC 9449）。`POST /token` の Proof の検証と `jti` の再送防止、DPoP トークンの発行（`token_type: DPoP`、`cnf.jkt`）、公開クライアントのリフレッシュトークンの結び付け、任意の `DPoP-Nonce`、認可要求の `dpop_jkt`、Introspection の `token_type: DPoP` と `cnf.jkt`（§4.11）
+- 証明書に結び付いたトークン（RFC 8705 §3）。`cnf.x5t#S256` の発行、公開クライアントのリフレッシュトークンの結び付け、Introspection の `cnf`、DPoP との優先順、`mtls_endpoint_aliases`（§4.13）
 - `POST /revoke`（RFC 7009）
 - リソースサーバーの登録簿（暗号化の鍵）、JWT アクセストークンの暗号化（RFC 9068 §6）、JWT 形式の Introspection 応答の暗号化（RFC 9701 §5）、トークンの長さの上限、Introspection の `jti`（[encryption.md](encryption.md)）
 - DCR と CIMD のクライアントのアクセストークンの形式と署名アルゴリズムを、サーバー設定で選ぶこと
@@ -49,7 +51,6 @@
 - 認可エンドポイントと `/revoke`・`/introspect` で `DPoP` ヘッダーを読まない。RFC 9449 は認可要求に Proof を求めず（`dpop_jkt` で鍵を渡す）、`/revoke` と `/introspect` は Proof で認証しない。`POST /par` は読む（[core の PAR](../core/par.md#par-の-dpop-proof)）
 - DPoP の Proof の署名アルゴリズムは ES256 と RS256 だけである。`komainu-jose` がほかを扱わない
 - `dpop_bound_access_tokens` のクライアントの Proof を `/par` で必須にしない。強制は `/token` で行う
-- ~~相互 TLS による結び付け（RFC 8705、`cnf.x5t#S256`）。#40~~ 解決: 対応した（[証明書に結び付いたアクセストークンの設計書](../changes/mtls-bound-tokens/README.md)）。`token_type` は `Bearer` で、DPoP の Proof があれば Proof を優先する
 - DPoP の Proof の失敗を監査に残さない。メトリクスのエラーコード別の数だけで数える（#221）
 
 ## 3. 構成
@@ -91,7 +92,7 @@ flowchart LR
 - `access_token_audiences` は、`opaque` では 0〜10 件、`jwt` では 1〜10 件である。11 件以上と重複は許さない。
 - `access_token_signing_alg` は `opaque` でも保持し、使わない。ドメインの `SigningAlgorithm` に既定値はなく、呼び出し側が `RS256` を明示する。
 
-全グラント（`authorization_code`、`refresh_token`、`client_credentials`、`jwt-bearer`）が、この形式でアクセストークンを発行する。`token_type` は `Bearer` である（DPoP の Proof があれば `DPoP`。§4.11）。
+全グラント（`authorization_code`、`refresh_token`、`client_credentials`、`jwt-bearer`）が、この形式でアクセストークンを発行する。`token_type` は `Bearer` である（DPoP の Proof があれば `DPoP`。§4.11。証明書に結び付けても `Bearer`。§4.13）。
 
 #### JWT の中身
 
@@ -107,7 +108,7 @@ flowchart LR
 | `client_id` | 発行先のクライアント |
 | `scope` | 空白区切り。空なら省く |
 | `authorization_details` | 発行した要素（RFC 9396）の配列。なければ省く（§4.10） |
-| `cnf` | DPoP トークンのときは `{"jkt": <Proof の鍵のサムプリント>}`（RFC 9449 §6.1。§4.11）、証明書に結び付いたトークンのときは `{"x5t#S256": <葉の証明書の DER の SHA-256>}`（RFC 8705 §3.1。[設計書](../changes/mtls-bound-tokens/README.md)） |
+| `cnf` | DPoP トークンのときは `{"jkt": <Proof の鍵のサムプリント>}`（RFC 9449 §6.1。§4.11）、証明書に結び付いたトークンのときは `{"x5t#S256": <葉の証明書の DER の SHA-256>}`（RFC 8705 §3.1。[§4.13](#413-証明書に結び付いたアクセストークンrfc-8705-3)） |
 
 `client_credentials` の `sub` は `client_id` そのままである。リソースサーバーは `sub == client_id` のとき、利用者のトークンではないと見分けられる。
 
@@ -201,7 +202,7 @@ JWT のハッシュも `access_tokens` に保存するので、`/revoke`、認�
 | `introspection_allowed` | Introspection を許す。既定は `false` | 機密クライアントだけ。public client で `true` にすると `ClientInvariant("introspection_allowed requires a confidential client")` |
 | `introspection_resources` | 呼び出し元のリソースサーバー自身を表す Resource URI | `introspection_allowed` が `true` なら 1〜10 件必須。`false` なら 1 件以上でエラー。重複不可 |
 
-認証は `/token` と同じ仕組み（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、mTLS の `tls_client_auth` と `self_signed_tls_client_auth`）である。`private_key_jwt` の `aud` は、issuer、`{issuer}/token`、`{issuer}/introspect` のどれかを含めばよい（FAPI のクライアントは issuer の文字列だけ。[FAPI モード](../clients/fapi2.md#制約の一覧)）。`{issuer}/revoke` は受け付けない。
+認証は `/token` と同じ仕組み（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、mTLS の `tls_client_auth` と `self_signed_tls_client_auth`）である。`private_key_jwt` の `aud` は、issuer、`{issuer}/token`、`{issuer}/introspect` のどれかを含めばよい（FAPI のクライアントは issuer の文字列だけ。[FAPI モード](../clients/fapi2.md#制約の一覧)。FAPI でないクライアントは、`mtls_base_url` を設定したときの別名の URL も受け付ける。[tokens の別名](../tokens/mtls.md#as-メタデータと別名)）。`{issuer}/revoke` は受け付けない。
 
 `introspection_allowed` を `false` にするとき、登録済みの `introspection_resources` を消すには `--clear-introspection-resources` を同時に指定する。
 
@@ -255,7 +256,9 @@ JWT のハッシュも `access_tokens` に保存するので、`/revoke`、認�
 
 #### 署名アルゴリズム
 
-クライアントごとの `introspection_signed_response_alg`（`RS256` か `ES256`）で署名する。CLI の既定は `ES256` である（既定の `[signing].algorithms` で署名でき、FAPI 2.0 は `RS256` を許さない）。`introspection_allowed` や public client かどうかによらず、どのクライアントにも設定できる。署名が有効なとき、`introspection_allowed` のクライアントのアルゴリズムが `[signing].algorithms` にないと、登録・更新を `AdminError::IntrospectionAlgorithmNotEnabled` で拒否する。署名が無効なとき、`introspection_allowed` でないときは検査しない（[設計書](../changes/introspection-signing-alg/README.md)）。
+クライアントごとの `introspection_signed_response_alg`（`RS256` か `ES256`）で署名する。CLI の既定は `ES256` である（既定の `[signing].algorithms` で署名でき、FAPI 2.0 は `RS256` を許さない）。`introspection_allowed` や public client かどうかによらず、どのクライアントにも設定できる。署名が有効なとき、`introspection_allowed` のクライアントのアルゴリズムが `[signing].algorithms` にないと、登録・更新を `AdminError::IntrospectionAlgorithmNotEnabled` で拒否する。署名が無効なとき、`introspection_allowed` でないときは検査しない（署名が無効なのは、JWT 形式の応答を求める者がいないための意図した設定でありうる）。
+
+更新の検査は、更新後のクライアントに対して行うので、保存済みのずれたクライアントの名前などの無関係な項目を変える更新も拒否する。直すには、同じ更新でアルゴリズムを有効な値にするか、`introspection_allowed` を偽に（`introspection_resources` も空に）する。`introspection_allowed` を偽にするだけでは、`introspection_resources` に `introspection_allowed` が要る不変条件で拒否される。保存済みのクライアントの値は書き換えない。`RS256` で検証しているリソースサーバーを、断りなく壊さないためである。DCR と CIMD のクライアントの値は、クライアントが選べず、`RS256`（FAPI モードのクライアントは `ES256`。[FAPI モード](../clients/fapi2.md#入口ごとの既定値と正規化)）で、これらの経路は `introspection_allowed` が偽なので検査に当たらない。管理者が `update_client` で DCR のクライアントに Introspection を許可したときは、ほかのクライアントと同じ検査が効く（CIMD のクライアントは更新できない）。
 
 #### 応答
 
@@ -328,7 +331,7 @@ JSON の表現は `Introspection` の `Serialize` に置き、JSON 応答と JWT
 
 `clients` の列とマイグレーションは次のとおりである。0007 が `access_token_format`・`access_token_audiences`・`access_token_signing_alg`、0008 が `introspection_allowed`、0009 が `introspection_signed_response_alg`、0010 が `introspection_resources`（と、認可要求・認可コード・同意・グラントの `resources`、`access_tokens.audiences`）である。
 
-DCR と CIMD のクライアントの `introspection_signed_response_alg` は `RS256` に固定である。
+DCR と CIMD のクライアントの `introspection_signed_response_alg` は、クライアントが選べず、`RS256` である。FAPI モードのクライアントは `ES256` である（[FAPI モード](../clients/fapi2.md#入口ごとの既定値と正規化)）。
 
 0010 は、既存のグラント、未使用の認可コード、処理中の認可要求の resource を、クライアントの `access_token_audiences` で埋める。以前のグラントは登録した全 audience 向けだったので、同じ意味になる。これを写さないと、JWT クライアントのリフレッシュが失敗する。同意とアクセストークンには resource を移さない（移すのはグラントなどだけである）。
 
@@ -390,7 +393,7 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 #### Proof の受け付け
 
 - `DPoP` ヘッダーが 0 個なら Proof なしで、Bearer を発行する。2 個以上、または ASCII でない値は、アプリケーションを呼ばずに 400 `invalid_dpop_proof` にする。
-- Proof は `htm` が `POST`、`htu` が issuer から作ったトークンエンドポイントの URL（クエリとフラグメントは比べない）、`iat` が `dpop.iat_leeway_secs`（既定 60 秒、1〜600）の内であることを確かめる。`ath` は求めない。`iat` の確認は 2 段で、クライアントが分かる前は許容幅を `max(dpop.iat_leeway_secs, 10 秒)` にし、クライアント認証の後に認証したクライアントの許容幅で確かめ直す（FAPI モードのクライアントは `dpop.iat_leeway_secs` を 10〜60 秒に収めた値で、Proof の鍵の `alg` が `ES256` かも確かめる。[FAPI モード](../clients/fapi2.md#制約の一覧)）。検証の失敗、確かめ直しの失敗、`jti` が 255 バイトを超える、再送は、どれも 400 `invalid_dpop_proof` である。
+- Proof は `htm` が `POST`、`htu` が issuer から作ったトークンエンドポイントの URL（クエリとフラグメントは比べない。`mtls_base_url` を設定したときは別名の URL も受け付ける。[tokens の別名](../tokens/mtls.md#as-メタデータと別名)）、`iat` が `dpop.iat_leeway_secs`（既定 60 秒、1〜600）の内であることを確かめる。`ath` は求めない。`iat` の確認は 2 段で、クライアントが分かる前は許容幅を `max(dpop.iat_leeway_secs, 10 秒)` にし、クライアント認証の後に認証したクライアントの許容幅で確かめ直す（FAPI モードのクライアントは `dpop.iat_leeway_secs` を 10〜60 秒に収めた値で、Proof の鍵の `alg` が `ES256` かも確かめる。[FAPI モード](../clients/fapi2.md#制約の一覧)）。検証の失敗、確かめ直しの失敗、`jti` が 255 バイトを超える、再送は、どれも 400 `invalid_dpop_proof` である。
 - 順序は、重複パラメータ、グラント種別、Proof の検証、nonce、`jti` の記録、クライアント認証、Proof の許容幅と `alg` の確かめ直し、グラントへの対応、`dpop_bound_access_tokens`、グラントの処理である。
 - `jti` は `used_assertions` に種別 `dpop_proof`、発行者を鍵のサムプリント、期限を `iat` に認証の前の許容幅を足した時刻として記録する。独自の作業単位で記録して確定し、閉じてからクライアント認証の作業単位を開く（1 つの要求が接続を同時に 2 本持たないため）。記録の後に失敗した要求（クライアント認証、グラントの処理）の Proof は、再利用できない。
 - 認証の前に記録するので、認証していない者も、自分の鍵の正しい Proof を作れば行を 1 つ書き込める。これは許す。公開クライアントはそもそも認証がなく、認証の後に回しても防げない。行は期限で切れて、定期削除が消す。要求数の制限は前段（リバースプロキシなど）で行う。
@@ -411,17 +414,21 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
   | `authorization_code`、`pre-authorized_code`、`refresh_token` | Proof あり、クライアントの認証方式が `none` | 新しいリフレッシュトークンを Proof の鍵に結び付ける（RFC 9449 §5）。以前の結び付けは引き継ぐ。以前は結び付けがなくても、Proof 付きで来た公開クライアントのものは結び付ける |
   | `refresh_token` | 機密クライアント | 新しいリフレッシュトークンは結び付けない（クライアント認証がその役を果たす） |
   | `client_credentials`、`jwt-bearer`、拡張グラント | Proof あり | アクセストークンだけを結び付ける |
-  | すべて | Proof なし | Bearer |
+  | すべて | Proof なし | Bearer（証明書に結び付けるときは §4.13） |
 
   鍵が違う要求でコードやトークンを使い切ったりグラントを失効させたりしないよう、照合は使い切る前に行う。結び付いたリフレッシュトークンをローテーションしない扱いは [core §4.7](../core/README.md#47-クライアントクレデンシャルとリフレッシュトークン) が書く。
 - 認可要求の `dpop_jkt`（RFC 9449 §10）で、Proof を示す前に認可コードを鍵に結び付けられる。値は RFC 7638 のサムプリントで、43 文字の base64url（最後の文字の余りのビットは 0）だけを受け付け、形が違えば `invalid_request`（`dpop_jkt is malformed`）でリダイレクトする。重複は拒否する。認可コードに引き継ぎ、同意画面には出さない。認可エンドポイントは `DPoP` ヘッダーを読まない。
 - クライアントが DPoP を必須にする `dpop_bound_access_tokens`（RFC 9449 §5.2）は DCR、CIMD、管理 CLI で設定する（[clients §4.3](../clients/README.md#43-クライアントメタデータの検証)）。AS メタデータは `dpop_signing_alg_values_supported` を常に出す（[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)）。
 - 監査 `token.issued` の detail に、DPoP のときだけ `dpop_jkt` を入れる。
-- Introspection は DPoP トークンに `token_type: DPoP` と `cnf: {"jkt": …}` を足す（JSON と署名付き応答のどちらも。JWT のトークンも DB の値を使う）。Bearer の応答は変えない。同居する RS 向けの `TokenServiceVerifier` も、サムプリントを `cnf.jkt` として `VerifiedToken` に載せる。
+- Introspection は DPoP トークンに `token_type: DPoP` と `cnf: {"jkt": …}` を足す（JSON と署名付き応答のどちらも。JWT のトークンも DB の値を使う）。Bearer の応答は変えない（証明書に結び付いたトークンは `Bearer` と `cnf.x5t#S256`。§4.13）。同居する RS 向けの `TokenServiceVerifier` も、サムプリントを `cnf.jkt` として `VerifiedToken` に載せる。
 
 ### 4.12 JWE による暗号化
 
 リソースサーバー（RS）の登録簿に載せた RS 向けの JWT アクセストークンと、`introspection_encrypted_response_alg` / `enc` を設定したクライアント向けの JWT 形式の Introspection 応答を、JWE で暗号化できる。登録簿、鍵の解決、audience の規則、失敗の扱い、トークンの長さの上限（受け取り側 16384、発行側 15360）、Introspection の `jti` は [encryption.md](encryption.md) が扱う。JWE の形とアルゴリズムは [keys §4.21](../keys/README.md#421-jwe-の暗号化と復号)、RS 側の復号は [resource-server §4.13](../resource-server/README.md#413-暗号化したアクセストークンの復号) にある。
+
+### 4.13 証明書に結び付いたアクセストークン（RFC 8705 §3）
+
+mTLS の認証方式のクライアントと、属性 `tls_client_certificate_bound_access_tokens` が真のクライアントのトークンを、TLS クライアント証明書に結び付けて発行する（`cnf.x5t#S256`、`token_type: Bearer`）。DPoP の Proof があれば Proof を優先する。リフレッシュ、Introspection、登録、メタデータの `mtls_endpoint_aliases` と `[proxy] mtls_base_url` は [mtls.md](mtls.md#振る舞いの決定) が扱う。RS での照合は [resource-server §4.14](../resource-server/README.md#414-証明書に結び付いたアクセストークンmtls) にある。
 
 ## 5. 設計判断の記録
 
@@ -553,7 +560,7 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 
 ### JWT 応答の署名アルゴリズムをクライアントごとに持つ
 
-- 決めたこと: クライアントごとの `introspection_signed_response_alg`（既定 `RS256`）にする。
+- 決めたこと: クライアントごとの `introspection_signed_response_alg` にする。CLI の既定は `ES256` である（次の判断）。DCR と CIMD のクライアントは選べず、`RS256`（FAPI モードのクライアントは `ES256`）である。
 - 理由: RFC 9701 §6 のクライアントメタデータそのもので、`access_token_signing_alg` と同じ形で運用者に分かりやすい。
 - 却下した案: サーバー全体で 1 つにする（`RS256` を選べない場合がある）。`access_token_signing_alg` を流用する（意味が混ざる）。
 - 出どころ: #29（RFC 9701 の PR #65）
@@ -562,8 +569,8 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 
 - 決めたこと: CLI の既定を `ES256` にし、署名が有効なら Introspection クライアントの無効なアルゴリズムを登録・更新で拒否する。
 - 理由: 既定値どうしの不一致で 500 になり、FAPI 2.0 は `RS256` を許さない。
-- 却下した案: 既定を `[signing].algorithms` の先頭にする（設定を変えると新しいクライアントの値が変わる）。警告だけにする（誤設定が残る）。署名が無効でも拒否する（JSON だけの運用に `[signing]` を強いる）。
-- 出どころ: #118
+- 却下した案: 既定を `[signing].algorithms` の先頭にする（設定を変えると新しいクライアントの値が変わる）。警告だけにする（誤設定が残る）。署名が無効でも拒否する（JSON だけの運用に `[signing]` を強いる）。保存済みのクライアントの値を書き換える（`RS256` で検証している RS を断りなく壊す）。
+- 出どころ: #118、#41、PR #271
 
 ### JWT 応答の `aud` を呼び出し元の `client_id` にする
 
@@ -651,7 +658,7 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 
 ### 結び付けをトークンごとの行に持つ
 
-- 決めたこと: サムプリントを、認可要求、認可コード、アクセストークン、リフレッシュトークンの行に持ち、`NULL` を Bearer とする。
+- 決めたこと: サムプリントを、認可要求、認可コード、アクセストークン、リフレッシュトークンの行に持ち、`NULL` を Bearer とする。証明書のサムプリント（`x5t_s256`）は、アクセストークンとリフレッシュトークンの行だけに持つ。
 - 理由: 結び付けはトークンごとに決まる。リフレッシュトークンのローテーションで引き継ぐかどうかも、トークンの行で決められる。
 - 却下した案: グラントに保存する（リフレッシュで鍵を変えられず、機密クライアントの扱いと合わない）。
 - 出どころ: #32、PR #177
@@ -662,6 +669,10 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 - 理由: RFC 9449 §5 が、公開クライアントのリフレッシュトークンを結び付けることを求める。機密クライアントはクライアント認証で守られる。
 - 出どころ: #32、PR #177
 
+### 証明書に結び付いたトークンの判断の記録
+
+DPoP と証明書の両方がある要求の扱い、証明書がない要求の `invalid_request`、機密クライアントのリフレッシュトークン、リフレッシュでの証明書の照合、`mtls_endpoint_aliases` を設定したときだけ出すこと、CIMD での扱いは、[mtls.md の設計判断の記録](mtls.md#設計判断の記録)にある。出どころ: #40、PR #285
+
 ### アクセストークンと Introspection 応答の暗号化の判断
 
 RS の鍵を DB の登録簿に持つこと、暗号化する RS を含む audience を 1 件に限ること、暗号化の失敗でトークンを発行しないこと、暗号化の鍵のキャッシュを署名の検証用と分けること、トークンの長さの上限、`jti` の保存、Introspection 応答の暗号化の設定を管理者だけにすること、その失敗を監査に残さないことは、[encryption.md の設計判断の記録](encryption.md#設計判断の記録)にある。出どころ: #145、PR #186
@@ -671,7 +682,6 @@ RS の鍵を DB の登録簿に持つこと、暗号化する RS を含む audie
 | 内容 | Issue |
 |---|---|
 | Introspection 応答の `scope` を、呼び出し元の resource に関係するものだけに絞る（RFC 9701 §5 の SHOULD）。scope と resource の対応表の仕組みを決める | #67 |
-| ~~既定の設定（`[signing].algorithms` が `["ES256"]`、クライアントの `introspection_signed_response_alg` が `RS256`）で、JWT 形式の Introspection 応答が 500 になる。既定値をそろえるか、登録・更新・起動で弾くかを決める~~ 解決: 既定を `ES256` にし、登録・更新で拒否する（[設計書](../changes/introspection-signing-alg/README.md)） | #118 |
 | `ResourceUri` が scheme と host の大文字を別の値として扱う。canonical URI の大文字を受け入れるかを決める | #104 |
 | `AdminError::AccessTokenAlgorithmNotEnabled` の doc コメントを、実際の判定（`Dependencies::signing_keys`）に合わせる | #119 |
 | `AuditKind` と `RevocationReason` を `#[non_exhaustive]` にするかを、0.1.0 の前に決める | #92 |
@@ -680,4 +690,5 @@ RS の鍵を DB の登録簿に持つこと、暗号化する RS を含む audie
 | ~~JWT アクセストークンと JWT 形式の Introspection 応答の暗号化に対応するかを決める~~ 解決: 対応した（[encryption.md](encryption.md)） | #145 |
 | JWT アクセストークンの `authorization_details` を、トークンの audience に関係する要素だけに絞る（RFC 9396 §9.1 の RECOMMENDED）。`locations` のない要素の扱いも決める | #171 |
 | DPoP の Proof の失敗（`invalid_dpop_proof`、`use_dpop_nonce`）を監査に残すかを決める。今はメトリクスのエラーコード別の数だけを残す。PKCE の失敗（#97）、`/par` の失敗（#219）と合わせて考える | #221 |
-| ~~相互 TLS による結び付け（RFC 8705）。`cnf.x5t#S256` は値として読むだけで、証明書との照合はしない~~ 解決: AS が結び付けて発行し、`komainu-resource-server`（feature `mtls`）が `Client-Cert` と照合する（[設計書](../changes/mtls-bound-tokens/README.md)） | #40 |
+| Introspection 応答とアクセストークンの署名に `PS256` と `EdDSA` を足すかを決める。FAPI 2.0 Security Profile §5.4.1 が認めるが、`komainu-jose` は `RS256` と `ES256` だけを持つ（[clients §6](../clients/README.md#6-未対応と今後)） | 起票予定: C-clients-2 |
+| mTLS で結び付けるクライアント証明書の鍵に、RSA 2048〜4096 ビットと P-256 以外を使えるようにするかを決める。AS はそれ以外の鍵の証明書を「証明書なし」として扱う（[mtls.md](mtls.md#やらないこと)） | 起票予定: C-keys-1 |
