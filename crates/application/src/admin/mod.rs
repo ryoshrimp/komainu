@@ -225,6 +225,26 @@ impl AdminService {
         }
     }
 
+    /// Collects `pick(client)` for every client where it returns `Some`. Pages through
+    /// `clients().list` 1000 at a time, in client id order.
+    async fn scan_clients<T>(
+        &self,
+        mut pick: impl FnMut(&Client) -> Option<T>,
+    ) -> Result<Vec<T>, AdminError> {
+        let mut uow = self.deps.store.begin().await?;
+        let mut found = Vec::new();
+        let mut after = None;
+        loop {
+            let page = ListPage { after, limit: 1000 };
+            let clients = uow.clients().list(&page).await?;
+            found.extend(clients.iter().filter_map(&mut pick));
+            match clients.last() {
+                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
+                _ => return Ok(found),
+            }
+        }
+    }
+
     /// Jwt-format clients whose `access_token_signing_alg` is not enabled by
     /// `Dependencies::signing_keys` (all jwt-format clients when it is `None`).
     /// Pages through `clients().list` 1000 at a time, in client id order.
@@ -232,23 +252,11 @@ impl AdminService {
         &self,
         _ctx: &RequestContext,
     ) -> Result<Vec<(ClientId, SigningAlgorithm)>, AdminError> {
-        let mut uow = self.deps.store.begin().await?;
-        let mut found = Vec::new();
-        let mut after = None;
-        loop {
-            let page = ListPage { after, limit: 1000 };
-            let clients = uow.clients().list(&page).await?;
-            found.extend(
-                clients
-                    .iter()
-                    .filter(|c| !self.access_token_alg_enabled(c))
-                    .map(|c| (c.id().clone(), c.access_token_signing_alg())),
-            );
-            match clients.last() {
-                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
-                _ => return Ok(found),
-            }
-        }
+        self.scan_clients(|c| {
+            (!self.access_token_alg_enabled(c))
+                .then(|| (c.id().clone(), c.access_token_signing_alg()))
+        })
+        .await
     }
 
     /// Whether the client's JWT introspection responses can be signed: true when signing is
@@ -290,30 +298,16 @@ impl AdminService {
         &self,
         _ctx: &RequestContext,
     ) -> Result<Vec<(ClientId, SigningAlgorithm)>, AdminError> {
-        let mut uow = self.deps.store.begin().await?;
-        let mut found = Vec::new();
-        let mut after = None;
-        loop {
-            let page = ListPage { after, limit: 1000 };
-            let clients = uow.clients().list(&page).await?;
-            found.extend(
-                clients
-                    .iter()
-                    .filter(|c| {
-                        c.declares_signed_response()
-                            && self.deps.signing_keys.as_ref().is_none_or(|s| {
-                                !s.config()
-                                    .algorithms()
-                                    .contains(&c.authorization_signed_response_alg())
-                            })
-                    })
-                    .map(|c| (c.id().clone(), c.authorization_signed_response_alg())),
-            );
-            match clients.last() {
-                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
-                _ => return Ok(found),
-            }
-        }
+        self.scan_clients(|c| {
+            (c.declares_signed_response()
+                && self.deps.signing_keys.as_ref().is_none_or(|s| {
+                    !s.config()
+                        .algorithms()
+                        .contains(&c.authorization_signed_response_alg())
+                }))
+            .then(|| (c.id().clone(), c.authorization_signed_response_alg()))
+        })
+        .await
     }
 
     /// Introspection clients (`introspection_allowed`) whose
@@ -327,23 +321,11 @@ impl AdminService {
         if self.deps.signing_keys.is_none() {
             return Ok(Vec::new());
         }
-        let mut uow = self.deps.store.begin().await?;
-        let mut found = Vec::new();
-        let mut after = None;
-        loop {
-            let page = ListPage { after, limit: 1000 };
-            let clients = uow.clients().list(&page).await?;
-            found.extend(
-                clients
-                    .iter()
-                    .filter(|c| !self.introspection_alg_enabled(c))
-                    .map(|c| (c.id().clone(), c.introspection_signed_response_alg())),
-            );
-            match clients.last() {
-                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
-                _ => return Ok(found),
-            }
-        }
+        self.scan_clients(|c| {
+            (!self.introspection_alg_enabled(c))
+                .then(|| (c.id().clone(), c.introspection_signed_response_alg()))
+        })
+        .await
     }
 
     /// Introspection clients (`introspection_allowed`) whose
@@ -354,23 +336,11 @@ impl AdminService {
         &self,
         _ctx: &RequestContext,
     ) -> Result<Vec<ClientId>, AdminError> {
-        let mut uow = self.deps.store.begin().await?;
-        let mut found = Vec::new();
-        let mut after = None;
-        loop {
-            let page = ListPage { after, limit: 1000 };
-            let clients = uow.clients().list(&page).await?;
-            found.extend(
-                clients
-                    .iter()
-                    .filter(|c| c.introspection_allowed() && c.introspection_resources().is_empty())
-                    .map(|c| c.id().clone()),
-            );
-            match clients.last() {
-                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
-                _ => return Ok(found),
-            }
-        }
+        self.scan_clients(|c| {
+            (c.introspection_allowed() && c.introspection_resources().is_empty())
+                .then(|| c.id().clone())
+        })
+        .await
     }
 
     /// Loads the client for update. A deleted client is [`AdminError::ClientDeleted`].

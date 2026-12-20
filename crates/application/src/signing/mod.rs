@@ -4,6 +4,7 @@ mod cache;
 mod cached;
 mod config;
 mod error;
+mod prepared;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -23,6 +24,7 @@ use self::cache::{Cached, KeyCache};
 pub use self::cached::CachedJwtSigner;
 pub use self::config::{SigningConfig, SigningConfigError};
 pub use self::error::SigningKeyError;
+pub(crate) use self::prepared::{PreparedSigners, SignerUnavailable};
 use crate::audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 use crate::context::RequestContext;
 use crate::ids::new_uuid_v7;

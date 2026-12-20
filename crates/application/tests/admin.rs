@@ -1201,6 +1201,37 @@ fn store_introspection_clients(fx: &Fixture, specs: &[(&str, SigningAlgorithm, b
 }
 
 #[test]
+fn client_scans_read_every_page_of_a_thousand() {
+    let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
+    let ids: Vec<String> = (0..1001).map(|i| format!("c-{i:04}")).collect();
+    // The first id (page 1) and the last one (the only one on page 2) have a disabled algorithm.
+    let specs: Vec<(&str, SigningAlgorithm, bool)> = ids
+        .iter()
+        .map(|id| {
+            let alg = if id == "c-0000" || id == "c-1000" {
+                SigningAlgorithm::Rs256
+            } else {
+                SigningAlgorithm::Es256
+            };
+            (id.as_str(), alg, true)
+        })
+        .collect();
+    store_introspection_clients(&fx, &specs);
+    let found = block_on(fx.admin.introspection_clients_with_disabled_alg(&ctx())).unwrap();
+    let found: Vec<_> = found
+        .into_iter()
+        .map(|(id, alg)| (id.as_inner().to_string(), alg))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("c-0000".to_owned(), SigningAlgorithm::Rs256),
+            ("c-1000".to_owned(), SigningAlgorithm::Rs256),
+        ]
+    );
+}
+
+#[test]
 fn introspection_client_with_a_disabled_algorithm_is_rejected_at_registration() {
     let fx = signing_fixture(vec![SigningAlgorithm::Es256]);
     let before = fx.env.store.audit_events().len();

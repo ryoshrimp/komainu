@@ -204,6 +204,17 @@ pub fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// The rest of the first line of `out` that starts with `<name>: `.
+///
+/// # Panics
+/// With `out` in the message when there is no such line.
+pub fn field(out: &str, name: &str) -> String {
+    out.lines()
+        .find_map(|l| l.strip_prefix(&format!("{name}: ")))
+        .unwrap_or_else(|| panic!("no {name} in {out}"))
+        .to_owned()
+}
+
 /// Adds `[proxy]` with `client_cert = true` and `[oauth]` with the trust anchors of
 /// `tls_client_auth` to a configuration file that has neither section.
 pub fn append_mtls(config: &std::path::Path) {

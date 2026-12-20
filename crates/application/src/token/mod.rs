@@ -52,7 +52,7 @@ use crate::port::{
     AuthorizationDetailStage, AuthorizationDetailsPolicy, RecordOutcome, StoreError, UnitOfWork,
     UsedAssertion,
 };
-use crate::signing::{SigningKeyError, SigningKeyService};
+use crate::signing::{PreparedSigners, SigningKeyError, SigningKeyService};
 use crate::support::{
     AuditEventExt, append_all, audit_event, code_events, details_types, grant_events,
     pre_authorized_code_events, refresh_events, truncate_chars,
@@ -62,8 +62,8 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 
 use access_jwt::{
-    ACCESS_TOKEN_TYP, AccessTokenClaims, AccessTokenSigners, IssueAt, MAX_ISSUED_ACCESS_TOKEN_LEN,
-    SenderBinding, within_issue_limit,
+    ACCESS_TOKEN_TYP, AccessTokenClaims, IssueAt, MAX_ISSUED_ACCESS_TOKEN_LEN, SenderBinding,
+    signer_message, within_issue_limit,
 };
 use auth::presented_method;
 pub(crate) use auth::{AuthMethodRegistry, AuthenticatedClient};
@@ -436,7 +436,7 @@ impl TokenService {
             .await?;
         // Keys are taken out before the unit of work opens: `SigningKeyService` may need its own
         // connection to reload them.
-        let signers = AccessTokenSigners::prepare(self.deps.signing_keys.as_deref()).await;
+        let signers = PreparedSigners::prepare(self.deps.signing_keys.as_deref()).await;
         let AuthenticatedClient {
             mut uow,
             client,
@@ -1316,7 +1316,7 @@ impl TokenService {
         uow: &mut dyn UnitOfWork,
         client: &Client,
         request: &TokenRequest,
-        signers: &AccessTokenSigners,
+        signers: &PreparedSigners,
         binding: SenderBinding<'_>,
         instance_key: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
@@ -1428,7 +1428,7 @@ impl TokenService {
         uow: &mut dyn UnitOfWork,
         client: &Client,
         request: &TokenRequest,
-        signers: &AccessTokenSigners,
+        signers: &PreparedSigners,
         binding: SenderBinding<'_>,
         instance_key: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
@@ -1568,7 +1568,7 @@ impl TokenService {
         uow: &mut dyn UnitOfWork,
         client: &Client,
         request: &TokenRequest,
-        signers: &AccessTokenSigners,
+        signers: &PreparedSigners,
         binding: SenderBinding<'_>,
         instance_key: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
@@ -1637,7 +1637,7 @@ impl TokenService {
         uow: &mut dyn UnitOfWork,
         client: &Client,
         request: &TokenRequest,
-        signers: &AccessTokenSigners,
+        signers: &PreparedSigners,
         binding: SenderBinding<'_>,
         instance_key: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
@@ -1828,7 +1828,7 @@ impl TokenService {
         uow: &mut dyn UnitOfWork,
         client: &Client,
         request: &TokenRequest,
-        signers: &AccessTokenSigners,
+        signers: &PreparedSigners,
         binding: SenderBinding<'_>,
         instance_key: Option<&Jkt>,
     ) -> Result<Step, TokenError> {
@@ -2154,7 +2154,7 @@ impl TokenService {
         let key = at
             .signers
             .get(client.access_token_signing_alg())
-            .map_err(|m| TokenError::Server(StoreError::Other(m)))?;
+            .map_err(|u| TokenError::Server(StoreError::Other(signer_message(u))))?;
         let jwt =
             SigningKeyService::encode_jwt(key, &claims, Some(ACCESS_TOKEN_TYP)).map_err(|e| {
                 TokenError::Server(StoreError::Other(format!(

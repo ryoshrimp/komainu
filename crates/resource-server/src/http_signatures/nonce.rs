@@ -1,13 +1,9 @@
 //! Remembering the `nonce` of accepted signatures.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
-
 use time::OffsetDateTime;
 
 use crate::BoxFuture;
-
-const DEFAULT_CACHE_LIMIT: usize = 100_000;
+use crate::replay::{DEFAULT_CACHE_LIMIT, ReplayStore};
 
 /// Remembers the `nonce` of accepted request signatures.
 pub trait SignatureNonceCache: Send + Sync + 'static {
@@ -26,14 +22,8 @@ pub trait SignatureNonceCache: Send + Sync + 'static {
 /// `InMemoryDpopReplayCache` (expired entries are dropped first; a full cache fails).
 #[derive(Debug)]
 pub struct InMemorySignatureNonceCache {
-    entries: Mutex<HashMap<(String, String), OffsetDateTime>>,
-    limit: usize,
+    store: ReplayStore,
 }
-
-/// The cache is full of entries that have not expired.
-#[derive(Debug, thiserror::Error)]
-#[error("signature nonce cache is full")]
-struct CacheFull;
 
 impl InMemorySignatureNonceCache {
     /// A cache of up to 100 000 entries.
@@ -44,33 +34,8 @@ impl InMemorySignatureNonceCache {
     /// A cache of up to `limit` entries.
     pub fn with_capacity_limit(limit: usize) -> Self {
         Self {
-            entries: Mutex::new(HashMap::new()),
-            limit,
+            store: ReplayStore::new(limit, "signature nonce cache is full"),
         }
-    }
-
-    fn record(
-        &self,
-        now: OffsetDateTime,
-        client_id: &str,
-        nonce: &str,
-        expires_at: OffsetDateTime,
-    ) -> Result<bool, CacheFull> {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        entries.retain(|_, expiry| *expiry > now);
-        if expires_at <= now {
-            // It can no longer pass the `created` check, but it was used: answer as for a replay.
-            return Ok(false);
-        }
-        let key = (client_id.to_owned(), nonce.to_owned());
-        if entries.contains_key(&key) {
-            return Ok(false);
-        }
-        if entries.len() >= self.limit {
-            return Err(CacheFull);
-        }
-        entries.insert(key, expires_at);
-        Ok(true)
     }
 }
 
@@ -88,7 +53,8 @@ impl SignatureNonceCache for InMemorySignatureNonceCache {
         expires_at: OffsetDateTime,
     ) -> BoxFuture<'a, Result<bool, Box<dyn std::error::Error + Send + Sync>>> {
         Box::pin(async move {
-            self.record(OffsetDateTime::now_utc(), client_id, nonce, expires_at)
+            self.store
+                .record(OffsetDateTime::now_utc(), client_id, nonce, expires_at)
                 .map_err(Into::into)
         })
     }
@@ -98,41 +64,19 @@ impl SignatureNonceCache for InMemorySignatureNonceCache {
 mod tests {
     use super::*;
 
-    fn at(secs: i64) -> OffsetDateTime {
-        OffsetDateTime::from_unix_timestamp(1_800_000_000 + secs).unwrap()
-    }
-
-    #[test]
-    fn records_once_per_client_and_nonce() {
-        let c = InMemorySignatureNonceCache::new();
-        assert!(c.record(at(0), "a", "n", at(10)).unwrap());
-        assert!(!c.record(at(1), "a", "n", at(10)).unwrap());
-        assert!(c.record(at(1), "b", "n", at(10)).unwrap());
-        assert!(c.record(at(1), "a", "m", at(10)).unwrap());
-    }
-
-    #[test]
-    fn the_end_of_the_created_window_is_recorded() {
-        // `created` = now - 60 s gives `expires_at` = now + 1 s.
-        let c = InMemorySignatureNonceCache::new();
-        assert!(c.record(at(60), "a", "n", at(61)).unwrap());
-        assert!(!c.record(at(60), "a", "n", at(61)).unwrap());
-    }
-
-    #[test]
-    fn expired_entries_are_dropped_and_past_expiry_is_a_replay() {
-        let c = InMemorySignatureNonceCache::with_capacity_limit(1);
-        assert!(c.record(at(0), "a", "n", at(10)).unwrap());
-        assert!(c.record(at(0), "a", "m", at(10)).is_err());
-        assert!(c.record(at(10), "a", "m", at(20)).unwrap());
-        assert!(!c.record(at(10), "a", "x", at(10)).unwrap());
-    }
-
     #[tokio::test]
     async fn trait_use() {
         let c = InMemorySignatureNonceCache::default();
         let exp = OffsetDateTime::now_utc() + time::Duration::minutes(1);
         assert!(c.check_and_record("a", "n", exp).await.unwrap());
         assert!(!c.check_and_record("a", "n", exp).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn trait_reports_a_full_cache() {
+        let c = InMemorySignatureNonceCache::with_capacity_limit(0);
+        let exp = OffsetDateTime::now_utc() + time::Duration::minutes(1);
+        let err = c.check_and_record("a", "n", exp).await.unwrap_err();
+        assert_eq!(err.to_string(), "signature nonce cache is full");
     }
 }

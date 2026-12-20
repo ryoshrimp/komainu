@@ -1,8 +1,7 @@
 //! DPoP (RFC 9449) at the resource server: the mode, the settings and the replay cache.
 
-use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use time::OffsetDateTime;
@@ -10,9 +9,9 @@ use url::Url;
 
 use crate::BoxFuture;
 use crate::challenge::origin_problem;
+use crate::replay::{DEFAULT_CACHE_LIMIT, ReplayStore};
 
 const DEFAULT_IAT_LEEWAY: Duration = Duration::from_secs(60);
-const DEFAULT_CACHE_LIMIT: usize = 100_000;
 
 /// How a [`BearerLayer`](crate::BearerLayer) treats DPoP-bound access tokens (RFC 9449).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -181,14 +180,8 @@ pub trait DpopReplayCache: Send + Sync + 'static {
 /// be replayed.
 #[derive(Debug)]
 pub struct InMemoryDpopReplayCache {
-    entries: Mutex<HashMap<(String, String), OffsetDateTime>>,
-    limit: usize,
+    store: ReplayStore,
 }
-
-/// The cache is full of entries that have not expired.
-#[derive(Debug, thiserror::Error)]
-#[error("DPoP replay cache is full")]
-struct CacheFull;
 
 impl InMemoryDpopReplayCache {
     /// A cache of up to 100 000 entries.
@@ -199,34 +192,8 @@ impl InMemoryDpopReplayCache {
     /// A cache of up to `limit` entries.
     pub fn with_capacity_limit(limit: usize) -> Self {
         Self {
-            entries: Mutex::new(HashMap::new()),
-            limit,
+            store: ReplayStore::new(limit, "DPoP replay cache is full"),
         }
-    }
-
-    fn record(
-        &self,
-        now: OffsetDateTime,
-        jkt: &str,
-        jti: &str,
-        expires_at: OffsetDateTime,
-    ) -> Result<bool, CacheFull> {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        entries.retain(|_, expiry| *expiry > now);
-        if expires_at <= now {
-            // The proof can no longer pass the `iat` check, so it cannot be replayed, but it was
-            // used: answer as for a replay (see `DpopReplayCache`).
-            return Ok(false);
-        }
-        let key = (jkt.to_owned(), jti.to_owned());
-        if entries.contains_key(&key) {
-            return Ok(false);
-        }
-        if entries.len() >= self.limit {
-            return Err(CacheFull);
-        }
-        entries.insert(key, expires_at);
-        Ok(true)
     }
 }
 
@@ -244,7 +211,8 @@ impl DpopReplayCache for InMemoryDpopReplayCache {
         expires_at: OffsetDateTime,
     ) -> BoxFuture<'a, Result<bool, Box<dyn std::error::Error + Send + Sync>>> {
         Box::pin(async move {
-            self.record(OffsetDateTime::now_utc(), jkt, jti, expires_at)
+            self.store
+                .record(OffsetDateTime::now_utc(), jkt, jti, expires_at)
                 .map_err(Into::into)
         })
     }
@@ -253,10 +221,6 @@ impl DpopReplayCache for InMemoryDpopReplayCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn at(secs: i64) -> OffsetDateTime {
-        OffsetDateTime::from_unix_timestamp(1_800_000_000 + secs).unwrap()
-    }
 
     fn cache() -> Arc<InMemoryDpopReplayCache> {
         Arc::new(InMemoryDpopReplayCache::new())
@@ -333,46 +297,6 @@ mod tests {
         assert!(text.contains("Allowed") && text.contains("https://api.example/"));
     }
 
-    #[test]
-    fn records_once_per_jkt_and_jti() {
-        let c = InMemoryDpopReplayCache::new();
-        assert!(c.record(at(0), "k1", "j1", at(60)).unwrap());
-        assert!(!c.record(at(1), "k1", "j1", at(61)).unwrap());
-        assert!(c.record(at(1), "k1", "j2", at(61)).unwrap());
-        assert!(c.record(at(1), "k2", "j1", at(61)).unwrap());
-    }
-
-    #[test]
-    fn expired_entries_are_swept() {
-        let c = InMemoryDpopReplayCache::with_capacity_limit(2);
-        assert!(c.record(at(0), "k", "a", at(10)).unwrap());
-        assert!(c.record(at(0), "k", "b", at(20)).unwrap());
-        assert!(c.record(at(5), "k", "c", at(30)).is_err());
-        // "a" expired at 10, which frees one slot; "b" is still there.
-        assert!(c.record(at(10), "k", "c", at(40)).unwrap());
-        assert!(!c.record(at(10), "k", "b", at(40)).unwrap());
-        // After its expiry an entry can be recorded again.
-        assert!(c.record(at(20), "k", "b", at(50)).unwrap());
-        assert_eq!(c.entries.lock().unwrap().len(), 2);
-    }
-
-    #[test]
-    fn an_expired_expires_at_is_not_recorded() {
-        let c = InMemoryDpopReplayCache::with_capacity_limit(1);
-        assert!(!c.record(at(10), "k", "a", at(10)).unwrap());
-        assert!(!c.record(at(10), "k", "a", at(5)).unwrap());
-        assert!(c.entries.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn full_cache_refuses_and_keeps_the_entries() {
-        let c = InMemoryDpopReplayCache::with_capacity_limit(1);
-        assert!(c.record(at(0), "k", "a", at(60)).unwrap());
-        assert!(c.record(at(1), "k", "b", at(61)).is_err());
-        // The live entry was not evicted, so its replay is still refused.
-        assert!(!c.record(at(1), "k", "a", at(61)).unwrap());
-    }
-
     #[tokio::test]
     async fn trait_uses_the_current_time() {
         let c = cache();
@@ -384,5 +308,13 @@ mod tests {
         let past = OffsetDateTime::now_utc() - time::Duration::seconds(1);
         assert!(!c.check_and_record("k", "late", past).await.unwrap());
         assert!(c.check_and_record("k", "late", live).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn trait_reports_a_full_cache() {
+        let c = InMemoryDpopReplayCache::with_capacity_limit(0);
+        let live = OffsetDateTime::now_utc() + time::Duration::seconds(60);
+        let err = c.check_and_record("k", "j", live).await.unwrap_err();
+        assert_eq!(err.to_string(), "DPoP replay cache is full");
     }
 }

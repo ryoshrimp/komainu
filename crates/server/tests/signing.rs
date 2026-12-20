@@ -170,12 +170,7 @@ async fn serve_warns_about_jwt_clients_with_a_disabled_algorithm_and_starts() {
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let stdout = common::stdout(&output);
-    let id = stdout
-        .lines()
-        .find_map(|l| l.strip_prefix("client_id: "))
-        .expect("client_id")
-        .trim()
-        .to_owned();
+    let id = common::field(&stdout, "client_id");
 
     std::fs::write(&config, with("RS256")).unwrap();
     let mut child = common::ServeProcess::spawn(&config, listeners);
@@ -225,12 +220,7 @@ async fn client_create_and_update_reject_a_disabled_introspection_algorithm() {
 
     let output = common::run(&config, &INTROSPECTION_CLIENT, None);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let id = common::stdout(&output)
-        .lines()
-        .find_map(|l| l.strip_prefix("client_id: "))
-        .expect("client_id")
-        .trim()
-        .to_owned();
+    let id = common::field(&common::stdout(&output), "client_id");
     let output = common::run(
         &config,
         &[
@@ -260,12 +250,7 @@ const JWT_CLIENT: [&str; 7] = [
 ];
 
 fn created_id(output: &std::process::Output) -> String {
-    common::stdout(output)
-        .lines()
-        .find_map(|l| l.strip_prefix("client_id: "))
-        .expect("client_id")
-        .trim()
-        .to_owned()
+    common::field(&common::stdout(output), "client_id")
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -370,12 +355,7 @@ async fn serve_warns_about_introspection_clients_with_a_disabled_algorithm_and_s
     std::fs::write(&config, with("ES256")).unwrap();
     let output = common::run(&config, &INTROSPECTION_CLIENT, None);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let id = common::stdout(&output)
-        .lines()
-        .find_map(|l| l.strip_prefix("client_id: "))
-        .expect("client_id")
-        .trim()
-        .to_owned();
+    let id = common::field(&common::stdout(&output), "client_id");
 
     std::fs::write(&config, with("RS256")).unwrap();
     let mut child = common::ServeProcess::spawn(&config, listeners);

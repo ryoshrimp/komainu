@@ -23,6 +23,8 @@ mod mtls;
     feature = "http-signatures"
 ))]
 mod remote;
+#[cfg(any(feature = "dpop", feature = "http-signatures"))]
+mod replay;
 #[cfg(any(feature = "jwt", feature = "introspection"))]
 mod scope;
 #[cfg(any(feature = "jwt", feature = "introspection"))]

@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 use time::OffsetDateTime;
 
+use super::access_jwt::SenderBinding;
 use super::extension::PresentedClientCredentials;
 use crate::support::{collect_params, collect_repeated};
 
@@ -381,10 +382,13 @@ impl Serialize for Introspection {
                 &token.authorization_details.to_json(),
             )?;
         }
-        if let Some(jkt) = &token.dpop_jkt {
-            map.serialize_entry("cnf", &serde_json::json!({ "jkt": jkt.as_str() }))?;
-        } else if let Some(x5t) = &token.x5t_s256 {
-            map.serialize_entry("cnf", &serde_json::json!({ "x5t#S256": x5t.as_str() }))?;
+        let binding = match (&token.dpop_jkt, &token.x5t_s256) {
+            (Some(jkt), _) => SenderBinding::Dpop(jkt),
+            (None, Some(x5t)) => SenderBinding::Certificate(x5t),
+            (None, None) => SenderBinding::None,
+        };
+        if let Some(cnf) = binding.confirmation() {
+            map.serialize_entry("cnf", &cnf)?;
         }
         map.end()
     }

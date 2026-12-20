@@ -21,7 +21,7 @@ pub use params::AuthorizeParams;
 pub use pushed::{
     PushedAuthorizationError, PushedAuthorizationResponse, PushedAuthorizationService,
 };
-use response::{ResponseSigners, ResponseTarget, location};
+use response::{ResponseTarget, location};
 use validate::{Rejection, RequestEntry, RequestInvalid, ValidatedRequest, validate_request};
 
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
@@ -30,6 +30,7 @@ use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
 use crate::port::{AuthenticationOutcome, LoginCredentials, StoreError, UnitOfWork};
+use crate::signing::PreparedSigners;
 use crate::support::{
     AuditEventExt, append_all, audit_event, code_events, consent_events, request_events,
     truncate_chars,
@@ -237,7 +238,7 @@ impl AuthorizationService {
     ) -> Result<StartResult, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
-        let signers = ResponseSigners::prepare(deps.signing_keys.as_deref()).await;
+        let signers = PreparedSigners::prepare(deps.signing_keys.as_deref()).await;
 
         // A: the stored parameters of a pushed request (RFC 9126) replace the query.
         let pushed_params;
@@ -442,7 +443,7 @@ impl AuthorizationService {
         signed_response: bool,
         rejection: Rejection,
         session: Option<&OpaqueToken>,
-        signers: &ResponseSigners,
+        signers: &PreparedSigners,
     ) -> Result<StartResult, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
@@ -638,7 +639,7 @@ impl AuthorizationService {
         session: Option<&OpaqueToken>,
     ) -> Result<AuthorizeOutcome, AuthorizeError> {
         let now = self.deps.clock.now();
-        let signers = ResponseSigners::prepare(self.deps.signing_keys.as_deref()).await;
+        let signers = PreparedSigners::prepare(self.deps.signing_keys.as_deref()).await;
         let mut uow = self.deps.store.begin().await?;
         let (request, client) = match self.load_pending(uow.as_mut(), request_id, now).await {
             Ok(found) => found,
@@ -691,7 +692,7 @@ impl AuthorizationService {
         session: Option<&OpaqueToken>,
     ) -> Result<AuthorizeOutcome, AuthorizeError> {
         let now = self.deps.clock.now();
-        let signers = ResponseSigners::prepare(self.deps.signing_keys.as_deref()).await;
+        let signers = PreparedSigners::prepare(self.deps.signing_keys.as_deref()).await;
         let mut uow = self.deps.store.begin().await?;
         // Intentionally no dynamic-client check: an admin client's deferred error is redirected
         // by `resume` anyway.
@@ -722,7 +723,7 @@ impl AuthorizationService {
     /// The `Location` of a deferred error. No store access.
     fn deferred_location(
         &self,
-        signers: &ResponseSigners,
+        signers: &PreparedSigners,
         deferred: &DeferredAuthorizationError,
         client: &Client,
         now: OffsetDateTime,
@@ -756,7 +757,7 @@ impl AuthorizationService {
     ) -> Result<String, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
-        let signers = ResponseSigners::prepare(deps.signing_keys.as_deref()).await;
+        let signers = PreparedSigners::prepare(deps.signing_keys.as_deref()).await;
         let mut uow = deps.store.begin().await?;
         let (mut request, client) = self.load_pending(uow.as_mut(), request_id, now).await?;
         if !request.verify_csrf(csrf) {
@@ -926,7 +927,7 @@ impl AuthorizationService {
     /// Issues a code for an approved request and builds the redirect URI carrying it.
     fn issue_code(
         &self,
-        signers: &ResponseSigners,
+        signers: &PreparedSigners,
         client: &Client,
         request: &AuthorizationRequest,
         now: OffsetDateTime,
@@ -969,7 +970,7 @@ impl AuthorizationService {
         mut request: AuthorizationRequest,
         subject: Option<Subject>,
         is_new: bool,
-        signers: &ResponseSigners,
+        signers: &PreparedSigners,
     ) -> Result<AuthorizeOutcome, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
