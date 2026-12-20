@@ -1,6 +1,6 @@
 # ライブラリ facade の設計
 
-- 最終更新: 2026-12-08
+- 最終更新: 2026-12-20
 - 関連仕様: [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）
 - 関連 crate: `komainu`、`komainu-http`、`komainu-application`、`komainu-testkit`、`komainu-adapter-std`、`komainu-adapter-postgres`、`komainu-adapter-reqwest`、`komainu-vc-postgres`、`komainu-vc-http`、`komainu-vci`、`komainu-status-list`、`komainu-resource-server`、`komainu-server`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)、[resource-server](../resource-server/README.md)、[credential-issuer](../credential-issuer/README.md)、[credential-formats](../credential-formats/README.md)
@@ -44,6 +44,7 @@ komainu を crates.io に公開し、利用者が自分のバイナリ crate で
 - `Clock` trait の統合。`komainu-application`、`komainu-resource-server`、`komainu-status-list`、`komainu-vci` は別々の `Clock` を持つ。扱う時刻の意味と、依存させたくない向きが crate ごとに違うためである（→ [credential-issuer の「時刻の源を `komainu-vci` 自前の `Clock` にする」](../credential-issuer/crates.md#時刻の源を-komainu-vci-自前の-clock-にする)）
 - `pg-tests` feature の廃止。公開する crate にも残す。CI と開発の手順がこの名前を使っているためである
 - 互換のための別名（旧 feature 名、旧 crate のパスの再エクスポート）。0.1.0-alpha のため設けない
+- `DpopReplayCache` と `SignatureNonceCache`（公開の trait）の統合。理由は [同じ処理は 1 つにし、公開の trait は統合しない](#同じ処理は-1-つにし公開の-trait-は統合しない)にある
 - AS 側のアダプター crate の改名。名前は [adapter の feature 名と crate 名は実装の技術名にする](#adapter-の-feature-名と-crate-名は実装の技術名にする)の規則による
 - マイグレーションの履歴の表の名前と SQL を変えること（→ [credential-issuer の「マイグレーションの履歴を変えない」](../credential-issuer/crates.md#マイグレーションの履歴を変えない)）
 
@@ -66,10 +67,10 @@ komainu を crates.io に公開し、利用者が自分のバイナリ crate で
 | testkit | `StaticJwksFetcher`、`StaticMetadataDocumentFetcher` | 取得を固定の応答で置き換える部品。呼ばれた回数も数える |
 | testkit | `conformance::run_store_conformance`、`conformance::store_cases`、`StoreCase`、`CaseFailure` | store 実装の適合性テスト |
 
-crate の依存は、`komainu-jose`（JOSE）と domain が土台で、application は domain と `komainu-jose` に依存する。adapter と `komainu-resource-server`（JWT の検証には `komainu-jose` を使う）がその上にあり、`komainu-http` は application と `komainu-resource-server` に依存する。facade `komainu` と `komainu-server` が最上位で、どの crate からも依存されない。`komainu-testkit` は application に依存する。
+crate の依存は、`komainu-jose`（JOSE）と domain が土台で、application は domain と `komainu-jose` に依存する。adapter と `komainu-resource-server`（JWT の検証には `komainu-jose` を使う）がその上にあり、`komainu-http` は application と `komainu-resource-server` に依存する（`TokenServiceVerifier` と、信頼するプロキシの処理のため）。facade `komainu` と `komainu-server` が最上位で、どの crate からも依存されない。`komainu-testkit` は application に依存する。
 VC 側の仕様のライブラリ（`komainu-cose`、`komainu-sd-jwt`、`komainu-mdoc`、`komainu-status-list`）は `komainu-jose` の上にある。VC の部品の中心 `komainu-vci` はそれらに依存し、アダプター `komainu-vc-postgres`・`komainu-vc-http` は `komainu-vci` と `komainu-status-list` に依存する（`komainu-vc-http` は `komainu-resource-server` にも依存する）。application は VC の crate に依存しない。
 
-非公開の crate `komainu-test-support`（`publish = false`）が、DB を使うテストに共有の PostgreSQL と、テストごとの空の DB を渡す。`komainu-adapter-postgres`、`komainu-vc-postgres`、`komainu-server` の dev 依存だけが使い、公開の順序（§4.6）には入らない。`komainu-testkit` には置かない（公開する crate で、利用者に `testcontainers` と `sqlx` の依存が付くため）。
+非公開の crate `komainu-test-support`（`publish = false`）が、DB を使うテストに共有の PostgreSQL と、テストごとの空の DB を渡す。`komainu-adapter-postgres`、`komainu-vc-postgres`、`komainu-server` の dev 依存だけが使い、公開の順序（§4.6）には入らない。ワークスペースの依存には `version` を付けず `path` だけで書く（公開する crate の dev 依存から `cargo publish` が取り除けるようにするため）。`komainu-testkit` には置かない（公開する crate で、利用者に `testcontainers` と `sqlx` の依存が付くため）。
 
 feature で有効になる依存がある。`komainu-vci` は `mdoc` で `komainu-mdoc`・`komainu-cose` に、`status-list` で `komainu-status-list` に依存する。`komainu-vc-postgres` は `vci` で `komainu-vci` に、`status-list` で `komainu-status-list` に依存する。`komainu-vc-http` は `status-list` で `komainu-status-list` に依存する。facade `komainu` は feature で `komainu-vc-http` と `komainu-vc-postgres` などを引き込む（下の feature の表）。
 
@@ -370,6 +371,7 @@ crate をまたぐ型の写し替えは次の箇所にある。
 - 決めたこと: 信頼する範囲の解析と判定（`TrustedNetworks`）と、`Client-Cert` と `Client-Cert-Chain` の読み取りと除去を、`komainu-resource-server` の公開モジュール `proxy`（feature `mtls`）に置く。`komainu-http` はそれを使い、`ipnet` と RFC 9440 の解析を自前で持たない。
 - 理由: 信頼境界の処理が 1 か所になり、片方だけ直す事故が起きない。`komainu-http` → `komainu-resource-server` の依存はすでにあり、RS の crate は AS の crate に依存しないままである。
 - 却下した案: 分けたままにする（解析が 2 つあり、判定がずれうる）。小さな crate を足す（公開する crate と公開順が増える）。
+- `TrustedNetworksError` と `ClientCertificateError` は `#[non_exhaustive]` にしない。`TrustedNetworksError` は `komainu-http` と `mtls.rs` が、`ClientCertificateError` は `komainu-http` が、漏れなく自分のエラーに写すためである。
 - 出どころ: #288、#35
 
 ### RS の feature は 1 つの仕組みに 1 つにし、既定を置かない
@@ -383,20 +385,42 @@ crate をまたぐ型の写し替えは次の箇所にある。
 
 - 決めたこと: facade の feature `http-signatures` が `komainu-resource-server` の `http-signatures` を有効にし、`komainu::resource_server::http_signatures` を使えるようにする。`jwt`、`introspection`、`introspection-jwt` は載せない。`komainu::resource_server` の再エクスポートの条件は `http`、`vci`、`http-signatures` のどれかである。
 - 理由: HTTP メッセージ署名は同じプロセスの API でも使う。`jwt` と `introspection` は別プロセスの RS の検証器で、facade は検証器を載せない（[resource-server §5](../resource-server/README.md#5-設計判断の記録)）。
+- 検査: 小さなテスト `http_signatures_minimal`（`required-features` がこの feature だけ）と、CI の `features` ジョブの `--no-default-features --features http-signatures` の実行で、この feature だけで `HttpSignatureLayer` が使えることを確かめる。`facade_paths` の `required-features` は増やさない。増やすと `test` ジョブで飛ばされるためである。
 - 却下した案: 何も足さない（署名を使うのに `komainu-resource-server` を別に依存させることになる）。検証器も含めて全部足す。
 - 出どころ: #288、#35
 
 ### `Client` の属性は 3 つの型にまとめる
 
 - 決めたこと: `Client` を役割ごとのファイルに分け、平らに並んでいた 13 の属性を `AccessTokenSettings`、`IntrospectionSettings`、`AuthorizationSettings` にまとめる。`NewClient`、`ClientRecord`、`RegisterClient`、`ClientView` はこの 3 つを持ち、`ClientUpdate` は同じ名前のフィールドを `Option` にした更新用の型（`AccessTokenUpdate` など）を持つ。登録のメンバー、DB の列、エラーの文言のフィールド名は変えない。
+- 平らなまま残す属性: `security_profile`（3 つの型にまたがる）、クライアント認証（`auth_method`、`keys`、`tls_client_auth_subject`）、`authorization_details_types`（認可とトークンの両方で使う）、`allowed_origins`、`frame_ancestors`、スコープとグラント。`Client` には、属性ごとの読み取りのメソッドと、3 つの型をまとめて写すための取得メソッドがある。
+- `Client` の不変条件の検査は、呼ぶ順序を固定し、関心ごとに集め直さない。集め直すと、違反が複数あるときに返るエラーが変わるためである。検査の区切りの境ごとに、両方に違反する入力で先の区切りのエラーが返ることをテストで確かめる。
+- 3 つの型の `Default` は、DB の列の既定と同じ値である。入口（CLI の `client create`、DCR、CIMD）の既定は `Default` と違うものがある（FAPI モードかどうかでも変わる）ので、この 3 か所は `..Default::default()` を使わず、全フィールドを書く。値は [clients の入口ごとの既定値と正規化](../clients/fapi2.md#入口ごとの既定値と正規化)と [core の JARM の `authorization_signed_response_alg` の既定](../core/jarm.md#authorization_signed_response_alg-の既定を入口ごとに分け常に保存する)にある。
 - 理由: 属性が 1 つ増えるたびに、平らな 5 つの型と写し替えを直していた。入力、更新、永続化、表示の型を同じ形にすると、触る場所が分かる。
 - 却下した案: ファイルだけを分ける。`ClientUpdate` だけ平らに残す（ほかの型と形が合わず、写し替えが残る）。
 - 出どころ: #288、#35
 
+### 同じ処理は 1 つにし、公開の trait は統合しない
+
+- 決めたこと: 仕様ごとの実装で 2 か所以上に出た同じ処理を、次のとおり 1 つにする。
+  - 全クライアントの走査: `AdminService` の非公開のメソッド 1 つが、`clients().list` を 1000 件ずつ `client_id` の順に読み、クロージャが `Some` を返したものを集める。署名が無効なときに DB を読まずに空を返すのは `introspection_clients_with_disabled_alg` だけである。
+  - アクセストークンと認可応答の署名鍵の束: `PreparedSigners` 1 つにし、失敗の文言は使う側が作る。
+  - Introspection の応答の `cnf`: アクセストークンと同じ `SenderBinding::confirmation` を使う。
+  - `InMemoryDpopReplayCache` と `InMemorySignatureNonceCache` の記憶: `(String, String)` を期限まで覚える非公開の `replay` を共有し、公開の 2 つの型が包む。
+  - CLI のテストの出力の読み取り: `crates/server/tests/common` の `field` 1 つにする。
+- 公開の trait（`DpopReplayCache` と `SignatureNonceCache`）は統合しない。
+- 理由: キャッシュの trait は、記録する値（`jkt` と `jti`、`client_id` と `nonce`）と失敗の意味が違う。
+- 却下した案: 2 つのキャッシュの trait を 1 つにまとめる。
+- 出どころ: #288、#35、PR #291
+
 ### DB のテストは 1 つの Postgres を共有する
 
 - 決めたこと: 非公開の crate `komainu-test-support` が、1 つの PostgreSQL のコンテナを全テストで使い回し、テストごとに空の DB を作って、終わりに消す。コンテナはテストが終わっても止めない。
-- 理由: DB のテストごとにコンテナを起動すると、並列数だけ `initdb` が重なって、並列数を上げると落ちることがある。共有するのはコンテナだけで、DB はテストごとに分けるので、テストは互いに影響しない。
+- コンテナを止めないのは、nextest がテストごとに別のプロセスで走らせ、全体の終わりに止める場所がないためである。止まっていれば起動し直す。片付けは `docker rm -f -v` で人が行う（[CONTRIBUTING.md](../../../CONTRIBUTING.md)）。
+- コンテナの名前とラベルに版（`v1`）を入れ、イメージや引数を変えたら上げる。使い回すときに `testcontainers` が名前とラベルだけでコンテナを探し、イメージと引数を比べないためである。
+- 起動は、一時ディレクトリのファイルロックで排他し、その中で接続できるまで待つ。使い回しの経路では `testcontainers` が準備完了を待たず、ポートも起動し直すと変わるためである。
+- テストごとの DB は `Drop` で強制的に消す。消すのに失敗しても panic せず、標準エラーに書く。
+- `komainu-adapter-postgres` の適合性テストは、ケースごとに `database()` を呼ぶ。`run_store_conformance` の `make_store` は、ケースごとに空で独立した store を返す契約である（§4.5）。この形なら `komainu-testkit` の API を変えずに済む。
+- 理由: DB のテストごとにコンテナを起動すると、並列数だけ `initdb` が重なって、並列数を上げると落ちることがある。共有するのはコンテナだけで、DB はテストごとに分けるので、テストは互いに影響しない。#77 はポートの取り合いで、ソケットの引き継ぎで解けている別の問題である。
 - 却下した案: nextest の test-groups で同時実行数を絞る（`cargo test` に効かず、遅いまま）。`komainu-testkit` に置く（公開する crate に `testcontainers` と `sqlx` の依存が付く）。
 - 出どころ: #288、#35
 
@@ -409,3 +433,4 @@ crate をまたぐ型の写し替えは次の箇所にある。
 | 同梱画面の多言語化（翻訳の仕組みか、翻訳済みの画面の同梱か） | #157 |
 | 画面に渡す情報の追加（クライアントのロゴ、利用規約・ポリシーの URL）。入力型は `#[non_exhaustive]` なので、追加は破壊的変更にならない | #130 |
 | 既存の crate の rustdoc の整備、`missing_docs` の強制、既存のエラー列挙と `RequestContext` への `#[non_exhaustive]` | #92 |
+| `komainu-server` のテストの補助関数（`wait_ready` など）に、同じ処理の重複が残っている。共通にするか | （起票予定: C-library-1） |

@@ -200,7 +200,9 @@ location /auth/ {
 
 - 決めたこと: 拡張が足すメンバーは、組み込みのメンバーの一覧（`RESERVED_METADATA_MEMBERS`）とほかの拡張のメンバーに重なれば `build()` で失敗させ、重ならなければ組み込みのメンバーの後ろに足す。
 - 理由: 拡張が組み込みの値（`issuer` や `token_endpoint` など）を上書きできると、メタデータの信頼が崩れる。実行時に気づくより、組み立ての時点で止めるほうが安全である。
-- 出どころ: #39、PR #185
+- 予約の一覧は手で書くので、komainu が出すメンバーが抜けないことをテストで確かめる。`AuthorizationServerMetadata` を `..` を使わない構造体式で全フィールドを埋め、フィールドを足すとコンパイルが通らなくなるようにする。拡張は空にし、出力されたキーに `signed_metadata` を足した集合が予約の集合と等しいことを確かめる（空の値が出力から落ちて、抜けを見逃すのを防ぐ）。`introspection_encryption_alg_values_supported` と `introspection_encryption_enc_values_supported` も予約に入っていて、この 2 つを返す `ExtensionClientAuth` は `build()` で失敗する。
+- 却下した案: 予約の一覧だけを直す（手で書く一覧は、また抜ける）。
+- 出どころ: #39、PR #185、#288、PR #291
 
 ### JAR と JARM のメンバーの出し方
 

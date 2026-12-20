@@ -238,5 +238,5 @@ AS は、クライアントの `jwks` と `jwks_uri` を `private_key_jwt` の�
 
 - 決めたこと: `InMemorySignatureNonceCache` は `InMemoryDpopReplayCache` と同じく、呼ぶたびに期限切れを掃除し、上限（既定 100 000 件）に達して空きがなければ失敗させる（層は 503）。2 つの型は、`(String, String)` を期限まで覚える非公開の `replay` を共有する。共有ストアが要る複数台構成の利用者は、`SignatureNonceCache` を実装する。`InMemorySignatureNonceCache` は期限を実時間で見るので、`RequestVerifier::with_clock` で時計を差し替えると、正しい署名が `Replay` になりうる。
 - 理由: 古い記録を追い出すと再送防止が弱まる（[resource-server の判断](README.md#dpop-の再送防止を-trait-にしメモリ内の実装を同梱する)）。
-- 却下した案: なし。
+- 却下した案: `SignatureNonceCache` と `DpopReplayCache` を 1 つの trait にまとめる（理由は [library](../library/README.md#同じ処理は-1-つにし公開の-trait-は統合しない)）。
 - 出どころ: #41、PR #281、#288、PR #291
