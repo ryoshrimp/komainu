@@ -4,10 +4,11 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
-    ClientType, DomainError, GrantType, HttpsUrl, JwksDocument, JwksUri, NewClient, RedirectUri,
-    RegistrationMetadata, ResponseMode, ScopeSet, ScopeToken, SecurityProfile, SigningAlgorithm,
-    TlsClientAuthSubject, TokenEndpointAuthMethod,
+    AccessTokenFormat, AccessTokenSettings, AuthorizationDetailType, AuthorizationSettings, Client,
+    ClientId, ClientKeys, ClientName, ClientType, DomainError, GrantType, HttpsUrl,
+    IntrospectionSettings, JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata,
+    ResponseMode, ScopeSet, ScopeToken, SecurityProfile, SigningAlgorithm, TlsClientAuthSubject,
+    TokenEndpointAuthMethod,
 };
 use serde_json::Value;
 
@@ -247,33 +248,39 @@ pub(super) fn validate(
         keys,
         allowed_origins: Vec::new(),
         frame_ancestors: Vec::new(),
-        access_token_format: policy.access_token_format,
-        access_token_audiences: policy.access_token_audiences.clone(),
         authorization_details_types,
-        access_token_signing_alg: if fapi2 {
-            SecurityProfile::FAPI2_SIGNING_ALG
-        } else {
-            match policy.access_token_format {
-                AccessTokenFormat::Jwt => policy.access_token_signing_alg,
-                AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
-            }
-        },
-        introspection_allowed: false,
-        introspection_signed_response_alg: if fapi2 {
-            SecurityProfile::FAPI2_SIGNING_ALG
-        } else {
-            SigningAlgorithm::Rs256
-        },
-        introspection_encryption: None,
-        introspection_resources: Vec::new(),
-        dpop_bound_access_tokens,
-        tls_client_certificate_bound_access_tokens,
-        require_pushed_authorization_requests,
         security_profile,
-        require_signed_request_object,
-        response_modes,
-        authorization_signed_response_alg,
         tls_client_auth_subject,
+        access_token: AccessTokenSettings {
+            format: policy.access_token_format,
+            audiences: policy.access_token_audiences.clone(),
+            signing_alg: if fapi2 {
+                SecurityProfile::FAPI2_SIGNING_ALG
+            } else {
+                match policy.access_token_format {
+                    AccessTokenFormat::Jwt => policy.access_token_signing_alg,
+                    AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
+                }
+            },
+            dpop_bound: dpop_bound_access_tokens,
+            tls_client_certificate_bound: tls_client_certificate_bound_access_tokens,
+        },
+        introspection: IntrospectionSettings {
+            allowed: false,
+            signed_response_alg: if fapi2 {
+                SecurityProfile::FAPI2_SIGNING_ALG
+            } else {
+                SigningAlgorithm::Rs256
+            },
+            encryption: None,
+            resources: Vec::new(),
+        },
+        authorization: AuthorizationSettings {
+            require_pushed_requests: require_pushed_authorization_requests,
+            require_signed_request_object,
+            response_modes,
+            signed_response_alg: authorization_signed_response_alg,
+        },
     };
     Ok((new, metadata))
 }

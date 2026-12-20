@@ -154,7 +154,7 @@ fn the_code_response_is_a_signed_jwt() {
 fn an_rs256_client_gets_an_rs256_response() {
     let fx = fixture(&[SigningAlgorithm::Es256, SigningAlgorithm::Rs256]);
     let client = client(&fx, |c| {
-        c.authorization_signed_response_alg = SigningAlgorithm::Rs256;
+        c.authorization.signed_response_alg = SigningAlgorithm::Rs256;
     });
     let location = signed_in_location(&fx, params(&client.id, &[("response_mode", "jwt")]));
     assert_eq!(alg_of(&location), "RS256");
@@ -237,7 +237,7 @@ fn jwt_is_not_available_without_signing_or_the_clients_algorithm() {
     let unavailable = [(plain, c), {
         let fx = fixture(&ES);
         let c = client(&fx, |c| {
-            c.authorization_signed_response_alg = SigningAlgorithm::Rs256;
+            c.authorization.signed_response_alg = SigningAlgorithm::Rs256;
         });
         (fx, c)
     }];
@@ -259,7 +259,9 @@ fn jwt_is_not_available_without_signing_or_the_clients_algorithm() {
 #[test]
 fn a_client_that_requires_jwt_gets_every_error_as_a_jwt() {
     let fx = fixture(&ES);
-    let client = client(&fx, |c| c.response_modes = Some(vec![ResponseMode::Jwt]));
+    let client = client(&fx, |c| {
+        c.authorization.response_modes = Some(vec![ResponseMode::Jwt])
+    });
     for extra in [&[][..], &[("response_mode", "fragment")]] {
         let location = signed_in_location(&fx, params(&client.id, extra));
         let claims = claims_of(&fx, &location, &client.id);
@@ -276,7 +278,9 @@ fn a_client_that_requires_jwt_gets_every_error_as_a_jwt() {
 #[test]
 fn a_client_without_jwt_gets_a_plain_error_for_jwt() {
     let fx = fixture(&ES);
-    let client = client(&fx, |c| c.response_modes = Some(vec![ResponseMode::Query]));
+    let client = client(&fx, |c| {
+        c.authorization.response_modes = Some(vec![ResponseMode::Query])
+    });
     let location = signed_in_location(&fx, params(&client.id, &[("response_mode", "jwt")]));
     assert_eq!(
         description_of(&location),

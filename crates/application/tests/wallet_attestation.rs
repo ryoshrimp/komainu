@@ -16,8 +16,9 @@ use komainu_application::{
     WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
 };
 use komainu_domain::{
-    Client, ClientId, ClientName, ClientType, DynamicRegistration, GrantType, NewClient,
-    OpaqueToken, RedirectUri, RegistrationMetadata, Secret, TokenEndpointAuthMethod,
+    AccessTokenSettings, AuthorizationSettings, Client, ClientId, ClientName, ClientType,
+    DynamicRegistration, GrantType, IntrospectionSettings, NewClient, OpaqueToken, RedirectUri,
+    RegistrationMetadata, Secret, TokenEndpointAuthMethod,
 };
 use komainu_jose::jws::{self, SignOptions};
 use komainu_jose::x509::TrustAnchors;
@@ -84,7 +85,6 @@ fn insert_client(fx: &Fixture, id: &str, method: &str) {
     let id = ClientId::try_new(id.to_owned()).unwrap();
     let client = Client::register_dynamic(
         NewClient {
-            tls_client_certificate_bound_access_tokens: false,
             id,
             name: ClientName::try_new("Wallet".to_owned()).unwrap(),
             client_type: ClientType::Confidential,
@@ -97,21 +97,28 @@ fn insert_client(fx: &Fixture, id: &str, method: &str) {
             keys: None,
             allowed_origins: Vec::new(),
             frame_ancestors: Vec::new(),
-            access_token_format: template.access_token_format,
-            access_token_audiences: Vec::new(),
             authorization_details_types: Vec::new(),
-            access_token_signing_alg: template.access_token_signing_alg,
-            introspection_allowed: false,
-            introspection_signed_response_alg: template.introspection_signed_response_alg,
-            introspection_encryption: template.introspection_encryption,
-            introspection_resources: Vec::new(),
-            dpop_bound_access_tokens: false,
-            require_pushed_authorization_requests: false,
-            require_signed_request_object: false,
-            response_modes: None,
-            authorization_signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
             tls_client_auth_subject: None,
             security_profile: None,
+            access_token: AccessTokenSettings {
+                tls_client_certificate_bound: false,
+                format: template.access_token.format,
+                audiences: Vec::new(),
+                signing_alg: template.access_token.signing_alg,
+                dpop_bound: false,
+            },
+            introspection: IntrospectionSettings {
+                allowed: false,
+                signed_response_alg: template.introspection.signed_response_alg,
+                encryption: template.introspection.encryption,
+                resources: Vec::new(),
+            },
+            authorization: AuthorizationSettings {
+                require_pushed_requests: false,
+                require_signed_request_object: false,
+                response_modes: None,
+                signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
+            },
         },
         None,
         DynamicRegistration {

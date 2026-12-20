@@ -112,7 +112,7 @@ impl Client {
             if self.skip_consent {
                 return Err(violation("metadata document client must not skip consent"));
             }
-            if self.introspection_allowed {
+            if self.introspection.allowed {
                 return Err(violation(
                     "metadata document client must not introspect tokens",
                 ));
@@ -144,10 +144,10 @@ impl Client {
     /// Settings that need `keys`.
     fn check_keys_required(&self) -> Result<(), DomainError> {
         let violation = DomainError::ClientInvariant;
-        if self.introspection_encryption.is_some() && self.keys.is_none() {
+        if self.introspection.encryption.is_some() && self.keys.is_none() {
             return Err(violation("introspection encryption requires keys"));
         }
-        if self.require_signed_request_object && self.keys.is_none() {
+        if self.authorization.require_signed_request_object && self.keys.is_none() {
             return Err(violation("require_signed_request_object requires keys"));
         }
         Ok(())
@@ -156,7 +156,7 @@ impl Client {
     /// `response_modes`.
     fn check_response_modes(&self) -> Result<(), DomainError> {
         let violation = DomainError::ClientInvariant;
-        if let Some(modes) = &self.response_modes {
+        if let Some(modes) = &self.authorization.response_modes {
             if modes.is_empty() {
                 return Err(violation("response_modes must not be empty"));
             }
@@ -195,7 +195,7 @@ impl Client {
                     if self.secret_hash.is_none() {
                         return Err(violation("confidential client requires a secret"));
                     }
-                    if self.keys.is_some() && self.introspection_encryption.is_none() {
+                    if self.keys.is_some() && self.introspection.encryption.is_none() {
                         return Err(violation("secret authentication must not have keys"));
                     }
                 }
@@ -311,24 +311,25 @@ impl Client {
     /// Access token audiences and format.
     fn check_access_token(&self) -> Result<(), DomainError> {
         let violation = DomainError::ClientInvariant;
-        if self.access_token_audiences.len() > Self::MAX_ACCESS_TOKEN_AUDIENCES {
+        if self.access_token.audiences.len() > Self::MAX_ACCESS_TOKEN_AUDIENCES {
             return Err(violation(
                 "access_token_audiences must contain at most 10 entries",
             ));
         }
-        if self.access_token_format == AccessTokenFormat::Jwt
-            && self.access_token_audiences.is_empty()
+        if self.access_token.format == AccessTokenFormat::Jwt
+            && self.access_token.audiences.is_empty()
         {
             return Err(violation(
                 "access_token_audiences must contain 1 to 10 entries",
             ));
         }
         let unique: BTreeSet<&str> = self
-            .access_token_audiences
+            .access_token
+            .audiences
             .iter()
             .map(ResourceUri::as_str)
             .collect();
-        if unique.len() != self.access_token_audiences.len() {
+        if unique.len() != self.access_token.audiences.len() {
             return Err(violation(
                 "access_token_audiences must not contain duplicates",
             ));
@@ -350,27 +351,28 @@ impl Client {
     /// Introspection.
     fn check_introspection(&self) -> Result<(), DomainError> {
         let violation = DomainError::ClientInvariant;
-        if self.introspection_allowed && self.client_type == ClientType::Public {
+        if self.introspection.allowed && self.client_type == ClientType::Public {
             return Err(violation(
                 "introspection_allowed requires a confidential client",
             ));
         }
-        if self.introspection_allowed && !(1..=10).contains(&self.introspection_resources.len()) {
+        if self.introspection.allowed && !(1..=10).contains(&self.introspection.resources.len()) {
             return Err(violation(
                 "introspection_resources must contain 1 to 10 entries",
             ));
         }
-        if !self.introspection_allowed && !self.introspection_resources.is_empty() {
+        if !self.introspection.allowed && !self.introspection.resources.is_empty() {
             return Err(violation(
                 "introspection_resources require introspection_allowed",
             ));
         }
         let unique: BTreeSet<&str> = self
-            .introspection_resources
+            .introspection
+            .resources
             .iter()
             .map(ResourceUri::as_str)
             .collect();
-        if unique.len() != self.introspection_resources.len() {
+        if unique.len() != self.introspection.resources.len() {
             return Err(violation(
                 "introspection_resources must not contain duplicates",
             ));
@@ -387,29 +389,29 @@ impl Client {
                     "fapi2 client must use private_key_jwt, tls_client_auth or self_signed_tls_client_auth",
                 ));
             }
-            if !self.dpop_bound_access_tokens && !self.tls_client_certificate_bound_access_tokens {
+            if !self.access_token.dpop_bound && !self.access_token.tls_client_certificate_bound {
                 return Err(violation(
                     "fapi2 client must have dpop_bound_access_tokens or tls_client_certificate_bound_access_tokens",
                 ));
             }
-            if self.require_pushed_authorization_requests
+            if self.authorization.require_pushed_requests
                 != SecurityProfile::FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS
             {
                 return Err(violation(
                     "fapi2 client must require pushed authorization requests",
                 ));
             }
-            if self.access_token_signing_alg != SecurityProfile::FAPI2_SIGNING_ALG {
+            if self.access_token.signing_alg != SecurityProfile::FAPI2_SIGNING_ALG {
                 return Err(violation(
                     "fapi2 client must use ES256 for access_token_signing_alg",
                 ));
             }
-            if self.introspection_signed_response_alg != SecurityProfile::FAPI2_SIGNING_ALG {
+            if self.introspection.signed_response_alg != SecurityProfile::FAPI2_SIGNING_ALG {
                 return Err(violation(
                     "fapi2 client must use ES256 for introspection_signed_response_alg",
                 ));
             }
-            if self.authorization_signed_response_alg != SecurityProfile::FAPI2_SIGNING_ALG {
+            if self.authorization.signed_response_alg != SecurityProfile::FAPI2_SIGNING_ALG {
                 return Err(violation(
                     "fapi2 client must use ES256 for authorization_signed_response_alg",
                 ));

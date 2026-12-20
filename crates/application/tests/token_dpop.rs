@@ -142,18 +142,16 @@ fn introspection_shows_the_binding() {
     const API: &str = "https://api.example";
     let fx = Fixture::new();
     let api = komainu_domain::ResourceUri::try_new(API.to_owned()).unwrap();
-    let rs = register(
-        &fx,
-        komainu_application::RegisterClient {
-            client_id: None,
-            introspection_allowed: true,
-            introspection_resources: vec![api.clone()],
-            ..confidential(&ALL_GRANTS)
-        },
-    );
+    let rs = register(&fx, {
+        let mut v = confidential(&ALL_GRANTS);
+        v.introspection.allowed = true;
+        v.introspection.resources = vec![api.clone()];
+        v.client_id = None;
+        v
+    });
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
-    input.access_token_audiences = vec![api];
+    input.access_token.audiences = vec![api];
     let client = register(&fx, input);
     let key = DpopKey::new();
     let bound = exchange(&fx, client.basic(), cc_request(&fx, &key, "j")).unwrap();

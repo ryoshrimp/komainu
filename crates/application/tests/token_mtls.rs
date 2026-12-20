@@ -11,8 +11,8 @@ use komainu_application::{
     RegisterClient, RequestContext, TokenError, TokenRequest, TokenResponse,
 };
 use komainu_domain::{
-    AccessTokenFormat, ClientId, ClientUpdate, GrantType, OpaqueToken, ResourceUri, Secret,
-    SigningAlgorithm, TlsClientAuthSubject, TokenEndpointAuthMethod, X5tS256,
+    AccessTokenFormat, AccessTokenUpdate, ClientId, ClientUpdate, GrantType, OpaqueToken,
+    ResourceUri, Secret, SigningAlgorithm, TlsClientAuthSubject, TokenEndpointAuthMethod, X5tS256,
 };
 use komainu_jose::SigningKey;
 use komainu_jose::x509::test_util::{ClientCertOptions, TestCa, TestCurve};
@@ -101,30 +101,33 @@ impl Mtls {
 
     /// A `tls_client_auth` client with JWT access tokens for [`API`].
     fn tls_client(&self, flag: bool) -> Client {
-        self.register(RegisterClient {
-            auth_method: TokenEndpointAuthMethod::TlsClientAuth,
-            tls_client_auth_subject: Some(TlsClientAuthSubject::SanDns(SUBJECT.to_owned())),
-            tls_client_certificate_bound_access_tokens: flag,
-            ..jwt_input()
+        self.register({
+            let mut v = jwt_input();
+            v.access_token.tls_client_certificate_bound = flag;
+            v.auth_method = TokenEndpointAuthMethod::TlsClientAuth;
+            v.tls_client_auth_subject = Some(TlsClientAuthSubject::SanDns(SUBJECT.to_owned()));
+            v
         })
     }
 
     /// A `client_secret_basic` client with JWT access tokens for [`API`].
     fn secret_client(&self, flag: bool) -> Client {
-        self.register(RegisterClient {
-            tls_client_certificate_bound_access_tokens: flag,
-            ..jwt_input()
+        self.register({
+            let mut v = jwt_input();
+            v.access_token.tls_client_certificate_bound = flag;
+            v
         })
     }
 
     /// A public (`none`) client that may use refresh tokens.
     fn public_client(&self, flag: bool) -> Client {
-        self.register(RegisterClient {
-            tls_client_certificate_bound_access_tokens: flag,
-            access_token_format: AccessTokenFormat::Jwt,
-            access_token_audiences: vec![ResourceUri::try_new(API.to_owned()).unwrap()],
-            access_token_signing_alg: SigningAlgorithm::Rs256,
-            ..public(&[GrantType::AuthorizationCode, GrantType::RefreshToken])
+        self.register({
+            let mut v = public(&[GrantType::AuthorizationCode, GrantType::RefreshToken]);
+            v.access_token.tls_client_certificate_bound = flag;
+            v.access_token.format = AccessTokenFormat::Jwt;
+            v.access_token.audiences = vec![ResourceUri::try_new(API.to_owned()).unwrap()];
+            v.access_token.signing_alg = SigningAlgorithm::Rs256;
+            v
         })
     }
 
@@ -133,7 +136,10 @@ impl Mtls {
             &ctx(),
             &client.id,
             ClientUpdate {
-                tls_client_certificate_bound_access_tokens: Some(flag),
+                access_token: AccessTokenUpdate {
+                    tls_client_certificate_bound: Some(flag),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         ))
@@ -228,14 +234,13 @@ fn jwt_input() -> RegisterClient {
 
 /// JWT access tokens for [`API`], and `grant_types`.
 fn jwt_input_with(grant_types: &[GrantType]) -> RegisterClient {
-    RegisterClient {
-        client_id: None,
-        authorization_details_types: Vec::new(),
-        access_token_format: AccessTokenFormat::Jwt,
-        access_token_audiences: vec![ResourceUri::try_new(API.to_owned()).unwrap()],
-        access_token_signing_alg: SigningAlgorithm::Rs256,
-        ..confidential(grant_types)
-    }
+    let mut v = confidential(grant_types);
+    v.access_token.format = AccessTokenFormat::Jwt;
+    v.access_token.audiences = vec![ResourceUri::try_new(API.to_owned()).unwrap()];
+    v.access_token.signing_alg = SigningAlgorithm::Rs256;
+    v.client_id = None;
+    v.authorization_details_types = Vec::new();
+    v
 }
 
 fn thumbprint(cert: &ClientCertificate) -> String {
@@ -280,11 +285,12 @@ fn f2_the_flag_binds_the_tokens_of_every_authentication_method() {
     assert_eq!(Mtls::cnf(&response), expected);
 
     let key = key_with_kid("k1");
-    let private_key = m.register(RegisterClient {
-        auth_method: TokenEndpointAuthMethod::PrivateKeyJwt,
-        keys: Some(jwks_keys(&[&key])),
-        tls_client_certificate_bound_access_tokens: true,
-        ..jwt_input()
+    let private_key = m.register({
+        let mut v = jwt_input();
+        v.access_token.tls_client_certificate_bound = true;
+        v.auth_method = TokenEndpointAuthMethod::PrivateKeyJwt;
+        v.keys = Some(jwks_keys(&[&key]));
+        v
     });
     let auth = assertion_auth(None, assertion(&m.fx, &key, &private_key.id, "a1"));
     let response = m
@@ -296,10 +302,11 @@ fn f2_the_flag_binds_the_tokens_of_every_authentication_method() {
         .unwrap();
     assert_eq!(Mtls::cnf(&response), expected);
 
-    let post = m.register(RegisterClient {
-        auth_method: TokenEndpointAuthMethod::ClientSecretPost,
-        tls_client_certificate_bound_access_tokens: true,
-        ..jwt_input()
+    let post = m.register({
+        let mut v = jwt_input();
+        v.access_token.tls_client_certificate_bound = true;
+        v.auth_method = TokenEndpointAuthMethod::ClientSecretPost;
+        v
     });
     let auth = ClientAuthentication::Post {
         client_id: post.id.as_inner().to_string(),
@@ -449,10 +456,11 @@ fn f4_a_proof_wins_over_a_certificate() {
 #[test]
 fn f5_introspection_shows_the_certificate() {
     let m = Mtls::new();
-    let rs = m.register(RegisterClient {
-        introspection_allowed: true,
-        introspection_resources: vec![ResourceUri::try_new(API.to_owned()).unwrap()],
-        ..jwt_input()
+    let rs = m.register({
+        let mut v = jwt_input();
+        v.introspection.allowed = true;
+        v.introspection.resources = vec![ResourceUri::try_new(API.to_owned()).unwrap()];
+        v
     });
     let client = m.tls_client(false);
     let cert = m.cert();
@@ -665,10 +673,11 @@ fn f7_a_confidential_clients_refresh_token_is_not_bound_to_the_certificate() {
 #[test]
 fn opaque_access_tokens_are_bound_too() {
     let m = Mtls::new();
-    let client = m.register(RegisterClient {
-        tls_client_certificate_bound_access_tokens: true,
-        redirect_uris: Vec::new(),
-        ..confidential(&[GrantType::ClientCredentials])
+    let client = m.register({
+        let mut v = confidential(&[GrantType::ClientCredentials]);
+        v.access_token.tls_client_certificate_bound = true;
+        v.redirect_uris = Vec::new();
+        v
     });
     let cert = m.cert();
     let response = m.client_credentials(&client, Some(&cert)).unwrap();
@@ -742,10 +751,11 @@ mod extension_auth {
     fn the_flag_binds_the_tokens_of_an_extension_method() {
         let m = Mtls::build(|env| env.with_extension_client_auth(Arc::new(Attest)));
         let cert = m.cert();
-        let client = m.register(RegisterClient {
-            auth_method: METHOD.parse().unwrap(),
-            tls_client_certificate_bound_access_tokens: true,
-            ..jwt_input()
+        let client = m.register({
+            let mut v = jwt_input();
+            v.access_token.tls_client_certificate_bound = true;
+            v.auth_method = METHOD.parse().unwrap();
+            v
         });
         let auth = || {
             ClientAuthentication::Extension(PresentedClientCredentials::new(
@@ -773,10 +783,11 @@ fn jwt_bearer_binds_to_the_certificate() {
     const IDP: &str = "https://idp.example.com";
     const GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
     let m = Mtls::new();
-    let client = m.register(RegisterClient {
-        tls_client_certificate_bound_access_tokens: true,
-        redirect_uris: Vec::new(),
-        ..jwt_input_with(&[GrantType::JwtBearer])
+    let client = m.register({
+        let mut v = jwt_input_with(&[GrantType::JwtBearer]);
+        v.access_token.tls_client_certificate_bound = true;
+        v.redirect_uris = Vec::new();
+        v
     });
     let key = key_with_kid("idp-1");
     let issuer = IssuerId::try_new(IDP.to_owned()).unwrap();
@@ -842,14 +853,14 @@ fn a_pre_authorized_code_binds_to_the_certificate() {
     }
 
     let m = Mtls::build(|env| env.with_credential_datasets(Arc::new(Datasets)));
-    let client = m.register(RegisterClient {
-        tls_client_certificate_bound_access_tokens: true,
-        redirect_uris: Vec::new(),
-        authorization_details_types: vec![
-            AuthorizationDetailType::try_new("openid_credential").unwrap(),
-        ],
-        access_token_format: AccessTokenFormat::Opaque,
-        ..jwt_input_with(&[GrantType::PreAuthorizedCode])
+    let client = m.register({
+        let mut v = jwt_input_with(&[GrantType::PreAuthorizedCode]);
+        v.access_token.tls_client_certificate_bound = true;
+        v.access_token.format = AccessTokenFormat::Opaque;
+        v.redirect_uris = Vec::new();
+        v.authorization_details_types =
+            vec![AuthorizationDetailType::try_new("openid_credential").unwrap()];
+        v
     });
     let pre = PreAuthorizationService::new(m.fx.env.deps.clone());
     let issued = block_on(pre.issue(
@@ -913,10 +924,11 @@ fn an_extension_grant_binds_to_the_certificate() {
     }
 
     let m = Mtls::build(|env| env.with_extension_grant(Arc::new(Magic)));
-    let client = m.register(RegisterClient {
-        tls_client_certificate_bound_access_tokens: true,
-        redirect_uris: Vec::new(),
-        ..jwt_input_with(&[URN.parse().unwrap()])
+    let client = m.register({
+        let mut v = jwt_input_with(&[URN.parse().unwrap()]);
+        v.access_token.tls_client_certificate_bound = true;
+        v.redirect_uris = Vec::new();
+        v
     });
     let request = || TokenRequest::from_pairs(vec![("grant_type".to_owned(), URN.to_owned())]);
     assert!(matches!(

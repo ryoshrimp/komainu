@@ -12,10 +12,10 @@ fn dpop_bound_access_tokens_defaults_off_and_round_trips() {
     let client = confidential();
     assert!(!client.dpop_bound_access_tokens());
     let mut record = client.to_record();
-    record.dpop_bound_access_tokens = true;
+    record.access_token.dpop_bound = true;
     let restored = Client::from_record(record);
     assert!(restored.dpop_bound_access_tokens());
-    assert!(restored.to_record().dpop_bound_access_tokens);
+    assert!(restored.to_record().access_token.dpop_bound);
 }
 
 #[test]
@@ -26,7 +26,7 @@ fn access_token_defaults_and_record_round_trip() {
     assert_eq!(client.access_token_signing_alg(), SigningAlgorithm::Rs256);
 
     let mut new = jwt_input(audiences(2));
-    new.access_token_signing_alg = SigningAlgorithm::Es256;
+    new.access_token.signing_alg = SigningAlgorithm::Es256;
     let client = Client::register(new, None, now()).unwrap();
     let restored = Client::from_record(client.to_record());
     assert_eq!(restored.access_token_format(), AccessTokenFormat::Jwt);

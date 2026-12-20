@@ -6,13 +6,14 @@ use time::OffsetDateTime;
 use super::auth_method::{TlsClientAuthSubject, TokenEndpointAuthMethod};
 use super::client::{Client, dedup_types};
 use super::event::ClientEvent;
-use super::kinds::{AccessTokenFormat, GrantType, ResponseMode};
+use super::kinds::GrantType;
 use super::security_profile::SecurityProfile;
-use crate::error::DomainError;
-use crate::{
-    AuthorizationDetailType, ClientKeys, ClientName, JweSettings, Origin, RedirectUri, ResourceUri,
-    ScopeSet, SigningAlgorithm,
+use super::settings::{
+    AccessTokenSettings, AccessTokenUpdate, AuthorizationSettings, AuthorizationUpdate,
+    IntrospectionSettings, IntrospectionUpdate,
 };
+use crate::error::DomainError;
+use crate::{AuthorizationDetailType, ClientKeys, ClientName, Origin, RedirectUri, ScopeSet};
 
 /// Input of [`Client::update`]. `None` means "leave unchanged".
 #[derive(Debug, Clone, Default)]
@@ -30,41 +31,16 @@ pub struct ClientUpdate {
     pub allowed_origins: Option<Vec<Origin>>,
     /// `Some` replaces the origins that may frame the screens.
     pub frame_ancestors: Option<Vec<Origin>>,
-    /// `Some` replaces the access token format.
-    pub access_token_format: Option<AccessTokenFormat>,
-    /// `Some` replaces the access token audiences.
-    pub access_token_audiences: Option<Vec<ResourceUri>>,
     /// `Some` replaces the allowed authorization details types.
     pub authorization_details_types: Option<Vec<AuthorizationDetailType>>,
-    /// `Some` replaces the access token signing algorithm.
-    pub access_token_signing_alg: Option<SigningAlgorithm>,
-    /// `Some` replaces the introspection permission.
-    pub introspection_allowed: Option<bool>,
-    /// `Some` replaces the introspection response signing algorithm.
-    pub introspection_signed_response_alg: Option<SigningAlgorithm>,
-    /// `Some(Some(..))` replaces the introspection response encryption, `Some(None)` removes it.
-    /// Removing it also removes the `keys` of a client whose authentication method has none of
-    /// its own (a secret-authenticated client); `private_key_jwt`, mutual TLS and extension clients keep them.
-    pub introspection_encryption: Option<Option<JweSettings>>,
-    /// `Some` replaces the resources an introspection client may introspect tokens for.
-    pub introspection_resources: Option<Vec<ResourceUri>>,
-    /// `Some` replaces `dpop_bound_access_tokens`.
-    pub dpop_bound_access_tokens: Option<bool>,
-    /// `Some` replaces `tls_client_certificate_bound_access_tokens`.
-    pub tls_client_certificate_bound_access_tokens: Option<bool>,
-    /// `Some` replaces whether PAR is required.
-    pub require_pushed_authorization_requests: Option<bool>,
+    pub access_token: AccessTokenUpdate,
+    pub introspection: IntrospectionUpdate,
+    pub authorization: AuthorizationUpdate,
     /// `Some(Some(..))` sets the security profile, `Some(None)` removes it. Setting `fapi2`
     /// fills the omitted FAPI values; the sender constraint is filled by
     /// [`SecurityProfile::fapi2_sender_constraint`] only while the client has neither
     /// `dpop_bound_access_tokens` nor `tls_client_certificate_bound_access_tokens`.
     pub security_profile: Option<Option<SecurityProfile>>,
-    /// `Some` replaces whether a signed request object is required.
-    pub require_signed_request_object: Option<bool>,
-    /// `Some(Some(..))` replaces the response modes, `Some(None)` removes the list (any mode).
-    pub response_modes: Option<Option<Vec<ResponseMode>>>,
-    /// `Some` replaces the authorization response signing algorithm.
-    pub authorization_signed_response_alg: Option<SigningAlgorithm>,
     /// `Some` replaces the `tls_client_auth` subject. `None` keeps it while the method is
     /// `tls_client_auth` and removes it otherwise.
     pub tls_client_auth_subject: Option<TlsClientAuthSubject>,
@@ -116,8 +92,9 @@ impl Client {
             }
         }
         let encryption = update
-            .introspection_encryption
-            .unwrap_or(self.introspection_encryption);
+            .introspection
+            .encryption
+            .unwrap_or(self.introspection.encryption);
         if update.keys.is_some()
             && encryption.is_none()
             && !matches!(
@@ -165,23 +142,25 @@ impl Client {
         let fapi2 = security_profile == Some(SecurityProfile::Fapi2);
         // Omitted values stay. A FAPI client with neither constraint (a client that just got the
         // profile) gets the profile's defaults.
-        let (dpop_bound_access_tokens, tls_client_certificate_bound_access_tokens) = if fapi2
-            && !self.dpop_bound_access_tokens
-            && !self.tls_client_certificate_bound_access_tokens
+        let (dpop_bound, tls_client_certificate_bound) = if fapi2
+            && !self.access_token.dpop_bound
+            && !self.access_token.tls_client_certificate_bound
         {
             SecurityProfile::fapi2_sender_constraint(
                 update.auth_method.as_ref().unwrap_or(&self.auth_method),
-                update.dpop_bound_access_tokens,
-                update.tls_client_certificate_bound_access_tokens,
+                update.access_token.dpop_bound,
+                update.access_token.tls_client_certificate_bound,
             )
         } else {
             (
                 update
-                    .dpop_bound_access_tokens
-                    .unwrap_or(self.dpop_bound_access_tokens),
+                    .access_token
+                    .dpop_bound
+                    .unwrap_or(self.access_token.dpop_bound),
                 update
-                    .tls_client_certificate_bound_access_tokens
-                    .unwrap_or(self.tls_client_certificate_bound_access_tokens),
+                    .access_token
+                    .tls_client_certificate_bound
+                    .unwrap_or(self.access_token.tls_client_certificate_bound),
             )
         };
         let mut next = Client {
@@ -212,59 +191,71 @@ impl Client {
             frame_ancestors: update
                 .frame_ancestors
                 .unwrap_or_else(|| self.frame_ancestors.clone()),
-            access_token_format: update
-                .access_token_format
-                .unwrap_or(self.access_token_format),
-            access_token_audiences: update
-                .access_token_audiences
-                .unwrap_or_else(|| self.access_token_audiences.clone()),
+            access_token: AccessTokenSettings {
+                format: update
+                    .access_token
+                    .format
+                    .unwrap_or(self.access_token.format),
+                audiences: update
+                    .access_token
+                    .audiences
+                    .unwrap_or_else(|| self.access_token.audiences.clone()),
+                signing_alg: update.access_token.signing_alg.unwrap_or(if fapi2 {
+                    SecurityProfile::FAPI2_SIGNING_ALG
+                } else {
+                    self.access_token.signing_alg
+                }),
+                dpop_bound,
+                tls_client_certificate_bound,
+            },
+            introspection: IntrospectionSettings {
+                allowed: update
+                    .introspection
+                    .allowed
+                    .unwrap_or(self.introspection.allowed),
+                signed_response_alg: update
+                    .introspection
+                    .signed_response_alg
+                    .unwrap_or(if fapi2 {
+                        SecurityProfile::FAPI2_SIGNING_ALG
+                    } else {
+                        self.introspection.signed_response_alg
+                    }),
+                encryption,
+                resources: update
+                    .introspection
+                    .resources
+                    .unwrap_or_else(|| self.introspection.resources.clone()),
+            },
+            authorization: AuthorizationSettings {
+                require_pushed_requests: update.authorization.require_pushed_requests.unwrap_or(
+                    if fapi2 {
+                        SecurityProfile::FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS
+                    } else {
+                        self.authorization.require_pushed_requests
+                    },
+                ),
+                require_signed_request_object: update
+                    .authorization
+                    .require_signed_request_object
+                    .unwrap_or(self.authorization.require_signed_request_object),
+                response_modes: update
+                    .authorization
+                    .response_modes
+                    .unwrap_or_else(|| self.authorization.response_modes.clone()),
+                signed_response_alg: update
+                    .authorization
+                    .signed_response_alg
+                    .unwrap_or(if fapi2 {
+                        SecurityProfile::FAPI2_SIGNING_ALG
+                    } else {
+                        self.authorization.signed_response_alg
+                    }),
+            },
             authorization_details_types: update
                 .authorization_details_types
                 .map_or_else(|| self.authorization_details_types.clone(), dedup_types),
-            access_token_signing_alg: update.access_token_signing_alg.unwrap_or(if fapi2 {
-                SecurityProfile::FAPI2_SIGNING_ALG
-            } else {
-                self.access_token_signing_alg
-            }),
-            introspection_allowed: update
-                .introspection_allowed
-                .unwrap_or(self.introspection_allowed),
-            introspection_signed_response_alg: update.introspection_signed_response_alg.unwrap_or(
-                if fapi2 {
-                    SecurityProfile::FAPI2_SIGNING_ALG
-                } else {
-                    self.introspection_signed_response_alg
-                },
-            ),
-            introspection_encryption: update
-                .introspection_encryption
-                .unwrap_or(self.introspection_encryption),
-            introspection_resources: update
-                .introspection_resources
-                .unwrap_or_else(|| self.introspection_resources.clone()),
-            dpop_bound_access_tokens,
-            tls_client_certificate_bound_access_tokens,
-            require_pushed_authorization_requests: update
-                .require_pushed_authorization_requests
-                .unwrap_or(if fapi2 {
-                    SecurityProfile::FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS
-                } else {
-                    self.require_pushed_authorization_requests
-                }),
             security_profile,
-            require_signed_request_object: update
-                .require_signed_request_object
-                .unwrap_or(self.require_signed_request_object),
-            response_modes: update
-                .response_modes
-                .unwrap_or_else(|| self.response_modes.clone()),
-            authorization_signed_response_alg: update.authorization_signed_response_alg.unwrap_or(
-                if fapi2 {
-                    SecurityProfile::FAPI2_SIGNING_ALG
-                } else {
-                    self.authorization_signed_response_alg
-                },
-            ),
             tls_client_auth_subject,
             status: self.status,
             origin: self.origin,

@@ -217,7 +217,7 @@ fn update_replaces_allowed_origins_and_keeps_state_on_violation() {
 #[test]
 fn introspection_signed_response_alg_registers_updates_and_round_trips() {
     let mut new = new_client(ClientType::Public);
-    new.introspection_signed_response_alg = SigningAlgorithm::Es256;
+    new.introspection.signed_response_alg = SigningAlgorithm::Es256;
     let mut client = Client::register(new, None, now()).unwrap();
     assert_eq!(
         client.introspection_signed_response_alg(),
@@ -230,7 +230,10 @@ fn introspection_signed_response_alg_registers_updates_and_round_trips() {
     );
 
     let to_rs256 = ClientUpdate {
-        introspection_signed_response_alg: Some(SigningAlgorithm::Rs256),
+        introspection: IntrospectionUpdate {
+            signed_response_alg: Some(SigningAlgorithm::Rs256),
+            ..Default::default()
+        },
         ..Default::default()
     };
     client.update(to_rs256, now()).unwrap();
@@ -258,7 +261,10 @@ fn introspection_encryption_update_requires_keys() {
     )
     .unwrap();
     let enable = ClientUpdate {
-        introspection_encryption: Some(Some(settings)),
+        introspection: IntrospectionUpdate {
+            encryption: Some(Some(settings)),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert!(matches!(
@@ -267,7 +273,10 @@ fn introspection_encryption_update_requires_keys() {
     ));
     let enable_with_keys = ClientUpdate {
         keys: Some(jwks()),
-        introspection_encryption: Some(Some(settings)),
+        introspection: IntrospectionUpdate {
+            encryption: Some(Some(settings)),
+            ..Default::default()
+        },
         ..Default::default()
     };
     client.update(enable_with_keys, now()).unwrap();
@@ -282,12 +291,15 @@ fn dropping_introspection_encryption_cannot_drop_the_keys_of_a_signed_request_cl
     };
     let mut new = new_client(ClientType::Confidential);
     new.keys = Some(jwks());
-    new.introspection_encryption = Some(settings);
-    new.require_signed_request_object = true;
+    new.introspection.encryption = Some(settings);
+    new.authorization.require_signed_request_object = true;
     let mut client = Client::register(new, Some(secret("s3cret").hash()), now()).unwrap();
 
     let remove = || ClientUpdate {
-        introspection_encryption: Some(None),
+        introspection: IntrospectionUpdate {
+            encryption: Some(None),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(
@@ -299,7 +311,10 @@ fn dropping_introspection_encryption_cannot_drop_the_keys_of_a_signed_request_cl
     assert_eq!(client.introspection_encryption(), Some(settings));
 
     let both = ClientUpdate {
-        require_signed_request_object: Some(false),
+        authorization: AuthorizationUpdate {
+            require_signed_request_object: Some(false),
+            ..Default::default()
+        },
         ..remove()
     };
     client.update(both, now()).unwrap();
@@ -311,7 +326,10 @@ fn dropping_introspection_encryption_cannot_drop_the_keys_of_a_signed_request_cl
 fn introspection_resources_updates() {
     let mut client = register_confidential(introspection_input(true, audiences(1))).unwrap();
     let replace = ClientUpdate {
-        introspection_resources: Some(audiences(2)),
+        introspection: IntrospectionUpdate {
+            resources: Some(audiences(2)),
+            ..Default::default()
+        },
         ..Default::default()
     };
     client.update(replace, now()).unwrap();
@@ -321,7 +339,10 @@ fn introspection_resources_updates() {
 
     // Clearing while introspection_allowed stays true is a violation that keeps the state.
     let clear = ClientUpdate {
-        introspection_resources: Some(Vec::new()),
+        introspection: IntrospectionUpdate {
+            resources: Some(Vec::new()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(
@@ -333,7 +354,10 @@ fn introspection_resources_updates() {
     assert_eq!(client.introspection_resources(), audiences(2));
     // Turning introspection_allowed off does not clear the resources by itself.
     let off = ClientUpdate {
-        introspection_allowed: Some(false),
+        introspection: IntrospectionUpdate {
+            allowed: Some(false),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(
@@ -344,15 +368,21 @@ fn introspection_resources_updates() {
     );
     assert!(client.introspection_allowed());
     let off_and_clear = ClientUpdate {
-        introspection_allowed: Some(false),
-        introspection_resources: Some(Vec::new()),
+        introspection: IntrospectionUpdate {
+            allowed: Some(false),
+            resources: Some(Vec::new()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     client.update(off_and_clear, now()).unwrap();
     assert!(client.introspection_resources().is_empty());
     let too_many = ClientUpdate {
-        introspection_allowed: Some(true),
-        introspection_resources: Some(audiences(11)),
+        introspection: IntrospectionUpdate {
+            allowed: Some(true),
+            resources: Some(audiences(11)),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert!(client.update(too_many, now()).is_err());
@@ -364,7 +394,7 @@ fn existing_introspection_client_without_resources_cannot_update_alone() {
     let mut record = register_confidential(introspection_input(true, audiences(1)))
         .unwrap()
         .to_record();
-    record.introspection_resources = Vec::new();
+    record.introspection.resources = Vec::new();
     let mut client = Client::from_record(record);
     let rename = ClientUpdate {
         name: Some(ClientName::try_new("renamed".to_owned()).unwrap()),
@@ -377,7 +407,10 @@ fn existing_introspection_client_without_resources_cannot_update_alone() {
         ))
     );
     let with_resources = ClientUpdate {
-        introspection_resources: Some(audiences(1)),
+        introspection: IntrospectionUpdate {
+            resources: Some(audiences(1)),
+            ..Default::default()
+        },
         ..rename
     };
     client.update(with_resources, now()).unwrap();
@@ -388,7 +421,10 @@ fn access_token_format_updates() {
     let mut client = Client::register(new_client(ClientType::Public), None, now()).unwrap();
     // Switching to jwt without audiences fails and keeps the state.
     let only_format = ClientUpdate {
-        access_token_format: Some(AccessTokenFormat::Jwt),
+        access_token: AccessTokenUpdate {
+            format: Some(AccessTokenFormat::Jwt),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(
@@ -400,9 +436,12 @@ fn access_token_format_updates() {
     assert_eq!(client.access_token_format(), AccessTokenFormat::Opaque);
 
     let to_jwt = ClientUpdate {
-        access_token_format: Some(AccessTokenFormat::Jwt),
-        access_token_audiences: Some(audiences(1)),
-        access_token_signing_alg: Some(SigningAlgorithm::Es256),
+        access_token: AccessTokenUpdate {
+            format: Some(AccessTokenFormat::Jwt),
+            audiences: Some(audiences(1)),
+            signing_alg: Some(SigningAlgorithm::Es256),
+            ..Default::default()
+        },
         ..Default::default()
     };
     client.update(to_jwt, now()).unwrap();
@@ -413,7 +452,10 @@ fn access_token_format_updates() {
     // Too many audiences, audiences left on an opaque target, and duplicates are
     // violations that keep the state.
     let too_many = ClientUpdate {
-        access_token_audiences: Some(audiences(11)),
+        access_token: AccessTokenUpdate {
+            audiences: Some(audiences(11)),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(
@@ -425,23 +467,32 @@ fn access_token_format_updates() {
     assert_eq!(client.access_token_audiences(), audiences(1));
     // An opaque client may keep its audiences as an allow list.
     let keep_audiences = ClientUpdate {
-        access_token_format: Some(AccessTokenFormat::Opaque),
+        access_token: AccessTokenUpdate {
+            format: Some(AccessTokenFormat::Opaque),
+            ..Default::default()
+        },
         ..Default::default()
     };
     client.update(keep_audiences, now()).unwrap();
     assert_eq!(client.access_token_format(), AccessTokenFormat::Opaque);
     assert_eq!(client.access_token_audiences(), audiences(1));
     let back_to_jwt = ClientUpdate {
-        access_token_format: Some(AccessTokenFormat::Jwt),
+        access_token: AccessTokenUpdate {
+            format: Some(AccessTokenFormat::Jwt),
+            ..Default::default()
+        },
         ..Default::default()
     };
     client.update(back_to_jwt, now()).unwrap();
 
     let dup = ClientUpdate {
-        access_token_audiences: Some(vec![
-            resource("https://a.example"),
-            resource("https://a.example"),
-        ]),
+        access_token: AccessTokenUpdate {
+            audiences: Some(vec![
+                resource("https://a.example"),
+                resource("https://a.example"),
+            ]),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(
@@ -453,8 +504,11 @@ fn access_token_format_updates() {
     assert_eq!(client.access_token_audiences(), audiences(1));
 
     let to_opaque = ClientUpdate {
-        access_token_format: Some(AccessTokenFormat::Opaque),
-        access_token_audiences: Some(Vec::new()),
+        access_token: AccessTokenUpdate {
+            format: Some(AccessTokenFormat::Opaque),
+            audiences: Some(Vec::new()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     client.update(to_opaque, now()).unwrap();
@@ -490,8 +544,11 @@ fn response_modes_and_alg_update() {
     client
         .update(
             ClientUpdate {
-                response_modes: Some(None),
-                authorization_signed_response_alg: Some(SigningAlgorithm::Rs256),
+                authorization: AuthorizationUpdate {
+                    response_modes: Some(None),
+                    signed_response_alg: Some(SigningAlgorithm::Rs256),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             now(),
@@ -508,8 +565,11 @@ fn response_modes_and_alg_update() {
 fn fapi2_update_handles_the_sender_constraint() {
     let mut client = fapi2_client();
     let off = |dpop, cert| ClientUpdate {
-        dpop_bound_access_tokens: dpop,
-        tls_client_certificate_bound_access_tokens: cert,
+        access_token: AccessTokenUpdate {
+            dpop_bound: dpop,
+            tls_client_certificate_bound: cert,
+            ..Default::default()
+        },
         ..Default::default()
     };
     // Both false violates the invariant and leaves the client as it was.
@@ -536,12 +596,12 @@ fn fapi2_update_handles_the_sender_constraint() {
         new.security_profile = None;
         new.tls_client_auth_subject = (method == TokenEndpointAuthMethod::TlsClientAuth).then(dn);
         new.auth_method = method;
-        new.dpop_bound_access_tokens = false;
-        new.tls_client_certificate_bound_access_tokens = false;
-        new.require_pushed_authorization_requests = false;
-        new.access_token_signing_alg = SigningAlgorithm::Rs256;
-        new.introspection_signed_response_alg = SigningAlgorithm::Rs256;
-        new.authorization_signed_response_alg = SigningAlgorithm::Rs256;
+        new.access_token.dpop_bound = false;
+        new.access_token.tls_client_certificate_bound = false;
+        new.authorization.require_pushed_requests = false;
+        new.access_token.signing_alg = SigningAlgorithm::Rs256;
+        new.introspection.signed_response_alg = SigningAlgorithm::Rs256;
+        new.authorization.signed_response_alg = SigningAlgorithm::Rs256;
         let mut plain = Client::register(new, None, now()).unwrap();
         plain
             .update(
@@ -569,7 +629,10 @@ fn fapi2_update_keeps_the_profile_and_fills_omitted_values() {
     client.update(ClientUpdate::default(), now()).unwrap();
     assert_eq!(client.to_record(), before);
     let off = ClientUpdate {
-        dpop_bound_access_tokens: Some(false),
+        access_token: AccessTokenUpdate {
+            dpop_bound: Some(false),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert!(matches!(
@@ -581,11 +644,11 @@ fn fapi2_update_keeps_the_profile_and_fills_omitted_values() {
     // Setting the profile on a client without one fills the omitted values.
     let mut plain_new = fapi2_input();
     plain_new.security_profile = None;
-    plain_new.dpop_bound_access_tokens = false;
-    plain_new.require_pushed_authorization_requests = false;
-    plain_new.access_token_signing_alg = SigningAlgorithm::Rs256;
-    plain_new.introspection_signed_response_alg = SigningAlgorithm::Rs256;
-    plain_new.authorization_signed_response_alg = SigningAlgorithm::Rs256;
+    plain_new.access_token.dpop_bound = false;
+    plain_new.authorization.require_pushed_requests = false;
+    plain_new.access_token.signing_alg = SigningAlgorithm::Rs256;
+    plain_new.introspection.signed_response_alg = SigningAlgorithm::Rs256;
+    plain_new.authorization.signed_response_alg = SigningAlgorithm::Rs256;
     let mut plain = Client::register(plain_new, None, now()).unwrap();
     let set = || ClientUpdate {
         security_profile: Some(Some(SecurityProfile::Fapi2)),
@@ -617,7 +680,10 @@ fn fapi2_update_keeps_the_profile_and_fills_omitted_values() {
     )
     .unwrap();
     let explicit = ClientUpdate {
-        access_token_signing_alg: Some(SigningAlgorithm::Rs256),
+        access_token: AccessTokenUpdate {
+            signing_alg: Some(SigningAlgorithm::Rs256),
+            ..Default::default()
+        },
         ..set()
     };
     assert!(plain.update(explicit, now()).is_err());

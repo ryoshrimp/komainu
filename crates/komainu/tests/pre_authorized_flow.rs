@@ -15,8 +15,9 @@ use komainu::application::{
     ApplicationConfig, PreAuthorizedCodeRequest, RegisterClient, RequestContext, TxCodeSpec,
 };
 use komainu::domain::{
-    AccessTokenFormat, AuthorizationDetailType, ClientName, ClientType, GrantType, ResourceUri,
-    ScopeSet, SigningAlgorithm, Subject, TokenEndpointAuthMethod,
+    AccessTokenFormat, AccessTokenSettings, AuthorizationDetailType, AuthorizationSettings,
+    ClientName, ClientType, GrantType, IntrospectionSettings, ResourceUri, ScopeSet,
+    SigningAlgorithm, Subject, TokenEndpointAuthMethod,
 };
 use komainu::http::{HttpConfig, TokenServiceVerifier};
 use komainu::resource_server::{BearerConfig, BearerLayer};
@@ -99,7 +100,6 @@ async fn env() -> Env {
         .register_client(
             &ctx(),
             RegisterClient {
-                tls_client_certificate_bound_access_tokens: false,
                 client_id: None,
                 authorization_details_types: vec![
                     AuthorizationDetailType::try_new("openid_credential").unwrap(),
@@ -115,22 +115,27 @@ async fn env() -> Env {
                 keys: None,
                 allowed_origins: Vec::new(),
                 frame_ancestors: Vec::new(),
-                access_token_format: AccessTokenFormat::Opaque,
-                access_token_audiences: vec![
-                    ResourceUri::try_new(format!("{ISSUER}/credential")).unwrap(),
-                ],
-                access_token_signing_alg: SigningAlgorithm::Es256,
-                introspection_allowed: false,
-                introspection_signed_response_alg: SigningAlgorithm::Es256,
-                introspection_encryption: None,
-                introspection_resources: Vec::new(),
-                dpop_bound_access_tokens: false,
-                require_pushed_authorization_requests: false,
-                require_signed_request_object: false,
-                response_modes: None,
-                authorization_signed_response_alg: SigningAlgorithm::Es256,
                 tls_client_auth_subject: None,
                 security_profile: None,
+                access_token: AccessTokenSettings {
+                    tls_client_certificate_bound: false,
+                    format: AccessTokenFormat::Opaque,
+                    audiences: vec![ResourceUri::try_new(format!("{ISSUER}/credential")).unwrap()],
+                    signing_alg: SigningAlgorithm::Es256,
+                    dpop_bound: false,
+                },
+                introspection: IntrospectionSettings {
+                    allowed: false,
+                    signed_response_alg: SigningAlgorithm::Es256,
+                    encryption: None,
+                    resources: Vec::new(),
+                },
+                authorization: AuthorizationSettings {
+                    require_pushed_requests: false,
+                    require_signed_request_object: false,
+                    response_modes: None,
+                    signed_response_alg: SigningAlgorithm::Es256,
+                },
             },
         )
         .await

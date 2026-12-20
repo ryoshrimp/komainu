@@ -10,6 +10,7 @@ mod invariants;
 mod kinds;
 mod registration_metadata;
 mod security_profile;
+mod settings;
 mod update;
 
 mod initial_access_token;
@@ -35,4 +36,8 @@ pub use registration_metadata::{
     RegistrationMetadata,
 };
 pub use security_profile::SecurityProfile;
+pub use settings::{
+    AccessTokenSettings, AccessTokenUpdate, AuthorizationSettings, AuthorizationUpdate,
+    IntrospectionSettings, IntrospectionUpdate,
+};
 pub use update::ClientUpdate;

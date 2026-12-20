@@ -46,14 +46,13 @@ fn resource(value: &str) -> ResourceUri {
 }
 
 fn jwt_client(audiences: &[&str], alg: SigningAlgorithm) -> RegisterClient {
-    RegisterClient {
-        client_id: None,
-        authorization_details_types: Vec::new(),
-        access_token_format: AccessTokenFormat::Jwt,
-        access_token_audiences: audiences.iter().map(|a| resource(a)).collect(),
-        access_token_signing_alg: alg,
-        ..confidential(&ALL_GRANTS)
-    }
+    let mut v = confidential(&ALL_GRANTS);
+    v.access_token.format = AccessTokenFormat::Jwt;
+    v.access_token.audiences = audiences.iter().map(|a| resource(a)).collect();
+    v.access_token.signing_alg = alg;
+    v.client_id = None;
+    v.authorization_details_types = Vec::new();
+    v
 }
 
 fn access_of(tokens: &TokenResponse) -> String {
@@ -427,8 +426,8 @@ fn jwt_client_without_signing(fx: &Fixture) -> Registered {
     block_on(async {
         let mut uow = fx.env.store.begin().await.unwrap();
         let mut record = fx.env.store.state().clients[&client.id].clone();
-        record.access_token_format = AccessTokenFormat::Jwt;
-        record.access_token_audiences = vec![resource(API)];
+        record.access_token.format = AccessTokenFormat::Jwt;
+        record.access_token.audiences = vec![resource(API)];
         uow.clients()
             .update(&Client::from_record(record))
             .await

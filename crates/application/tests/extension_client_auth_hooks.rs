@@ -397,8 +397,8 @@ fn the_new_rejections_map_at_every_endpoint() {
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.auth_method = METHOD.parse().unwrap();
     input.redirect_uris.clear();
-    input.introspection_allowed = true;
-    input.introspection_resources =
+    input.introspection.allowed = true;
+    input.introspection.resources =
         vec![komainu_domain::ResourceUri::try_new("https://api.example.com").unwrap()];
     let view = block_on(fx.admin.register_client(&ctx(), input)).unwrap();
     let id = view.client.id.as_inner().to_owned();

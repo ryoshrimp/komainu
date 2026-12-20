@@ -105,8 +105,8 @@ async fn setup_with(format: AccessTokenFormat, signing: bool) -> Setup {
     input.redirect_uris.clear();
     input.auth_method = TokenEndpointAuthMethod::TlsClientAuth;
     input.tls_client_auth_subject = Some(TlsClientAuthSubject::SanDns(DNS.to_owned()));
-    input.access_token_format = format;
-    input.access_token_audiences = vec![ResourceUri::try_new(RESOURCE).unwrap()];
+    input.access_token.format = format;
+    input.access_token.audiences = vec![ResourceUri::try_new(RESOURCE).unwrap()];
     let client_id = h.register(input).await.id();
 
     let issue = || {
@@ -205,8 +205,8 @@ async fn an_introspection_verifier_checks_the_certificate() {
 
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
-    input.introspection_allowed = true;
-    input.introspection_resources = vec![ResourceUri::try_new(RESOURCE).unwrap()];
+    input.introspection.allowed = true;
+    input.introspection.resources = vec![ResourceUri::try_new(RESOURCE).unwrap()];
     let rs = s.h.register(input).await;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -263,8 +263,8 @@ async fn a_signed_introspection_verifier_checks_the_certificate() {
 
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
-    input.introspection_allowed = true;
-    input.introspection_resources = vec![ResourceUri::try_new(RESOURCE).unwrap()];
+    input.introspection.allowed = true;
+    input.introspection.resources = vec![ResourceUri::try_new(RESOURCE).unwrap()];
     let rs = s.h.register(input).await;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

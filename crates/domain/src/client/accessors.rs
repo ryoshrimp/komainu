@@ -9,6 +9,7 @@ use super::kinds::{
 };
 use super::registration_metadata::{MetadataDocumentState, RegistrationMetadata};
 use super::security_profile::SecurityProfile;
+use super::settings::{AccessTokenSettings, AuthorizationSettings, IntrospectionSettings};
 use crate::{
     AuthorizationDetailType, ClientKeys, ClientName, JweSettings, OpaqueToken, Origin, RedirectUri,
     ResourceUri, ScopeSet, SigningAlgorithm, TokenHash,
@@ -98,12 +99,27 @@ impl Client {
         &self.frame_ancestors
     }
 
+    /// How access tokens are issued to the client.
+    pub fn access_token(&self) -> &AccessTokenSettings {
+        &self.access_token
+    }
+
+    /// What the client may introspect, and how the response is protected.
+    pub fn introspection(&self) -> &IntrospectionSettings {
+        &self.introspection
+    }
+
+    /// How the client sends authorization requests and gets the responses.
+    pub fn authorization(&self) -> &AuthorizationSettings {
+        &self.authorization
+    }
+
     pub fn access_token_format(&self) -> AccessTokenFormat {
-        self.access_token_format
+        self.access_token.format
     }
 
     pub fn access_token_audiences(&self) -> &[ResourceUri] {
-        &self.access_token_audiences
+        &self.access_token.audiences
     }
 
     /// RFC 9396 `type`s the client may request.
@@ -112,65 +128,68 @@ impl Client {
     }
 
     pub fn access_token_signing_alg(&self) -> SigningAlgorithm {
-        self.access_token_signing_alg
+        self.access_token.signing_alg
     }
 
     pub fn introspection_allowed(&self) -> bool {
-        self.introspection_allowed
+        self.introspection.allowed
     }
 
     pub fn introspection_signed_response_alg(&self) -> SigningAlgorithm {
-        self.introspection_signed_response_alg
+        self.introspection.signed_response_alg
     }
 
     /// The `alg` and `enc` that encrypt JWT introspection responses, if any.
     pub fn introspection_encryption(&self) -> Option<JweSettings> {
-        self.introspection_encryption
+        self.introspection.encryption
     }
 
     pub fn dpop_bound_access_tokens(&self) -> bool {
-        self.dpop_bound_access_tokens
+        self.access_token.dpop_bound
     }
 
     /// RFC 8705 §3: every access token issued to the client is bound to its certificate.
     pub fn tls_client_certificate_bound_access_tokens(&self) -> bool {
-        self.tls_client_certificate_bound_access_tokens
+        self.access_token.tls_client_certificate_bound
     }
 
     pub fn require_pushed_authorization_requests(&self) -> bool {
-        self.require_pushed_authorization_requests
+        self.authorization.require_pushed_requests
     }
 
     pub fn require_signed_request_object(&self) -> bool {
-        self.require_signed_request_object
+        self.authorization.require_signed_request_object
     }
 
     pub fn response_modes(&self) -> Option<&[ResponseMode]> {
-        self.response_modes.as_deref()
+        self.authorization.response_modes.as_deref()
     }
 
     pub fn authorization_signed_response_alg(&self) -> SigningAlgorithm {
-        self.authorization_signed_response_alg
+        self.authorization.signed_response_alg
     }
 
     /// True when `response_modes` is `None`, or has a mode with the same `is_jwt()` as `mode`
     /// (`jwt` and `query.jwt` are interchangeable).
     pub fn allows_response_mode(&self, mode: ResponseMode) -> bool {
-        self.response_modes
+        self.authorization
+            .response_modes
             .as_ref()
             .is_none_or(|modes| modes.iter().any(|m| m.is_jwt() == mode.is_jwt()))
     }
 
     /// True when `response_modes` is `Some` and has no `Query`: every response is signed.
     pub fn requires_signed_response(&self) -> bool {
-        self.response_modes
+        self.authorization
+            .response_modes
             .as_ref()
             .is_some_and(|modes| !modes.contains(&ResponseMode::Query))
     }
 
     /// True when `response_modes` is `Some` and has `QueryJwt` or `Jwt`.
     pub fn declares_signed_response(&self) -> bool {
-        self.response_modes
+        self.authorization
+            .response_modes
             .as_ref()
             .is_some_and(|modes| modes.iter().any(ResponseMode::is_jwt))
     }
@@ -184,7 +203,7 @@ impl Client {
     }
 
     pub fn introspection_resources(&self) -> &[ResourceUri] {
-        &self.introspection_resources
+        &self.introspection.resources
     }
 
     /// Whether `origin` may call the token endpoints from a browser: the client must be

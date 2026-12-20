@@ -12,8 +12,9 @@ use komainu_application::{
     ScopeDefinition, TokenRequest, TokenResponse, TokenService,
 };
 use komainu_domain::{
-    AccessTokenFormat, AuthorizationRequestId, Client, ClientId, ClientName, ClientType,
-    DynamicRegistration, GrantType, NewClient, NewPassword, OpaqueToken, RedirectUri,
+    AccessTokenFormat, AccessTokenSettings, AccessTokenUpdate, AuthorizationRequestId,
+    AuthorizationSettings, Client, ClientId, ClientName, ClientType, DynamicRegistration,
+    GrantType, IntrospectionSettings, NewClient, NewPassword, OpaqueToken, RedirectUri,
     RegistrationMetadata, ScopeSet, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
     Username,
 };
@@ -96,7 +97,6 @@ pub fn grants(list: &[GrantType]) -> BTreeSet<GrantType> {
 /// Registration input of a confidential client using `client_secret_basic`.
 pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
     RegisterClient {
-        tls_client_certificate_bound_access_tokens: false,
         client_id: None,
         authorization_details_types: Vec::new(),
         name: ClientName::try_new("Example App".to_owned()).unwrap(),
@@ -110,20 +110,27 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         keys: None,
         allowed_origins: Vec::new(),
         frame_ancestors: Vec::new(),
-        access_token_format: AccessTokenFormat::Opaque,
-        access_token_audiences: Vec::new(),
-        access_token_signing_alg: SigningAlgorithm::Rs256,
-        introspection_allowed: false,
-        introspection_signed_response_alg: SigningAlgorithm::Rs256,
-        introspection_encryption: None,
-        introspection_resources: Vec::new(),
-        dpop_bound_access_tokens: false,
-        require_pushed_authorization_requests: false,
-        require_signed_request_object: false,
-        response_modes: None,
-        authorization_signed_response_alg: SigningAlgorithm::Es256,
         tls_client_auth_subject: None,
         security_profile: None,
+        access_token: AccessTokenSettings {
+            tls_client_certificate_bound: false,
+            format: AccessTokenFormat::Opaque,
+            audiences: Vec::new(),
+            signing_alg: SigningAlgorithm::Rs256,
+            dpop_bound: false,
+        },
+        introspection: IntrospectionSettings {
+            allowed: false,
+            signed_response_alg: SigningAlgorithm::Rs256,
+            encryption: None,
+            resources: Vec::new(),
+        },
+        authorization: AuthorizationSettings {
+            require_pushed_requests: false,
+            require_signed_request_object: false,
+            response_modes: None,
+            signed_response_alg: SigningAlgorithm::Es256,
+        },
     }
 }
 
@@ -198,7 +205,6 @@ fn insert_dynamic(
     let id = ClientId::try_new(id.to_owned()).unwrap();
     let client = Client::register_dynamic(
         NewClient {
-            tls_client_certificate_bound_access_tokens: false,
             id: id.clone(),
             name: ClientName::try_new("Dynamic App".to_owned()).unwrap(),
             client_type: template.client_type,
@@ -214,21 +220,28 @@ fn insert_dynamic(
             keys: None,
             allowed_origins: Vec::new(),
             frame_ancestors: Vec::new(),
-            access_token_format: template.access_token_format,
-            access_token_audiences: Vec::new(),
             authorization_details_types: Vec::new(),
-            access_token_signing_alg: template.access_token_signing_alg,
-            introspection_allowed: false,
-            introspection_signed_response_alg: template.introspection_signed_response_alg,
-            introspection_encryption: None,
-            introspection_resources: Vec::new(),
-            dpop_bound_access_tokens: false,
-            require_pushed_authorization_requests: false,
-            require_signed_request_object: false,
-            response_modes: None,
-            authorization_signed_response_alg: SigningAlgorithm::Es256,
             tls_client_auth_subject: None,
             security_profile: None,
+            access_token: AccessTokenSettings {
+                tls_client_certificate_bound: false,
+                format: template.access_token.format,
+                audiences: Vec::new(),
+                signing_alg: template.access_token.signing_alg,
+                dpop_bound: false,
+            },
+            introspection: IntrospectionSettings {
+                allowed: false,
+                signed_response_alg: template.introspection.signed_response_alg,
+                encryption: None,
+                resources: Vec::new(),
+            },
+            authorization: AuthorizationSettings {
+                require_pushed_requests: false,
+                require_signed_request_object: false,
+                response_modes: None,
+                signed_response_alg: SigningAlgorithm::Es256,
+            },
         },
         secret,
         DynamicRegistration {
@@ -520,18 +533,17 @@ pub fn register_fapi2_with(fx: &Fixture, keys: &[&SigningKey]) -> ClientId {
 
 /// The registration of a FAPI 2.0 `private_key_jwt` client with every key of `keys`.
 pub fn fapi2_input(keys: &[&SigningKey]) -> RegisterClient {
-    RegisterClient {
-        dpop_bound_access_tokens: true,
-        require_pushed_authorization_requests: true,
-        require_signed_request_object: false,
-        response_modes: None,
-        authorization_signed_response_alg: SigningAlgorithm::Es256,
-        tls_client_auth_subject: None,
-        access_token_signing_alg: SigningAlgorithm::Es256,
-        introspection_signed_response_alg: SigningAlgorithm::Es256,
-        security_profile: Some(komainu_domain::SecurityProfile::Fapi2),
-        ..private_key_jwt(jwks_keys(keys))
-    }
+    let mut v = private_key_jwt(jwks_keys(keys));
+    v.access_token.dpop_bound = true;
+    v.access_token.signing_alg = SigningAlgorithm::Es256;
+    v.introspection.signed_response_alg = SigningAlgorithm::Es256;
+    v.authorization.require_pushed_requests = true;
+    v.authorization.require_signed_request_object = false;
+    v.authorization.response_modes = None;
+    v.authorization.signed_response_alg = SigningAlgorithm::Es256;
+    v.tls_client_auth_subject = None;
+    v.security_profile = Some(komainu_domain::SecurityProfile::Fapi2);
+    v
 }
 
 /// A client assertion for `client` that expires `lifetime` from now.
@@ -728,7 +740,10 @@ pub fn require_dpop(fx: &Fixture, client: &ClientId) {
         &ctx(),
         client,
         komainu_domain::ClientUpdate {
-            dpop_bound_access_tokens: Some(true),
+            access_token: AccessTokenUpdate {
+                dpop_bound: Some(true),
+                ..Default::default()
+            },
             ..Default::default()
         },
     ))

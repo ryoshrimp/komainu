@@ -230,7 +230,7 @@ async fn require_signed_request_object_is_stored_and_defaults_to_false() {
     let db = start().await;
     seed_client(&db, "plain").await;
     let mut on = client_record("on");
-    on.require_signed_request_object = true;
+    on.authorization.require_signed_request_object = true;
     let mut uow = db.factory.begin().await.unwrap();
     uow.clients()
         .insert(&Client::from_record(on))
@@ -247,7 +247,10 @@ async fn require_signed_request_object_is_stored_and_defaults_to_false() {
     client
         .update(
             ClientUpdate {
-                require_signed_request_object: Some(false),
+                authorization: AuthorizationUpdate {
+                    require_signed_request_object: Some(false),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             time::OffsetDateTime::now_utc(),
@@ -263,8 +266,8 @@ async fn response_modes_and_authorization_signed_response_alg_round_trip() {
     let db = start().await;
     seed_client(&db, "plain").await;
     let mut signed = client_record("signed");
-    signed.response_modes = Some(vec![Query, Jwt]);
-    signed.authorization_signed_response_alg = SigningAlgorithm::Rs256;
+    signed.authorization.response_modes = Some(vec![Query, Jwt]);
+    signed.authorization.signed_response_alg = SigningAlgorithm::Rs256;
     let mut uow = db.factory.begin().await.unwrap();
     uow.clients()
         .insert(&Client::from_record(signed))
@@ -291,8 +294,11 @@ async fn response_modes_and_authorization_signed_response_alg_round_trip() {
     client
         .update(
             ClientUpdate {
-                response_modes: Some(None),
-                authorization_signed_response_alg: Some(SigningAlgorithm::Es256),
+                authorization: AuthorizationUpdate {
+                    response_modes: Some(None),
+                    signed_response_alg: Some(SigningAlgorithm::Es256),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             time::OffsetDateTime::now_utc(),
@@ -681,7 +687,6 @@ async fn tokens_are_stored_hashed_only() {
         .register_client(
             &ctx(),
             RegisterClient {
-                tls_client_certificate_bound_access_tokens: false,
                 client_id: None,
                 authorization_details_types: Vec::new(),
                 name: ClientName::try_new("App".to_owned()).unwrap(),
@@ -698,20 +703,27 @@ async fn tokens_are_stored_hashed_only() {
                 keys: None,
                 allowed_origins: Vec::new(),
                 frame_ancestors: Vec::new(),
-                access_token_format: AccessTokenFormat::Opaque,
-                access_token_audiences: Vec::new(),
-                access_token_signing_alg: SigningAlgorithm::Rs256,
-                introspection_allowed: false,
-                introspection_signed_response_alg: SigningAlgorithm::Rs256,
-                introspection_encryption: None,
-                introspection_resources: Vec::new(),
-                dpop_bound_access_tokens: false,
-                require_pushed_authorization_requests: false,
-                require_signed_request_object: false,
-                response_modes: None,
-                authorization_signed_response_alg: SigningAlgorithm::Es256,
                 tls_client_auth_subject: None,
                 security_profile: None,
+                access_token: AccessTokenSettings {
+                    tls_client_certificate_bound: false,
+                    format: AccessTokenFormat::Opaque,
+                    audiences: Vec::new(),
+                    signing_alg: SigningAlgorithm::Rs256,
+                    dpop_bound: false,
+                },
+                introspection: IntrospectionSettings {
+                    allowed: false,
+                    signed_response_alg: SigningAlgorithm::Rs256,
+                    encryption: None,
+                    resources: Vec::new(),
+                },
+                authorization: AuthorizationSettings {
+                    require_pushed_requests: false,
+                    require_signed_request_object: false,
+                    response_modes: None,
+                    signed_response_alg: SigningAlgorithm::Es256,
+                },
             },
         )
         .await

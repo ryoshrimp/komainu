@@ -2063,3 +2063,83 @@ async fn cli_tls_client_auth_is_created_shown_and_misuse_exits_2() {
     assert_eq!(env.run(&self_signed).status.code(), Some(2));
     std::fs::remove_dir_all(env.config.parent().unwrap()).ok();
 }
+
+/// stderr of a command that must exit with 2.
+fn usage_error(env: &Env, args: &[&str]) -> String {
+    let output = env.run(args);
+    assert_eq!(output.status.code(), Some(2));
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_client_create_reports_the_first_invalid_argument_in_a_fixed_order() {
+    let env = env().await;
+    let long_type = "t".repeat(256);
+    let base = [
+        "client",
+        "create",
+        "--name",
+        "rs",
+        "--redirect-uri",
+        "https://app.example/cb",
+    ];
+    let with = |extra: &[&str]| usage_error(&env, &[&base[..], extra].concat());
+    let audience = ["--access-token-audience", "not a uri"];
+    let detail = ["--authorization-details-types", long_type.as_str()];
+    let resource = ["--introspection-resource", "not a uri"];
+    let only_audience = with(&audience);
+    let only_detail = with(&detail);
+    let only_resource = with(&resource);
+    assert_ne!(only_audience, only_detail);
+    assert_ne!(only_detail, only_resource);
+    // audience, then authorization_details_types, then introspection resources.
+    assert_eq!(
+        with(&[&resource[..], &detail[..], &audience[..]].concat()),
+        only_audience
+    );
+    assert_eq!(with(&[&resource[..], &detail[..]].concat()), only_detail);
+    // An invalid tls_client_auth subject comes after the introspection resources.
+    let subject = ["--tls-client-auth-san-ip", "not an ip"];
+    let only_subject = with(&subject);
+    assert_ne!(only_subject, only_resource);
+    assert_eq!(with(&[&subject[..], &resource[..]].concat()), only_resource);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_client_update_reports_the_first_invalid_argument_in_a_fixed_order() {
+    let env = env().await;
+    let out = common::stdout(&env.run(&[
+        "client",
+        "create",
+        "--name",
+        "rs",
+        "--redirect-uri",
+        "https://app.example/cb",
+    ]));
+    let id = field(&out, "client_id").to_owned();
+    let long_type = "t".repeat(256);
+    let with = |extra: &[&str]| {
+        usage_error(
+            &env,
+            &[&["client", "update", id.as_str()][..], extra].concat(),
+        )
+    };
+    let audience = ["--access-token-audience", "not a uri"];
+    let detail = ["--authorization-details-types", long_type.as_str()];
+    let resource = ["--introspection-resource", "not a uri"];
+    let only_audience = with(&audience);
+    let only_detail = with(&detail);
+    let only_resource = with(&resource);
+    assert_ne!(only_audience, only_detail);
+    assert_ne!(only_detail, only_resource);
+    assert_eq!(
+        with(&[&resource[..], &detail[..], &audience[..]].concat()),
+        only_audience
+    );
+    assert_eq!(with(&[&resource[..], &detail[..]].concat()), only_detail);
+    // An invalid tls_client_auth subject comes after the introspection resources.
+    let subject = ["--tls-client-auth-san-ip", "not an ip"];
+    let only_subject = with(&subject);
+    assert_ne!(only_subject, only_resource);
+    assert_eq!(with(&[&subject[..], &resource[..]].concat()), only_resource);
+}

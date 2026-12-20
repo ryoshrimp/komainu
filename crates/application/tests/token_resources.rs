@@ -4,10 +4,11 @@ mod common;
 
 use common::*;
 use komainu_application::{
-    AuditKind, InvalidTargetReason, RegisterClient, RegisterIssuer, TokenError, TokenRequest,
-    TokenResponse,
+    AuditKind, InvalidTargetReason, RegisterIssuer, TokenError, TokenRequest, TokenResponse,
 };
-use komainu_domain::{ClientUpdate, ExternalSubject, GrantType, IssuerId, ResourceUri, Username};
+use komainu_domain::{
+    AccessTokenUpdate, ClientUpdate, ExternalSubject, GrantType, IssuerId, ResourceUri, Username,
+};
 
 const A: &str = "https://a.example";
 const B: &str = "https://b.example";
@@ -28,15 +29,13 @@ fn setup() -> (Fixture, Registered) {
 
 fn setup_with(allowed: &[&str]) -> (Fixture, Registered) {
     let fx = Fixture::new();
-    let client = register(
-        &fx,
-        RegisterClient {
-            client_id: None,
-            authorization_details_types: Vec::new(),
-            access_token_audiences: uris(allowed),
-            ..confidential(&ALL_GRANTS)
-        },
-    );
+    let client = register(&fx, {
+        let mut v = confidential(&ALL_GRANTS);
+        v.access_token.audiences = uris(allowed);
+        v.client_id = None;
+        v.authorization_details_types = Vec::new();
+        v
+    });
     create_user(&fx, "alice");
     (fx, client)
 }
@@ -245,7 +244,10 @@ fn a_value_removed_from_the_allow_list_is_refused_at_refresh() {
         &ctx(),
         &client.id,
         ClientUpdate {
-            access_token_audiences: Some(uris(&[A])),
+            access_token: AccessTokenUpdate {
+                audiences: Some(uris(&[A])),
+                ..Default::default()
+            },
             ..ClientUpdate::default()
         },
     ))
@@ -309,16 +311,14 @@ fn jwt_bearer_takes_the_audience_from_the_allow_list() {
     const IDP: &str = "https://idp.example.com";
     const GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
     let fx = Fixture::new();
-    let client = register(
-        &fx,
-        RegisterClient {
-            client_id: None,
-            authorization_details_types: Vec::new(),
-            redirect_uris: vec![],
-            access_token_audiences: uris(&[A, B]),
-            ..confidential(&[GrantType::JwtBearer])
-        },
-    );
+    let client = register(&fx, {
+        let mut v = confidential(&[GrantType::JwtBearer]);
+        v.access_token.audiences = uris(&[A, B]);
+        v.client_id = None;
+        v.authorization_details_types = Vec::new();
+        v.redirect_uris = vec![];
+        v
+    });
     let key = key_with_kid("idp-1");
     block_on(fx.admin.register_issuer(
         &ctx(),
@@ -388,7 +388,10 @@ fn refresh_without_resource_is_required_even_when_the_allow_list_shrank() {
         &ctx(),
         &client.id,
         ClientUpdate {
-            access_token_audiences: Some(uris(&[A])),
+            access_token: AccessTokenUpdate {
+                audiences: Some(uris(&[A])),
+                ..Default::default()
+            },
             ..ClientUpdate::default()
         },
     ))

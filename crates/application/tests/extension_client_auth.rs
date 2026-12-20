@@ -269,8 +269,8 @@ fn endpoint_and_url_are_passed_for_every_endpoint() {
     use komainu_application::{IntrospectionRequest, RevocationRequest};
     let fx = fixture();
     let mut input = input();
-    input.introspection_allowed = true;
-    input.introspection_resources =
+    input.introspection.allowed = true;
+    input.introspection.resources =
         vec![komainu_domain::ResourceUri::try_new("https://api.example.com").unwrap()];
     let view = block_on(fx.admin.register_client(&ctx(), input)).unwrap();
     let id = view.client.id.as_inner().to_owned();

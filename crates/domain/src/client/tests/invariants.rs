@@ -376,13 +376,13 @@ fn introspection_encryption_needs_keys_and_round_trips() {
     };
     // Without keys it cannot be registered.
     let mut new = new_client(ClientType::Confidential);
-    new.introspection_encryption = Some(settings);
+    new.introspection.encryption = Some(settings);
     assert!(Client::register(new, Some(secret("s3cret").hash()), now()).is_err());
 
     // A secret client may hold keys when it encrypts.
     let mut new = new_client(ClientType::Confidential);
     new.keys = Some(jwks());
-    new.introspection_encryption = Some(settings);
+    new.introspection.encryption = Some(settings);
     let mut client = Client::register(new, Some(secret("s3cret").hash()), now()).unwrap();
     assert_eq!(client.introspection_encryption(), Some(settings));
     let restored = Client::from_record(client.to_record());
@@ -394,7 +394,10 @@ fn introspection_encryption_needs_keys_and_round_trips() {
 
     // Some(None) removes it.
     let remove = ClientUpdate {
-        introspection_encryption: Some(None),
+        introspection: IntrospectionUpdate {
+            encryption: Some(None),
+            ..Default::default()
+        },
         ..Default::default()
     };
     client.update(remove, now()).unwrap();
@@ -410,7 +413,7 @@ fn introspection_encryption_needs_keys_and_round_trips() {
 fn require_signed_request_object_needs_keys() {
     let err = DomainError::ClientInvariant("require_signed_request_object requires keys");
     let mut new = new_client(ClientType::Confidential);
-    new.require_signed_request_object = true;
+    new.authorization.require_signed_request_object = true;
     assert_eq!(
         Client::register(new, Some(secret("s3cret").hash()), now()).unwrap_err(),
         err
@@ -419,7 +422,7 @@ fn require_signed_request_object_needs_keys() {
     let mut new = new_client(ClientType::Confidential);
     new.auth_method = TokenEndpointAuthMethod::PrivateKeyJwt;
     new.keys = Some(jwks());
-    new.require_signed_request_object = true;
+    new.authorization.require_signed_request_object = true;
     let mut client = Client::register(new, None, now()).unwrap();
     assert!(client.require_signed_request_object());
     assert!(Client::from_record(client.to_record()).require_signed_request_object());
@@ -434,7 +437,10 @@ fn require_signed_request_object_needs_keys() {
     client.update(fapi2(), now()).unwrap();
     assert!(client.require_signed_request_object());
     let set = |value| ClientUpdate {
-        require_signed_request_object: Some(value),
+        authorization: AuthorizationUpdate {
+            require_signed_request_object: Some(value),
+            ..Default::default()
+        },
         ..Default::default()
     };
     client.update(set(false), now()).unwrap();
@@ -447,15 +453,18 @@ fn require_signed_request_object_needs_keys() {
 #[test]
 fn introspection_allowed_rules() {
     let mut new = new_client(ClientType::Confidential);
-    new.introspection_allowed = true;
-    new.introspection_resources = audiences(1);
+    new.introspection.allowed = true;
+    new.introspection.resources = audiences(1);
     let mut client = Client::register(new, Some(secret("s3cret").hash()), now()).unwrap();
     assert!(client.introspection_allowed());
     assert!(Client::from_record(client.to_record()).introspection_allowed());
 
     let set = |v| ClientUpdate {
-        introspection_allowed: Some(v),
-        introspection_resources: Some(if v { audiences(1) } else { Vec::new() }),
+        introspection: IntrospectionUpdate {
+            allowed: Some(v),
+            resources: Some(if v { audiences(1) } else { Vec::new() }),
+            ..Default::default()
+        },
         ..Default::default()
     };
     client.update(set(false), now()).unwrap();
@@ -469,8 +478,8 @@ fn introspection_allowed_rules() {
 
     let err = DomainError::ClientInvariant("introspection_allowed requires a confidential client");
     let mut public = new_client(ClientType::Public);
-    public.introspection_allowed = true;
-    public.introspection_resources = audiences(1);
+    public.introspection.allowed = true;
+    public.introspection.resources = audiences(1);
     assert_eq!(Client::register(public, None, now()).unwrap_err(), err);
     let mut public = Client::register(new_client(ClientType::Public), None, now()).unwrap();
     assert_eq!(public.update(set(true), now()), Err(err));
@@ -516,7 +525,7 @@ fn introspection_resources_rules_on_register() {
 fn introspection_resources_check_order() {
     // A public client hits the confidential check before the resources checks.
     let mut public = new_client(ClientType::Public);
-    public.introspection_allowed = true;
+    public.introspection.allowed = true;
     assert_eq!(
         Client::register(public, None, now()).unwrap_err(),
         DomainError::ClientInvariant("introspection_allowed requires a confidential client")
@@ -529,7 +538,7 @@ fn introspection_resources_check_order() {
     );
     // The audiences checks come before the introspection checks.
     let mut both = introspection_input(true, Vec::new());
-    both.access_token_audiences = audiences(11);
+    both.access_token.audiences = audiences(11);
     assert_eq!(
         register_confidential(both).unwrap_err(),
         DomainError::ClientInvariant("access_token_audiences must contain at most 10 entries")
@@ -542,7 +551,7 @@ fn introspection_resources_check_order() {
     );
     // Duplicated audiences are reported before a bad introspection_resources count.
     let mut audiences_dup = introspection_input(true, Vec::new());
-    audiences_dup.access_token_audiences = dup;
+    audiences_dup.access_token.audiences = dup;
     assert_eq!(
         register_confidential(audiences_dup).unwrap_err(),
         DomainError::ClientInvariant("access_token_audiences must not contain duplicates")
@@ -606,12 +615,12 @@ fn authorization_details_types_are_deduplicated_and_capped() {
 fn access_token_audience_rules_on_register() {
     let opaque_input_with = |audiences| {
         let mut new = new_client(ClientType::Public);
-        new.access_token_audiences = audiences;
+        new.access_token.audiences = audiences;
         new
     };
     let opaque_input = |n| {
         let mut new = new_client(ClientType::Public);
-        new.access_token_audiences = audiences(n);
+        new.access_token.audiences = audiences(n);
         new
     };
     for n in [0, 1, 10] {
@@ -741,23 +750,23 @@ fn fapi2_registration_enforces_the_profile() {
         "fapi2 client must use private_key_jwt, tls_client_auth or self_signed_tls_client_auth",
     );
     violation(
-        |n| n.dpop_bound_access_tokens = false,
+        |n| n.access_token.dpop_bound = false,
         "fapi2 client must have dpop_bound_access_tokens or tls_client_certificate_bound_access_tokens",
     );
     violation(
-        |n| n.require_pushed_authorization_requests = false,
+        |n| n.authorization.require_pushed_requests = false,
         "fapi2 client must require pushed authorization requests",
     );
     violation(
-        |n| n.access_token_signing_alg = SigningAlgorithm::Rs256,
+        |n| n.access_token.signing_alg = SigningAlgorithm::Rs256,
         "fapi2 client must use ES256 for access_token_signing_alg",
     );
     violation(
-        |n| n.introspection_signed_response_alg = SigningAlgorithm::Rs256,
+        |n| n.introspection.signed_response_alg = SigningAlgorithm::Rs256,
         "fapi2 client must use ES256 for introspection_signed_response_alg",
     );
     violation(
-        |n| n.authorization_signed_response_alg = SigningAlgorithm::Rs256,
+        |n| n.authorization.signed_response_alg = SigningAlgorithm::Rs256,
         "fapi2 client must use ES256 for authorization_signed_response_alg",
     );
 }
@@ -849,7 +858,7 @@ fn check_invariants_reports_the_earlier_of_two_neighbouring_groups() {
     // 2 grants / 3 keys: no grant types, and an encrypted introspection without keys.
     let mut new = new_client(ClientType::Confidential);
     new.grant_types = BTreeSet::new();
-    new.introspection_encryption = Some(settings);
+    new.introspection.encryption = Some(settings);
     assert_eq!(
         register(new, secret_hash()),
         "grant_types must not be empty"
@@ -857,8 +866,8 @@ fn check_invariants_reports_the_earlier_of_two_neighbouring_groups() {
 
     // 3 keys / 4 response_modes: a signed request object without keys, and no modes.
     let mut new = new_client(ClientType::Public);
-    new.require_signed_request_object = true;
-    new.response_modes = Some(Vec::new());
+    new.authorization.require_signed_request_object = true;
+    new.authorization.response_modes = Some(Vec::new());
     assert_eq!(
         register(new, None),
         "require_signed_request_object requires keys"
@@ -867,7 +876,7 @@ fn check_invariants_reports_the_earlier_of_two_neighbouring_groups() {
     // 4 response_modes / 5 mTLS subject: no modes, and tls_client_auth without a subject.
     let mut new = new_client(ClientType::Confidential);
     new.auth_method = TokenEndpointAuthMethod::TlsClientAuth;
-    new.response_modes = Some(Vec::new());
+    new.authorization.response_modes = Some(Vec::new());
     assert_eq!(register(new, None), "response_modes must not be empty");
 
     // 5 mTLS subject / 6 type and method: no subject, and a secret on a tls_client_auth client.
@@ -913,7 +922,7 @@ fn check_invariants_reports_the_earlier_of_two_neighbouring_groups() {
     new.frame_ancestors = (0..11)
         .map(|i| origin(&format!("https://f{i}.example")))
         .collect();
-    new.access_token_audiences = audiences(Client::MAX_ACCESS_TOKEN_AUDIENCES + 1);
+    new.access_token.audiences = audiences(Client::MAX_ACCESS_TOKEN_AUDIENCES + 1);
     assert_eq!(
         register(new, None),
         "frame_ancestors must contain at most 10 entries"
@@ -922,7 +931,7 @@ fn check_invariants_reports_the_earlier_of_two_neighbouring_groups() {
     // 10 access token / 11 authorization_details_types: duplicate audiences, and too many
     // types.
     let mut new = new_client(ClientType::Public);
-    new.access_token_audiences = vec![resource("https://api.example"); 2];
+    new.access_token.audiences = vec![resource("https://api.example"); 2];
     let names: Vec<String> = (0..=Client::MAX_AUTHORIZATION_DETAILS_TYPES)
         .map(|i| format!("type{i}"))
         .collect();
@@ -937,7 +946,7 @@ fn check_invariants_reports_the_earlier_of_two_neighbouring_groups() {
     // on a public client.
     let mut new = new_client(ClientType::Public);
     new.authorization_details_types = detail_types(&names);
-    new.introspection_allowed = true;
+    new.introspection.allowed = true;
     assert_eq!(
         register(new, None),
         "authorization_details_types must contain at most 20 entries"

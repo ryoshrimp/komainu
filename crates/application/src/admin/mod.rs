@@ -9,10 +9,11 @@ mod resource_server;
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
-    ClientOrigin, ClientType, ClientUpdate, GrantType, JweSettings, NewClient, NewPassword,
-    OpaqueToken, Origin, RedirectUri, ResourceUri, RevocationReason, ScopeSet, SecurityProfile,
-    SigningAlgorithm, TlsClientAuthSubject, TokenEndpointAuthMethod, User, UserId, Username,
+    AccessTokenFormat, AccessTokenSettings, AuthorizationDetailType, AuthorizationSettings, Client,
+    ClientId, ClientKeys, ClientName, ClientOrigin, ClientType, ClientUpdate, GrantType,
+    IntrospectionSettings, NewClient, NewPassword, OpaqueToken, Origin, RedirectUri,
+    RevocationReason, ScopeSet, SecurityProfile, SigningAlgorithm, TlsClientAuthSubject,
+    TokenEndpointAuthMethod, User, UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -49,30 +50,16 @@ pub struct RegisterClient {
     pub allowed_origins: Vec<Origin>,
     /// Origins that may frame the login and consent screens.
     pub frame_ancestors: Vec<Origin>,
-    pub access_token_format: AccessTokenFormat,
-    pub access_token_audiences: Vec<ResourceUri>,
+    pub access_token: AccessTokenSettings,
+    pub introspection: IntrospectionSettings,
+    /// `authorization.response_modes` is not the same type as `capabilities::ResponseMode`.
+    /// `authorization.signed_response_alg` (JARM §3) must be enabled by `[signing]` when
+    /// `response_modes` names `jwt`.
+    pub authorization: AuthorizationSettings,
     /// `authorization_details` types the client may use. Each must be supported by the server.
     pub authorization_details_types: Vec<AuthorizationDetailType>,
-    pub access_token_signing_alg: SigningAlgorithm,
-    pub introspection_allowed: bool,
-    pub introspection_signed_response_alg: SigningAlgorithm,
-    /// Encrypts JWT introspection responses to `keys`.
-    pub introspection_encryption: Option<JweSettings>,
-    pub introspection_resources: Vec<ResourceUri>,
-    /// RFC 9449 `dpop_bound_access_tokens`.
-    pub dpop_bound_access_tokens: bool,
-    /// RFC 8705 `tls_client_certificate_bound_access_tokens`.
-    pub tls_client_certificate_bound_access_tokens: bool,
-    /// The client must push its authorization requests to `/par` (RFC 9126).
-    pub require_pushed_authorization_requests: bool,
     /// FAPI mode. Not normalized here: the caller fills in the profile's values.
     pub security_profile: Option<SecurityProfile>,
-    /// The client must push a signed request object to `/par` (RFC 9101 §10.5). Needs keys.
-    pub require_signed_request_object: bool,
-    /// `None`: any mode. Not the same type as `capabilities::ResponseMode`.
-    pub response_modes: Option<Vec<komainu_domain::ResponseMode>>,
-    /// JARM §3. Must be enabled by `[signing]` when `response_modes` names `jwt`.
-    pub authorization_signed_response_alg: SigningAlgorithm,
     /// The certificate field a `tls_client_auth` client is identified by. Required for
     /// `tls_client_auth` and forbidden otherwise.
     pub tls_client_auth_subject: Option<TlsClientAuthSubject>,
@@ -94,23 +81,12 @@ pub struct ClientView {
     pub allowed_origins: Vec<Origin>,
     /// Origins that may frame the login and consent screens.
     pub frame_ancestors: Vec<Origin>,
-    pub access_token_format: AccessTokenFormat,
-    pub access_token_audiences: Vec<ResourceUri>,
+    pub access_token: AccessTokenSettings,
+    pub introspection: IntrospectionSettings,
+    pub authorization: AuthorizationSettings,
     /// `authorization_details` types the client may use. Each must be supported by the server.
     pub authorization_details_types: Vec<AuthorizationDetailType>,
-    pub access_token_signing_alg: SigningAlgorithm,
-    pub introspection_allowed: bool,
-    pub introspection_signed_response_alg: SigningAlgorithm,
-    /// Encrypts JWT introspection responses to `keys`.
-    pub introspection_encryption: Option<JweSettings>,
-    pub introspection_resources: Vec<ResourceUri>,
-    pub dpop_bound_access_tokens: bool,
-    pub tls_client_certificate_bound_access_tokens: bool,
-    pub require_pushed_authorization_requests: bool,
     pub security_profile: Option<SecurityProfile>,
-    pub require_signed_request_object: bool,
-    pub response_modes: Option<Vec<komainu_domain::ResponseMode>>,
-    pub authorization_signed_response_alg: SigningAlgorithm,
     pub tls_client_auth_subject: Option<TlsClientAuthSubject>,
     pub active: bool,
     pub origin: ClientOrigin,
@@ -143,22 +119,11 @@ impl ClientView {
             keys: client.keys().cloned(),
             allowed_origins: client.allowed_origins().to_vec(),
             frame_ancestors: client.frame_ancestors().to_vec(),
-            access_token_format: client.access_token_format(),
-            access_token_audiences: client.access_token_audiences().to_vec(),
+            access_token: client.access_token().clone(),
+            introspection: client.introspection().clone(),
+            authorization: client.authorization().clone(),
             authorization_details_types: client.authorization_details_types().to_vec(),
-            access_token_signing_alg: client.access_token_signing_alg(),
-            introspection_allowed: client.introspection_allowed(),
-            introspection_signed_response_alg: client.introspection_signed_response_alg(),
-            introspection_encryption: client.introspection_encryption(),
-            introspection_resources: client.introspection_resources().to_vec(),
-            dpop_bound_access_tokens: client.dpop_bound_access_tokens(),
-            tls_client_certificate_bound_access_tokens: client
-                .tls_client_certificate_bound_access_tokens(),
-            require_pushed_authorization_requests: client.require_pushed_authorization_requests(),
             security_profile: client.security_profile(),
-            require_signed_request_object: client.require_signed_request_object(),
-            response_modes: client.response_modes().map(<[_]>::to_vec),
-            authorization_signed_response_alg: client.authorization_signed_response_alg(),
             tls_client_auth_subject: client.tls_client_auth_subject().cloned(),
             active: client.is_active(),
             origin: client.origin(),
@@ -469,12 +434,12 @@ impl AdminService {
             deps,
             &input.auth_method,
             input.keys.as_ref(),
-            input.introspection_encryption,
+            input.introspection.encryption,
         )?;
         checks::check_tls_client_auth_subject(input.tls_client_auth_subject.as_ref())?;
         checks::check_certificate_bound(
             &deps.config,
-            input.tls_client_certificate_bound_access_tokens,
+            input.access_token.tls_client_certificate_bound,
         )?;
         let secret = matches!(
             input.auth_method,
@@ -501,22 +466,11 @@ impl AdminService {
                 keys: input.keys,
                 allowed_origins: input.allowed_origins,
                 frame_ancestors: input.frame_ancestors,
-                access_token_format: input.access_token_format,
-                access_token_audiences: input.access_token_audiences,
+                access_token: input.access_token,
+                introspection: input.introspection,
+                authorization: input.authorization,
                 authorization_details_types: input.authorization_details_types,
-                access_token_signing_alg: input.access_token_signing_alg,
-                introspection_allowed: input.introspection_allowed,
-                introspection_signed_response_alg: input.introspection_signed_response_alg,
-                introspection_encryption: input.introspection_encryption,
-                introspection_resources: input.introspection_resources,
-                dpop_bound_access_tokens: input.dpop_bound_access_tokens,
-                tls_client_certificate_bound_access_tokens: input
-                    .tls_client_certificate_bound_access_tokens,
-                require_pushed_authorization_requests: input.require_pushed_authorization_requests,
                 security_profile: input.security_profile,
-                require_signed_request_object: input.require_signed_request_object,
-                response_modes: input.response_modes,
-                authorization_signed_response_alg: input.authorization_signed_response_alg,
                 tls_client_auth_subject: input.tls_client_auth_subject,
             },
             secret.as_ref().map(OpaqueToken::hash),
@@ -563,7 +517,7 @@ impl AdminService {
         let checks_redirects = update.redirect_uris.is_some();
         let rechecks_keys = update.keys.is_some()
             || update.auth_method.is_some()
-            || matches!(update.introspection_encryption, Some(Some(_)));
+            || matches!(update.introspection.encryption, Some(Some(_)));
         let checks_subject = update.tls_client_auth_subject.is_some();
         let was_certificate_bound = client.tls_client_certificate_bound_access_tokens();
         client.update(update, deps.clock.now())?;

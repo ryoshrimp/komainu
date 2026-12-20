@@ -10,8 +10,8 @@ use komainu_application::{
 };
 use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientOrigin, ClientStatus,
-    GrantStatus, OpaqueToken, ResourceUri, Secret, SecurityProfile, SigningAlgorithm,
-    TokenEndpointAuthMethod,
+    GrantStatus, IntrospectionUpdate, OpaqueToken, ResourceUri, Secret, SecurityProfile,
+    SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::{Value, json};
 
@@ -621,11 +621,11 @@ fn fapi2_defaults_are_applied() {
     let id = ClientId::try_new(client_id(&info)).unwrap();
     let record = fx.env.store.state().clients[&id].clone();
     assert_eq!(record.auth_method, TokenEndpointAuthMethod::PrivateKeyJwt);
-    assert!(record.dpop_bound_access_tokens);
-    assert!(record.require_pushed_authorization_requests);
-    assert_eq!(record.access_token_signing_alg, SigningAlgorithm::Es256);
+    assert!(record.access_token.dpop_bound);
+    assert!(record.authorization.require_pushed_requests);
+    assert_eq!(record.access_token.signing_alg, SigningAlgorithm::Es256);
     assert_eq!(
-        record.introspection_signed_response_alg,
+        record.introspection.signed_response_alg,
         SigningAlgorithm::Es256
     );
     assert_eq!(record.security_profile, Some(SecurityProfile::Fapi2));
@@ -1350,7 +1350,7 @@ fn with_refresh() -> Value {
 fn row_format(fx: &Fixture, info: &ClientInformation) -> (AccessTokenFormat, SigningAlgorithm) {
     let id = ClientId::try_new(client_id(info)).unwrap();
     let record = fx.env.store.state().clients[&id].clone();
-    (record.access_token_format, record.access_token_signing_alg)
+    (record.access_token.format, record.access_token.signing_alg)
 }
 
 fn authentication(info: &ClientInformation) -> ClientAuthentication {
@@ -1630,7 +1630,11 @@ fn require_signed_request_object_needs_keys_and_is_a_boolean() {
     let info = register(&service, keyed(json!(true))).unwrap();
     assert_eq!(info.body["require_signed_request_object"], json!(true));
     let id = ClientId::try_new(client_id(&info)).unwrap();
-    assert!(fx.env.store.state().clients[&id].require_signed_request_object);
+    assert!(
+        fx.env.store.state().clients[&id]
+            .authorization
+            .require_signed_request_object
+    );
 
     // Always returned; an RFC 7592 update that omits it resets it.
     let plain = register(&service, minimal()).unwrap();
@@ -1661,7 +1665,9 @@ fn require_pushed_authorization_requests_is_a_boolean_and_always_returned() {
     };
     let flag = |info: &ClientInformation| {
         let id = ClientId::try_new(client_id(info)).unwrap();
-        fx.env.store.state().clients[&id].require_pushed_authorization_requests
+        fx.env.store.state().clients[&id]
+            .authorization
+            .require_pushed_requests
     };
 
     // Omitted: false, and the response says so.
@@ -1761,11 +1767,14 @@ fn encrypted_introspection_members_are_ignored() {
     );
     let id = ClientId::try_new(client_id(&info)).unwrap();
     let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
-    assert_eq!(view.introspection_encryption, None);
+    assert_eq!(view.introspection.encryption, None);
     // Allow introspection afterwards: the JWT response is a plain JWS.
     let update = ClientUpdate {
-        introspection_allowed: Some(true),
-        introspection_resources: Some(vec![ResourceUri::try_new("https://api.example").unwrap()]),
+        introspection: IntrospectionUpdate {
+            allowed: Some(true),
+            resources: Some(vec![ResourceUri::try_new("https://api.example").unwrap()]),
+            ..Default::default()
+        },
         ..ClientUpdate::default()
     };
     block_on(fx.admin.update_client(&ctx(), &id, update)).unwrap();
@@ -1818,7 +1827,9 @@ fn response_modes_and_authorization_signed_response_alg_are_registered_and_retur
     );
     let id = ClientId::try_new(client_id(&info)).unwrap();
     assert_eq!(
-        fx.env.store.state().clients[&id].response_modes,
+        fx.env.store.state().clients[&id]
+            .authorization
+            .response_modes,
         Some(vec![komainu_domain::ResponseMode::Jwt])
     );
 
@@ -1962,7 +1973,11 @@ mod mtls {
             true
         );
         let id = ClientId::try_new(client_id(&info)).unwrap();
-        assert!(fx.env.store.state().clients[&id].tls_client_certificate_bound_access_tokens);
+        assert!(
+            fx.env.store.state().clients[&id]
+                .access_token
+                .tls_client_certificate_bound
+        );
         // Both false is refused.
         assert_metadata_error(register(
             &service,

@@ -663,7 +663,7 @@ async fn authorize_accepts_repeated_resources() {
     let h = Harness::new();
     h.create_user("alice").await;
     let mut input = confidential(&[GrantType::AuthorizationCode]);
-    input.access_token_audiences = vec![
+    input.access_token.audiences = vec![
         komainu_domain::ResourceUri::try_new("https://a.example").unwrap(),
         komainu_domain::ResourceUri::try_new("https://b.example").unwrap(),
     ];

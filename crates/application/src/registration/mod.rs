@@ -195,11 +195,11 @@ impl RegistrationService {
                 .reject_software_statement(ctx, None, Rejection::Invalid)
                 .await);
         }
-        checks::check_profile_signing(&deps.config, new.security_profile, new.access_token_format)?;
+        checks::check_profile_signing(&deps.config, new.security_profile, new.access_token.format)?;
         checks::check_authorization_response_signing(
             &deps.config,
-            new.response_modes.as_deref(),
-            new.authorization_signed_response_alg,
+            new.authorization.response_modes.as_deref(),
+            new.authorization.signed_response_alg,
         )?;
         set_statement(&mut metadata, statement);
         checks::check_enabled(deps, Some(&new.auth_method), Some(&new.grant_types))?;
@@ -209,7 +209,7 @@ impl RegistrationService {
         checks::check_tls_client_auth_subject(new.tls_client_auth_subject.as_ref())?;
         checks::check_certificate_bound(
             &deps.config,
-            new.tls_client_certificate_bound_access_tokens,
+            new.access_token.tls_client_certificate_bound,
         )?;
 
         let secret = matches!(
@@ -333,11 +333,11 @@ impl RegistrationService {
                 .reject_software_statement(ctx, Some(&id), Rejection::Invalid)
                 .await);
         }
-        checks::check_profile_signing(&deps.config, new.security_profile, new.access_token_format)?;
+        checks::check_profile_signing(&deps.config, new.security_profile, new.access_token.format)?;
         checks::check_authorization_response_signing(
             &deps.config,
-            new.response_modes.as_deref(),
-            new.authorization_signed_response_alg,
+            new.authorization.response_modes.as_deref(),
+            new.authorization.signed_response_alg,
         )?;
         set_statement(&mut metadata, statement);
         checks::check_enabled(deps, Some(&new.auth_method), Some(&new.grant_types))?;
@@ -347,7 +347,7 @@ impl RegistrationService {
         checks::check_tls_client_auth_subject(new.tls_client_auth_subject.as_ref())?;
         checks::check_certificate_bound(
             &deps.config,
-            new.tls_client_certificate_bound_access_tokens,
+            new.access_token.tls_client_certificate_bound,
         )?;
 
         let rat = new_opaque_token(deps.random.as_ref());

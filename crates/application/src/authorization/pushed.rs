@@ -408,8 +408,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use komainu_domain::{
-        AccessTokenFormat, ClientName, ClientStatus, ClientType, GrantType, JwksDocument,
-        NewClient, ScopeSet, SigningAlgorithm,
+        AccessTokenFormat, AccessTokenSettings, AuthorizationSettings, ClientName, ClientStatus,
+        ClientType, GrantType, IntrospectionSettings, JwksDocument, NewClient, ScopeSet,
+        SigningAlgorithm,
     };
     use komainu_jose::SigningKey;
     use time::OffsetDateTime;
@@ -426,7 +427,6 @@ mod tests {
     fn client(keys: &ClientKeys) -> Client {
         Client::register(
             NewClient {
-                tls_client_certificate_bound_access_tokens: false,
                 id: komainu_domain::ClientId::try_new("c1".to_owned()).unwrap(),
                 name: ClientName::try_new("App".to_owned()).unwrap(),
                 client_type: ClientType::Confidential,
@@ -442,21 +442,28 @@ mod tests {
                 keys: Some(keys.clone()),
                 allowed_origins: Vec::new(),
                 frame_ancestors: Vec::new(),
-                access_token_format: AccessTokenFormat::Opaque,
-                access_token_audiences: Vec::new(),
                 authorization_details_types: Vec::new(),
-                access_token_signing_alg: SigningAlgorithm::Rs256,
-                introspection_allowed: false,
-                introspection_signed_response_alg: SigningAlgorithm::Rs256,
-                introspection_encryption: None,
-                introspection_resources: Vec::new(),
-                dpop_bound_access_tokens: false,
-                require_pushed_authorization_requests: false,
                 security_profile: None,
-                require_signed_request_object: false,
-                response_modes: None,
-                authorization_signed_response_alg: SigningAlgorithm::Es256,
                 tls_client_auth_subject: None,
+                access_token: AccessTokenSettings {
+                    tls_client_certificate_bound: false,
+                    format: AccessTokenFormat::Opaque,
+                    audiences: Vec::new(),
+                    signing_alg: SigningAlgorithm::Rs256,
+                    dpop_bound: false,
+                },
+                introspection: IntrospectionSettings {
+                    allowed: false,
+                    signed_response_alg: SigningAlgorithm::Rs256,
+                    encryption: None,
+                    resources: Vec::new(),
+                },
+                authorization: AuthorizationSettings {
+                    require_pushed_requests: false,
+                    require_signed_request_object: false,
+                    response_modes: None,
+                    signed_response_alg: SigningAlgorithm::Es256,
+                },
             },
             None,
             OffsetDateTime::UNIX_EPOCH,

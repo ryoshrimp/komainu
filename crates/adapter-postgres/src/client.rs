@@ -108,11 +108,6 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         None
     };
     Ok(Client::from_record(ClientRecord {
-        dpop_bound_access_tokens: col(row, "dpop_bound_access_tokens")?,
-        tls_client_certificate_bound_access_tokens: col(
-            row,
-            "tls_client_certificate_bound_access_tokens",
-        )?,
         id: valid(ClientId::try_new(col(row, "id")?), "clients.id")?,
         name: valid(ClientName::try_new(col(row, "name")?), "clients.name")?,
         client_type: ClientType::from_str(&col::<String>(row, "client_type")?)
@@ -128,42 +123,14 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         keys,
         allowed_origins,
         frame_ancestors,
-        access_token_format: AccessTokenFormat::from_str(&col::<String>(
-            row,
-            "access_token_format",
-        )?)
-        .map_err(|_| corrupted("clients.access_token_format"))?,
-        access_token_audiences,
         authorization_details_types: detail_types_from_db(
             col(row, "authorization_details_types")?,
             "clients.authorization_details_types",
         )?,
-        access_token_signing_alg: SigningAlgorithm::from_str(&col::<String>(
-            row,
-            "access_token_signing_alg",
-        )?)
-        .map_err(|_| corrupted("clients.access_token_signing_alg"))?,
-        introspection_allowed: col(row, "introspection_allowed")?,
-        require_pushed_authorization_requests: col(row, "require_pushed_authorization_requests")?,
         security_profile: col::<Option<String>>(row, "security_profile")?
             .map(|s| SecurityProfile::from_str(&s))
             .transpose()
             .map_err(|_| corrupted("clients.security_profile"))?,
-        require_signed_request_object: col(row, "require_signed_request_object")?,
-        response_modes: col::<Option<Vec<String>>>(row, "response_modes")?
-            .map(|modes| {
-                modes
-                    .iter()
-                    .map(|m| ResponseMode::from_str(m))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .transpose()
-            .map_err(|_| corrupted("clients.response_modes"))?,
-        authorization_signed_response_alg: SigningAlgorithm::from_str(&col::<String>(
-            row,
-            "authorization_signed_response_alg",
-        )?)
-        .map_err(|_| corrupted("clients.authorization_signed_response_alg"))?,
         tls_client_auth_subject: match (
             col::<Option<String>>(row, "tls_client_auth_subject_kind")?,
             col::<Option<String>>(row, "tls_client_auth_subject_value")?,
@@ -175,13 +142,6 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
             (None, None) => None,
             _ => return Err(corrupted("clients.tls_client_auth_subject")),
         },
-        introspection_signed_response_alg: SigningAlgorithm::from_str(&col::<String>(
-            row,
-            "introspection_signed_response_alg",
-        )?)
-        .map_err(|_| corrupted("clients.introspection_signed_response_alg"))?,
-        introspection_encryption,
-        introspection_resources,
         status: ClientStatus::from_str(&col::<String>(row, "status")?)
             .map_err(|_| corrupted("clients.status"))?,
         origin,
@@ -194,6 +154,46 @@ fn from_row(row: &PgRow) -> Result<Client, StoreError> {
         deleted_at: col(row, "deleted_at")?,
         created_at: col(row, "created_at")?,
         updated_at: col(row, "updated_at")?,
+        access_token: AccessTokenSettings {
+            dpop_bound: col(row, "dpop_bound_access_tokens")?,
+            tls_client_certificate_bound: col(row, "tls_client_certificate_bound_access_tokens")?,
+            format: AccessTokenFormat::from_str(&col::<String>(row, "access_token_format")?)
+                .map_err(|_| corrupted("clients.access_token_format"))?,
+            audiences: access_token_audiences,
+            signing_alg: SigningAlgorithm::from_str(&col::<String>(
+                row,
+                "access_token_signing_alg",
+            )?)
+            .map_err(|_| corrupted("clients.access_token_signing_alg"))?,
+        },
+        introspection: IntrospectionSettings {
+            allowed: col(row, "introspection_allowed")?,
+            signed_response_alg: SigningAlgorithm::from_str(&col::<String>(
+                row,
+                "introspection_signed_response_alg",
+            )?)
+            .map_err(|_| corrupted("clients.introspection_signed_response_alg"))?,
+            encryption: introspection_encryption,
+            resources: introspection_resources,
+        },
+        authorization: AuthorizationSettings {
+            require_pushed_requests: col(row, "require_pushed_authorization_requests")?,
+            require_signed_request_object: col(row, "require_signed_request_object")?,
+            response_modes: col::<Option<Vec<String>>>(row, "response_modes")?
+                .map(|modes| {
+                    modes
+                        .iter()
+                        .map(|m| ResponseMode::from_str(m))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()
+                .map_err(|_| corrupted("clients.response_modes"))?,
+            signed_response_alg: SigningAlgorithm::from_str(&col::<String>(
+                row,
+                "authorization_signed_response_alg",
+            )?)
+            .map_err(|_| corrupted("clients.authorization_signed_response_alg"))?,
+        },
     }))
 }
 
@@ -272,13 +272,13 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.created_at)
             .bind(r.updated_at)
             .bind(origins_to_db(&r.allowed_origins))
-            .bind(r.access_token_format.as_str())
+            .bind(r.access_token.format.as_str())
             .bind(access_token_audiences_to_db(&r))
-            .bind(r.access_token_signing_alg.as_str())
-            .bind(r.introspection_allowed)
-            .bind(r.introspection_signed_response_alg.as_str())
-            .bind(r.introspection_encryption.map(|e| e.alg.as_str()))
-            .bind(r.introspection_encryption.map(|e| e.enc.as_str()))
+            .bind(r.access_token.signing_alg.as_str())
+            .bind(r.introspection.allowed)
+            .bind(r.introspection.signed_response_alg.as_str())
+            .bind(r.introspection.encryption.map(|e| e.alg.as_str()))
+            .bind(r.introspection.encryption.map(|e| e.enc.as_str()))
             .bind(introspection_resources_to_db(&r))
             .bind(r.origin.as_str())
             .bind(registration_metadata_to_db(&r).map(Json))
@@ -289,15 +289,15 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
             .bind(origins_to_db(&r.frame_ancestors))
             .bind(detail_types_to_db(&r.authorization_details_types))
-            .bind(r.dpop_bound_access_tokens)
-            .bind(r.require_pushed_authorization_requests)
+            .bind(r.access_token.dpop_bound)
+            .bind(r.authorization.require_pushed_requests)
             .bind(r.security_profile.map(|p| p.as_str()))
-            .bind(r.require_signed_request_object)
+            .bind(r.authorization.require_signed_request_object)
             .bind(response_modes_to_db(&r))
-            .bind(r.authorization_signed_response_alg.as_str())
+            .bind(r.authorization.signed_response_alg.as_str())
             .bind(r.tls_client_auth_subject.as_ref().map(|s| s.kind()))
             .bind(r.tls_client_auth_subject.as_ref().map(|s| s.value()))
-            .bind(r.tls_client_certificate_bound_access_tokens)
+            .bind(r.access_token.tls_client_certificate_bound)
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -347,11 +347,11 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.created_at)
             .bind(r.updated_at)
             .bind(origins_to_db(&r.allowed_origins))
-            .bind(r.access_token_format.as_str())
+            .bind(r.access_token.format.as_str())
             .bind(access_token_audiences_to_db(&r))
-            .bind(r.access_token_signing_alg.as_str())
-            .bind(r.introspection_allowed)
-            .bind(r.introspection_signed_response_alg.as_str())
+            .bind(r.access_token.signing_alg.as_str())
+            .bind(r.introspection.allowed)
+            .bind(r.introspection.signed_response_alg.as_str())
             .bind(introspection_resources_to_db(&r))
             .bind(r.origin.as_str())
             .bind(registration_metadata_to_db(&r).map(Json))
@@ -361,17 +361,17 @@ impl ClientRepository for PgUnitOfWork {
             .bind(r.metadata_document.as_ref().map(|m| m.expires_at))
             .bind(origins_to_db(&r.frame_ancestors))
             .bind(detail_types_to_db(&r.authorization_details_types))
-            .bind(r.dpop_bound_access_tokens)
-            .bind(r.require_pushed_authorization_requests)
-            .bind(r.introspection_encryption.map(|e| e.alg.as_str()))
-            .bind(r.introspection_encryption.map(|e| e.enc.as_str()))
+            .bind(r.access_token.dpop_bound)
+            .bind(r.authorization.require_pushed_requests)
+            .bind(r.introspection.encryption.map(|e| e.alg.as_str()))
+            .bind(r.introspection.encryption.map(|e| e.enc.as_str()))
             .bind(r.security_profile.map(|p| p.as_str()))
-            .bind(r.require_signed_request_object)
+            .bind(r.authorization.require_signed_request_object)
             .bind(response_modes_to_db(&r))
-            .bind(r.authorization_signed_response_alg.as_str())
+            .bind(r.authorization.signed_response_alg.as_str())
             .bind(r.tls_client_auth_subject.as_ref().map(|s| s.kind()))
             .bind(r.tls_client_auth_subject.as_ref().map(|s| s.value()))
-            .bind(r.tls_client_certificate_bound_access_tokens)
+            .bind(r.access_token.tls_client_certificate_bound)
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -538,7 +538,8 @@ fn registration_metadata_to_db(r: &ClientRecord) -> Option<&RegistrationMetadata
 }
 
 fn response_modes_to_db(r: &ClientRecord) -> Option<Vec<&'static str>> {
-    r.response_modes
+    r.authorization
+        .response_modes
         .as_ref()
         .map(|modes| modes.iter().map(ResponseMode::as_str).collect())
 }
@@ -555,14 +556,16 @@ fn origins_to_db(origins: &[Origin]) -> Vec<String> {
 }
 
 fn access_token_audiences_to_db(r: &ClientRecord) -> Vec<String> {
-    r.access_token_audiences
+    r.access_token
+        .audiences
         .iter()
         .map(|u| u.as_str().to_owned())
         .collect()
 }
 
 fn introspection_resources_to_db(r: &ClientRecord) -> Vec<String> {
-    r.introspection_resources
+    r.introspection
+        .resources
         .iter()
         .map(|u| u.as_str().to_owned())
         .collect()
