@@ -421,7 +421,7 @@ PKCE の検証に失敗しても、監査には残さない。ほかの `invalid
 
 #### 認可応答の `iss`
 
-認可応答のリダイレクトには、成功（`code`、`state`、`iss`）とエラー（`error`、`error_description`、`state`、`iss`）のどちらにも、`iss`（`ApplicationConfig` の issuer）を最後に付ける（RFC 9207）。`redirect_uri` に元からあるクエリは保つ。リダイレクトしないエラー（HTML のエラー画面）には付けない。メタデータは常に `authorization_response_iss_parameter_supported: true` を返し、省く設定はない（対応すると宣言したら常に送るのが RFC 9207 の要求である）。応答モードは `query` だけである。
+認可応答のリダイレクトには、成功（`code`、`state`、`iss`）とエラー（`error`、`error_description`、`state`、`iss`）のどちらにも、`iss`（`ApplicationConfig` の issuer）を最後に付ける（RFC 9207）。`redirect_uri` に元からあるクエリは保つ。リダイレクトしないエラー（HTML のエラー画面）には付けない。メタデータは常に `authorization_response_iss_parameter_supported: true` を返し、省く設定はない（対応すると宣言したら常に送るのが RFC 9207 の要求である）。応答モードは `query`、`query.jwt`、`jwt` である。署名した応答（JARM）では `iss` をクエリに置かず JWT の中だけに入れる（[core JARM](jarm.md#振る舞いの決定)）。
 
 issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で拒否する。`AppState::new` は、認可の issuer と `HttpConfig` の `public_base_url`（末尾の `/` は除く）が文字列として違えば `IssuerMismatch` で失敗する。ファサードの `KomainuBuilder` は、`http` 機能があれば `public_base_url` を issuer にした `ApplicationConfig` を既定にし、なければ `MissingApplicationConfig` で失敗する。
 

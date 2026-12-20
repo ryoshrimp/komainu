@@ -119,5 +119,5 @@ komainu が信頼境界を守れるのは、プロキシが次を守るときだ
 
 - 決めたこと: RFC 8941 の Byte Sequence と List の解析に `sfv` を使い、`komainu_resource_server::proxy` の `client_certificate`、`client_certificate_chain`、`remove_client_certificate` に 1 つだけ置く。`komainu-http` はこれを使い、証明書として読む処理（`ClientCertificate`）だけを持つ。
 - 理由: AS（`komainu-http`）と RS（`MtlsConfig`）が別々の読み取りを持つと、受け付ける書き方がずれる（base64 の末尾の余ったビットや、値の前後のタブの扱いがずれていた）。`sfv` にそろえると、読める書き方が広がるだけで、読めた DER は従来どおり証明書として検査する。
-- 却下した案: 自前の最小の解析（`mtls` の設計では、Byte Sequence とその List だけを読めばよいので、`sfv` は依存が増える割に使う型が少ないとして採った。#288 で AS と RS の 2 か所を 1 つにするとき、`sfv` を使う形に替えた）。
+- 却下した案: 自前の最小の解析（PR #283 の設計では、Byte Sequence とその List だけを読めばよいので、`sfv` は依存が増える割に使う型が少ないとして採った。#288 で AS と RS の 2 か所を 1 つにするとき、`sfv` を使う形に替えた）。
 - 出どころ: #40、PR #283、#288、PR #291

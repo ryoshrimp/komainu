@@ -354,7 +354,7 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 
 ### 4.22 X.509 証明書の照合と TLS クライアントのプロファイル
 
-mTLS のクライアント認証（`tls_client_auth`、`self_signed_tls_client_auth`。[clients の mTLS クライアント認証](../clients/mtls.md)）が使う、証明書の照合の部品を `komainu-jose::x509` に置く。証明書は `CertificateChain::from_der` で読み、葉の鍵は RSA 2048〜4096 ビットか P-256 に限る（それ以外は読めない証明書として扱う）。連鎖の検証は既存の `validate_chain` を使う（署名、名前、有効期間、CA の制約、未知の重要な拡張。葉は CA でなく、`keyUsage` に `digitalSignature` を持つ）。失効（CRL、OCSP）は確かめない。
+mTLS のクライアント認証（`tls_client_auth`、`self_signed_tls_client_auth`。[clients の mTLS クライアント認証](../clients/mtls.md)）が使う、証明書の照合の部品を `komainu-jose::x509` に置く。証明書は `CertificateChain::from_der` で読み、葉の鍵は RSA 2048〜4096 ビットか P-256 に限る（それ以外は読めない証明書として扱う。起票予定: C-keys-1）。連鎖の検証は既存の `validate_chain` を使う（署名、名前、有効期間、CA の制約、未知の重要な拡張。葉は CA でなく、`keyUsage` に `digitalSignature` を持つ）。失効（CRL、OCSP）は確かめない。
 
 #### サブジェクトと SAN の照合
 
