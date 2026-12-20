@@ -13,7 +13,7 @@ checklist.
 - Checked on: 2026-12-19, against the code at the commit that adds this file. The §5.5.2 rows were added on 2026-12-20.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
-- Design notes: [FAPI 2.0 Message Signing design](../design/changes/fapi2-message-signing/README.md).
+- Design notes: [JAR design](../design/core/jar.md#振る舞いの決定), [JARM design](../design/core/jarm.md#振る舞いの決定), [JWT-form introspection responses of the authorization server](../design/tokens/README.md#45-jwt-形式の-introspection-応答), [their verification by a resource server](../design/resource-server/README.md#46-introspection-での検証introspectionverifier) and [FAPI 2.0 conformance tests design](../design/conformance/fapi2.md#振る舞いの決定).
 - See also: the [FAPI 2.0 Security Profile checklist](fapi2-security-profile.md), the
   [RFC 9101 checklist](rfc9101.md), the [JARM checklist](jarm.md), the
   [RFC 9701 checklist](rfc9701.md) and the [RFC 9421 checklist](rfc9421.md).
@@ -86,5 +86,5 @@ signed Request Objects and take only signed responses.
 - The module `ensure-signed-request-object-with-RS256-fails` is skipped, because komainu's FAPI
   clients use ES256 only; the tests named in §5.3.1-1 cover the refusal.
 
-The HTTP Message Signatures of #41 (RFC 9421) are not part of this specification; see the
+The HTTP Message Signatures (RFC 9421) are not part of this specification; see the
 [RFC 9421 checklist](rfc9421.md).

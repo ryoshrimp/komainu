@@ -10,7 +10,7 @@ signs the response and does not encrypt it.
 - Checked on: 2026-12-11, against the code at the commit that adds this file.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
-- Design notes: [JARM design](../design/changes/jarm/README.md).
+- Design notes: [JARM design](../design/core/jarm.md#振る舞いの決定).
 - See also: the [RFC 9207 checklist](rfc9207.md), the [RFC 8414 checklist](rfc8414.md), the
   [RFC 9101 checklist](rfc9101.md), the
   [FAPI 2.0 Security Profile checklist](fapi2-security-profile.md) and the

@@ -222,7 +222,7 @@ impl RequestVerifier {
     ///
     /// # Errors
     /// The `SignatureError` of the first check that fails, in the order of the design's table
-    /// (`docs/design/changes/rfc9421-http-signatures`, "検証の順序とエラー").
+    /// (`docs/design/resource-server/http-signatures.md`, "検証の順序とエラー").
     pub async fn verify(
         &self,
         client_id: &str,

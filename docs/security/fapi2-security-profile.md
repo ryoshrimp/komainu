@@ -11,7 +11,7 @@ mode is per client, not per server (see `### Per-client profile` below).
 - Checked on: 2026-12-19, against the code at the commit that adds this file.
 - Keep it current: a pull request that adds or changes a security feature updates the matching
   row in the same pull request.
-- Design notes: [FAPI 2.0 Security Profile design](../design/changes/fapi2-security-profile/README.md), [FAPI mode design](../design/changes/fapi2-mode/README.md).
+- Design notes: [FAPI mode design](../design/clients/fapi2.md#振る舞いの決定).
 - See also: the [HAIP checklist](haip.md), the [RFC 9700 checklist](rfc9700.md), the
   [RFC 6749 checklist](rfc6749.md), the [RFC 7523 checklist](rfc7523.md), the
   [RFC 7636 checklist](rfc7636.md), the [RFC 8414 checklist](rfc8414.md), the
@@ -83,7 +83,7 @@ mode is per client, not per server (see `### Per-client profile` below).
 
 ### Per-client profile
 
-FAPI 2.0 says that the authorization server supports only some features (only confidential clients, only sender-constrained tokens, only PAR). komainu keeps one server for several kinds of client: a FAPI client, a Wallet of HAIP that authenticates with a Wallet Attestation (`attest_jwt_client_auth`), and a public client of MCP. So the profile is a property of a client, not of the server. The rows that the profile asks for are `Met when configured`: the operator or the registration sets `security_profile = "fapi2"` on the client, and `Notes` names what it does. [The design](../design/changes/fapi2-mode/README.md) fixes the contract.
+FAPI 2.0 says that the authorization server supports only some features (only confidential clients, only sender-constrained tokens, only PAR). komainu keeps one server for several kinds of client: a FAPI client, a Wallet of HAIP that authenticates with a Wallet Attestation (`attest_jwt_client_auth`), and a public client of MCP. So the profile is a property of a client, not of the server. The rows that the profile asks for are `Met when configured`: the operator or the registration sets `security_profile = "fapi2"` on the client, and `Notes` names what it does. [The design](../design/clients/fapi2.md#振る舞いの決定) fixes the contract.
 
 `security_profile = "fapi2"` is a client attribute. An operator sets it with the CLI (`komainu client create --security-profile fapi2`), a client sets it in Dynamic Client Registration (RFC 7591), and a Client ID Metadata Document sets it with the `security_profile` member. It gives the client these values and limits:
 

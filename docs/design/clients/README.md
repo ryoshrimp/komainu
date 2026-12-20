@@ -1,9 +1,9 @@
 # クライアント登録と認証の設計
 
-- 最終更新: 2026-12-08
-- 関連仕様: [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)（動的クライアント登録）、[RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)（登録の管理）、[draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/03/)、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.11.2、[RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)・[RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)（JWT アサーション）、[draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/draft-ietf-oauth-attestation-based-client-auth/12/)（Wallet Attestation）、[OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html) §4.4.1
+- 最終更新: 2026-12-20
+- 関連仕様: [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)（動的クライアント登録）、[RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)（登録の管理）、[draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/03/)、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.11.2、[RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)・[RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)（JWT アサーション）、[draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/draft-ietf-oauth-attestation-based-client-auth/12/)（Wallet Attestation）、[OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html) §4.4.1、[RFC 8705](https://www.rfc-editor.org/rfc/rfc8705) §2（mTLS のクライアント認証）、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html)
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-jose`、`komainu-adapter-reqwest`、`komainu-status-list`、`komainu-adapter-postgres`、`komainu-server`、`komainu`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[Wallet Attestation](wallet-attestation.md)、[keys](../keys/README.md)、[metadata](../metadata/README.md)、[tokens](../tokens/README.md)
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[Wallet Attestation](wallet-attestation.md)、[FAPI モード](fapi2.md)、[mTLS クライアント認証](mtls.md)、[keys](../keys/README.md)、[metadata](../metadata/README.md)、[tokens](../tokens/README.md)
 
 ## 1. 概要
 
@@ -14,7 +14,7 @@
 
 どちらのクライアントも、メタデータを自己申告している。そのため、画面に「未確認のアプリ」と出し、リダイレクト先のホストを並べて見せ、リダイレクトできる認可エラーはログインや確認を経てからしか返さない。ポリシーの `access_token_audiences` は起動時に検査する。
 
-どちらも既定では無効である。クライアントの認証には、`client_secret_*` のほかに JWT アサーションの `private_key_jwt` がある。また、信頼する外部の発行者のアサーションでアクセストークンを得る `jwt-bearer` グラント（RFC 7523）を持つ。どちらも [§4.11](#411-jwt-アサーション) が扱う。ウォレットは、Wallet Provider が署名した Client Attestation とその鍵による PoP でも認証できる（Attestation-Based Client Authentication、[Wallet Attestation](wallet-attestation.md)）。管理者が登録したクライアントの扱い（クライアントの登録内容、`client_secret_*` の認証、同意）は [core](../core/README.md) が扱う。
+どちらも既定では無効である。クライアントの認証には、`client_secret_*` のほかに JWT アサーションの `private_key_jwt` がある。また、信頼する外部の発行者のアサーションでアクセストークンを得る `jwt-bearer` グラント（RFC 7523）を持つ。どちらも [§4.11](#411-jwt-アサーション) が扱う。ウォレットは、Wallet Provider が署名した Client Attestation とその鍵による PoP でも認証できる（Attestation-Based Client Authentication、[Wallet Attestation](wallet-attestation.md)）。TLS のクライアント証明書でも認証できる（`tls_client_auth`、`self_signed_tls_client_auth`。[mTLS クライアント認証](mtls.md)）。クライアントの属性 `security_profile = "fapi2"` で、FAPI 2.0 Security Profile の制約をまとめてかけられる（[FAPI モード](fapi2.md)）。管理者が登録したクライアントの扱い（クライアントの登録内容、`client_secret_*` の認証、同意）は [core](../core/README.md) が扱う。
 
 ## 2. 責務と範囲
 
@@ -35,13 +35,15 @@
 - `jwt-bearer` グラントと、信頼する発行者・外部の `sub` の対応づけの管理（管理 CLI の `issuer`）
 - アサーションのリプレイの防止（`used_assertions`）
 - Wallet Attestation によるクライアント認証（`attest_jwt_client_auth`、`attest_jwt_client_auth_dpop`）、`POST /challenge`、attestation の `status` の失効の確認、インスタンス鍵への Refresh Token の結び付け、管理者による `client_id` の指定（[Wallet Attestation](wallet-attestation.md)）
+- mTLS によるクライアント認証（`tls_client_auth`、`self_signed_tls_client_auth`）と、そのための属性の登録（[mTLS クライアント認証](mtls.md)）
+- FAPI モード（`security_profile = "fapi2"`）。登録時と要求時の制約、CLI・DCR・CIMD での付け方、外せない規則（[FAPI モード](fapi2.md)）
 
 ### やらないこと
 
 - 登録エンドポイントへのレート制限。リバースプロキシに任せる。`open` モードで作られたクライアントは、未使用の自動削除で溜まり続けない
 - クライアントによる `client_id` の指定、`client_secret` の有効期限（`client_secret_expires_at` は常に `0`）
 - 動的登録での `jwt-bearer` グラント。信頼する発行者との紐付けは管理者の仕事である
-- 自己発行アサーションのグラント（`iss` がクライアント自身）、JAR（request オブジェクト）
+- 自己発行アサーションのグラント（`iss` がクライアント自身）
 - SAML アサーション（RFC 7522）、`client_secret_jwt`（アサーションの署名は `RS256` と `ES256` だけ）、`jwt-bearer` でのリフレッシュトークン、公開クライアントの `jwt-bearer`、信頼する発行者の `jwks_uri`（#51）
 - ロゴなどの画像の取得と表示
 - OIDC の動的登録に固有のメンバー
@@ -120,19 +122,22 @@ flowchart LR
 型の誤りは `invalid_client_metadata` にする（`redirect_uris` の誤りだけは `invalid_redirect_uri`）。知らないメンバーは無視する。管理者登録と同じ `Client` の不変条件を通し、別の検証を作らない。
 
 - `redirect_uris`: `authorization_code` を使うなら必須で 1〜10 個。リダイレクト URI の規則は [core](../core/README.md#リダイレクト-uri-の照合と登録) のとおりで、DCR 側でも先に検査する。
-- `token_endpoint_auth_method`: `client_secret_basic`（既定）、`client_secret_post`、`none`（公開クライアント）、`private_key_jwt`。サーバーの設定 `clients.allow_public` が偽（ライブラリでは `allow_public_clients`）なら `none` を拒否する。
+- `token_endpoint_auth_method`: `client_secret_basic`（既定）、`client_secret_post`、`none`（公開クライアント）、`private_key_jwt`、`tls_client_auth`、`self_signed_tls_client_auth`（mTLS の 2 方式は使える設定のときだけ。[mTLS クライアント認証](mtls.md#使える方式)）。サーバーの設定 `clients.allow_public` が偽（ライブラリでは `allow_public_clients`）なら `none` を拒否する。
 - `grant_types`: `authorization_code`（既定）、`refresh_token`、`client_credentials` の部分集合。`jwt-bearer` は拒否する。`client_credentials` は機密クライアントだけ、`refresh_token` は `authorization_code` と併用のときだけ。
 - `response_types`: `code` だけ。
 - `scope` と既定のスコープ: `allowed_scopes`（既定は定義済みの全スコープ）の範囲に収める。
-- `jwks` と `jwks_uri`: 同時指定は不可。`private_key_jwt` ではどちらかが必須。
+- `jwks` と `jwks_uri`: 同時指定は不可。`private_key_jwt` と `self_signed_tls_client_auth` ではどちらかが必須。
 - `client_name`: 1〜100 文字。省略すると `client_id` の文字列。
 - `client_uri`、`logo_uri`、`tos_uri`、`policy_uri`: https の URL で 2000 バイト以下、フラグメントなし。
 - `contacts`: 0〜10 件で、各 1〜320 文字。`software_id`、`software_version`: 1〜255 文字。
 - 言語タグ付きのメンバー（`client_name#ja` など）: `client_name`、`client_uri`、`logo_uri`、`tos_uri`、`policy_uri` で受け、タグは BCP 47 として小文字にそろえる。大文字小文字だけが違う重複は不正。
 - サーバーが決めるメンバー（`client_id`、`client_secret`、`registration_access_token`、`registration_client_uri`、`client_id_issued_at`、`client_secret_expires_at`）は登録時に無視する。`skip_consent`、`introspection_allowed`、`allowed_origins` のような komainu 独自の項目も無視し、偽・空に固定する。
+- `tls_client_auth_subject_dn`、`tls_client_auth_san_dns`、`tls_client_auth_san_uri`、`tls_client_auth_san_ip`、`tls_client_auth_san_email`: `tls_client_auth` のクライアントを識別する証明書の項目で、ちょうど 1 つを送る。受ける値と、方式との食い違いの検査は [mTLS クライアント認証](mtls.md#登録)が書く。応答には、あるときだけ返す。
+- `security_profile`: `"fapi2"` だけを受ける文字列で、省略するとなし。付けると、FAPI の制約が登録時にかかり、既定値が入る。付けたクライアントは、RFC 7592 の更新と CIMD の再取得で外せない。制約の一覧と入口ごとの既定値は [FAPI モード](fapi2.md#制約の一覧)が書く。
 - `require_pushed_authorization_requests`: 真偽値で、省略時は偽。ほかの型は `invalid_client_metadata`、CIMD では文書を拒否する。詳細は [core の PAR](../core/par.md#par-の必須化)。
+- `require_signed_request_object`、`response_modes`、`authorization_signed_response_alg`: 署名付きリクエスト（JAR）と署名した認可応答（JARM）のための属性である。型の誤りは `invalid_client_metadata`、CIMD では文書を拒否する。値の意味、省略時の既定、鍵や署名の設定との整合の検査は [JAR](../core/jar.md#必須化)、[JARM](../core/jarm.md#クライアントの属性) が書く。
 - `dpop_bound_access_tokens`（RFC 9449 §5.2）: 真偽値で、省略時は偽。ほかの型は `invalid_client_metadata`、CIMD では文書を拒否する。応答には常に含め、RFC 7592 の更新でも同じ。真のクライアントは、`/token` で DPoP の Proof を必須にする（[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。管理 CLI は `client create` / `client update` の `--dpop-bound-access-tokens true|false` で設定し、`client show` に出る。
-- `tls_client_certificate_bound_access_tokens`（RFC 8705 §3.4）: 真偽値で、省略時は偽（`fapi2` では [設計書 §4.1 の表](../changes/mtls-bound-tokens/README.md#41-komainu-domain)）。登録の入口、`client_cert = false` のときの扱い、CLI の `--tls-client-certificate-bound-access-tokens` は[設計書 §5.2](../changes/mtls-bound-tokens/README.md#52-登録の入口)にある。
+- `tls_client_certificate_bound_access_tokens`（RFC 8705 §3.4）: 真偽値で、省略時は偽（`fapi2` では [FAPI モードの表](fapi2.md#送信者制約の既定)）。登録の入口、`client_cert = false` のときの扱い、CLI の `--tls-client-certificate-bound-access-tokens` は [tokens の登録](../tokens/mtls.md#登録)にある。
 - アクセストークンの形式、audience、署名アルゴリズム: `[registration]` の `access_token_format`、`access_token_audiences`、`access_token_signing_alg` を全クライアントに適用する。クライアントは選べない。
 - `authorization_details_types`（RFC 9396）: 文字列の配列で、各値は `AuthorizationDetailType` として正しく、20 件以下。サーバーが対応していない値と、`[registration]` の `allowed_authorization_details_types`（省略時は対応するすべて）にない値は `invalid_client_metadata`。応答には常に含め、省略時は `[]`。CIMD では同じメンバーを、対応していて許可された値に絞り（先頭 20 件で打ち切り）、文書は拒否しない。管理 CLI は `client create` / `client update` の `--authorization-details-types "a b"`（update で `""` なら空にし、省略すれば現状維持）。管理 API で対応していない値を渡すと `AdminError::UnsupportedAuthorizationDetailsType` で、CLI は使い方の誤り（終了コード 2）として報告する。`authorization_details` の検査と使われ方は [core の RAR](../core/rar.md#振る舞いの決定) が書く。
 
@@ -141,7 +146,7 @@ flowchart LR
 `PUT /register/{client_id}` はメタデータ全体を置き換える。省略した項目は既定値に戻る（RFC 7592 §2.2）。
 
 - `client_id` は必須で、パスと一致させる。`client_secret` を送るなら今の値と一致させる。RAT、`registration_client_uri`、`client_secret_expires_at`、`client_id_issued_at` は無視するので、読み取りの応答をそのまま送り返せる。
-- 認証方式の系統（`none`、シークレット方式、`private_key_jwt`）をまたぐ変更は 400。`client_secret_basic` と `client_secret_post` の間は変えられる。クライアントの種別も変えない。
+- 認証方式の系統（`none`、シークレット方式、`private_key_jwt` と mTLS の 2 方式）をまたぐ変更は 400。`client_secret_basic` と `client_secret_post` の間は変えられる。クライアントの種別も変えない。
 - 更新のたびに RAT を作り直して応答で返し、古い RAT は直ちに使えなくなる。`GET` は RAT を作り直さず、受け取ったものを返す。`client_secret` は読み取りと更新の応答に入れない。
 
 `DELETE /register/{client_id}` は 204 を返し、クライアントを論理削除（`deleted`、戻せない）して有効なグラントを `client_deleted` で失効する。管理者は `client delete` で、どの来歴のクライアントも削除できる。削除済みのクライアントは、更新・有効化・シークレットの再発行ができない。`purge_grace` を過ぎると、グラント・トークン・同意・認可要求の行ごと物理削除し、監査ログだけが残る。RAT はクライアントの行にあるため、削除や物理削除で使えなくなり、別の失効の処理はない。
@@ -261,9 +266,9 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
 
 #### 登録と管理
 
-- `komainu client create --auth-method private_key_jwt` には、`--jwks-file` か `--jwks-uri` のどちらか一方を必ず付ける。この 2 つは `private_key_jwt` のときだけ使え、同時には使えない。違反は終了コード 2 である。シークレットは作らず、出力もしない。`client update` も同じ 2 つのオプションを持つ。`client show` は認証方式と、鍵の種類（`jwks (N keys)` か `jwks_uri` の URL）を出す。
+- `komainu client create --auth-method private_key_jwt` には、`--jwks-file` か `--jwks-uri` のどちらか一方を必ず付ける。この 2 つは、`private_key_jwt` と `self_signed_tls_client_auth` では必須、`tls_client_auth` では任意で、Introspection 応答の暗号化のときにも使う。それ以外では使えず、同時にも使えない。違反は終了コード 2 である。シークレットは作らず、出力もしない。`client update` も同じ 2 つのオプションを持つ。`client show` は認証方式と、鍵の種類（`jwks (N keys)` か `jwks_uri` の URL）を出す。
 - 鍵の検査は `JwkSet::from_json` で行う。使える鍵が 1〜10 個、秘密のメンバー（`d` など）は拒否する。失敗は `AdminError::InvalidJwks`（終了コード 2）である。`jwks_uri` での登録には、fetcher が組み立てに入っている必要がある（なければ `InvalidJwks`）。`jwks_uri` は https の URL で、userinfo と fragment を持たず、2048 バイト以下である。JWKS を直接持つ場合は 65536 バイト以下である。
-- クライアントの不変条件: `private_key_jwt` は機密クライアントで、シークレットを持たず、鍵が必須である。`client_secret_*` は鍵を持たず、シークレットのハッシュが必須である。`none` は公開クライアントである。`jwt-bearer` グラントは機密クライアントだけが持てる。`rotate_secret` は `private_key_jwt` のクライアントには使えない。`client update` で変えられる認証方式は `client_secret_basic` と `client_secret_post` の間だけで、`private_key_jwt` との行き来はできない（新しいクライアントを登録する）。
+- クライアントの不変条件: `private_key_jwt` は機密クライアントで、シークレットを持たず、鍵が必須である。`client_secret_*` は鍵を持たず、シークレットのハッシュが必須である。`none` は公開クライアントである。`jwt-bearer` グラントは機密クライアントだけが持てる。`rotate_secret` は `private_key_jwt` のクライアントには使えない。`client update` で変えられる認証方式は、`client_secret_basic` と `client_secret_post` の間、`private_key_jwt` と mTLS の 2 方式の間、2 方式どうしである。`client_secret_*` と `private_key_jwt` の行き来はできない（新しいクライアントを登録する。mTLS の 2 方式との行き来も同じ。[mTLS クライアント認証](mtls.md#登録)）。
 - 動的登録（`POST /register`）は `jwt-bearer` グラントを拒否する（`grant type is not supported`）。CIMD のクライアントは `private_key_jwt` を使えて、文書の `jwks` か `jwks_uri`（どちらか一方）で鍵を示す。CIMD のクライアントは `jwt-bearer` を持てない（[§4.6](#46-client-id-metadata-document)）。
 - 信頼する発行者は `komainu issuer` で管理する。
   - `create --issuer <URL> --jwks-file <PATH> --client <ID>`（`--client` は繰り返せる）。`--software-statements allow|deny`（既定は `deny`）。
@@ -272,12 +277,12 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
   - 発行者の ID は 1〜255 バイトの 0x21〜0x7E で、アサーションの `iss` と完全に一致させる。鍵は JWKS を直接持つ（使える鍵が 1〜10 個）。許可するクライアントは 1〜100 個で、`--software-statements allow` のときだけ 0 個にできる。外部の `sub` は 1〜255 バイトで制御文字を含まない。
   - 検査の順序は、ドメインの不変条件、JWKS、クライアントの存在（知らないクライアントは `AdminError::UnknownClient`、終了コード 2）である。重複する発行者は終了コード 4、`map-subject` で発行者かユーザーがないときは終了コード 3、解析の失敗は終了コード 2 である。無効なユーザーは対応づけられるが、グラントの時点で拒否される。
 - 監査の種類: `issuer.registered`、`issuer.updated`、`issuer.disabled`、`issuer.enabled`、`issuer.subject_mapped`、`issuer.subject_unmapped`、`assertion.rejected`、クライアント認証の失敗は `client_authentication.failed`（method は `private_key_jwt`）。
-- 無効化: `disabled_auth_methods` に `private_key_jwt`、`disabled_grant_types` に `jwt-bearer` を設定すると機能を止められる（サーバーの `[oauth]`）。止めた方式を使うクライアントの登録は管理で拒否し、メタデータにも出さない。`ApplicationConfig::issuer` は必須の文字列で、アサーションの `aud` の基準になる。
+- 無効化: `disabled_auth_methods` に `private_key_jwt`（mTLS の 2 方式も書ける）、`disabled_grant_types` に `jwt-bearer` を設定すると機能を止められる（サーバーの `[oauth]`）。止めた方式を使うクライアントの登録は管理で拒否し、メタデータにも出さない。`ApplicationConfig::issuer` は必須の文字列で、アサーションの `aud` の基準になる。
 
 #### クライアント認証（private_key_jwt）
 
 - アサーションのクレームは `iss` と `sub` がともに `client_id`、`aud`、`exp`、`jti` である。署名の algorithm は `RS256` と `ES256` だけで、`none` と HMAC は拒否する。`typ` ヘッダーは見ない（#89）。
-- `aud` は、発行者の識別子か、エンドポイントの URL である。URL を受け付けるエンドポイントは、トークンが `{issuer}/token`、失効が `{issuer}/token` と `{issuer}/revoke`、Introspection が `{issuer}/token` と `{issuer}/introspect`、PAR が `{issuer}/token` と `{issuer}/par` である。発行者の末尾の `/` は取り除いて比べる。
+- `aud` は、発行者の識別子か、エンドポイントの URL である。FAPI のクライアントは、発行者の識別子の文字列だけで、アサーションの署名は `ES256` だけである（[FAPI モード](fapi2.md#制約の一覧)）。URL を受け付けるエンドポイントは、トークンが `{issuer}/token`、失効が `{issuer}/token` と `{issuer}/revoke`、Introspection が `{issuer}/token` と `{issuer}/introspect`、PAR が `{issuer}/token` と `{issuer}/par` である。発行者の末尾の `/` は取り除いて比べる。`[proxy] mtls_base_url` を設定したときは、FAPI でないクライアントは、同じ URL の別名も受け付ける（[tokens の別名](../tokens/mtls.md#as-メタデータと別名)）。
 - 時刻と大きさ: `exp` と `nbf` には 60 秒の leeway を許す。`exp` が現在から 300 秒より先なら拒否する（ちょうど 300 秒は通す）。`jti` は必須で、空と 255 バイト超を拒否する。アサーション全体は 8192 バイト以下である。
 - リクエストの形は、`komainu-http` の `client_auth.rs` が次の順で決める。
   1. `client_assertion_type` も `client_assertion` もなければ、ほかの方式の処理へ進む。
@@ -301,7 +306,7 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
   6. `verify_assertion` で署名とクレームを検証する。`jwks_uri` の鍵で `key_not_found` になれば、1 回だけ再取得して検証し直す（間隔が短すぎれば `key_not_found`）。
   7. `jti` を新しいトランザクションで記録して、確定する。すでにあれば `replay`。
   8. リクエストのトランザクションでクライアントを読み直す。無効・方式・鍵のどれかが変わっていれば `client_changed`。
-- 失敗は `401 invalid_client` を `WWW-Authenticate` なしで返し、監査 `client_authentication.failed`（method `private_key_jwt`、reason）を残す。reason は `malformed`、`subject_mismatch`、`unknown_client`、`client_disabled`、`method_not_allowed`、`invalid_jwks`、`key_fetch_failed`、`key_not_found`、`signature`、`issuer`、`audience`、`expired`、`not_yet_valid`、`lifetime_too_long`、`missing_sub`、`missing_jti`、`replay`、`client_changed`、`metadata_document_rejected` である。ストアの失敗はサーバーエラーになる。
+- 失敗は `401 invalid_client` を `WWW-Authenticate` なしで返し、監査 `client_authentication.failed`（method `private_key_jwt`、reason）を残す。reason は `malformed`、`subject_mismatch`、`unknown_client`、`client_disabled`、`method_not_allowed`、`invalid_jwks`、`key_fetch_failed`、`key_not_found`、`signature`、`issuer`、`audience`、`expired`、`not_yet_valid`、`lifetime_too_long`、`missing_sub`、`missing_jti`、`replay`、`client_changed`、`metadata_document_rejected` に、FAPI のクライアントが `ES256` 以外で署名したときの `algorithm_not_allowed` である。ストアの失敗はサーバーエラーになる。
 - 成功した後は、クライアントの扱いは `client_secret_*` と同じである。
 
 #### jwks_uri の鍵のキャッシュと取得
@@ -314,9 +319,9 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
 #### jwt-bearer グラント
 
 - リクエスト: クライアントは自分の認証方式で認証する。`assertion` がなければ `400 invalid_request`、クライアントが `jwt-bearer` を許されていなければ `400 unauthorized_client` である。スコープは指定がなければクライアントの既定を使う。スコープとリソースインジケーター（`resource`）はアサーションの検証より前に解決する（`invalid_scope` は監査しない）。
-- アサーションの `aud` は、発行者の識別子か `{issuer}/token` である。`iss` は信頼する発行者に完全一致する。`sub` は必須で、検証の時刻と `exp`・`jti` の規則はクライアント認証と同じである。
+- アサーションの `aud` は、発行者の識別子か `{issuer}/token` である（`mtls_base_url` を設定したときは、別名の `/token` も。[tokens の別名](../tokens/mtls.md#as-メタデータと別名)）。`iss` は信頼する発行者に完全一致する。`sub` は必須で、検証の時刻と `exp`・`jti` の規則はクライアント認証と同じである。
 - 検証の失敗は `400 invalid_grant` で、監査 `assertion.rejected`（`issuer_presented` は 64 文字に切る、`client_id`、reason）を残す。reason は次のとおり。
-  - `malformed`、`unknown_issuer`、`issuer_disabled`、`client_not_allowed`（発行者の許可するクライアントにない）、`invalid_jwks`
+  - `malformed`、`unknown_issuer`、`issuer_disabled`、`client_not_allowed`（発行者の許可するクライアントにない）、`invalid_jwks`、`algorithm_not_allowed`（FAPI のクライアントが `ES256` 以外で署名した）
   - 検証の reason（`key_not_found`、`signature`、`audience`、`expired`、`not_yet_valid`、`lifetime_too_long`、`missing_sub`、`missing_jti`）
   - `unknown_subject`（`sub` の対応づけがない）、`user_disabled`（対応づけたユーザーが無効か存在しない）、`replay`
 - `sub` からユーザーへの対応づけは `AssertionSubjectResolver` が行う。標準の実装は対応表 `MappingTableSubjectResolver` で、ライブラリの利用者は差し替えられる。
@@ -333,7 +338,7 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
 
 #### メタデータ
 
-- 認可サーバーメタデータの `token_endpoint_auth_methods_supported`、`revocation_endpoint_auth_methods_supported`、`introspection_endpoint_auth_methods_supported` に `private_key_jwt` が入る（Introspection は `none` を除く）。`grant_types_supported` に `jwt-bearer` の URN が入る。`*_endpoint_auth_signing_alg_values_supported` は `["RS256", "ES256"]` である。止めた方式は出さない。
+- 認可サーバーメタデータの `token_endpoint_auth_methods_supported`、`revocation_endpoint_auth_methods_supported`、`introspection_endpoint_auth_methods_supported` に `private_key_jwt` が入る（Introspection は `none` を除く。mTLS の 2 方式は使える設定のときだけ入る。[mTLS クライアント認証](mtls.md#使える方式)）。`grant_types_supported` に `jwt-bearer` の URN が入る。`*_endpoint_auth_signing_alg_values_supported` は `["RS256", "ES256"]` である。止めた方式は出さない。
 
 #### 構成上の決まり
 
@@ -348,6 +353,14 @@ RFC 7521 / RFC 7523 の 2 つの使い方を扱う。クライアント認証 `p
 ### 4.12 Wallet Attestation
 
 Attestation-Based Client Authentication（draft-12、HAIP 1.0 §4.4.1）で、ウォレットが Wallet Provider の Client Attestation と PoP（または DPoP の Proof）でクライアント認証する。公開拡張点 `ExtensionClientAuth` を実装する `WalletAttestationAuth` が、トークン・PAR・失効・Introspection で検証する。トラストアンカーはクライアントごとの設定ファイルで持ち、`status` の失効は Status List で確かめる。詳しくは [Wallet Attestation](wallet-attestation.md) が扱う（拡張点の口は [keys §4.20](../keys/README.md#420-クライアント認証の拡張の口)、メタデータのメンバーは [metadata §4.6](../metadata/README.md#46-拡張が足すメンバー)）。
+
+### 4.13 FAPI モード
+
+クライアントの属性 `security_profile = "fapi2"` で、FAPI 2.0 Security Profile の認可サーバーの制約（認証方式、送信者制約、PAR の必須、ES256 だけの署名、認可コードと `request_uri` の有効期間の上限、DPoP の `iat` の許容幅、アサーションの `aud`、PAR の `redirect_uri`）をそのクライアントにかける。CLI、DCR、CIMD から付けられ、付けたクライアントは自分では外せない。制約の一覧、入口ごとの既定値と正規化、外せない規則は [fapi2.md](fapi2.md#振る舞いの決定) にある。
+
+### 4.14 mTLS クライアント認証
+
+TLS のクライアント証明書でクライアント認証する 2 つの方式（`tls_client_auth`、`self_signed_tls_client_auth`）を、`/token`・`/par`・`/revoke`・`/introspect` で使える。証明書は TLS を終端するプロキシから受け取る。使える設定、属性の登録、認証の手順と reason は [mtls.md](mtls.md#振る舞いの決定) にある。
 
 ## 5. 設計判断の記録
 
@@ -503,6 +516,14 @@ Attestation-Based Client Authentication（draft-12、HAIP 1.0 §4.4.1）で、�
 
 Wallet Attestation の認証は内蔵の方式にせず、`ExtensionClientAuth` を実装する公開型にして、拡張点の口を広げる。信頼はクライアントごとのトラストアンカー、鮮度は `iat` の窓・`jti`・challenge・結合モード、失効は Status List で確かめる。個々の判断（却下した案を含む）は [Wallet Attestation の設計判断の記録](wallet-attestation.md#設計判断の記録)にある。出どころ: #39、PR #185
 
+### FAPI モードの判断の記録
+
+FAPI モードの判断（クライアント単位にする、クライアント自身では外せない、署名を ES256 だけにする、許容幅を 2 段で確かめる、上限をサーバー全体の設定を変えずにかける、PAR の `redirect_uri` を Wallet にも必須にする、アサーションの `aud` を issuer の文字列だけにする、送信者制約を DPoP か証明書にする）は [fapi2.md](fapi2.md#設計判断の記録) にある。
+
+### mTLS クライアント認証の判断の記録
+
+mTLS クライアント認証の判断（方式を登録で決めて `client_id` だけの要求を振り分ける、鍵を取りに行く間に作業単位を開かない、切り替えを許す範囲）は [mtls.md](mtls.md#設計判断の記録) にある。証明書の解析と DN の比較は [keys の設計判断の記録](../keys/README.md#証明書の解析は-x509-cert-だけで行う)、受け取りの判断は [core の信頼するプロキシ](../core/proxy.md#設計判断の記録)にある。
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
@@ -529,3 +550,8 @@ Wallet Attestation の認証は内蔵の方式にせず、`ExtensionClientAuth` 
 | CWT 形式の Status List Token による Wallet Attestation の失効の確認に対応するかを決める。今は JWT 形式だけを取得する | #222 |
 | Wallet Attestation の証明書チェーンの失効の確認（CRL、OCSP）に対応するかを決める。今はトラストアンカーへの検証だけで、チェーンの失効は見ない | #223 |
 | パスのない URL の `client_id`（`https://wallet.example` など）を管理者の登録で使えるようにするかを決める。今は `ClientId` の規則により、パスが空の https の URL は登録できない | #224 |
+| DCR のクライアントに `fapi2` を強制する登録ポリシーと、サーバー全体で `fapi2` を強制する設定を足すかを決める（[fapi2.md](fapi2.md#やらないこと)） | #301 |
+| FAPI 2.0 の PS256 と EdDSA の署名に対応するかを決める。今は ES256 だけで §5.4.1 を満たす（[fapi2.md](fapi2.md#やらないこと)） | #302 |
+| mTLS のクライアント証明書の失効（CRL、OCSP）を確認するかを決める。今は連鎖の検証だけで、失効は見ない（[mtls.md](mtls.md#やらないこと)） | #303 |
+| CIMD のクライアントで mTLS の認証方式を使えるようにするかを決める。今は `none` と `private_key_jwt` だけ（[mtls.md](mtls.md#やらないこと)） | #304 |
+| `ExtensionClientAuth` に TLS のクライアント証明書を渡すかを決める。今は `RequestContext` には入るが、拡張の trait は受け取らない（[mtls.md](mtls.md#やらないこと)） | #305 |
