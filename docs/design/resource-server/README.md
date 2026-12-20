@@ -273,7 +273,7 @@ RFC 9068 §4 に沿う。トークンの `.` が 4 つ（5 部分）なら JWE �
 - 層の順は、認証、scope `mcp` の確認（足りなければ 403 `insufficient_scope`）、セッションの束縛。束縛は MCP セッション ID を、作ったトークンの（client, subject）に結び付け、別のトークンからの利用を 404 にする。DELETE でセッションを消す。
 - example の制限は `docs/mcp.md` §3 に書いてある。束縛は `initialize` で始まるセッションにしか効かない。`rmcp` 3.12 は 2026-07-28 のプロトコルの要求をセッションなしで扱うので、束縛するものがなく、`BearerLayer` のトークン確認だけが守りになる。また `rmcp` がアイドルのセッションを閉じても example のセッションの表からは消えないので、表は増える。
 
-FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書）は、[conformance の FAPI 2.0 の環境](../conformance/fapi2.md)にある。
+FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書）は、[conformance の FAPI 2.0 の環境](../conformance/fapi2.md#example-fapi_resource_server)にある。
 
 ### 4.10 結合確認
 

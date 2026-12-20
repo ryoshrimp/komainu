@@ -1,6 +1,6 @@
 # conformance の設計
 
-- 最終更新: 2026-12-19
+- 最終更新: 2026-12-20
 - 関連仕様: [OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)、[OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html)、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) 5.3.2.2 Note 3、[FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html)、ISO/IEC 18013-5（Table 20、Table B.10、Annex B）、[draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21) §5.2、OpenID Foundation conformance suite（`oid4vci-1_0-issuer-haip-test-plan`、`fapi2-security-profile-final-test-plan`、`fapi2-message-signing-final-test-plan`）
 - 関連 crate: `komainu-server`（テストの対象）。`crates/` のコードは持たない。環境は `conformance/vci/` と `conformance/fapi2/`、共通の部品は `conformance/common/` にある
 - 関連する設計書: [credential-issuer のサーバーへの組み込み](../credential-issuer/server.md)、[credential-issuer の発行時刻](../credential-issuer/issuance-time.md)、[credential-issuer の暗号化](../credential-issuer/encryption.md)、[clients の Wallet Attestation](../clients/wallet-attestation.md)、[core の PAR](../core/par.md)、[core §4.4 同意](../core/README.md#44-同意)、[credential-formats の Token Status List](../credential-formats/status-list.md)、[credential-formats の発行者の鍵と証明書](../credential-formats/issuer-keys.md)、チェックリスト [HAIP](../../security/haip.md)
@@ -28,13 +28,14 @@
 ### やらないこと
 
 - 非 HAIP の発行者プラン（`oid4vci-1_0-issuer-test-plan`、alpha）の実行（#241）
-- OpenID Foundation への認定の申請（#242）。手元の実行のブラウザ操作は認定には使えず、公開スイートで手作業の手順が要る（→ [4.5](#45-ブラウザ操作で通らない-5-モジュール)）
+- OpenID Foundation への認定の申請。HAIP の発行者プランは #242、FAPI 2.0 は未定である（起票予定: C-conformance-1）。手元の実行のブラウザ操作は認定には使えず、公開スイートで手作業の手順が要る（→ [4.5](#45-ブラウザ操作で通らない-5-モジュール)）
 - komainu 自身が CRL を作ったり配ったりすること。CRL の署名者は発行用 CA（IACA 相当）で、komainu はその秘密鍵を持たない
 - 失効した Document Signer 証明書を CRL に載せる否定系のテスト。発行用 CA の葉は失効を載せないので、CRL は常に空である
 - TLS 用とウォレット用の CA の CRL 配布点の配信。スイートはこれらの CRL を取りに行かない。配布点は `http://example.com/komainu-conformance.crl` のままにしている
 - 適合テストのための komainu 本体の設定や振る舞いの変更。発行時刻の決め方（→ [credential-issuer の発行時刻](../credential-issuer/issuance-time.md#サーバーの設定)）
 - サーバーの CLI での Pre-Authorized Code の Offer の作成（HAIP が authorization_code に固定しているため。→ [credential-issuer のサーバーで対応しないもの](../credential-issuer/server.md#サーバーで対応しないもの)）。Credential 構成のデータベース管理（同じ節）
 - HAIP の準拠表（→ チェックリスト [HAIP](../../security/haip.md)）
+- FAPI 2.0 の環境で走らせないバリアントと、その理由（→ [fapi2.md](fapi2.md#やらないこと)）
 
 ## 3. 構成
 
@@ -214,3 +215,10 @@ graph LR
 | 署名付き Credential Issuer Metadata（`signed_metadata`）に対応し、想定するスキップ（`oid4vci-1_0-issuer-metadata-test-signed`）をなくす | #203 |
 | 非 HAIP の発行者プラン（`oid4vci-1_0-issuer-test-plan`、alpha）を走らせるかを決める | #241 |
 | 公開スイートで HAIP 発行者プランの認定を受けるかを決める | #242 |
+| 公開スイートで FAPI 2.0 の認定を受けるかを決める（[fapi2.md](fapi2.md#やらないこと)） | 起票予定: C-conformance-1 |
+| 適合テストで `authorization_request_type=rar` のバリアントを走らせるかを決める（[fapi2.md](fapi2.md#やらないこと)） | 起票予定: C-conformance-2 |
+| OAuth 2.0 Grant Management に対応するかを決め、`grant_management=enabled` を走らせるかを決める（[fapi2.md](fapi2.md#やらないこと)） | 起票予定: C-conformance-3 |
+| 適合テストで `fapi_client_credentials_grant` のバリアントを走らせるかを決める（[fapi2.md](fapi2.md#やらないこと)） | 起票予定: C-conformance-4 |
+| 適合テストで中間 CA と `Client-Cert-Chain` を使う構成を確かめるかを決める（[fapi2.md](fapi2.md#やらないこと)） | 起票予定: C-conformance-5 |
+| FAPI 2.0 の PS256 と EdDSA の署名に対応するかを決める。対応すると、PS256 のときだけ走る 2 つのモジュールが走る（[fapi2.md](fapi2.md#やらないこと)） | 起票予定: C-clients-2 |
+| 適合テスト用の example `fapi_resource_server` で HTTP メッセージ署名を使い、スイートで確かめるかを決める（[fapi2.md](fapi2.md#やらないこと)） | 起票予定: C-resource-server-9 |
