@@ -69,6 +69,8 @@ komainu を crates.io に公開し、利用者が自分のバイナリ crate で
 crate の依存は、`komainu-jose`（JOSE）と domain が土台で、application は domain と `komainu-jose` に依存する。adapter と `komainu-resource-server`（JWT の検証には `komainu-jose` を使う）がその上にあり、`komainu-http` は application と `komainu-resource-server` に依存する。facade `komainu` と `komainu-server` が最上位で、どの crate からも依存されない。`komainu-testkit` は application に依存する。
 VC 側の仕様のライブラリ（`komainu-cose`、`komainu-sd-jwt`、`komainu-mdoc`、`komainu-status-list`）は `komainu-jose` の上にある。VC の部品の中心 `komainu-vci` はそれらに依存し、アダプター `komainu-vc-postgres`・`komainu-vc-http` は `komainu-vci` と `komainu-status-list` に依存する（`komainu-vc-http` は `komainu-resource-server` にも依存する）。application は VC の crate に依存しない。
 
+非公開の crate `komainu-test-support`（`publish = false`）が、DB を使うテストに共有の PostgreSQL と、テストごとの空の DB を渡す。`komainu-adapter-postgres`、`komainu-vc-postgres`、`komainu-server` の dev 依存だけが使い、公開の順序（§4.6）には入らない。`komainu-testkit` には置かない（公開する crate で、利用者に `testcontainers` と `sqlx` の依存が付くため）。
+
 feature で有効になる依存がある。`komainu-vci` は `mdoc` で `komainu-mdoc`・`komainu-cose` に、`status-list` で `komainu-status-list` に依存する。`komainu-vc-postgres` は `vci` で `komainu-vci` に、`status-list` で `komainu-status-list` に依存する。`komainu-vc-http` は `status-list` で `komainu-status-list` に依存する。facade `komainu` は feature で `komainu-vc-http` と `komainu-vc-postgres` などを引き込む（下の feature の表）。
 
 #### 置き場所の原則
@@ -86,14 +88,14 @@ feature で有効になる依存がある。`komainu-vci` は `mdoc` で `komain
 
 #### feature
 
-feature は次のとおりである。既定ではすべてが有効である。
+feature は次のとおりである。既定で有効なのは `std`、`postgres`、`reqwest`、`http` である。
 
 | feature | 有効にするもの | 無効にすると |
 |---|---|---|
 | `std` | `komainu-adapter-std`（システム時計、OS の乱数、Argon2id） | 時計・乱数・パスワードハッシュを builder に必ず渡す |
 | `postgres` | `komainu-adapter-postgres`、`komainu-vc-postgres` | PostgreSQL の store が付かない。store は自前で渡す |
 | `reqwest` | `komainu-adapter-reqwest`（SSRF を防ぐ JWKS と Client ID Metadata Document の取得器） | 取得器を渡さない限り、Client ID Metadata Document は有効にできない |
-| `http` | `komainu-http`、`axum`、`komainu-resource-server`（`dpop`） | `Router` と画面が付かない。応用設定を必ず渡す |
+| `http` | `komainu-http`、`axum`、`komainu-resource-server`（`dpop`、`mtls`） | `Router` と画面が付かない。応用設定を必ず渡す |
 | `vci` | `komainu-vci`（`qr`）、`komainu-vc-http`、`komainu-sd-jwt`、`komainu-resource-server`。`postgres` も有効なら `komainu-vc-postgres` の `vci` | Credential Issuer の部品が付かない |
 | `http-signatures` | `komainu-resource-server` の `http-signatures`（HTTP メッセージ署名、RFC 9421。`komainu::resource_server::http_signatures`）。`reqwest`（`JwksUriClientKeys` が使う）は facade の `reqwest` が無効でも入る | HTTP メッセージ署名が付かない |
 | `mdoc` | `vci`、`komainu-mdoc`、`komainu-cose`（`mso_mdoc` の発行） | `mso_mdoc` の Credential を発行できない |
@@ -362,6 +364,41 @@ crate をまたぐ型の写し替えは次の箇所にある。
 - 理由: エイリアスなので型は同一で、crate 同士で相互に使える。共通の crate を作らずに済む。
 - 却下した案: 共通の小さな crate を作る。`komainu-jose` に置く（責務がにじむ）。
 - 出どころ: #213、PR #216
+
+### RFC 9440 と信頼するプロキシは `komainu-resource-server` に置く
+
+- 決めたこと: 信頼する範囲の解析と判定（`TrustedNetworks`）と、`Client-Cert` と `Client-Cert-Chain` の読み取りと除去を、`komainu-resource-server` の公開モジュール `proxy`（feature `mtls`）に置く。`komainu-http` はそれを使い、`ipnet` と RFC 9440 の解析を自前で持たない。
+- 理由: 信頼境界の処理が 1 か所になり、片方だけ直す事故が起きない。`komainu-http` → `komainu-resource-server` の依存はすでにあり、RS の crate は AS の crate に依存しないままである。
+- 却下した案: 分けたままにする（解析が 2 つあり、判定がずれうる）。小さな crate を足す（公開する crate と公開順が増える）。
+- 出どころ: #288、#35
+
+### RS の feature は 1 つの仕組みに 1 つにし、既定を置かない
+
+- 決めたこと: `komainu-resource-server` の feature は、6 つの名前を保ち、既定を置かない。1 つの feature は 1 つの仕組みを有効にし、API を広げる feature は元の名前を頭に付ける。`cfg` のない項目の rustdoc から `cfg` のある項目へリンクを張らない。規則は [feature](#feature) の表の下にある。CI が feature なし、6 つの単独、全部の 8 通りで `cargo doc` と clippy を走らせる。
+- 理由: 名前から有効になるものが分かり、選んだ方法の依存だけが入る。`sfv` と `sha2` が 2 つの feature に出ても、ビルドは 1 回で済む。リンクの警告は `mtls` だけでなく `dpop` を含まない 6 通りすべてで出ていて、docs.rs は全 feature で作るので気づけなかった。
+- 却下した案: `jwt` を既定にする（`introspection` だけの利用者に余分な依存が付く）。`introspection-jwt` の改名。`dpop` と `mtls` の統合。リンクの警告を放っておく。
+- 出どころ: #288、#35
+
+### facade に載せる RS の feature は `http-signatures` だけにする
+
+- 決めたこと: facade の feature `http-signatures` が `komainu-resource-server` の `http-signatures` を有効にし、`komainu::resource_server::http_signatures` を使えるようにする。`jwt`、`introspection`、`introspection-jwt` は載せない。`komainu::resource_server` の再エクスポートの条件は `http`、`vci`、`http-signatures` のどれかである。
+- 理由: HTTP メッセージ署名は同じプロセスの API でも使う。`jwt` と `introspection` は別プロセスの RS の検証器で、facade は検証器を載せない（[resource-server §5](../resource-server/README.md#5-設計判断の記録)）。
+- 却下した案: 何も足さない（署名を使うのに `komainu-resource-server` を別に依存させることになる）。検証器も含めて全部足す。
+- 出どころ: #288、#35
+
+### `Client` の属性は 3 つの型にまとめる
+
+- 決めたこと: `Client` を役割ごとのファイルに分け、平らに並んでいた 13 の属性を `AccessTokenSettings`、`IntrospectionSettings`、`AuthorizationSettings` にまとめる。`NewClient`、`ClientRecord`、`RegisterClient`、`ClientView` はこの 3 つを持ち、`ClientUpdate` は同じ名前のフィールドを `Option` にした更新用の型（`AccessTokenUpdate` など）を持つ。登録のメンバー、DB の列、エラーの文言のフィールド名は変えない。
+- 理由: 属性が 1 つ増えるたびに、平らな 5 つの型と写し替えを直していた。入力、更新、永続化、表示の型を同じ形にすると、触る場所が分かる。
+- 却下した案: ファイルだけを分ける。`ClientUpdate` だけ平らに残す（ほかの型と形が合わず、写し替えが残る）。
+- 出どころ: #288、#35
+
+### DB のテストは 1 つの Postgres を共有する
+
+- 決めたこと: 非公開の crate `komainu-test-support` が、1 つの PostgreSQL のコンテナを全テストで使い回し、テストごとに空の DB を作って、終わりに消す。コンテナはテストが終わっても止めない。
+- 理由: DB のテストごとにコンテナを起動すると、並列数だけ `initdb` が重なって、並列数を上げると落ちることがある。共有するのはコンテナだけで、DB はテストごとに分けるので、テストは互いに影響しない。
+- 却下した案: nextest の test-groups で同時実行数を絞る（`cargo test` に効かず、遅いまま）。`komainu-testkit` に置く（公開する crate に `testcontainers` と `sqlx` の依存が付く）。
+- 出どころ: #288、#35
 
 ## 6. 未対応と今後
 

@@ -1,6 +1,6 @@
 # M3 で増えた境界と feature の整理 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-20
 - 関連: [#288](https://github.com/ryoshrimp/komainu/issues/288)、[#35](https://github.com/ryoshrimp/komainu/issues/35)（トラッキング）、[#213](https://github.com/ryoshrimp/komainu/issues/213)（M2 の同じ整理）、[#77](https://github.com/ryoshrimp/komainu/issues/77)、[library](../../library/README.md)、[resource-server](../../resource-server/README.md)、[信頼するプロキシ](../trusted-proxies/README.md)、[証明書に結び付いたトークン](../mtls-bound-tokens/README.md)
 

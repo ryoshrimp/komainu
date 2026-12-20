@@ -117,7 +117,7 @@ Grants and endpoints:
 - HTTP Message Signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421), with the
   `Content-Digest` field of [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530), checklist
   [docs/security/rfc9421.md](docs/security/rfc9421.md)) for a resource server, in the feature
-  `http-signatures` of `komainu-resource-server`: `HttpSignatureLayer` (inside `BearerLayer`)
+  `http-signatures` of `komainu-resource-server` (and of `komainu`, as `komainu::resource_server::http_signatures`): `HttpSignatureLayer` (inside `BearerLayer`)
   verifies the signature of a request and signs the response, with `ecdsa-p256-sha256` only. The
   profile of the FAPI 2.0 Http Signatures draft is `RequestPolicy::fapi2()` and
   `ResponseSigner::fapi2`. A client's key comes from `StaticClientKeys` or from its `jwks_uri`
