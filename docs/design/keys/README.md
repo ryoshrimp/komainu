@@ -354,7 +354,7 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 
 ### 4.22 X.509 証明書の照合と TLS クライアントのプロファイル
 
-mTLS のクライアント認証（`tls_client_auth`、`self_signed_tls_client_auth`。[clients の mTLS クライアント認証](../clients/mtls.md)）が使う、証明書の照合の部品を `komainu-jose::x509` に置く。証明書は `CertificateChain::from_der` で読み、葉の鍵は RSA 2048〜4096 ビットか P-256 に限る（それ以外は読めない証明書として扱う。起票予定: C-keys-1）。連鎖の検証は既存の `validate_chain` を使う（署名、名前、有効期間、CA の制約、未知の重要な拡張。葉は CA でなく、`keyUsage` に `digitalSignature` を持つ）。失効（CRL、OCSP）は確かめない。
+mTLS のクライアント認証（`tls_client_auth`、`self_signed_tls_client_auth`。[clients の mTLS クライアント認証](../clients/mtls.md)）が使う、証明書の照合の部品を `komainu-jose::x509` に置く。証明書は `CertificateChain::from_der` で読み、葉の鍵は RSA 2048〜4096 ビットか P-256 に限る（それ以外は読めない証明書として扱う。#306）。連鎖の検証は既存の `validate_chain` を使う（署名、名前、有効期間、CA の制約、未知の重要な拡張。葉は CA でなく、`keyUsage` に `digitalSignature` を持つ）。失効（CRL、OCSP）は確かめない。
 
 #### サブジェクトと SAN の照合
 
@@ -526,4 +526,4 @@ mTLS のクライアント認証（`tls_client_auth`、`self_signed_tls_client_a
 | ~~`GrantHandler` と `ClientAuthMethod` をライブラリ利用者へ公開するかを決める~~ 解決: 狭い公開 trait で開いた（§4.11、§5） | #151 |
 | ~~JWE（暗号化）への対応~~ 解決: `komainu-jose::jwe` で対応した（[§4.21](#421-jwe-の暗号化と復号)） | #145 |
 | JWE の `A128CBC-HS256` などの CBC-HMAC 系の `enc` に対応するかを決める。RFC 7518 では実装必須だが実装しておらず、RFC 9701 で `enc` を省いた Introspection 応答の暗号化の登録は拒否している（§5） | #225 |
-| mTLS の証明書の鍵に P-256 と RSA 2048〜4096 ビット以外（P-384、Ed25519 など）を使えるようにするかを決める。`CertificateChain` の制約で、それ以外の葉の証明書は読めない（§4.22） | 起票予定: C-keys-1 |
+| mTLS の証明書の鍵に P-256 と RSA 2048〜4096 ビット以外（P-384、Ed25519 など）を使えるようにするかを決める。`CertificateChain` の制約で、それ以外の葉の証明書は読めない（§4.22） | #306 |

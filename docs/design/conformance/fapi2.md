@@ -38,13 +38,13 @@ komainu-server を、スイートの FAPI 2.0 Security Profile と Message Signi
 - **JAR だけ、JARM だけのプランと、両方と個別の 3 プラン**: 重なるモジュールが多い。
 - **Message Signing のプランの mTLS のバリアント**: 理由は設計判断の記録の「Message Signing のプランに mTLS のバリアントを足さない」にある。
 - **`openid_connect`**: komainu は OpenID Connect に対応していない。OpenID Connect の対応は #34、#42 で扱う。
-- **`authorization_request_type=rar`**: komainu は RAR に対応しているが、スイートのバリアントを走らせるかは決めていない（起票予定: C-conformance-2）。
-- **`grant_management=enabled`**: komainu は OAuth 2.0 Grant Management に対応していない。対応するかとあわせて決める（起票予定: C-conformance-3）。
-- **`fapi_client_credentials_grant`**: `client_credentials` グラントのバリアントは走らせていない。走らせるかは、スイートにこのバリアントがあるかを確かめたうえで決める（起票予定: C-conformance-4）。
-- **中間 CA と `Client-Cert-Chain`**: Caddy が渡すのは葉だけで、葉は信頼アンカーが直接発行する。連鎖を使う構成を適合テストで確かめるかは決めていない（起票予定: C-conformance-5）。
-- **FAPI 2.0 の認定の申請**: この環境は手元と CI で走らせるだけで、公開スイートでの認定は範囲外である。申請するかは決めていない（起票予定: C-conformance-1）。HAIP の発行者プランの認定は #242 で扱う。
-- **PS256 と EdDSA の署名のモジュール**: komainu の FAPI クライアントは `ES256` だけで、PS256 のときだけ走るモジュールは飛ばされる。対応するかは別に決める（起票予定: C-clients-2）。
-- **example での HTTP メッセージ署名**: FAPI 2.0 Message Signing の Final には HTTP 署名の章がなく、example は `HttpSignatureLayer` を使っていない（起票予定: C-resource-server-9）。
+- **`authorization_request_type=rar`**: komainu は RAR に対応しているが、スイートのバリアントを走らせるかは決めていない（#319）。
+- **`grant_management=enabled`**: komainu は OAuth 2.0 Grant Management に対応していない。対応するかとあわせて決める（#320）。
+- **`fapi_client_credentials_grant`**: `client_credentials` グラントのバリアントは走らせていない。走らせるかは、スイートにこのバリアントがあるかを確かめたうえで決める（#321）。
+- **中間 CA と `Client-Cert-Chain`**: Caddy が渡すのは葉だけで、葉は信頼アンカーが直接発行する。連鎖を使う構成を適合テストで確かめるかは決めていない（#322）。
+- **FAPI 2.0 の認定の申請**: この環境は手元と CI で走らせるだけで、公開スイートでの認定は範囲外である。申請するかは決めていない（#318）。HAIP の発行者プランの認定は #242 で扱う。
+- **PS256 と EdDSA の署名のモジュール**: komainu の FAPI クライアントは `ES256` だけで、PS256 のときだけ走るモジュールは飛ばされる。対応するかは別に決める（#302）。
+- **example での HTTP メッセージ署名**: FAPI 2.0 Message Signing の Final には HTTP 署名の章がなく、example は `HttpSignatureLayer` を使っていない（#315）。
 - **必須チェックへの追加とブランチ保護の変更**: 理由は [README §5](README.md#必須チェックに入れずプランごとに別のジョブにする) にある。
 - **komainu 本体の修正**: 適合テストの環境は本体を変えない。不足が見つかれば Issue にする。example は環境の一部なので、example の不備は直す。
 

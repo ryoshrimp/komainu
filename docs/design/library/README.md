@@ -433,4 +433,4 @@ crate をまたぐ型の写し替えは次の箇所にある。
 | 同梱画面の多言語化（翻訳の仕組みか、翻訳済みの画面の同梱か） | #157 |
 | 画面に渡す情報の追加（クライアントのロゴ、利用規約・ポリシーの URL）。入力型は `#[non_exhaustive]` なので、追加は破壊的変更にならない | #130 |
 | 既存の crate の rustdoc の整備、`missing_docs` の強制、既存のエラー列挙と `RequestContext` への `#[non_exhaustive]` | #92 |
-| `komainu-server` のテストの補助関数（`wait_ready` など）に、同じ処理の重複が残っている。共通にするか | （起票予定: C-library-1） |
+| `komainu-server` のテストの補助関数（`wait_ready` など）に、同じ処理の重複が残っている。共通にするか | #323 |

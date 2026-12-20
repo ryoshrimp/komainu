@@ -67,9 +67,9 @@ komainu が信頼境界を守れるのは、プロキシが次を守るときだ
 - ログインの回数制限。制限はリバースプロキシや WAF に任せる（[core §2](README.md#やらないこと)）。
 - 独自の証明書ヘッダー（nginx の URL エンコードした PEM、Envoy の `x-forwarded-client-cert` など）と、komainu 自身による TLS の終端。
 - 証明書のヘッダー名の設定。名前は RFC 9440 が決めている。
-- Credential Issuer のルートでのクライアント IP。そのルートはクライアント IP を決めるミドルウェアを通らず、使わない（起票予定: C-core-8）。
-- ログの span（`http_request`）や `request finished` への `client_ip` の追加（起票予定: C-core-7）。
-- `Komainu` や `AppState` から、`HttpConfig`、`TrustedProxies`、判定の結果を取り出す公開 API（起票予定: C-core-9）。
+- Credential Issuer のルートでのクライアント IP。そのルートはクライアント IP を決めるミドルウェアを通らず、使わない（#299）。
+- ログの span（`http_request`）や `request finished` への `client_ip` の追加（#298）。
+- `Komainu` や `AppState` から、`HttpConfig`、`TrustedProxies`、判定の結果を取り出す公開 API（#300）。
 
 ## 設計判断の記録
 

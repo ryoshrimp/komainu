@@ -90,10 +90,10 @@
 
 ### やらないこと
 
-- `/authorize` の `request`（値渡し）を受けること（起票予定: C-core-1）。
-- 外部 URL の `request_uri`（参照渡し。取得と SSRF 対策が要る）（起票予定: C-core-2）。
-- JWE で暗号化したリクエストオブジェクト（RFC 9101 §6.1）と、`request_object_encryption_*` のメタデータ（起票予定: C-core-3）。
-- クライアントメタデータ `request_object_signing_alg`（クライアントごとの `alg` の指定）（起票予定: C-core-4）。
+- `/authorize` の `request`（値渡し）を受けること（#292）。
+- 外部 URL の `request_uri`（参照渡し。取得と SSRF 対策が要る）（#293）。
+- JWE で暗号化したリクエストオブジェクト（RFC 9101 §6.1）と、`request_object_encryption_*` のメタデータ（#294）。
+- クライアントメタデータ `request_object_signing_alg`（クライアントごとの `alg` の指定）（#295）。
 - リクエストオブジェクトの `jti` の再送防止。FAPI 2.0 も RFC 9101 も求めない。
 - `security_profile = "fapi2"` と `require_signed_request_object` の連動。FAPI 2.0 の Security Profile と Message Signing は別のプロファイルである。
 - `request_parameter_supported` と `request_uri_parameter_supported`（OpenID Connect Discovery のメンバー）。認可エンドポイントについてのものなので、OIDC の Discovery で扱う（#42）。

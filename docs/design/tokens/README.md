@@ -690,5 +690,5 @@ RS の鍵を DB の登録簿に持つこと、暗号化する RS を含む audie
 | ~~JWT アクセストークンと JWT 形式の Introspection 応答の暗号化に対応するかを決める~~ 解決: 対応した（[encryption.md](encryption.md)） | #145 |
 | JWT アクセストークンの `authorization_details` を、トークンの audience に関係する要素だけに絞る（RFC 9396 §9.1 の RECOMMENDED）。`locations` のない要素の扱いも決める | #171 |
 | DPoP の Proof の失敗（`invalid_dpop_proof`、`use_dpop_nonce`）を監査に残すかを決める。今はメトリクスのエラーコード別の数だけを残す。PKCE の失敗（#97）、`/par` の失敗（#219）と合わせて考える | #221 |
-| Introspection 応答とアクセストークンの署名に `PS256` と `EdDSA` を足すかを決める。FAPI 2.0 Security Profile §5.4.1 が認めるが、`komainu-jose` は `RS256` と `ES256` だけを持つ（[clients §6](../clients/README.md#6-未対応と今後)） | 起票予定: C-clients-2 |
-| mTLS で結び付けるクライアント証明書の鍵に、RSA 2048〜4096 ビットと P-256 以外を使えるようにするかを決める。AS はそれ以外の鍵の証明書を「証明書なし」として扱う（[mtls.md](mtls.md#やらないこと)） | 起票予定: C-keys-1 |
+| Introspection 応答とアクセストークンの署名に `PS256` と `EdDSA` を足すかを決める。FAPI 2.0 Security Profile §5.4.1 が認めるが、`komainu-jose` は `RS256` と `ES256` だけを持つ（[clients §6](../clients/README.md#6-未対応と今後)） | #302 |
+| mTLS で結び付けるクライアント証明書の鍵に、RSA 2048〜4096 ビットと P-256 以外を使えるようにするかを決める。AS はそれ以外の鍵の証明書を「証明書なし」として扱う（[mtls.md](mtls.md#やらないこと)） | #306 |

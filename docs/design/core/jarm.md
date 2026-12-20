@@ -53,9 +53,9 @@
 
 ### やらないこと
 
-- 暗号化した応答（JARM §2.2 の Nested JWT）と、`authorization_encrypted_response_*`、`authorization_encryption_*_values_supported`（起票予定: C-core-5）。
+- 暗号化した応答（JARM §2.2 の Nested JWT）と、`authorization_encrypted_response_*`、`authorization_encryption_*_values_supported`（#296）。
 - `fragment`、`form_post`、`fragment.jwt`、`form_post.jwt`。`response_type` は `code` だけなので要らず、`invalid_request` で拒む。OpenID Connect の応答モードとして扱う場合は #42 で決める。
-- サーバー全体で JARM を必須にする設定。必須にするのはクライアントの `response_modes` だけである（起票予定: C-core-6）。
+- サーバー全体で JARM を必須にする設定。必須にするのはクライアントの `response_modes` だけである（#297）。
 - `security_profile = "fapi2"` と `response_modes` の連動。FAPI 2.0 の Security Profile と Message Signing は別のプロファイルで、FAPI モードは `authorization_signed_response_alg` を `ES256` に固定するだけである（[JAR](jar.md#やらないこと)と同じ方針）。
 - 画面で示すエラーの署名（上のとおり、リダイレクトしないので署名先がない）。
 

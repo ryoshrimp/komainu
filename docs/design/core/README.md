@@ -719,12 +719,12 @@ JARM の判断（エラーも署名して届け方を早く決める、署名の
 | `authorization_details` の `type` ごとの中身の検査を、設定で有効にできるようにする。今は共通フィールドだけを検査し、`type` ごとの検査は `AuthorizationDetailsPolicy` の実装だけが行う（RFC 9396 §5） | #172 |
 | `/par` の検証の失敗を監査に残すかを決める。今は成功と、クライアント認証の失敗、PKCE の challenge の再利用だけを残す | #219 |
 | 管理者が CLI で DCR・CIMD のクライアントに設定した `require_pushed_authorization_requests` が、クライアント自身の更新や文書の再取得で書き戻される。管理者の設定を維持するかを決める | #220 |
-| `/authorize` の `request`（値渡しの JAR）を受けるかを決める。今は `request_not_supported` で拒み、署名付きのリクエストオブジェクトは `/par` だけで受ける（RFC 9101 §5。[jar.md](jar.md#やらないこと)） | 起票予定: C-core-1 |
-| 外部 URL の `request_uri`（参照渡しの JAR）を受けるかを決める。取得と SSRF 対策が要る。今は `/par` が出した URN だけを受ける（RFC 9101 §5.2。[jar.md](jar.md#やらないこと)） | 起票予定: C-core-2 |
-| JWE で暗号化したリクエストオブジェクトと `request_object_encryption_*` のメタデータに対応するかを決める（RFC 9101 §6.1。[jar.md](jar.md#やらないこと)） | 起票予定: C-core-3 |
-| クライアントメタデータ `request_object_signing_alg` で、クライアントごとにリクエストオブジェクトの `alg` を指定できるようにするかを決める（[jar.md](jar.md#やらないこと)） | 起票予定: C-core-4 |
-| 暗号化した認可応答（JARM §2.2 の Nested JWT）と `authorization_encrypted_response_*` に対応するかを決める（[jarm.md](jarm.md#やらないこと)） | 起票予定: C-core-5 |
-| サーバー全体で JARM を必須にする設定を足すかを決める。今はクライアントの `response_modes` だけで必須にする（[jarm.md](jarm.md#やらないこと)） | 起票予定: C-core-6 |
-| ログの span（`http_request`）と `request finished` に `client_ip` を足すかを決める（[proxy.md](proxy.md#やらないこと)） | 起票予定: C-core-7 |
-| Credential Issuer のルートでクライアント IP を決めて使うかを決める。今はそのルートはクライアント IP を決めるミドルウェアを通らない（[proxy.md](proxy.md#やらないこと)） | 起票予定: C-core-8 |
-| `Komainu` や `AppState` から、`HttpConfig`、`TrustedProxies`、クライアント IP の判定の結果を取り出す公開 API を用意するかを決める（[proxy.md](proxy.md#やらないこと)） | 起票予定: C-core-9 |
+| `/authorize` の `request`（値渡しの JAR）を受けるかを決める。今は `request_not_supported` で拒み、署名付きのリクエストオブジェクトは `/par` だけで受ける（RFC 9101 §5。[jar.md](jar.md#やらないこと)） | #292 |
+| 外部 URL の `request_uri`（参照渡しの JAR）を受けるかを決める。取得と SSRF 対策が要る。今は `/par` が出した URN だけを受ける（RFC 9101 §5.2。[jar.md](jar.md#やらないこと)） | #293 |
+| JWE で暗号化したリクエストオブジェクトと `request_object_encryption_*` のメタデータに対応するかを決める（RFC 9101 §6.1。[jar.md](jar.md#やらないこと)） | #294 |
+| クライアントメタデータ `request_object_signing_alg` で、クライアントごとにリクエストオブジェクトの `alg` を指定できるようにするかを決める（[jar.md](jar.md#やらないこと)） | #295 |
+| 暗号化した認可応答（JARM §2.2 の Nested JWT）と `authorization_encrypted_response_*` に対応するかを決める（[jarm.md](jarm.md#やらないこと)） | #296 |
+| サーバー全体で JARM を必須にする設定を足すかを決める。今はクライアントの `response_modes` だけで必須にする（[jarm.md](jarm.md#やらないこと)） | #297 |
+| ログの span（`http_request`）と `request finished` に `client_ip` を足すかを決める（[proxy.md](proxy.md#やらないこと)） | #298 |
+| Credential Issuer のルートでクライアント IP を決めて使うかを決める。今はそのルートはクライアント IP を決めるミドルウェアを通らない（[proxy.md](proxy.md#やらないこと)） | #299 |
+| `Komainu` や `AppState` から、`HttpConfig`、`TrustedProxies`、クライアント IP の判定の結果を取り出す公開 API を用意するかを決める（[proxy.md](proxy.md#やらないこと)） | #300 |

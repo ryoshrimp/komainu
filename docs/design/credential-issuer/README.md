@@ -129,6 +129,6 @@ graph LR
 | ユーザーを削除したときに、保存したクレーム（`credential-data`）の行を消すかを決める | #237 |
 | 構成の `claims` の `path` で、配列の添字と `null` を扱うかを決める | #238 |
 | サーバーの `request_encryption` が、JWK Set のファイルの代わりに発行者鍵ストアの `request-encryption` の鍵を使えるようにするかを決める | #240 |
-| Credential 発行の手引き（`docs/credential-issuance.md`）に書いたコマンドを、CI で動かして確かめるかを決める | （起票予定: C-credential-issuer-1） |
-| 手引きの暗号化の章で、暗号化した Credential Request の作成と応答の復号を、`wallet_proofs` で試せるようにするかを決める | （起票予定: C-credential-issuer-2） |
+| Credential 発行の手引き（`docs/credential-issuance.md`）に書いたコマンドを、CI で動かして確かめるかを決める | #324 |
+| 手引きの暗号化の章で、暗号化した Credential Request の作成と応答の復号を、`wallet_proofs` で試せるようにするかを決める | #325 |
 | Credential 発行の手引きの日本語訳を持つかを決める（`docs/` と `README.md` の日本語訳の一部） | #246 |

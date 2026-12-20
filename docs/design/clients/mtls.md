@@ -71,10 +71,10 @@ TLS のクライアント証明書でクライアント認証する 2 つの方�
 ### やらないこと
 
 - 証明書に結び付いたアクセストークンと、`mtls_endpoint_aliases`（[tokens の証明書に結び付いたアクセストークン](../tokens/mtls.md)が扱う）。
-- CRL・OCSP による証明書の失効の確認（起票予定: C-clients-3）。
-- CIMD のクライアントの mTLS（起票予定: C-clients-4）。
-- 拡張の認証方式（`ExtensionClientAuth`）に証明書を渡すこと。`PresentedClientCredentials` は変えず、証明書は `RequestContext` には入るが、拡張の trait は `RequestContext` を受け取らない（起票予定: C-clients-5）。
-- P-256 と RSA 以外の鍵（P-384、Ed25519 など）の証明書（[keys §4.22](../keys/README.md#422-x509-証明書の照合と-tls-クライアントのプロファイル)。起票予定: C-keys-1）。
+- CRL・OCSP による証明書の失効の確認（#303）。
+- CIMD のクライアントの mTLS（#304）。
+- 拡張の認証方式（`ExtensionClientAuth`）に証明書を渡すこと。`PresentedClientCredentials` は変えず、証明書は `RequestContext` には入るが、拡張の trait は `RequestContext` を受け取らない（#305）。
+- P-256 と RSA 以外の鍵（P-384、Ed25519 など）の証明書（[keys §4.22](../keys/README.md#422-x509-証明書の照合と-tls-クライアントのプロファイル)。#306）。
 - komainu 自身による TLS の終端と、nginx の URL エンコードした PEM や Envoy の `x-forwarded-client-cert` などの独自形式（[core の信頼するプロキシ](../core/proxy.md#やらないこと)）。
 
 ## 設計判断の記録

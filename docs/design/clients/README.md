@@ -550,8 +550,8 @@ mTLS クライアント認証の判断（方式を登録で決めて `client_id`
 | CWT 形式の Status List Token による Wallet Attestation の失効の確認に対応するかを決める。今は JWT 形式だけを取得する | #222 |
 | Wallet Attestation の証明書チェーンの失効の確認（CRL、OCSP）に対応するかを決める。今はトラストアンカーへの検証だけで、チェーンの失効は見ない | #223 |
 | パスのない URL の `client_id`（`https://wallet.example` など）を管理者の登録で使えるようにするかを決める。今は `ClientId` の規則により、パスが空の https の URL は登録できない | #224 |
-| DCR のクライアントに `fapi2` を強制する登録ポリシーと、サーバー全体で `fapi2` を強制する設定を足すかを決める（[fapi2.md](fapi2.md#やらないこと)） | 起票予定: C-clients-1 |
-| FAPI 2.0 の PS256 と EdDSA の署名に対応するかを決める。今は ES256 だけで §5.4.1 を満たす（[fapi2.md](fapi2.md#やらないこと)） | 起票予定: C-clients-2 |
-| mTLS のクライアント証明書の失効（CRL、OCSP）を確認するかを決める。今は連鎖の検証だけで、失効は見ない（[mtls.md](mtls.md#やらないこと)） | 起票予定: C-clients-3 |
-| CIMD のクライアントで mTLS の認証方式を使えるようにするかを決める。今は `none` と `private_key_jwt` だけ（[mtls.md](mtls.md#やらないこと)） | 起票予定: C-clients-4 |
-| `ExtensionClientAuth` に TLS のクライアント証明書を渡すかを決める。今は `RequestContext` には入るが、拡張の trait は受け取らない（[mtls.md](mtls.md#やらないこと)） | 起票予定: C-clients-5 |
+| DCR のクライアントに `fapi2` を強制する登録ポリシーと、サーバー全体で `fapi2` を強制する設定を足すかを決める（[fapi2.md](fapi2.md#やらないこと)） | #301 |
+| FAPI 2.0 の PS256 と EdDSA の署名に対応するかを決める。今は ES256 だけで §5.4.1 を満たす（[fapi2.md](fapi2.md#やらないこと)） | #302 |
+| mTLS のクライアント証明書の失効（CRL、OCSP）を確認するかを決める。今は連鎖の検証だけで、失効は見ない（[mtls.md](mtls.md#やらないこと)） | #303 |
+| CIMD のクライアントで mTLS の認証方式を使えるようにするかを決める。今は `none` と `private_key_jwt` だけ（[mtls.md](mtls.md#やらないこと)） | #304 |
+| `ExtensionClientAuth` に TLS のクライアント証明書を渡すかを決める。今は `RequestContext` には入るが、拡張の trait は受け取らない（[mtls.md](mtls.md#やらないこと)） | #305 |

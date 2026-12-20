@@ -38,7 +38,7 @@
 
 ### `Content-Digest`（RFC 9530）
 
-- `sha-256` だけを作り、照合する。`sha-512`、`Repr-Digest`、`Want-Content-Digest`、`Want-Repr-Digest` は扱わない（起票予定: C-resource-server-4）。
+- `sha-256` だけを作り、照合する。`sha-512`、`Repr-Digest`、`Want-Content-Digest`、`Want-Repr-Digest` は扱わない（#310）。
 - 複数のヘッダーは `, ` でつないで 1 つの Dictionary として読む。Byte Sequence の Dictionary でなければ `Malformed("content-digest")`、`sha-256` のメンバーがなければ `UnsupportedDigest`、本文の SHA-256 と違えば `DigestMismatch` である。ヘッダーがなければ何もしない。
 - 検証器は、`sha-256` のメンバーがあれば、署名に含まれていなくても本文と照合する。`sha-256` のメンバーがないときは、`content-digest` が署名に含まれていれば `UnsupportedDigest` で拒み、含まれていなければ無視する（RFC 9530 §2 は未知のアルゴリズムを無視してよいとする）。公開関数 `verify_content_digest` は署名に含まれるかを知らないので、`sha-256` がなければ常に `UnsupportedDigest` を返す。
 
@@ -91,7 +91,7 @@ RS は、検証済みのアクセストークンの `client_id` の鍵を `Clien
 AS は、クライアントの `jwks` と `jwks_uri` を `private_key_jwt` のために持つが、配信しない。RS には鍵の場所を教える必要がある。実装は 2 つ同梱する。
 
 - `StaticClientKeys` は、運用者が設定した client_id ごとの JWK Set を返す。`lookup` は見ない。少数の既知のクライアントとテスト向けである。
-- `JwksUriClientKeys` は、client_id から `jwks_uri` を返す関数を受け取り、JWK Set を取得してキャッシュする。AS のクライアント登録から鍵を引く実装は同梱しない（起票予定: C-resource-server-8）。
+- `JwksUriClientKeys` は、client_id から `jwks_uri` を返す関数を受け取り、JWK Set を取得してキャッシュする。AS のクライアント登録から鍵を引く実装は同梱しない（#314）。
 
 `JwksUriClientKeys::keys` の規則:
 
@@ -139,7 +139,7 @@ AS は、クライアントの `jwks` と `jwks_uri` を `private_key_jwt` の�
 - 署名の対象の target URI は、設定した `origin`（外から見えるオリジン。`DpopConfig` と同じ規則で、https かループバックの http、パスは空か `/`、query・fragment・userinfo なし）の末尾の `/` を除いた文字列に、リクエストの path と query（なければ `/`）をつないで作る。`Host` ヘッダーは使わない。
 - 検証に成功したら、`VerifiedSignature` をリクエストの extension に入れ、読んだ本文を戻して内側を呼ぶ。ハンドラーは `Extension<VerifiedSignature>` で読める。
 - 署名を設定していれば、内側を呼ぶ前にメソッド、target URI、リクエストのヘッダーの写しを取り、応答の本文を `max_body_bytes` まで読んで署名する。検証を設定していなければ、リクエストの署名は渡さない。検証だけを設定すると、応答に署名を付けない。
-- 層自身が返す応答（下の表）には署名しない（起票予定: C-resource-server-7）。
+- 層自身が返す応答（下の表）には署名しない（#313）。
 
 | 場面 | 原因 | 応答 |
 |---|---|---|
@@ -165,15 +165,15 @@ AS は、クライアントの `jwks` と `jwks_uri` を `private_key_jwt` の�
 
 ### やらないこと
 
-- `ecdsa-p256-sha256` 以外のアルゴリズム（`rsa-pss-sha512`、`rsa-v1_5-sha256`、`hmac-sha256`、`ecdsa-p384-sha384`、`ed25519`。起票予定: C-resource-server-1）。
-- `@query-param` コンポーネントと、パラメータ `tr`（トレーラー）（起票予定: C-resource-server-2）。署名に入っていれば `UnsupportedComponent` で拒む。
-- `Accept-Signature`（RFC 9421 §5）による署名の要求と交渉（起票予定: C-resource-server-3）。
-- `Content-Digest` の `sha-256` 以外、`Repr-Digest`、`Want-Content-Digest`、`Want-Repr-Digest`（起票予定: C-resource-server-4）。
-- 応答の署名の検証（クライアント側の処理。起票予定: C-resource-server-5）。
-- 署名値そのものを記録して、`nonce` なしの再送を防ぐこと。`created` の窓と任意の `nonce` の確認だけを行う（起票予定: C-resource-server-6）。
-- 層自身が返す応答（401、413、400、500、503）への署名（起票予定: C-resource-server-7）。
-- AS と同じプロセスで、AS のクライアント登録から鍵を引く `ClientKeyResolver`（起票予定: C-resource-server-8）。
-- 適合テスト用の example `fapi_resource_server` での HTTP メッセージ署名（起票予定: C-resource-server-9）。
+- `ecdsa-p256-sha256` 以外のアルゴリズム（`rsa-pss-sha512`、`rsa-v1_5-sha256`、`hmac-sha256`、`ecdsa-p384-sha384`、`ed25519`。#307）。
+- `@query-param` コンポーネントと、パラメータ `tr`（トレーラー）（#308）。署名に入っていれば `UnsupportedComponent` で拒む。
+- `Accept-Signature`（RFC 9421 §5）による署名の要求と交渉（#309）。
+- `Content-Digest` の `sha-256` 以外、`Repr-Digest`、`Want-Content-Digest`、`Want-Repr-Digest`（#310）。
+- 応答の署名の検証（クライアント側の処理。#311）。
+- 署名値そのものを記録して、`nonce` なしの再送を防ぐこと。`created` の窓と任意の `nonce` の確認だけを行う（#312）。
+- 層自身が返す応答（401、413、400、500、503）への署名（#313）。
+- AS と同じプロセスで、AS のクライアント登録から鍵を引く `ClientKeyResolver`（#314）。
+- 適合テスト用の example `fapi_resource_server` での HTTP メッセージ署名（#315）。
 - PRM の `resource_signing_alg_values_supported`（上の「応答の鍵の公開」）。
 
 ## 設計判断の記録

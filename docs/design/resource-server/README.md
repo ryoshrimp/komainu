@@ -42,7 +42,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - Introspection 応答のキャッシュ。キャッシュすると失効の反映が遅れる。
 - JWT 検証での失効の検知。手元の検証では分からない。寿命を短くするか Introspection を使う。
 - JWT 検証での、期限切れ鍵の使い続け、`Cache-Control` の解釈、背景での鍵の取得。期限切れの鍵は取得に失敗しても使わない。取得は検証の要求で遅延して行う。
-- `IntrospectionVerifier` が暗号化した Introspection 応答を求めることと、復号すること（JWE が返ったらエラー。起票予定: C-resource-server-11）。FAPI 2.0 Message Signing §5.5.2 が求めるのは、署名の検証だけである。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（§4.13）。
+- `IntrospectionVerifier` が暗号化した Introspection 応答を求めることと、復号すること（JWE が返ったらエラー。#317）。FAPI 2.0 Message Signing §5.5.2 が求めるのは、署名の検証だけである。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（§4.13）。
 - 取得先アドレスの制限（SSRF 対策）。URL は RS の運用者が設定する値で、プライベートアドレスの AS も使えるようにする。
 - ファサード crate `komainu` からの JWT・Introspection の検証器の再エクスポート（別プロセスの RS が AS 一式に依存しなくて済むようにする）。例外は `http_signatures` で、同じプロセスの API でも使うので、ファサードの feature `http-signatures` で再エクスポートする。
 - 認証が任意の（匿名を許す）エンドポイント。
@@ -59,7 +59,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - JWT 形式の応答の古さの専用の上限。応答は必ず要求の後に作られるので、`iat` の範囲で足りる（§4.6）。
 - 署名付きの応答を求めた要求に、JSON が返ったときの JSON へのフォールバック（エラーにする）。
 - JWT 形式の応答の `cnf.jwk` のサムプリントの計算（JSON 形式と同じく `Unsupported`）。
-- 署名付きの Introspection 応答の鍵の取得（`keys`）と `http_signatures::JwksUriClientKeys` の統合（起票予定: C-resource-server-10）。前者は 1 つの AS の JWK Set を、後者は client_id ごとの多数の JWK Set を持つ。
+- 署名付きの Introspection 応答の鍵の取得（`keys`）と `http_signatures::JwksUriClientKeys` の統合（#316）。前者は 1 つの AS の JWK Set を、後者は client_id ごとの多数の JWK Set を持つ。
 - HTTP メッセージ署名のやらないことは [http-signatures.md](http-signatures.md#やらないこと) にある。
 - PRM の配信での CORS プリフライト（OPTIONS）への応答（#154）
 
@@ -494,14 +494,14 @@ feature `http-signatures` が、RFC 9421 のリクエストの署名の検証（
 | `mcp-e2e` のジョブに `timeout-minutes` を設定する | #120 |
 | Introspection の RS のクライアント認証に `private_key_jwt` を足すか、`introspection_endpoint_auth_methods_supported` で方式を選ぶかを決める | #153 |
 | PRM の配信で CORS プリフライト（OPTIONS）に応じるかを決める | #154 |
-| `ecdsa-p256-sha256` 以外の HTTP メッセージ署名のアルゴリズム（RFC 9421 §3.3）に対応するかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-1 |
-| HTTP メッセージ署名の `@query-param` とトレーラー（`tr`）に対応するかを決める（RFC 9421 §2.2.8、§2.1.4。[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-2 |
-| `Accept-Signature` による署名の要求と交渉に対応するかを決める（RFC 9421 §5。[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-3 |
-| `Content-Digest` の `sha-512` などと、`Repr-Digest`、`Want-Content-Digest`、`Want-Repr-Digest` に対応するかを決める（RFC 9530。[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-4 |
-| 応答の署名を検証する部品（クライアント側）を用意するかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-5 |
-| `nonce` のない HTTP メッセージ署名の再送を、署名値の記録で防ぐかを決める。今は `created` の窓と任意の `nonce` だけである（[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-6 |
-| `HttpSignatureLayer` 自身が返す応答（401、413、400、500、503）に署名するかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-7 |
-| AS と同じプロセスで、AS のクライアント登録から HTTP メッセージ署名の検証鍵を引く `ClientKeyResolver` を用意するかを決める（[http-signatures.md](http-signatures.md#鍵の解決)） | 起票予定: C-resource-server-8 |
-| 適合テスト用の example `fapi_resource_server` で HTTP メッセージ署名を使い、スイートで確かめるかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-9 |
-| 署名付きの Introspection 応答の鍵の取得（`keys`）と `http_signatures::JwksUriClientKeys` を統合するかを決める（§2） | 起票予定: C-resource-server-10 |
-| `IntrospectionVerifier` で暗号化した Introspection 応答（JWE）を復号するかを決める（§2） | 起票予定: C-resource-server-11 |
+| `ecdsa-p256-sha256` 以外の HTTP メッセージ署名のアルゴリズム（RFC 9421 §3.3）に対応するかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | #307 |
+| HTTP メッセージ署名の `@query-param` とトレーラー（`tr`）に対応するかを決める（RFC 9421 §2.2.8、§2.1.4。[http-signatures.md](http-signatures.md#やらないこと)） | #308 |
+| `Accept-Signature` による署名の要求と交渉に対応するかを決める（RFC 9421 §5。[http-signatures.md](http-signatures.md#やらないこと)） | #309 |
+| `Content-Digest` の `sha-512` などと、`Repr-Digest`、`Want-Content-Digest`、`Want-Repr-Digest` に対応するかを決める（RFC 9530。[http-signatures.md](http-signatures.md#やらないこと)） | #310 |
+| 応答の署名を検証する部品（クライアント側）を用意するかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | #311 |
+| `nonce` のない HTTP メッセージ署名の再送を、署名値の記録で防ぐかを決める。今は `created` の窓と任意の `nonce` だけである（[http-signatures.md](http-signatures.md#やらないこと)） | #312 |
+| `HttpSignatureLayer` 自身が返す応答（401、413、400、500、503）に署名するかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | #313 |
+| AS と同じプロセスで、AS のクライアント登録から HTTP メッセージ署名の検証鍵を引く `ClientKeyResolver` を用意するかを決める（[http-signatures.md](http-signatures.md#鍵の解決)） | #314 |
+| 適合テスト用の example `fapi_resource_server` で HTTP メッセージ署名を使い、スイートで確かめるかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | #315 |
+| 署名付きの Introspection 応答の鍵の取得（`keys`）と `http_signatures::JwksUriClientKeys` を統合するかを決める（§2） | #316 |
+| `IntrospectionVerifier` で暗号化した Introspection 応答（JWE）を復号するかを決める（§2） | #317 |
