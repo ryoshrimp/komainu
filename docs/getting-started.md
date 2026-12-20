@@ -590,6 +590,29 @@ for a JWT ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)):
    recent. The JWT has no `exp`, so a verifier made for JWT access tokens, which requires `exp`,
    cannot be used as it is.
 
+   The `IntrospectionVerifier` of the crate `komainu-resource-server` does these checks for you.
+   Turn on the feature `introspection-jwt` and set `signed_response`; allow only the algorithm of
+   your client's `introspection_signed_response_alg` (`Algorithm::Es256` for a FAPI 2.0 client):
+
+   ```rust
+   use komainu_resource_server::introspection::{
+       Algorithm, ClientCredentials, IntrospectionEndpoint, IntrospectionVerifier, KeySource,
+       SignedResponse,
+   };
+
+   let issuer = "https://auth.example";
+   let verifier = IntrospectionVerifier::builder(
+       IntrospectionEndpoint::Discover { issuer: issuer.to_owned() },
+       ClientCredentials::new("your-client-id", "your-client-secret"),
+   )
+   .signed_response(SignedResponse::new(issuer, KeySource::Discover, [Algorithm::Es256]))
+   .build()?;
+   ```
+
+   It asks only for the JWT form and refuses a JSON answer. The signature shows that komainu
+   issued the answer and that nobody changed it; it does not name the token, so keep using TLS.
+   Without `signed_response` the verifier asks for JSON, as before.
+
 4. If komainu cannot sign, the answer is `500 server_error` (JSON), and the cause is in the log:
    `[signing]` is off, the client's algorithm is not in `[signing].algorithms`, there is no active
    key for it, or signing failed. A client registered before this check, or one whose algorithm
@@ -628,7 +651,8 @@ plain JSON is answered with plain JSON. If komainu cannot encrypt, the answer is
 and the cause is in the log. Error responses are not encrypted. The authorization server metadata
 lists `introspection_encryption_alg_values_supported` and
 `introspection_encryption_enc_values_supported`. `IntrospectionVerifier` does not ask for an
-encrypted answer.
+encrypted answer and does not decrypt one: it refuses a JWE answer, so do not give its client an
+encryption setting.
 
 ## Native apps
 

@@ -1,5 +1,5 @@
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use komainu_jose::jwe::{self, ContentEncryptionAlgorithm, DecryptionKey};
@@ -7,38 +7,16 @@ use komainu_jose::jwt::{self, DEFAULT_LEEWAY, MAX_LEEWAY, Validation};
 use komainu_jose::{Algorithm, JoseError, JwkSet, VerifyingKey, jws};
 
 use super::claims::{AccessTokenClaims, to_verified};
-use super::error::{BuildError, KeyFetchError};
-use super::keys::{KeyStore, KeysOutcome, Remote, State, Target};
+use super::error::BuildError;
+use crate::keys::{
+    self, KeyFetchError, KeySource, KeyStore, KeysOutcome, SourceError, StoreSettings,
+};
 use crate::remote;
-use crate::server_url::{ServerUrlKind, authorization_server_metadata_url, check_server_url};
 use crate::{
     BearerToken, BoxFuture, Clock, SystemClock, TokenVerifier, VerifiedToken, VerifyError,
 };
 
 const ONE_SECOND: Duration = Duration::from_secs(1);
-
-/// Where the verifier gets the authorization server's public keys.
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub enum KeySource {
-    /// Fetches the JWKS at this URL (the authorization server's `jwks_uri`).
-    JwksUri(String),
-    /// Fetches the authorization server metadata (RFC 8414) of the issuer and uses its
-    /// `jwks_uri`.
-    Discover,
-    /// Uses these keys and never fetches anything.
-    Static(JwkSet),
-}
-
-impl KeySource {
-    fn kind(&self) -> &'static str {
-        match self {
-            Self::JwksUri(_) => "JwksUri",
-            Self::Discover => "Discover",
-            Self::Static(_) => "Static",
-        }
-    }
-}
 
 /// A [`TokenVerifier`] for RFC 9068 JWT access tokens, checked locally with the authorization
 /// server's public keys. Cloning shares the key cache.
@@ -177,6 +155,14 @@ impl TokenVerifier for JwtVerifier {
         token: &'a BearerToken,
     ) -> BoxFuture<'a, Result<Option<VerifiedToken>, VerifyError>> {
         Box::pin(self.verify_str(token.as_str()))
+    }
+}
+
+fn build_error(e: SourceError) -> BuildError {
+    match e {
+        SourceError::InvalidUrl { field, reason } => BuildError::InvalidUrl { field, reason },
+        SourceError::NoUsableStaticKey => BuildError::NoUsableStaticKey,
+        SourceError::HttpClient(message) => BuildError::HttpClient(message),
     }
 }
 
@@ -346,68 +332,24 @@ impl JwtVerifierBuilder {
             |name, d| time::Duration::try_from(d).map_err(|_| BuildError::InvalidSetting { name });
         let cache_ttl = to_time("cache_ttl", self.cache_ttl)?;
         let min_refetch_interval = to_time("min_refetch_interval", self.min_refetch_interval)?;
-        let http_client =
-            || remote::client(self.http_timeout).map_err(|e| BuildError::HttpClient(e.to_string()));
         let source_kind = self.source.kind();
-        let prepared = match &self.source {
-            KeySource::Discover => {
-                let issuer =
-                    check_server_url(&self.issuer, ServerUrlKind::Issuer).map_err(|reason| {
-                        BuildError::InvalidUrl {
-                            field: "issuer",
-                            reason,
-                        }
-                    })?;
-                let client = http_client()?;
-                let target = Target::Discover(Box::new(remote::Discovery::new(
-                    self.issuer.clone(),
-                    authorization_server_metadata_url(&issuer),
-                    "jwks_uri",
-                    remote::DiscoveryConfig {
-                        cache_ttl,
-                        min_refetch_interval,
-                        max_body_bytes: self.max_body_bytes,
-                    },
-                    Arc::clone(&self.clock),
-                    client.clone(),
-                )));
-                Err((target, client))
-            }
-            KeySource::JwksUri(uri) => {
-                check_server_url(uri, ServerUrlKind::Endpoint).map_err(|reason| {
-                    BuildError::InvalidUrl {
-                        field: "jwks_uri",
-                        reason,
-                    }
-                })?;
-                Err((Target::Fixed(uri.clone()), http_client()?))
-            }
-            KeySource::Static(set) => {
-                if !set
-                    .keys()
-                    .iter()
-                    .any(|k| self.algorithms.contains(&k.algorithm()))
-                {
-                    return Err(BuildError::NoUsableStaticKey);
-                }
-                Ok(Arc::new(set.clone()))
-            }
-        };
-
-        // `Ok` is a static key set, `Err` a place to fetch from.
-        let keys = match prepared {
-            Ok(set) => KeyStore::Static(set),
-            Err((target, client)) => KeyStore::Remote(Box::new(Remote {
-                client,
-                target,
-                algorithms: self.algorithms.clone(),
+        keys::check_source(&self.source, &self.issuer, &self.algorithms).map_err(build_error)?;
+        let keys = keys::build_store(
+            &self.source,
+            &self.issuer,
+            &self.algorithms,
+            StoreSettings {
                 cache_ttl,
                 min_refetch_interval,
                 max_body_bytes: self.max_body_bytes,
                 clock: Arc::clone(&self.clock),
-                state: Mutex::new(State::default()),
-            })),
-        };
+            },
+            || {
+                remote::client(self.http_timeout)
+                    .map_err(|e| SourceError::HttpClient(e.to_string()))
+            },
+        )
+        .map_err(build_error)?;
         let validation = Validation::new(self.issuer.clone(), self.resource.clone())
             .require_typ("at+jwt")
             .leeway(self.leeway)

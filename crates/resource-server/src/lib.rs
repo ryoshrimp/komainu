@@ -11,6 +11,8 @@ mod confirmation;
 mod dpop;
 mod error;
 mod extract;
+#[cfg(any(feature = "jwt", feature = "introspection-jwt"))]
+mod keys;
 mod layer;
 mod metadata;
 #[cfg(feature = "mtls")]

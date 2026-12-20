@@ -22,6 +22,10 @@
 #                             runs. The suite fails on an entry no module used, so a file with entries for one plan
 #                             only works when you select that plan alone.
 # Each plan writes .work/results/<plan>.log (summary) and .work/results/<plan>/ (the suite's export).
+# The resource server asks komainu for JSON introspection answers, except in message-signing, where it asks for signed
+# JWT answers (RFC 9701). Before a plan whose format differs from the running one, run.sh recreates only the resource
+# container and saves the log of the old one as .work/results/resource-<old format>.log. The log of the last one is in
+# .work/results/compose.log (written only without --keep). A failed recreation is an environment failure.
 # A failed plan does not stop the next one.
 # Exit status: 0 no unexpected failure, warning or skip, 1 run-test-plan.py reported failures in any plan, 2 the
 # environment failed (any step before or around the plans: images, PKI, komainu preparation, rendering) or a bad argument.
@@ -64,8 +68,13 @@ for p in "${ALL_PLANS[@]}"; do
   case "$WANTED" in *" $p "*) PLANS+=("$p") ;; esac
 done
 
+# Introspection answer format of the resource server (json or jwt) and its settings; set per plan, never inherited.
+RS_FORMAT=json
+RS_INTROSPECTION_JWT_ISSUER=
+RS_JWKS_URL=
 compose() {
-  KOMAINU_BIN="$KOMAINU_BIN" RS_BIN="$RS_BIN" RUNTIME_IMAGE="$RUNTIME_IMAGE" WORK_DIR="$WORK" \
+  RS_INTROSPECTION_JWT_ISSUER="$RS_INTROSPECTION_JWT_ISSUER" RS_JWKS_URL="$RS_JWKS_URL" \
+    KOMAINU_BIN="$KOMAINU_BIN" RS_BIN="$RS_BIN" RUNTIME_IMAGE="$RUNTIME_IMAGE" WORK_DIR="$WORK" \
     SUITE_IMAGE_TAG="$SUITE_IMAGE_TAG" MONGO_IMAGE="$MONGO_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" CADDY_IMAGE="$CADDY_IMAGE" \
     docker compose -f "$HERE/compose.yml" "$@"
 }
@@ -101,7 +110,7 @@ if [ ! -x "$KOMAINU_BIN" ]; then
   (cd "$REPO" && cargo build --release -p komainu-server)
 fi
 if [ ! -x "$RS_BIN" ]; then
-  (cd "$REPO" && cargo build --release -p komainu-resource-server --features introspection,dpop,mtls --example fapi_resource_server)
+  (cd "$REPO" && cargo build --release -p komainu-resource-server --features introspection-jwt,dpop,mtls --example fapi_resource_server)
 fi
 KOMAINU_BIN="$(cd "$(dirname "$KOMAINU_BIN")" && pwd)/$(basename "$KOMAINU_BIN")"
 RS_BIN="$(cd "$(dirname "$RS_BIN")" && pwd)/$(basename "$RS_BIN")"
@@ -208,6 +217,23 @@ wait_resource() {
   done
   return 1
 }
+# Make the resource server answer in the format of the plan (json or jwt); recreate it only when the format changes.
+set_resource_format() { # format
+  [ "$1" != "$RS_FORMAT" ] || return 0
+  stage="switch the resource server to $1"
+  compose logs --no-color resource > "$WORK/results/resource-$RS_FORMAT.log" 2>&1
+  if [ "$1" = jwt ]; then
+    RS_INTROSPECTION_JWT_ISSUER=https://komainu.test
+    RS_JWKS_URL=http://127.0.0.1:8080/jwks
+  else
+    RS_INTROSPECTION_JWT_ISSUER=
+    RS_JWKS_URL=
+  fi
+  RS_FORMAT="$1"
+  compose up -d --no-deps resource > "$WORK/results/compose-up.log" 2>&1 || { cat "$WORK/results/compose-up.log" >&2; exit 2; }
+  wait_resource
+  stage=plans
+}
 runner() { compose run --rm -T --no-deps runner "$@"; }
 wait_komainu
 wait_resource
@@ -240,6 +266,7 @@ run_plan() { # plan
       extra_variants="[fapi_request_method=signed_non_repudiation][fapi_response_mode=jarm]" ;;
   esac
   local variants="[openid=plain_oauth][client_auth_type=$auth][sender_constrain=$sender][fapi_profile=plain_fapi]$extra_variants"
+  set_resource_format "$([ "$plan" = message-signing ] && echo jwt || echo json)"
   echo "== $plan"
   python3 -I "$HERE/../common/lib/render.py" "$HERE/plans/fapi2.json" "$WORK/plans/$plan.json" \
     "client_prefix=$prefix" "profile_name=$profile_name" "variant_name=$variant_name" "resource_url=$resource_url" \

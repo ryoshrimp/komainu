@@ -351,6 +351,32 @@ impl DpopKey {
     }
 }
 
+impl DpopKey {
+    /// A proof for a request to a resource server: `{method} {url}`, bound to `access_token`
+    /// with `ath`. It is made at the real time, because `BearerLayer` checks `iat` against the
+    /// system clock.
+    pub fn resource_proof(&self, method: &str, url: &str, access_token: &str, jti: &str) -> String {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+        use p256::ecdsa::signature::Signer;
+        let header = serde_json::json!({"typ": "dpop+jwt", "alg": "ES256", "jwk": self.jwk});
+        let claims = serde_json::json!({
+            "jti": jti,
+            "htm": method,
+            "htu": url,
+            "iat": time::OffsetDateTime::now_utc().unix_timestamp(),
+            "ath": komainu_jose::dpop::access_token_hash(access_token),
+        });
+        let input = format!(
+            "{}.{}",
+            B64.encode(header.to_string()),
+            B64.encode(claims.to_string())
+        );
+        let sig: p256::ecdsa::Signature = self.key.sign(input.as_bytes());
+        format!("{input}.{}", B64.encode(sig.to_bytes()))
+    }
+}
+
 /// A harness whose server hands out DPoP nonces.
 pub fn nonce_harness() -> Harness {
     let policy = komainu_application::DpopPolicy::new()

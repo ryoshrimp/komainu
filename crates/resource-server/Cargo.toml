@@ -16,6 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 jwt = ["dep:komainu-jose", "dep:reqwest"]
 introspection = ["dep:reqwest"]
+introspection-jwt = ["introspection", "dep:komainu-jose"]
 dpop = ["dep:komainu-jose"]
 mtls = ["dep:base64", "dep:ipnet", "dep:sfv", "dep:sha2"]
 http-signatures = ["dep:komainu-jose", "dep:reqwest", "dep:sfv", "dep:sha2"]
@@ -42,7 +43,7 @@ sha2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
 axum.workspace = true
 rmcp = { workspace = true, features = ["server", "macros", "transport-streamable-http-server"] }
 url.workspace = true
@@ -60,7 +61,7 @@ required-features = ["jwt"]
 
 [[example]]
 name = "fapi_resource_server"
-required-features = ["introspection", "dpop", "mtls"]
+required-features = ["introspection-jwt", "dpop", "mtls"]
 
 [[test]]
 name = "layer"
@@ -87,6 +88,10 @@ required-features = ["jwt"]
 [[test]]
 name = "introspection_build"
 required-features = ["introspection"]
+
+[[test]]
+name = "introspection_jwt"
+required-features = ["introspection-jwt"]
 
 [[test]]
 name = "introspection_discover"

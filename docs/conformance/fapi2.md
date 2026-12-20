@@ -26,7 +26,7 @@ the CA-issued certificate (`tls_client_auth`) in `security-profile-mtls`, and th
 self-signed certificate (`self_signed_tls_client_auth`) in `security-profile-mtls-dpop`.
 
 The Message Signing plan runs JAR and JARM together in one plan, so one run checks both. It does not
-check signed introspection responses (RFC 9701); the suite has no module for them in this plan.
+check signed introspection responses (RFC 9701); the suite has no module for them in this plan. The resource server of this plan asks for them anyway (see below).
 
 These variants are not run:
 
@@ -42,11 +42,11 @@ Certification with the public suite is out of scope; the environment runs locall
 
 You need Docker (with Compose), `python3`, `openssl`, `git`, `curl` and a Rust toolchain. `run.sh`
 builds komainu (`cargo build --release -p komainu-server`) and the resource server
-(`cargo build --release -p komainu-resource-server --features introspection,dpop,mtls --example fapi_resource_server`)
+(`cargo build --release -p komainu-resource-server --features introspection-jwt,dpop,mtls --example fapi_resource_server`)
 when they are missing. `run.sh` uses the binaries that exist and does not rebuild them. After you
 update the source, build both again (or delete `target/release/komainu` and
 `target/release/examples/fapi_resource_server`); an example built without the feature `mtls` does not
-work with the mTLS plans.
+work with the mTLS plans, and one built before `introspection-jwt` ignores the settings for signed answers (the `message-signing` plan then runs with JSON).
 
 ```sh
 conformance/fapi2/run.sh                   # all five plans, about 14 minutes
@@ -97,6 +97,18 @@ accepts a DPoP-bound token or a certificate-bound token, with the certificate fr
 Without the variable it keeps requiring DPoP. The resource server shares the network namespace of the
 komainu container, so it reaches komainu at the loopback address `http://127.0.0.1:8080/introspect`.
 
+The four `security-profile*` plans use JSON introspection answers. In `message-signing` the resource
+server asks for signed JWT answers (RFC 9701; FAPI 2.0 Message Signing §5.5.2) and accepts `ES256` only.
+`RS_INTROSPECTION_JWT_ISSUER` (`https://komainu.test`) and `RS_JWKS_URL` turn this on. It takes the keys
+from the loopback address `http://127.0.0.1:8080/jwks`, because the CA of `https://komainu.test` is
+not trusted inside the resource server container. Before a plan whose format differs from the running
+one, `run.sh` recreates only the `resource` container, and saves the log of the old one as
+`.work/results/resource-json.log`. The suite does not check the format of the
+introspection answers, but a JWT answer that fails verification, or a JSON answer, makes the resource
+answer `500`, so the plan fails. The start line of the resource server says `introspection jwt` or
+`introspection json`. The log of the last resource server is in `compose.log` (written only without
+`--keep`); the log from before the switch to JWT is `resource-json.log`.
+
 Each plan has its own pair of test clients (the suite's `client` and `client2`); `run.sh` creates all
 ten whichever plan you select. They have `security_profile = "fapi2"`: confidential, ES256 keys
 and PAR required, and they show the consent screen. The keys and the suite alias are shared, because
@@ -130,8 +142,9 @@ in every plan). A module that captured komainu's error page ends with `REVIEW`, 
 `run-test-plan.py` does not count as unexpected.
 
 Results are in `conformance/fapi2/.work/results/`: for each plan `<plan>.log` (the summary list) and
-`<plan>/` (the export of the plan, one zip with the logs of all modules), and `compose-up.log`
-(the start of the containers) and `compose.log` (their logs). To count the failures and warnings
+`<plan>/` (the export of the plan, one zip with the logs of all modules), `compose-up.log`
+(the start of the containers), `compose.log` (their logs) and `resource-json.log` (the log of the resource
+server before it was recreated for `message-signing`). To count the failures and warnings
 per condition, run `python3 -I conformance/common/lib/conditions.py <zip>...` on the exported zips.
 
 `run.sh` passes `conformance/fapi2/expected-skips.<plan>.json` (`--expected-skips-file`) and
@@ -167,6 +180,8 @@ needed for any plan.
 
 In every plan the suite's summary line counts one module more than ran ("ran 48 test modules" for
 `security-profile`, then 33, 39, 42 and 62).
+
+On 2026-12-19 (18:17 to 18:24 UTC), `security-profile` and `message-signing` ran again, with the resource server asking for signed introspection answers in `message-signing`. The counts are the same (47 and 61 modules). The three mutual TLS plans were not run again.
 
 A request with a forged `Client-Cert` header, sent without a client certificate, was checked once by
 hand: it gets `401 invalid_client` on both hosts.

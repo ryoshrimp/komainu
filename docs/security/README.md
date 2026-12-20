@@ -29,7 +29,7 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | RFC 9421, HTTP Message Signatures (with RFC 9530 Content-Digest and FAPI 2.0 Http Signatures) | [rfc9421.md](rfc9421.md) | Resource server | — |
 | RFC 9449, DPoP | [rfc9449.md](rfc9449.md) | Authorization server and resource server | — |
 | RFC 9700, Security Best Current Practice | [rfc9700.md](rfc9700.md) | Authorization server | #2, #40 |
-| RFC 9701, JWT Response for Token Introspection | [rfc9701.md](rfc9701.md) | Authorization server | #67 |
+| RFC 9701, JWT Response for Token Introspection | [rfc9701.md](rfc9701.md) | Authorization server and resource server | #67 |
 | RFC 9728, Protected Resource Metadata | [rfc9728.md](rfc9728.md) | Resource server | — |
 | RFC 9901, SD-JWT | [rfc9901.md](rfc9901.md) | Issuer | — |
 | SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) | [sd-jwt-vc.md](sd-jwt-vc.md) | Issuer | — |
@@ -42,7 +42,7 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | OpenID4VC High Assurance Interoperability Profile 1.0 (HAIP) | [haip.md](haip.md) | Credential issuer and authorization server | #203 |
 | JWT Secured Authorization Response Mode (JARM) | [jarm.md](jarm.md) | Authorization server | — |
 | FAPI 2.0 Security Profile | [fapi2-security-profile.md](fapi2-security-profile.md) | Authorization server | #137 |
-| FAPI 2.0 Message Signing | [fapi2-message-signing.md](fapi2-message-signing.md) | Authorization server | #137 |
+| FAPI 2.0 Message Signing | [fapi2-message-signing.md](fapi2-message-signing.md) | Authorization server (and §5.5.2 of the resource server) | #137 |
 | ISO/IEC 18013-5, mdoc (issuer side) | [iso18013-5.md](iso18013-5.md) | Issuer | — |
 
 Not covered: the JOSE specifications (RFC 7515 to RFC 7519) and the JWT BCP (RFC 8725), which

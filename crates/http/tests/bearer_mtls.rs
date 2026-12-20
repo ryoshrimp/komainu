@@ -23,7 +23,8 @@ use komainu_http::{ClientIpHeader, HttpConfig, TokenServiceVerifier, TrustedProx
 use komainu_jose::SigningKey;
 use komainu_jose::x509::test_util::{ClientCertOptions, TestCa, TestCurve};
 use komainu_resource_server::introspection::{
-    ClientCredentials, IntrospectionEndpoint, IntrospectionVerifier,
+    Algorithm as IntrospectionAlgorithm, ClientCredentials, IntrospectionEndpoint,
+    IntrospectionVerifier, KeySource as IntrospectionKeySource, SignedResponse,
 };
 use komainu_resource_server::jwt::{Algorithm, JwtVerifier, KeySource};
 use komainu_resource_server::{
@@ -58,6 +59,12 @@ struct Setup {
 /// A `tls_client_auth` client (flag off, so the token is bound by the mTLS authentication) whose
 /// tokens have the format `format`.
 async fn setup(format: AccessTokenFormat) -> Setup {
+    setup_with(format, format == AccessTokenFormat::Jwt).await
+}
+
+/// Like [`setup`]; `signing` makes the server able to sign (JWT access tokens, and signed
+/// introspection responses).
+async fn setup_with(format: AccessTokenFormat, signing: bool) -> Setup {
     let now = komainu_application::Clock::now(&TestEnv::new(app_config()).clock);
     let ca = TestCa::iaca(TestCurve::P256, now);
     let mut env = TestEnv::new(
@@ -65,7 +72,7 @@ async fn setup(format: AccessTokenFormat) -> Setup {
             .with_client_certificates(true)
             .with_tls_client_auth_trust_anchors(Some(ca.trust_anchors())),
     );
-    let signing = (format == AccessTokenFormat::Jwt).then(|| {
+    let signing = signing.then(|| {
         SigningConfig::new(vec![SigningAlgorithm::Rs256], SigningPolicy::default()).unwrap()
     });
     if let Some(config) = signing {
@@ -242,6 +249,38 @@ async fn a_jwt_verifier_checks_the_certificate() {
     )
     .algorithms([Algorithm::Rs256])
     .clock(Arc::new(EnvClock(s.h.env.clock.clone())))
+    .build()
+    .unwrap();
+    let api = s.api(verifier);
+    s.expect_bound_to_the_certificate(&api, &token).await;
+}
+
+/// F-6 (certificate): a signed introspection answer for a certificate-bound token.
+#[tokio::test]
+async fn a_signed_introspection_verifier_checks_the_certificate() {
+    let s = setup_with(AccessTokenFormat::Opaque, true).await;
+    let token = s.token().await;
+
+    let mut input = confidential(&[GrantType::ClientCredentials]);
+    input.redirect_uris.clear();
+    input.introspection_allowed = true;
+    input.introspection_resources = vec![ResourceUri::try_new(RESOURCE).unwrap()];
+    let rs = s.h.register(input).await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = s.h.router.clone();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let verifier = IntrospectionVerifier::builder(
+        IntrospectionEndpoint::Url(format!("http://{addr}/introspect")),
+        ClientCredentials::new(rs.id(), rs.secret()),
+    )
+    .clock(Arc::new(EnvClock(s.h.env.clock.clone())))
+    .signed_response(SignedResponse::new(
+        BASE,
+        IntrospectionKeySource::JwksUri(format!("http://{addr}/jwks")),
+        [IntrospectionAlgorithm::Rs256],
+    ))
     .build()
     .unwrap();
     let api = s.api(verifier);

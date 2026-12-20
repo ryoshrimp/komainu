@@ -59,6 +59,7 @@ jobs:
       - run: cargo clippy -p komainu-resource-server --all-targets -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features jwt -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features introspection -- -D warnings
+      - run: cargo clippy -p komainu-resource-server --all-targets --features introspection-jwt -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --features mtls -- -D warnings
       - run: cargo clippy -p komainu-resource-server --all-targets --all-features -- -D warnings
       - run: cargo clippy -p komainu-vci --all-targets -- -D warnings
@@ -150,6 +151,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p komainu --no-default-features --features http,std --test builder
       - run: cargo test -p komainu-resource-server
+      - run: cargo test -p komainu-resource-server --features introspection
+      - run: cargo test -p komainu-resource-server --features introspection-jwt
       - run: cargo test -p komainu-resource-server --features mtls
       - run: cargo test -p komainu-resource-server --all-features
       - run: cargo test -p komainu-vci

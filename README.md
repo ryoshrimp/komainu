@@ -45,7 +45,9 @@ Grants and endpoints:
   [An encrypted JWT answer](docs/getting-started.md#an-encrypted-jwt-answer). A resource server can
   call it with the `IntrospectionVerifier` of the `introspection` feature of the
   `komainu-resource-server` crate (see its
-  [documentation](crates/resource-server/src/introspection/mod.rs))
+  [documentation](crates/resource-server/src/introspection/mod.rs)). With the feature
+  `introspection-jwt` and `signed_response` it asks for the signed JWT answer and verifies it
+  (FAPI 2.0 Message Signing §5.5.2); it does not decrypt an encrypted answer
 - Resource indicators ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)): `resource` on
   `/authorize` and `/token`, which can be repeated. Each value must be in the client's
   `--access-token-audience` list, else `invalid_target`; the requested values are the audience
@@ -224,7 +226,8 @@ Grants and endpoints:
 - [FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html)
   (authorization server): a checklist of the requirements for signed authorization requests (JAR,
   §5.3.1), signed authorization responses (JARM, §5.4.1) and signed introspection responses
-  (RFC 9701, §5.5.1), with the status of each. Signed Request Objects and JARM responses are met by
+  (RFC 9701, §5.5.1), with the status of each. It also covers §5.5.2, which a resource server
+  meets with `IntrospectionVerifier` and `signed_response`. Signed Request Objects and JARM responses are met by
   registering the client (`--require-signed-request-object`, `--response-mode jwt`), not by
   `security_profile = "fapi2"` alone. See
   [docs/security/fapi2-message-signing.md](docs/security/fapi2-message-signing.md)
@@ -671,7 +674,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-postgres` | PostgreSQL implementation of the ports, with migrations |
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-adapter-reqwest` | `ReqwestJwksFetcher`, `ReqwestMetadataDocumentFetcher` and `ReqwestStatusListFetcher`, which fetch client `jwks_uri`, client ID metadata documents and Status List Tokens, and `StatusListAttestationCheck`, the `AttestationStatusCheck` that checks the `status` of an attestation against a Status List Token |
-| `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token (`mtls` feature: it accepts a certificate-bound token when the `Client-Cert` header of a trusted proxy matches); `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
+| `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token (`mtls` feature: it accepts a certificate-bound token when the `Client-Cert` header of a trusted proxy matches); `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process (`introspection-jwt` feature: it can ask for a signed RFC 9701 JWT answer and verify it) |
 | `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder for the metadata served at `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`); the Credential Endpoint (immediate issuance of `dc+sd-jwt`, and `mso_mdoc` with the feature `mdoc`), the Credential Offer endpoint and store; with `qr`, `qr_svg`; with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` and `komainu-sd-jwt` (plus `komainu-mdoc` and `komainu-cose` with the feature `mdoc`, and `komainu-status-list` with the feature `status-list`); no HTTP framework |
 | `komainu-vc-postgres` | PostgreSQL stores (sqlx) with migrations for `komainu-vci` (`PostgresIssuanceStore`, `PostgresCredentialOfferStore`, feature `vci`) and `komainu-status-list` (`PostgresStatusListStore`, feature `status-list`) |
 | `komainu-vc-http` | axum `Router`s for `komainu-vci` (Credential Issuer metadata, JWT VC Issuer Metadata, Nonce Endpoint, Credential, Deferred Credential and Notification Endpoints behind a `BearerLayer`, Credential Offer) and, with the feature `status-list`, for `komainu-status-list` (Status List Tokens and the Aggregation) |

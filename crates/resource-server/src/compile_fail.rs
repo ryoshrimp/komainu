@@ -53,3 +53,10 @@ pub struct NoJwtClock;
 /// ```
 #[cfg(feature = "introspection")]
 pub struct NoIntrospectionClock;
+
+/// ```compile_fail
+/// use komainu_resource_server::introspection::SignedResponse;
+/// fn main() {}
+/// ```
+#[cfg(not(feature = "introspection-jwt"))]
+pub struct NoSignedResponse;

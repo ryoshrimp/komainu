@@ -78,6 +78,9 @@ services:
       RS_INTROSPECTION_URL: http://127.0.0.1:8080/introspect
       RS_RESOURCE: https://komainu.test/resource
       RS_LISTEN: 0.0.0.0:8090
+      # Empty: JSON introspection answers. Both set: signed JWT answers (run.sh sets them per plan).
+      RS_INTROSPECTION_JWT_ISSUER: ${RS_INTROSPECTION_JWT_ISSUER:-}
+      RS_JWKS_URL: ${RS_JWKS_URL:-}
       # Trust Client-Cert from Caddy (private addresses; the compose subnet changes from run to run).
       RS_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
     volumes:

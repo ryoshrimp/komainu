@@ -1,7 +1,7 @@
 # リソースサーバーの設計
 
-- 最終更新: 2026-12-08
-- 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
+- 最終更新: 2026-12-20
+- 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
 - 関連 crate: `komainu-resource-server`、`komainu-http`、`komainu-jose`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[credential-issuer](../credential-issuer/README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)（Proof の検証と `cnf` の値型、JWE の復号）
 
@@ -11,10 +11,10 @@ komainu が発行したアクセストークンで、リソースサーバー（
 
 - crate `komainu-resource-server` は、AS の実装（application、domain、テンプレート）に依存しない。別プロセスの RS は、この crate だけに依存して使える。
 - `BearerLayer`（axum と tower の層）が `Authorization: Bearer` からトークンを取り出し、差し替え可能な `TokenVerifier` で検証し、RFC 6750 §3 の `WWW-Authenticate` つきで拒否する。トークンの `aud` が RS の Resource URI を含むことは、層が常に確かめる。
-- 検証器は 3 つある。AS と同じプロセスで使う `TokenServiceVerifier`（`komainu-http`）、AS に問い合わせる `IntrospectionVerifier`（feature `introspection`）、公開鍵で手元検証する `JwtVerifier`（feature `jwt`）。
+- 検証器は 3 つある。AS と同じプロセスで使う `TokenServiceVerifier`（`komainu-http`）、AS に問い合わせる `IntrospectionVerifier`（feature `introspection`。feature `introspection-jwt` と `signed_response` で、署名付きの JWT 形式の応答も検証できる）、公開鍵で手元検証する `JwtVerifier`（feature `jwt`）。
 - `ProtectedResourceMetadata` が RFC 9728 のメタデータを組み立て、axum の `Router` として配信する。
 - feature `dpop` を有効にして `BearerConfig::with_dpop` を設定すると、`Authorization: DPoP` と Proof を検証する DPoP モードになる（§4.12）。設定しなければ、`cnf` 付きのトークンは Bearer として受け付けない。
-- MCP サーバーの example、公式 TS SDK を使う結合確認、手引き `docs/mcp.md` を持つ。FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書）も持つ（→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）。
+- MCP サーバーの example、公式 TS SDK を使う結合確認、手引き `docs/mcp.md` を持つ。FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。環境変数 2 つで JWT 形式の応答）も持つ（→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）。
 
 ## 2. 責務と範囲
 
@@ -28,9 +28,10 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - JWT アクセストークン（RFC 9068 §4）の手元検証と、AS の公開鍵の取得・キャッシュ
 - 暗号化した JWT アクセストークン（RFC 9068 §6）の復号（§4.13）
 - Introspection（RFC 7662）による検証と、AS メタデータからのエンドポイント発見
+- Introspection の署名付きの JWT 形式の応答（RFC 9701）の要求と検証（オプトイン。→ [設計書](../changes/introspection-jwt-verifier/README.md)。FAPI 2.0 Message Signing §5.5.2）
 - DPoP（RFC 9449）の検証。`Authorization: DPoP` と Proof、トークンの `cnf.jkt` との照合、`jti` の再送防止、任意の `DPoP-Nonce`、`WWW-Authenticate: DPoP`、PRM の DPoP のメンバー（§4.12）
 - MCP サーバーの example、結合確認（`scripts/mcp-e2e`）、CI のジョブ、手引き `docs/mcp.md`
-- FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）
+- FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。環境変数 2 つで JWT 形式の応答。→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）
 
 ### やらないこと
 
@@ -38,19 +39,20 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - Introspection 応答のキャッシュ。キャッシュすると失効の反映が遅れる。
 - JWT 検証での失効の検知。手元の検証では分からない。寿命を短くするか Introspection を使う。
 - JWT 検証での、期限切れ鍵の使い続け、`Cache-Control` の解釈、背景での鍵の取得。期限切れの鍵は取得に失敗しても使わない。取得は検証の要求で遅延して行う。
-- `IntrospectionVerifier` が暗号化した Introspection 応答を求めること。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（§4.13）。
+- `IntrospectionVerifier` が暗号化した Introspection 応答を求めることと、復号すること（JWE が返ったらエラー）。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（§4.13）。
 - 取得先アドレスの制限（SSRF 対策）。URL は RS の運用者が設定する値で、プライベートアドレスの AS も使えるようにする。
 - ファサード crate `komainu` からの JWT・Introspection の検証器の再エクスポート。別プロセスの RS が AS 一式に依存しなくて済むようにする。
 - 認証が任意の（匿名を許す）エンドポイント。
 - PRM の `jwks_uri`、`resource_signing_alg_values_supported`、`authorization_details_types_supported`。RS は署名せず、RAR に対応しない。`tls_client_certificate_bound_access_tokens` は feature `mtls` で出す（下記）。
 - PRM の `signed_metadata` と言語タグ付きメンバー、リソースにパスがあるときのルートの well-known での配信、`Router::nest` のパス書き換え、AS メタデータの `protected_resources`（RFC 9728 §4。単独の AS には RS がない）。
 - MCP クライアント側の要件の確認、OIDC Discovery、CIMD の結合確認（komainu は SSRF 対策でグローバルな https の文書しか取りに行かず、ローカルの文書を取得できない）。
-- Introspection で `iss`・`iat`・`nbf`・`jti`・`username` を検査・読み取りすること、取得に失敗したときに期限切れのメタデータを使い続けること。
+- JSON 形式の Introspection で `iss`・`iat`・`nbf`・`jti`・`username` を検査・読み取りすること（JWT 形式の応答の `iss`・`aud`・`iat` は検査する。§4.6）、取得に失敗したときに期限切れのメタデータを使い続けること。
 - JWT 検証で `nbf`・`iat`・`jti` を必須にすること、`auth_time` と `acr` を読むこと、RS256 と ES256 以外のアルゴリズム。
 - ~~相互 TLS による結び付け（RFC 8705、`cnf.x5t#S256`）~~ 解決: feature `mtls` で `Client-Cert` と照合する（[証明書に結び付いたアクセストークンの設計書](../changes/mtls-bound-tokens/README.md#55-リソースサーバー)）。`BearerConfig::with_mtls` がなければ、今までどおり `x5t#S256` のトークンは Bearer としても DPoP モードでも受け付けない。
 - DPoP の Proof の ES256 と RS256 以外の署名アルゴリズム
 - `DpopReplayCache` の共有ストア（Redis など）の同梱。複数台構成の利用者は trait を実装する
-- Introspection の応答を JWT で受けること（RFC 9701）と、`private_key_jwt` での RS のクライアント認証（#152、#153）
+- `private_key_jwt` での RS のクライアント認証（#153）
+- JWT 形式の応答の `aud` に `client_id` 以外を許す設定、応答の古さの専用の上限、JSON へのフォールバック、`cnf.jwk` のサムプリントの計算（JSON 形式と同じく `Unsupported`）
 - PRM の配信での CORS プリフライト（OPTIONS）への応答（#154）
 
 ## 3. 構成
@@ -66,14 +68,15 @@ komainu が発行したアクセストークンで、リソースサーバー（
 | resource-server | `Clock`、`SystemClock` | 検証器が時刻を読む口 |
 | resource-server（feature `jwt`） | `jwt::JwtVerifier` とそのビルダー、`KeySource` | JWT の手元検証と鍵の取得 |
 | resource-server（feature `introspection`） | `introspection::IntrospectionVerifier` とそのビルダー、`IntrospectionEndpoint`、`ClientCredentials`、`ClientAuthMethod` | Introspection での検証 |
+| resource-server（feature `introspection-jwt`） | `introspection::SignedResponse`、`IntrospectionVerifierBuilder::signed_response`、`KeySource` | Introspection の署名付きの JWT 形式の応答の要求と検証（`komainu-jose` に依存） |
 | resource-server（feature `dpop`） | `DpopMode`、`DpopConfig`、`DpopReplayCache`、`InMemoryDpopReplayCache`、`DpopNonces`、`BearerConfig::with_dpop`、`AuthScheme` | DPoP モードの設定、再送防止、nonce |
 | http | `TokenServiceVerifier` | 同一プロセスの AS に対する検証器 |
 | jose | `komainu-jose` | JWT 検証でヘッダーを読む `jws::peek_header` と署名の検証、暗号化したトークンの復号（`jwe`）、DPoP の Proof の検証（`dpop`） |
 | komainu | `komainu::resource_server`、`Komainu::protected_resource_metadata`、`Komainu::dpop_nonces` | `http` feature で再エクスポートされる部品（検証器は含まない）、PRM の既定値つきの入口、AS の nonce を RS で使うための `DpopNonces` |
 
-`remote`（AS メタデータの発見のキャッシュと HTTP クライアント）、スコープ文字列の解析、サーバー URL の検証は private なモジュールで、公開しない。この非公開は compile_fail の doctest で確かめる。`jwt` と `introspection` は feature で切り、既定では無効である。ファサードは 2 つとも有効にしない。
+`remote`（AS メタデータの発見のキャッシュと HTTP クライアント）、スコープ文字列の解析、サーバー URL の検証は private なモジュールで、公開しない。この非公開は compile_fail の doctest で確かめる。`jwt`、`introspection`、`introspection-jwt` は feature で切り、既定では無効である（`introspection-jwt` は `introspection` と `komainu-jose` を有効にする。`introspection` だけのビルドは `komainu-jose` に依存しない）。ファサードはどれも有効にしない。JWKS の取得とキャッシュは非公開のモジュール `keys` にあり、`JwtVerifier` と `IntrospectionVerifier` が使う。
 
-MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_server` は Introspection、`jwt_mcp_server` は JWT）、結合確認は `scripts/mcp-e2e`、手引きは `docs/mcp.md` にある。FAPI 2.0 の適合テストのリソースサーバーは example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。詳細は [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）である。
+MCP サーバーの組み立ては `crates/resource-server` の example（`mcp_server` は Introspection、`jwt_mcp_server` は JWT）、結合確認は `scripts/mcp-e2e`、手引きは `docs/mcp.md` にある。FAPI 2.0 の適合テストのリソースサーバーは example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。`RS_INTROSPECTION_JWT_ISSUER` と `RS_JWKS_URL` があれば JWT 形式の応答。詳細は [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）である。
 
 ## 4. 振る舞いの決定
 
@@ -192,6 +195,8 @@ RFC 9068 §4 に沿う。トークンの `.` が 4 つ（5 部分）なら JWE �
 
 #### 鍵の取得
 
+鍵の取得とキャッシュは、`IntrospectionVerifier`（`signed_response`。§4.6）と共用する非公開のモジュール `keys` にある。キャッシュは検証器ごとに持つ。
+
 `KeySource` は 3 つ。`JwksUri(String)`、`Discover`（ビルダーの issuer から RFC 8414 のメタデータ URL を作る。`{scheme}://{host}/.well-known/oauth-authorization-server{path}`、path の末尾の `/` を除く。メタデータの `issuer` が一致し、`jwks_uri` を持つこと）、`Static(JwkSet)`（HTTP なし。未知の `kid` は `None`）。
 
 - キャッシュは `cache_ttl`（既定 3600 秒）。未知の `kid` では `min_refetch_interval`（既定 60 秒、1 秒以上かつ `cache_ttl` 以下）を過ぎていて取得中でなければ取り直し、そうでなければ待たずに `Ok(None)` を返す。取得は同じ間隔で最大 1 回で、同時の取り直しは 1 つにまとめる。`warm_up` で起動時に温められる。
@@ -208,7 +213,7 @@ RFC 9068 §4 に沿う。トークンの `.` が 4 つ（5 部分）なら JWE �
 
 #### 要求
 
-- AS の introspection エンドポイントに `POST` する。本文は `token=<トークン>&token_type_hint=access_token`、`Accept: application/json`。応答は JSON だけを受ける。
+- AS の introspection エンドポイントに `POST` する。本文は `token=<トークン>&token_type_hint=access_token`、`Accept: application/json`。既定では、応答は JSON の形式で受ける。ビルダーの `signed_response`（feature `introspection-jwt`）を設定したときだけ、`Accept: application/token-introspection+jwt` だけを送り、JWT 形式の応答だけを受ける（下の「JWT 形式の応答」）。
 - RS 自身のクライアント資格情報で認証する。`ClientAuthMethod` は `ClientSecretBasic`（既定。`urlencode(id):urlencode(secret)` を base64 にする。RFC 6749 §2.3.1）と `ClientSecretPost`。AS は登録された `token_endpoint_auth_method` だけを受けるので、`ClientSecretPost` を使う RS のクライアントは `--auth-method client_secret_post` で登録する。違うと 401 の `Status` になる。
 - 資格情報の秘密は `Debug`、`Display`、ログに出さない（`ClientCredentials` の `Debug` は `<redacted>`）。
 - RS のクライアントは `introspection_allowed` と、Resource URI を含む `introspection_resources` を持つ。AS の `active: true` の応答は必ず `aud` を含み、`client_credentials` の `sub` は `client_id` である。
@@ -216,12 +221,24 @@ RFC 9068 §4 に沿う。トークンの `.` が 4 つ（5 部分）なら JWE �
 
 #### 応答の写し
 
-- `active` が false なら `None`。`active` が欠ける、bool でない、`client_id` と `exp` と `aud` のどれかがない、`token_type` が `Bearer` でも `DPoP` でもない（あるときだけ、大文字小文字を区別しない）、`token_type` が `DPoP` なのに `cnf.jkt` がない、`exp` が leeway（既定 60 秒、最大 3600 秒）を超えて過去、もまた `None`。
+- `active` が false なら `None`。`client_id` と `exp` と `aud` のどれかがない、`token_type` が `Bearer` でも `DPoP` でもない（あるときだけ、大文字小文字を区別しない）、`token_type` が `DPoP` なのに `cnf.jkt` がない、`exp` が leeway（既定 60 秒、最大 3600 秒）を超えて過去、もまた `None`。
 - `cnf` は JWT と同じ規則で読む。ただし `introspection` の feature は `komainu-jose` に依存しないので、`jwk` は `Unsupported` にする。`token_type: DPoP` の応答は §4.12 の検証に使える。
 - `sub` がないか `client_id` と同じなら `subject` は `None`。scope は JWT 検証と同じ解析を使う。
 - `max_token_len`（既定 16384）を超えるトークンは AS に問い合わせず `None`。
-- 接続、timeout、200 以外（3xx、400、401 を含む）、本文が大きすぎる、JSON のオブジェクトでないときは `IntrospectionError`（`Unavailable`、`Status` など）を `VerifyError` に包み、500 にする。
+- 接続、timeout、200 以外（3xx、400、401 を含む）、本文が大きすぎる、JSON のオブジェクトでない、`active` が欠ける、または bool でない（`InvalidResponse`、理由は `active is not a boolean`）ときは `IntrospectionError`（`Unavailable`、`Status` など）を `VerifyError` に包み、500 にする。
 - 応答はキャッシュしない。検証 2 回は AS への要求 2 回で、失効が即座に効く。
+
+**JWT 形式の応答**
+
+`signed_response(SignedResponse::new(issuer, KeySource, [Algorithm]))` を設定すると、RFC 9701 の署名付きの応答を求めて検証する。設定しなければ今までどおり JSON である。詳細は [設計書](../changes/introspection-jwt-verifier/README.md)。
+
+- 検査の順は、署名付きの JWT であること、`typ`（`token-introspection+jwt`）、`cty` がないこと、`alg` が許可リストにあること、鍵があること、署名、クレームの形、`iss`（設定の issuer とバイト単位で等しい）、`aud`（`client_id` を含む。`aud` は `ClientCredentials` の `client_id` に固定で、設定できない）、`iat`、`exp` と `nbf`（あれば）、`token_introspection` が JSON のオブジェクトで `active` が bool であること。その後は JSON 形式と同じ規則で `VerifiedToken` か `None` にする。
+- 応答に `exp` がないので、`iat` が「要求を送る直前 − leeway」から「本文を読み終えた時刻 + leeway」までにあることを求め、古い応答の使い回しを防ぐ。`komainu_jose::jwt::decode` は `exp` を必須にするので使わず、`jws::verify` で署名と `typ` を確かめ、クレームは自分で検査する。
+- アルゴリズムは必須で既定がない。許可リストにない `alg`（`none`、`HS256` を含む）は、鍵を使う前に拒む。FAPI 2.0 では `Algorithm::Es256` だけを許す。
+- 検証の失敗と、JSON や JWE が返ったことは、`IntrospectionError::InvalidResponse`（層は 500）にする。AS の応答を信用できないだけで、トークンを判定できていないからである。401 にするとクライアントがトークンを捨てる。JSON へのフォールバックはしない。
+- 未知の `kid` は、鍵を 1 回取り直す（`min_refetch_interval` を守る）。ほかの要求が取り直した最中なら、キャッシュを読み直して検証し直す。鍵がなければエラーにする（`JwtVerifier` は `None`）。AS の鍵が事前公開なしに替わった直後は、鍵を取得している間に届いたほかの要求が 500 になりうる。
+- 署名で分かるのは、AS が発行したことと、改ざんがないことである。応答はトークンを名指ししないので、同じ RS 宛ての別の応答へのすり替えは防げない。TLS は引き続き要る。
+- JWE（暗号化）の応答は復号しない。`cnf.jwk` は JSON 形式と同じく `Unsupported` である。
 
 ### 4.7 共通の部品
 
@@ -297,7 +314,7 @@ AS は、リソースサーバー（RS）の登録簿に載せた RS 向けの J
 - 別の鍵で暗号化したもの、`cty` がないもの、改ざんしたもの、`zip` を持つものは、無効なトークンである（層の応答は 401 `invalid_token`）。
 - `decryption_keys` を設定していても、暗号化していない JWS も受け付ける。
 - `DecryptionKey`、`KeyManagementAlgorithm`、`ContentEncryptionAlgorithm` は `jwt` feature のときだけ再公開する。`introspection` だけのビルドは `komainu-jose` に依存しない。`dpop` だけのビルドは `komainu-jose` に依存するが、JWE の復号は行わない（行うのは `jwt` feature の `JwtVerifier` だけ）。
-- `IntrospectionVerifier` は、暗号化した Introspection 応答を求めない（§2）。
+- `IntrospectionVerifier` は、暗号化した Introspection 応答を求めず、復号もしない（§2。JWT 形式の応答に JWE が返ったらエラー）。
 
 ## 5. 設計判断の記録
 
@@ -363,12 +380,12 @@ AS は、リソースサーバー（RS）の登録簿に載せた RS 向けの J
 - 却下した案: AS 側の SSRF 対策を流用する（運用者の設定を不当に狭める）、URL に制約を置かない、プロキシを無効にする。
 - 出どころ: #71、#70、PR #83、PR #99
 
-### Introspection の応答はキャッシュせず JSON だけを受ける
+### Introspection の応答はキャッシュせず、既定は JSON、JWT 形式はオプトインにする
 
-- 決めたこと: 応答はキャッシュしない。応答の形式は JSON だけ。RS のクライアント認証は `client_secret_basic` と `client_secret_post`。
-- 理由: キャッシュすると失効が遅れ、Introspection を使う意味が減る。JWT の応答を受けると JWT の鍵のキャッシュを重ねて持つ。`private_key_jwt` は RS の鍵管理が増え、必要になれば `ClientAuthMethod` に足せる。
-- 却下した案: TTL つきのキャッシュ、RFC 9701 の JWT 応答、`private_key_jwt`、メタデータを起動時に一度だけ取る（メタデータは `cache_ttl` で更新する）。
-- 出どころ: #70、PR #99
+- 決めたこと: 応答はキャッシュしない。応答の形式は既定で JSON。feature `introspection-jwt` と `signed_response` を設定したときだけ、RFC 9701 の署名付きの JWT 形式を求めて検証する（JSON へのフォールバックはない）。RS のクライアント認証は `client_secret_basic` と `client_secret_post`。
+- 理由: キャッシュすると失効が遅れ、Introspection を使う意味が減る。JWT 形式は、FAPI 2.0 Message Signing §5.5.2 を満たしたい RS に要る（#152）。既定にすると、JSON 形式のみを使う利用者に `komainu-jose` の依存が増え、既存の挙動も変わるので、新しい feature に分けてオプトインにした。JWT の鍵の取得とキャッシュは `JwtVerifier` と共用する（`keys`）。`private_key_jwt` は RS の鍵管理が増え、必要になれば `ClientAuthMethod` に足せる（#153）。
+- 却下した案: TTL つきのキャッシュ、`private_key_jwt`、メタデータを起動時に一度だけ取る（メタデータは `cache_ttl` で更新する）、JWT 形式を `introspection` の既定にする、`jwt` feature と合わせて有効にする、JSON へのフォールバック。
+- 出どころ: #70、PR #99、#152
 
 ### 検証器の `subject` は `client_id` と同じなら `None` にする
 
@@ -410,6 +427,6 @@ AS は、リソースサーバー（RS）の登録簿に載せた RS 向けの J
 | ~~相互 TLS による結び付け（`cnf.x5t#S256` の照合と、PRM の `tls_client_certificate_bound_access_tokens`）~~ 解決: 対応した（[設計書](../changes/mtls-bound-tokens/README.md#55-リソースサーバー)） | #40 |
 | `resource` の scheme と host の大文字小文字が違う URL を別の Resource として扱う件（audience のバイト比較による。`docs/mcp.md` の既知の不足） | #104 |
 | `mcp-e2e` のジョブに `timeout-minutes` を設定する | #120 |
-| AS が JWT 形式の Introspection 応答を出せる（#29。既定の設定で 500 になる不具合は #118）ので、RS でも受けるかを決める。§5 の判断は、今の JSON だけの受け取りの理由である | #152 |
+| ~~AS が JWT 形式の Introspection 応答を出せる（#29。既定の設定で 500 になる不具合は #118）ので、RS でも受けるかを決める~~ 解決: オプトインで受ける（§4.6、[設計書](../changes/introspection-jwt-verifier/README.md)） | #152 |
 | Introspection の RS のクライアント認証に `private_key_jwt` を足すか、`introspection_endpoint_auth_methods_supported` で方式を選ぶかを決める | #153 |
 | PRM の配信で CORS プリフライト（OPTIONS）に応じるかを決める | #154 |
