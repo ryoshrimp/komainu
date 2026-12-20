@@ -1,7 +1,7 @@
 # リソースサーバーの設計
 
 - 最終更新: 2026-12-20
-- 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
+- 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)（HTTP Message Signatures）、[RFC 9530](https://www.rfc-editor.org/rfc/rfc9530)（Digest Fields）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
 - 関連 crate: `komainu-resource-server`、`komainu-http`、`komainu-jose`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[credential-issuer](../credential-issuer/README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)（Proof の検証と `cnf` の値型、JWE の復号）
 
@@ -28,10 +28,10 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - JWT アクセストークン（RFC 9068 §4）の手元検証と、AS の公開鍵の取得・キャッシュ
 - 暗号化した JWT アクセストークン（RFC 9068 §6）の復号（§4.13）
 - Introspection（RFC 7662）による検証と、AS メタデータからのエンドポイント発見
-- Introspection の署名付きの JWT 形式の応答（RFC 9701）の要求と検証（オプトイン。→ [設計書](../changes/introspection-jwt-verifier/README.md)。FAPI 2.0 Message Signing §5.5.2）
+- Introspection の署名付きの JWT 形式の応答（RFC 9701）の要求と検証（オプトイン。FAPI 2.0 Message Signing §5.5.2。§4.6）
 - DPoP（RFC 9449）の検証。`Authorization: DPoP` と Proof、トークンの `cnf.jkt` との照合、`jti` の再送防止、任意の `DPoP-Nonce`、`WWW-Authenticate: DPoP`、PRM の DPoP のメンバー（§4.12）
 - feature `mtls`: `BearerConfig::with_mtls`（`MtlsConfig`、`MtlsMode`）による、`cnf.x5t#S256` のトークンと `Client-Cert` の照合（RFC 8705 §3。§4.14）
-- feature `http-signatures`: `HttpSignatureLayer` による HTTP メッセージ署名（RFC 9421、`Content-Digest` は RFC 9530）の検証と応答の署名
+- feature `http-signatures`: `HttpSignatureLayer` による HTTP メッセージ署名（RFC 9421、`Content-Digest` は RFC 9530）の検証と応答の署名（§4.15。[http-signatures.md](http-signatures.md)）
 - 信頼するプロキシの範囲の解析と判定、RFC 9440 の `Client-Cert` と `Client-Cert-Chain` の読み取りと除去（`proxy`。feature `mtls`。`komainu-http` も使う）
 - MCP サーバーの example、結合確認（`scripts/mcp-e2e`）、CI のジョブ、手引き `docs/mcp.md`
 - FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。環境変数 2 つで JWT 形式の応答。→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）
@@ -42,11 +42,11 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - Introspection 応答のキャッシュ。キャッシュすると失効の反映が遅れる。
 - JWT 検証での失効の検知。手元の検証では分からない。寿命を短くするか Introspection を使う。
 - JWT 検証での、期限切れ鍵の使い続け、`Cache-Control` の解釈、背景での鍵の取得。期限切れの鍵は取得に失敗しても使わない。取得は検証の要求で遅延して行う。
-- `IntrospectionVerifier` が暗号化した Introspection 応答を求めることと、復号すること（JWE が返ったらエラー）。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（§4.13）。
+- `IntrospectionVerifier` が暗号化した Introspection 応答を求めることと、復号すること（JWE が返ったらエラー。起票予定: C-resource-server-11）。FAPI 2.0 Message Signing §5.5.2 が求めるのは、署名の検証だけである。JWE の復号は `jwt` feature の `JwtVerifier` だけが、`decryption_keys` を設定したときに行う（§4.13）。
 - 取得先アドレスの制限（SSRF 対策）。URL は RS の運用者が設定する値で、プライベートアドレスの AS も使えるようにする。
 - ファサード crate `komainu` からの JWT・Introspection の検証器の再エクスポート（別プロセスの RS が AS 一式に依存しなくて済むようにする）。例外は `http_signatures` で、同じプロセスの API でも使うので、ファサードの feature `http-signatures` で再エクスポートする。
 - 認証が任意の（匿名を許す）エンドポイント。
-- PRM の `resource_signing_alg_values_supported` と `authorization_details_types_supported`。RAR に対応しない。`jwks_uri` は `with_jwks_uri` で出せる（`http-signatures` の応答の署名鍵用）。`tls_client_certificate_bound_access_tokens` は feature `mtls` で出す（下記）。
+- PRM の `resource_signing_alg_values_supported` と `authorization_details_types_supported`。前者は JWS の `alg` を挙げるメンバーで、HTTP メッセージ署名には当たらない。後者は RAR に対応しないため。`jwks_uri` は `with_jwks_uri` で出せる（`http-signatures` の応答の署名鍵用）。`tls_client_certificate_bound_access_tokens` は feature `mtls` で出す（下記）。
 - PRM の `signed_metadata` と言語タグ付きメンバー、リソースにパスがあるときのルートの well-known での配信、`Router::nest` のパス書き換え、AS メタデータの `protected_resources`（RFC 9728 §4。単独の AS には RS がない）。
 - MCP クライアント側の要件の確認、OIDC Discovery、CIMD の結合確認（komainu は SSRF 対策でグローバルな https の文書しか取りに行かず、ローカルの文書を取得できない）。
 - JSON 形式の Introspection で `iss`・`iat`・`nbf`・`jti`・`username` を検査・読み取りすること（JWT 形式の応答の `iss`・`aud`・`iat` は検査する。§4.6）、取得に失敗したときに期限切れのメタデータを使い続けること。
@@ -55,7 +55,12 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - DPoP の Proof の ES256 と RS256 以外の署名アルゴリズム
 - `DpopReplayCache` の共有ストア（Redis など）の同梱。複数台構成の利用者は trait を実装する
 - `private_key_jwt` での RS のクライアント認証（#153）
-- JWT 形式の応答の `aud` に `client_id` 以外を許す設定、応答の古さの専用の上限、JSON へのフォールバック、`cnf.jwk` のサムプリントの計算（JSON 形式と同じく `Unsupported`）
+- JWT 形式の応答の `aud` に `client_id` 以外を許す設定。AS は `client_id` を入れるので、設定を誤る余地を作らない。
+- JWT 形式の応答の古さの専用の上限。応答は必ず要求の後に作られるので、`iat` の範囲で足りる（§4.6）。
+- 署名付きの応答を求めた要求に、JSON が返ったときの JSON へのフォールバック（エラーにする）。
+- JWT 形式の応答の `cnf.jwk` のサムプリントの計算（JSON 形式と同じく `Unsupported`）。
+- 署名付きの Introspection 応答の鍵の取得（`keys`）と `http_signatures::JwksUriClientKeys` の統合（起票予定: C-resource-server-10）。前者は 1 つの AS の JWK Set を、後者は client_id ごとの多数の JWK Set を持つ。
+- HTTP メッセージ署名のやらないことは [http-signatures.md](http-signatures.md#やらないこと) にある。
 - PRM の配信での CORS プリフライト（OPTIONS）への応答（#154）
 
 ## 3. 構成
@@ -236,13 +241,19 @@ RFC 9068 §4 に沿う。トークンの `.` が 4 つ（5 部分）なら JWE �
 
 **JWT 形式の応答**
 
-`signed_response(SignedResponse::new(issuer, KeySource, [Algorithm]))` を設定すると、RFC 9701 の署名付きの応答を求めて検証する。設定しなければ今までどおり JSON である。詳細は [設計書](../changes/introspection-jwt-verifier/README.md)。
+`signed_response(SignedResponse::new(issuer, KeySource, [Algorithm]))` を設定すると、RFC 9701 の署名付きの応答を求めて検証する。設定しなければ JSON である。FAPI 2.0 Message Signing §5.5.2 が、RS に署名付きの応答を要求して検証することを求める（#152）。
 
 - 検査の順は、署名付きの JWT であること、`typ`（`token-introspection+jwt`）、`cty` がないこと、`alg` が許可リストにあること、鍵があること、署名、クレームの形、`iss`（設定の issuer とバイト単位で等しい）、`aud`（`client_id` を含む。`aud` は `ClientCredentials` の `client_id` に固定で、設定できない）、`iat`、`exp` と `nbf`（あれば）、`token_introspection` が JSON のオブジェクトで `active` が bool であること。その後は JSON 形式と同じ規則で `VerifiedToken` か `None` にする。
 - 応答に `exp` がないので、`iat` が「要求を送る直前 − leeway」から「本文を読み終えた時刻 + leeway」までにあることを求め、古い応答の使い回しを防ぐ。`komainu_jose::jwt::decode` は `exp` を必須にするので使わず、`jws::verify` で署名と `typ` を確かめ、クレームは自分で検査する。
 - アルゴリズムは必須で既定がない。許可リストにない `alg`（`none`、`HS256` を含む）は、鍵を使う前に拒む。FAPI 2.0 では `Algorithm::Es256` だけを許す。
 - 検証の失敗と、JSON や JWE が返ったことは、`IntrospectionError::InvalidResponse`（層は 500）にする。AS の応答を信用できないだけで、トークンを判定できていないからである。401 にするとクライアントがトークンを捨てる。JSON へのフォールバックはしない。
 - 未知の `kid` は、鍵を 1 回取り直す（`min_refetch_interval` を守る）。ほかの要求が取り直した最中なら、キャッシュを読み直して検証し直す。鍵がなければエラーにする（`JwtVerifier` は `None`）。AS の鍵が事前公開なしに替わった直後は、鍵を取得している間に届いたほかの要求が 500 になりうる。
+- エラーと `Debug` に、トークン、クライアントの秘密、応答の JWT を含めない。
+- 署名の検査は、`typ` を大文字小文字を区別せず、`application/` の接頭辞も認めて比べる。鍵は `kid` で選び、`kid` がなければ同じ `alg` の鍵を使う。クレームの重複キーは全階層で拒む（後の値を採る JSON 形式より厳しい）。鍵を取れなかったときは `IntrospectionError::KeyFetch` を返す。
+- `Content-Type` は見ない（`typ` と署名で足りる）。200 以外、timeout、大きすぎる本文は JSON 形式と同じエラーで、本文を読まない。応答の JWT の長さの上限は `max_body_bytes` である（`max_token_len` はアクセストークンだけの上限）。
+- `cache_ttl`、`min_refetch_interval`、`http_timeout`、`max_body_bytes`、`clock` は、JWKS とそのメタデータの取得にも使う。`leeway` は `exp` のほか、`iat` と `nbf` にも使う。
+- `BuildError` は、`signed_response` を設定したときだけ、issuer が空、アルゴリズムが空、`IntrospectionEndpoint::Discover` の issuer と `SignedResponse` の issuer がバイト単位で違う、鍵の置き場の URL が規則に反する、`KeySource::Static` に許可したアルゴリズムの鍵がない、のどれかを返す。`KeySource::JwksUri` と `Static` では、issuer は `iss` との文字列の比較にだけ使い、URL としては検査しない（`JwtVerifier` と同じ）。
+- `warm_up` は、`Discover` のメタデータの後に、`signed_response` があれば鍵も取る（`Static` は何もしない）。`IntrospectionEndpoint::Discover` と `KeySource::Discover` を両方使うと、同じメタデータを別々に 1 回ずつ取る。まとめない（どちらも `cache_ttl` の間はキャッシュする）。
 - 署名で分かるのは、AS が発行したことと、改ざんがないことである。応答はトークンを名指ししないので、同じ RS 宛ての別の応答へのすり替えは防げない。TLS は引き続き要る。
 - JWE（暗号化）の応答は復号しない。`cnf.jwk` は JSON 形式と同じく `Unsupported` である。
 
@@ -341,6 +352,10 @@ feature `mtls` を有効にして `BearerConfig::with_mtls(MtlsConfig)` を設�
 - ログは、信頼する接続元のヘッダーの形が悪いときと、`ConnectInfo` のない要求で証明書に結び付いたトークンが来たとき（`into_make_service_with_connect_info` が要る）に warn、それ以外（信頼しない接続元のヘッダーの除去、ヘッダーなし、不一致）は debug とする。ヘッダーの値とトークンは記録しない。
 - PRM は、`with_mtls` があれば `tls_client_certificate_bound_access_tokens: true` を出し、なければ省く。`with_metadata` との呼び出し順によらない。
 - 運用の前提は rustdoc と crate の README に書く。プロキシは、外から来た `Client-Cert` と `Client-Cert-Chain` を必ず消すか上書きする（RFC 9440 §4）。CIDR にはそのようなプロキシだけを入れ、プロキシはハンドシェイクで秘密鍵の所持を確かめる。サービスは `ConnectInfo<SocketAddr>` を渡して動かす。
+
+### 4.15 HTTP メッセージ署名（http-signatures）
+
+feature `http-signatures` が、RFC 9421 のリクエストの署名の検証（`RequestVerifier`）、応答の署名（`ResponseSigner`）、RFC 9530 の `Content-Digest`、`BearerLayer` の内側に置く層 `HttpSignatureLayer`、クライアントの検証鍵を引く `ClientKeyResolver`、応答の署名鍵を公開する PRM の `jwks_uri` と `jwks_router` を提供する。アルゴリズムは `ecdsa-p256-sha256` だけで、FAPI 2.0 Http Signatures のドラフトの必須項目はプロファイル（`RequestPolicy::fapi2`、`ResponseSigner::fapi2`）で強制する。検証の順序とエラー、層の応答、鍵の解決は [http-signatures.md](http-signatures.md) が書く。
 
 ## 5. 設計判断の記録
 
@@ -452,6 +467,24 @@ feature `mtls` を有効にして `BearerConfig::with_mtls(MtlsConfig)` を設�
 - 理由: RS の移行期間のため。
 - 出どころ: #145、PR #186
 
+### 署名付きの Introspection 応答は、検証に失敗したら 500 にし、`iat` の範囲で古さを防ぐ
+
+- 決めたこと: JWT 形式の応答の検証の失敗は `IntrospectionError::InvalidResponse`（層は 500）にする。応答に `exp` がないので、`iat` が「要求を送る直前 − leeway」から「本文を読み終えた時刻 + leeway」までにあることを求める。`aud` は `ClientCredentials` の `client_id` に固定する。アルゴリズムは必須で既定を持たない。
+- 理由: AS の応答を信用できないだけで、トークンを判定できていない。401 にするとクライアントがトークンを捨てる。毎回問い合わせるので、応答は必ず要求の後に作られ、専用の上限の設定を足さずに済む。komainu の AS は `client_id` を `aud` に入れるので、設定を誤る余地を作らない。アルゴリズムを明示させると、取り違えを防げる。
+- 却下した案: 検証の失敗を `Ok(None)`（401）にする。`iat` の専用の `max_age` や、未来の `iat` だけを拒む。`aud` の設定を足す。`ES256` を既定にする。
+- 出どころ: #152、#41、PR #287
+
+### 署名付きの Introspection 応答の未知の `kid` は、エラーにし、取得の完了を待たない
+
+- 決めたこと: 応答の `kid` の鍵がなく、取り直しても見つからないときは `IntrospectionError` にする（`JwtVerifier` は `Ok(None)`）。AS の鍵が事前公開なしに替わった直後に、鍵を取得している間に届いたほかの要求が 500 になることは許容する。
+- 理由: `kid` は攻撃者が選んだ値ではなく、AS の応答の値だからである。取得の完了を待つと、`JwtVerifier` と共用するキャッシュの仕組みを変えることになる。
+- 却下した案: 未知の `kid` を `Ok(None)`（401）にする。取得の完了を待つ。
+- 出どころ: #152、PR #287
+
+### HTTP メッセージ署名の判断の記録
+
+アルゴリズムの絞り込み、RFC 9421 の汎用の規則と FAPI のプロファイルの分離、再送防止、応答の署名のコンポーネント、`sfv` クレートの採用などの判断は、[http-signatures.md](http-signatures.md#設計判断の記録)に書く。
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
@@ -459,6 +492,16 @@ feature `mtls` を有効にして `BearerConfig::with_mtls(MtlsConfig)` を設�
 | ~~DPoP（`dpop_*` の PRM メンバーを含む）~~ 解決: 対応した（§4.12） | #32 |
 | `resource` の scheme と host の大文字小文字が違う URL を別の Resource として扱う件（audience のバイト比較による。`docs/mcp.md` の既知の不足） | #104 |
 | `mcp-e2e` のジョブに `timeout-minutes` を設定する | #120 |
-| ~~AS が JWT 形式の Introspection 応答を出せる（#29。既定の設定で 500 になる不具合は #118）ので、RS でも受けるかを決める~~ 解決: オプトインで受ける（§4.6、[設計書](../changes/introspection-jwt-verifier/README.md)） | #152 |
 | Introspection の RS のクライアント認証に `private_key_jwt` を足すか、`introspection_endpoint_auth_methods_supported` で方式を選ぶかを決める | #153 |
 | PRM の配信で CORS プリフライト（OPTIONS）に応じるかを決める | #154 |
+| `ecdsa-p256-sha256` 以外の HTTP メッセージ署名のアルゴリズム（RFC 9421 §3.3）に対応するかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-1 |
+| HTTP メッセージ署名の `@query-param` とトレーラー（`tr`）に対応するかを決める（RFC 9421 §2.2.8、§2.1.4。[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-2 |
+| `Accept-Signature` による署名の要求と交渉に対応するかを決める（RFC 9421 §5。[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-3 |
+| `Content-Digest` の `sha-512` などと、`Repr-Digest`、`Want-Content-Digest`、`Want-Repr-Digest` に対応するかを決める（RFC 9530。[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-4 |
+| 応答の署名を検証する部品（クライアント側）を用意するかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-5 |
+| `nonce` のない HTTP メッセージ署名の再送を、署名値の記録で防ぐかを決める。今は `created` の窓と任意の `nonce` だけである（[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-6 |
+| `HttpSignatureLayer` 自身が返す応答（401、413、400、500、503）に署名するかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-7 |
+| AS と同じプロセスで、AS のクライアント登録から HTTP メッセージ署名の検証鍵を引く `ClientKeyResolver` を用意するかを決める（[http-signatures.md](http-signatures.md#鍵の解決)） | 起票予定: C-resource-server-8 |
+| 適合テスト用の example `fapi_resource_server` で HTTP メッセージ署名を使い、スイートで確かめるかを決める（[http-signatures.md](http-signatures.md#やらないこと)） | 起票予定: C-resource-server-9 |
+| 署名付きの Introspection 応答の鍵の取得（`keys`）と `http_signatures::JwksUriClientKeys` を統合するかを決める（§2） | 起票予定: C-resource-server-10 |
+| `IntrospectionVerifier` で暗号化した Introspection 応答（JWE）を復号するかを決める（§2） | 起票予定: C-resource-server-11 |
