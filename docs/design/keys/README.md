@@ -1,6 +1,6 @@
 # 署名鍵と JOSE の設計
 
-- 最終更新: 2026-12-08
+- 最終更新: 2026-12-20
 - 関連仕様: [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)（JWS）、[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517)（JWK）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518)（JWA）、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)（JWT）、[RFC 7520](https://www.rfc-editor.org/rfc/rfc7520)（JOSE の例）、[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)（JWK Thumbprint）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP の Proof）、[RFC 9278](https://www.rfc-editor.org/rfc/rfc9278)（JWK Thumbprint URI）、[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725)（JWT BCP）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（`jwks_uri`）
 - 関連 crate: `komainu-jose`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-postgres`、`komainu-http`、`komainu-server`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[credential-issuer](../credential-issuer/README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[resource-server](../resource-server/README.md)
@@ -483,6 +483,5 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 | 外部の JWT と JWKS を受け入れるときの `komainu-jose` の扱いを見直す。含むもの: 小数の NumericDate を拒むこと（U2）、`kid` のない JWS が候補の鍵を順にすべて試し、候補数に上限がないこと（U3）、外部の JWKS に `kid` の規則を破る鍵が一つでもあると JWKS 全体が `InvalidKey("kid")` で失敗すること（U6） | #98 |
 | 外部の KMS / HSM の `KeySealer` を用意するかを決める | #150 |
 | ~~`GrantHandler` と `ClientAuthMethod` をライブラリ利用者へ公開するかを決める~~ 解決: 狭い公開 trait で開いた（§4.11、§5） | #151 |
-| JAR / JARM などの署名の利用 | #41 |
 | ~~JWE（暗号化）への対応~~ 解決: `komainu-jose::jwe` で対応した（[§4.21](#421-jwe-の暗号化と復号)） | #145 |
 | JWE の `A128CBC-HS256` などの CBC-HMAC 系の `enc` に対応するかを決める。RFC 7518 では実装必須だが実装しておらず、RFC 9701 で `enc` を省いた Introspection 応答の暗号化の登録は拒否している（§5） | #225 |

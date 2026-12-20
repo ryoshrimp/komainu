@@ -3,10 +3,10 @@
 ## 領域
 | 領域 | 内容 |
 |---|---|
-| [core/](core/README.md) 認可サーバーのコア | ドメインモデル、port と adapter、認可コード・クライアントクレデンシャル・リフレッシュトークン、ログイン・同意・セッション、監査、サーバーと管理 CLI、PAR（RFC 9126）、RAR（RFC 9396）、ソケットの引き継ぎ |
+| [core/](core/README.md) 認可サーバーのコア | ドメインモデル、port と adapter、認可コード・クライアントクレデンシャル・リフレッシュトークン、ログイン・同意・セッション、監査、サーバーと管理 CLI、PAR（RFC 9126）、RAR（RFC 9396）、ソケットの引き継ぎ、信頼するプロキシとクライアント IP（`proxy.md`。クライアント証明書の受け取りを含む）、署名付きリクエスト（JAR、RFC 9101。`jar.md`）、署名した認可応答（JARM。`jarm.md`）、認可の流れのリダイレクトの `303` |
 | [clients/](clients/README.md) クライアント登録と認証 | 動的クライアント登録（RFC 7591 / 7592）、Client ID Metadata Document、登録ポリシーの検査、自己申告のクライアントの画面の警告と認可エラーの保留、JWT アサーション（`private_key_jwt`、`jwt-bearer` グラント、信頼する発行者）、Wallet Attestation（`attest_jwt_client_auth`、challenge、Status List の確認、インスタンス鍵への結び付け） |
 | [tokens/](tokens/README.md) トークン | アクセストークンの形式（opaque と JWT）、audience と Resource Indicators（RFC 8707）、Introspection（RFC 7662）と JWT 形式の応答（RFC 9701）、失効（RFC 7009）、`authorization_details`（RFC 9396）の JWT と Introspection への反映、DPoP（RFC 9449。`/token` の Proof、`jti` の再送防止、DPoP トークン、結び付け、`DPoP-Nonce`、`dpop_jkt`）、アクセストークンと Introspection 応答の JWE による暗号化（RS の登録簿、鍵の解決、トークンの長さの上限、`jti` の保存） |
-| [metadata/](metadata/README.md) 認可サーバーメタデータ | `GET /.well-known/oauth-authorization-server`（RFC 8414）のメンバーと出どころ、運用者が書くメンバー、`signed_metadata`、パスを持つ issuer（PAR・RAR のメンバーを含む）、Introspection 応答の暗号化のメンバー、拡張が足すメンバー（Wallet Attestation） |
+| [metadata/](metadata/README.md) 認可サーバーメタデータ | `GET /.well-known/oauth-authorization-server`（RFC 8414）のメンバーと出どころ、運用者が書くメンバー、`signed_metadata`、パスを持つ issuer（PAR・RAR のメンバーを含む）、JAR と JARM のメンバー、Introspection 応答の暗号化のメンバー、拡張が足すメンバー（Wallet Attestation） |
 | [keys/](keys/README.md) 署名鍵と JOSE | AS の署名鍵の生成・暗号化保存・ローテーション・`GET /jwks`、グラント種別と認証方式の内部レジストリ、`komainu-jose`（JWS・JWK・JWT、サムプリントと `cnf`、DPoP の Proof の検証、JWE の暗号化と復号と `zip=DEF`）、`ExtensionClientAuth` の口 |
 | [resource-server/](resource-server/README.md) リソースサーバー | `komainu-resource-server`（`BearerLayer`、JWT と Introspection の検証器（Introspection は JWT 形式の応答も検証できる）、暗号化したアクセストークンの復号）、RFC 9728 のメタデータ、DPoP モード（`Authorization: DPoP`、`cnf` の読み取りと拒否）、信頼するプロキシと RFC 9440 のヘッダーの読み取り（`proxy`）、MCP サーバーの example・結合確認・手引き、FAPI 2.0 の適合テスト用の example `fapi_resource_server` |
 | [library/](library/README.md) ライブラリ facade | facade crate `komainu` と `KomainuBuilder`、feature と crate の構成、`ScreenRenderer` による画面の差し替え、`komainu-testkit`、非公開の `komainu-test-support`（共有の Postgres）、公開順の検証、CI の依存の検査、crate の境界での型の写し替え、失効確認の crate の分担 |
@@ -91,7 +91,7 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 | `authorization-server/README.md` Q-7 | #95 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #95 |
 | `authorization-server/README.md` Q-8 | #2 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #2 |
 | `authorization-server/README.md` Q-9 | #96 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #96 |
-| `authorization-server/README.md` Q-10 | #3 | [core §6 未対応と今後](core/README.md#6-未対応と今後) | #3 |
+| `authorization-server/README.md` Q-10 | #3 | [core §4.25 信頼するプロキシとクライアント IP](core/README.md#425-信頼するプロキシとクライアント-ip)、[core 信頼するプロキシ 振る舞いの決定](core/proxy.md#振る舞いの決定) | #3 |
 | `authorization-server/application.md` 発行する値の形式と長さ | #134 | [core §4.10 発行する値の形式と長さ](core/README.md#410-発行する値の形式と長さ) | #134 |
 | `authorization-server-metadata/` | #23, PR #24 | [metadata §1 概要](metadata/README.md#1-概要)、[metadata §2 責務と範囲](metadata/README.md#2-責務と範囲)、[metadata §3 構成](metadata/README.md#3-構成)、[metadata §4.1 エンドポイントと応答](metadata/README.md#41-エンドポイントと応答)、[metadata §4.2 メンバーと出どころ](metadata/README.md#42-メンバーと出どころ)、[metadata §4.5 パスを持つ issuer](metadata/README.md#45-パスを持つ-issuer)、[metadata §5 設計判断の記録](metadata/README.md#5-設計判断の記録)、[metadata §6 未対応と今後](metadata/README.md#6-未対応と今後) | |
 | `authorization-server-metadata-members/` | #23, PR #85 | [metadata §4.3 運用者が書くメンバー](metadata/README.md#43-運用者が書くメンバー)、[metadata §4.4 signed_metadata](metadata/README.md#44-signed_metadata)、[metadata §5 設計判断の記録](metadata/README.md#5-設計判断の記録)、[metadata §6 未対応と今後](metadata/README.md#6-未対応と今後) | #84 |
@@ -186,3 +186,7 @@ RFC 6749 コアの後に足していく機能の順番。上から順に進め�
 旧文書はタグ `design-docs-m3` で開ける（`git show design-docs-m3:docs/design/changes/<旧パス>`、または GitHub でタグを選ぶ）。
 | 旧文書 | 出どころ | 新しい節 | 参照している開いた Issue |
 |---|---|---|---|
+| `authorize-redirect-303/` | #269, PR #275 | [core §4.21 クライアントが動く環境（リダイレクトの状態コード）](core/README.md#リダイレクトの状態コード)、[core §5 認可の流れのリダイレクトは `303` を返す](core/README.md#認可の流れのリダイレクトは-303-を返す) | |
+| `jar/` | #41, PR #279 | [core §4.26 署名付きリクエスト（JAR、RFC 9101）](core/README.md#426-署名付きリクエストjarrfc-9101)、[core JAR 振る舞いの決定](core/jar.md#振る舞いの決定)、[core JAR 設計判断の記録](core/jar.md#設計判断の記録)、[core §4.9 クライアントの登録内容](core/README.md#49-クライアントの登録内容)、[clients §4.3 クライアントメタデータの検証](clients/README.md#43-クライアントメタデータの検証)、[metadata §4.2 メンバーと出どころ](metadata/README.md#42-メンバーと出どころ)、[metadata §5 JAR と JARM のメンバーの出し方](metadata/README.md#jar-と-jarm-のメンバーの出し方)、[core PAR 振る舞いの決定](core/par.md#振る舞いの決定) | |
+| `jarm/` | #41, PR #280 | [core §4.27 署名した認可応答（JARM）](core/README.md#427-署名した認可応答jarm)、[core JARM 振る舞いの決定](core/jarm.md#振る舞いの決定)、[core JARM 設計判断の記録](core/jarm.md#設計判断の記録)、[core §4.9 クライアントの登録内容](core/README.md#49-クライアントの登録内容)、[clients §4.3 クライアントメタデータの検証](clients/README.md#43-クライアントメタデータの検証)、[metadata §4.2 メンバーと出どころ](metadata/README.md#42-メンバーと出どころ)、[metadata §5 JAR と JARM のメンバーの出し方](metadata/README.md#jar-と-jarm-のメンバーの出し方) | |
+| `trusted-proxies/` | #3, #40, PR #277 | [core §4.25 信頼するプロキシとクライアント IP](core/README.md#425-信頼するプロキシとクライアント-ip)、[core 信頼するプロキシ 振る舞いの決定](core/proxy.md#振る舞いの決定)、[core 信頼するプロキシ 設計判断の記録](core/proxy.md#設計判断の記録)、[core §4.13 request id とメトリクス](core/README.md#413-request-id-とメトリクス)、[core §2 責務と範囲](core/README.md#2-責務と範囲) | |

@@ -1,7 +1,7 @@
 # 認可サーバーメタデータの設計
 
-- 最終更新: 2026-12-08
-- 関連仕様: [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（認可サーバーメタデータ）、[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)（認可応答の `iss`）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 5646](https://www.rfc-editor.org/rfc/rfc5646)（言語タグ）、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（RAR）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）
+- 最終更新: 2026-12-20
+- 関連仕様: [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（認可サーバーメタデータ）、[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)（認可応答の `iss`）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 5646](https://www.rfc-editor.org/rfc/rfc5646)（言語タグ）、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（RAR）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 9101](https://www.rfc-editor.org/rfc/rfc9101)（JAR）、[JARM](https://openid.net/specs/oauth-v2-jarm-final.html)
 - 関連 crate: `komainu-application`、`komainu-http`、`komainu-server`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[credential-issuer](../credential-issuer/README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[Wallet Attestation](../clients/wallet-attestation.md)、[tokens](../tokens/README.md)、[keys](../keys/README.md)
 
@@ -23,6 +23,7 @@
 - `signed_metadata`（RFC 8414 §2.1）の生成とキャッシュ
 - 登録した `ExtensionClientAuth` が足すメンバー（Wallet Attestation の `client_attestation_*` と `challenge_endpoint` など。§4.6）
 - パスを持つ issuer のためにメタデータの応答だけを取り出せる口（`metadata_response()`）
+- 署名付きリクエスト（JAR）と署名した認可応答（JARM）のメンバー（`require_signed_request_object`、`request_object_signing_alg_values_supported`、`response_modes_supported` の JWT の値、`authorization_signing_alg_values_supported`）
 
 ### やらないこと
 
@@ -70,8 +71,9 @@
 | `introspection_endpoint` | `{issuer}/introspect` | 常にある |
 | `pushed_authorization_request_endpoint` | `{issuer}/par`（RFC 9126） | 常にある |
 | `require_pushed_authorization_requests` | `oauth.require_pushed_authorization_requests` | 常にある |
+| `require_signed_request_object` | `oauth.require_signed_request_object`（RFC 9101 §10.5。[core の JAR](../core/jar.md#必須化)） | 常にある |
 | `response_types_supported` | `["code"]` | 常にある |
-| `response_modes_supported` | `["query"]` | 常にある |
+| `response_modes_supported` | `["query"]`。署名が有効なら `["query", "query.jwt", "jwt"]`（JARM。[core の JARM](../core/jarm.md#as-メタデータ)） | 常にある |
 | `grant_types_supported` | レジストリの有効なグラント種別 | 常にある |
 | `token_endpoint_auth_methods_supported` | レジストリの有効な認証方式 | 常にある |
 | `revocation_endpoint_auth_methods_supported` | 上と同じ | 常にある |
@@ -81,10 +83,12 @@
 | `introspection_endpoint_auth_signing_alg_values_supported` | 失効エンドポイントと同じ | 空なら省く |
 | `introspection_signing_alg_values_supported` | `[signing].algorithms` の順（RFC 9701 §7） | 署名が無効なら省く |
 | `introspection_encryption_alg_values_supported`、`introspection_encryption_enc_values_supported` | 対応する JWE の `alg`（`ECDH-ES`、`ECDH-ES+A128KW`、`ECDH-ES+A256KW`、`RSA-OAEP-256`）と `enc`（`A128GCM`、`A256GCM`）（RFC 9701 §7。[tokens の暗号化](../tokens/encryption.md#introspection-応答の暗号化)） | 署名が無効なら省く |
+| `authorization_signing_alg_values_supported` | `[signing].algorithms` の順（JARM §4。[core の JARM](../core/jarm.md#as-メタデータ)） | 署名が無効なら省く |
 | `code_challenge_methods_supported` | `["S256"]` | 常にある |
 | `authorization_response_iss_parameter_supported` | `true`（RFC 9207） | 常にある |
 | `dpop_signing_alg_values_supported` | `["ES256", "RS256"]`（RFC 9449 §5.1。[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)） | 常にある |
 | `tls_client_certificate_bound_access_tokens`、`mtls_endpoint_aliases` | `true`（RFC 8705 §3.3）、`[proxy] mtls_base_url` の下の 4 つのエンドポイント（§5）。[設計書 §5.4](../changes/mtls-bound-tokens/README.md#54-メタデータと別名) | 前者は `proxy.client_cert` が真のときだけ、後者は `mtls_base_url` があるときだけ |
+| `request_object_signing_alg_values_supported` | `["RS256", "ES256"]`（RFC 9101、RFC 8414 §2。`private_key_jwt` を無効にしても変えない。[core の JAR](../core/jar.md#監査とメタデータ)） | 常にある |
 | `scopes_supported` | `[[scopes]]` の順 | スコープがない、または `publish_scopes = false` なら省く |
 | `authorization_details_types_supported` | 対応する `type`（`AuthorizationDetailsPolicy::supported_types()`、RFC 9396 §10） | 1 つ以上あるときだけ（[core の RAR](../core/rar.md#port-と設定)） |
 | `client_id_metadata_document_supported` | `true` | CIMD が有効なときだけ |
@@ -197,6 +201,13 @@ location /auth/ {
 - 決めたこと: 拡張が足すメンバーは、組み込みのメンバーの一覧（`RESERVED_METADATA_MEMBERS`）とほかの拡張のメンバーに重なれば `build()` で失敗させ、重ならなければ組み込みのメンバーの後ろに足す。
 - 理由: 拡張が組み込みの値（`issuer` や `token_endpoint` など）を上書きできると、メタデータの信頼が崩れる。実行時に気づくより、組み立ての時点で止めるほうが安全である。
 - 出どころ: #39、PR #185
+
+### JAR と JARM のメンバーの出し方
+
+- 決めたこと: JAR のメンバー（`require_signed_request_object`、`request_object_signing_alg_values_supported`）は常に出し、JARM のメンバー（`response_modes_supported` の `query.jwt` と `jwt`、`authorization_signing_alg_values_supported`）は署名鍵が有効なときだけ出す。`request_parameter_supported` と `request_uri_parameter_supported` は出さない。
+- 理由: JAR は `/par` で常に使える（`private_key_jwt` を無効にしても、鍵を持てるクライアントがなくなるだけである）。JARM は AS の署名鍵がなければ署名できない。`request_parameter_supported` と `request_uri_parameter_supported` は OpenID Connect Discovery の、認可エンドポイントについてのメンバーである。
+- 却下した案: なし。
+- 出どころ: #41、PR #279、PR #280
 
 ## 6. 未対応と今後
 

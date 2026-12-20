@@ -1,6 +1,6 @@
 # クライアント登録と認証の設計
 
-- 最終更新: 2026-12-08
+- 最終更新: 2026-12-20
 - 関連仕様: [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)（動的クライアント登録）、[RFC 7592](https://www.rfc-editor.org/rfc/rfc7592)（登録の管理）、[draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/03/)、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) §4.11.2、[RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)・[RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)（JWT アサーション）、[draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/draft-ietf-oauth-attestation-based-client-auth/12/)（Wallet Attestation）、[OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html) §4.4.1
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-jose`、`komainu-adapter-reqwest`、`komainu-status-list`、`komainu-adapter-postgres`、`komainu-server`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[Wallet Attestation](wallet-attestation.md)、[keys](../keys/README.md)、[metadata](../metadata/README.md)、[tokens](../tokens/README.md)
@@ -41,7 +41,7 @@
 - 登録エンドポイントへのレート制限。リバースプロキシに任せる。`open` モードで作られたクライアントは、未使用の自動削除で溜まり続けない
 - クライアントによる `client_id` の指定、`client_secret` の有効期限（`client_secret_expires_at` は常に `0`）
 - 動的登録での `jwt-bearer` グラント。信頼する発行者との紐付けは管理者の仕事である
-- 自己発行アサーションのグラント（`iss` がクライアント自身）、JAR（request オブジェクト）
+- 自己発行アサーションのグラント（`iss` がクライアント自身）
 - SAML アサーション（RFC 7522）、`client_secret_jwt`（アサーションの署名は `RS256` と `ES256` だけ）、`jwt-bearer` でのリフレッシュトークン、公開クライアントの `jwt-bearer`、信頼する発行者の `jwks_uri`（#51）
 - ロゴなどの画像の取得と表示
 - OIDC の動的登録に固有のメンバー
@@ -131,6 +131,7 @@ flowchart LR
 - 言語タグ付きのメンバー（`client_name#ja` など）: `client_name`、`client_uri`、`logo_uri`、`tos_uri`、`policy_uri` で受け、タグは BCP 47 として小文字にそろえる。大文字小文字だけが違う重複は不正。
 - サーバーが決めるメンバー（`client_id`、`client_secret`、`registration_access_token`、`registration_client_uri`、`client_id_issued_at`、`client_secret_expires_at`）は登録時に無視する。`skip_consent`、`introspection_allowed`、`allowed_origins` のような komainu 独自の項目も無視し、偽・空に固定する。
 - `require_pushed_authorization_requests`: 真偽値で、省略時は偽。ほかの型は `invalid_client_metadata`、CIMD では文書を拒否する。詳細は [core の PAR](../core/par.md#par-の必須化)。
+- `require_signed_request_object`、`response_modes`、`authorization_signed_response_alg`: 署名付きリクエスト（JAR）と署名した認可応答（JARM）のための属性である。型の誤りは `invalid_client_metadata`、CIMD では文書を拒否する。値の意味、省略時の既定、鍵や署名の設定との整合の検査は [JAR](../core/jar.md#必須化)、[JARM](../core/jarm.md#クライアントの属性) が書く。
 - `dpop_bound_access_tokens`（RFC 9449 §5.2）: 真偽値で、省略時は偽。ほかの型は `invalid_client_metadata`、CIMD では文書を拒否する。応答には常に含め、RFC 7592 の更新でも同じ。真のクライアントは、`/token` で DPoP の Proof を必須にする（[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。管理 CLI は `client create` / `client update` の `--dpop-bound-access-tokens true|false` で設定し、`client show` に出る。
 - `tls_client_certificate_bound_access_tokens`（RFC 8705 §3.4）: 真偽値で、省略時は偽（`fapi2` では [設計書 §4.1 の表](../changes/mtls-bound-tokens/README.md#41-komainu-domain)）。登録の入口、`client_cert = false` のときの扱い、CLI の `--tls-client-certificate-bound-access-tokens` は[設計書 §5.2](../changes/mtls-bound-tokens/README.md#52-登録の入口)にある。
 - アクセストークンの形式、audience、署名アルゴリズム: `[registration]` の `access_token_format`、`access_token_audiences`、`access_token_signing_alg` を全クライアントに適用する。クライアントは選べない。

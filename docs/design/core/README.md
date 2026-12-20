@@ -1,15 +1,15 @@
 # コアの設計
 
-- 最終更新: 2026-12-08
-- 関連仕様: [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)（認可コード §4.1、クライアントクレデンシャル §4.4、リフレッシュトークン §6）、[RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（RAR）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §10.1（PAR での DPoP の Proof）
+- 最終更新: 2026-12-20
+- 関連仕様: [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)（認可コード §4.1、クライアントクレデンシャル §4.4、リフレッシュトークン §6）、[RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（RAR）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §10.1（PAR での DPoP の Proof）、[RFC 9101](https://www.rfc-editor.org/rfc/rfc9101)（JAR）、[JARM](https://openid.net/specs/oauth-v2-jarm-final.html)、[RFC 7239](https://www.rfc-editor.org/rfc/rfc7239) と [RFC 9440](https://www.rfc-editor.org/rfc/rfc9440)（信頼するプロキシ）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-postgres`、`komainu-adapter-std`、`komainu-testkit`、`komainu-server`
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[PAR（`par.md`）](par.md)、[RAR（`rar.md`）](rar.md)
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[PAR（`par.md`）](par.md)、[RAR（`rar.md`）](rar.md)、[信頼するプロキシ（`proxy.md`）](proxy.md)、[JAR（`jar.md`）](jar.md)、[JARM（`jarm.md`）](jarm.md)
 
 ## 1. 概要
 
 komainu は Rust で書く OAuth 2.0 認可サーバーである。RFC 6749 の認可コードグラント、クライアントクレデンシャルグラント、リフレッシュトークンを核とし、組み込み用のライブラリ crate 群と、それを組み立てた単体サーバーバイナリ `komainu` の両方を提供する。
 
-この文書は、ドメインモデル、port と adapter の分担、認可・トークン発行の流れ、ログイン・同意・セッション、監査、サーバーと管理 CLI を扱う。JWT アクセストークン、Introspection、動的クライアント登録、JWT アサーション、署名鍵、メタデータは別の領域の文書が扱う（本文中に「→」で示す）。PKCE は [§4.20](#420-pkce)、ネイティブアプリ・ブラウザベースのアプリ・画面の埋め込み・認可応答の `iss`・時間の設定の上限は [§4.21](#421-クライアントが動く環境) が扱う。
+この文書は、ドメインモデル、port と adapter の分担、認可・トークン発行の流れ、ログイン・同意・セッション、監査、サーバーと管理 CLI を扱う。JWT アクセストークン、Introspection、動的クライアント登録、JWT アサーション、署名鍵、メタデータは別の領域の文書が扱う（本文中に「→」で示す）。信頼するプロキシとクライアント IP は [§4.25](#425-信頼するプロキシとクライアント-ip)、署名付きリクエスト（JAR）は [§4.26](#426-署名付きリクエストjarrfc-9101)、署名した認可応答（JARM）は [§4.27](#427-署名した認可応答jarm) が扱う。PKCE は [§4.20](#420-pkce)、ネイティブアプリ・ブラウザベースのアプリ・画面の埋め込み・認可応答の `iss`・時間の設定の上限は [§4.21](#421-クライアントが動く環境) が扱う。
 
 対象の DB は PostgreSQL 16 以上である。利用者は 4 種類を想定している。`komainu` バイナリを設定ファイルと CLI で動かす運用者、`komainu-application` と `komainu-http` を自分の axum アプリへ組み込み port を差し替える Rust 開発者、トークンを取得するクライアント開発者、`TokenService::verify_access_token` などでトークンを検証するリソースサーバー開発者である。目的は OAuth の学習と、OSS としての公開である。
 
@@ -26,6 +26,9 @@ komainu は Rust で書く OAuth 2.0 認可サーバーである。RFC 6749 の�
 - アクセストークンを検証するライブラリ API（`TokenService::verify_access_token`）
 - Pushed Authorization Requests（`POST /par`、RFC 9126。[§4.22](#422-pushed-authorization-requestsrfc-9126)）と Rich Authorization Requests（`authorization_details`、RFC 9396。[§4.23](#423-rich-authorization-requestsrfc-9396)）
 - ソケットの引き継ぎ（systemd のソケット起動など。[§4.24](#424-ソケットの引き継ぎ)）
+- 信頼するプロキシの範囲に基づくクライアント IP の記録と、TLS を終端するプロキシからのクライアント証明書の受け取り（RFC 7239、RFC 9440。[§4.25](#425-信頼するプロキシとクライアント-ip)）
+- 署名付きリクエストオブジェクト（`/par` の `request`、RFC 9101。[§4.26](#426-署名付きリクエストjarrfc-9101)）
+- 署名した認可応答（`response_mode=jwt`、JARM。[§4.27](#427-署名した認可応答jarm)）
 - 管理 CLI（クライアントとユーザーの作成・参照・更新・無効化、DB のマイグレーション）
 - 運用に必要な機能: 構造化ログ、DB への監査ログ、Prometheus のメトリクス、ヘルスチェック、期限切れデータの定期削除、グレースフルシャットダウン
 - PostgreSQL の adapter（`sqlx`）
@@ -36,7 +39,7 @@ komainu は Rust で書く OAuth 2.0 認可サーバーである。RFC 6749 の�
 - Implicit グラント（§4.2）と Resource Owner Password Credentials グラント（§4.3）。どちらも RFC 9700 が使わないよう求めており、アクセストークンを URL やパスワードで扱う危険があるため、永続的に実装しない
 - 認可リクエストの部分的な同意。同意は要求したスコープ全体への承認か拒否だけである。クライアントが要求していないスコープをユーザーが選び直す体験は、仕様が求めておらず、画面と状態が増えるため採らない
 - 同梱の画面の多言語化。同梱の `DefaultScreens` は英語だけである。差し替えと多言語化は `ScreenRenderer` の実装で行う（→ [library §4.2](../library/README.md#42-画面の差し替え)）
-- ログイン試行の回数制限。失敗は監査に残すだけで、制限はリバースプロキシや WAF に任せる。認可サーバーが持つとクライアント IP の信頼境界（→ §6 の `X-Forwarded-For`）まで抱えることになるため
+- ログイン試行の回数制限。失敗は監査に残すだけで、制限はリバースプロキシや WAF に任せる
 - TLS の終端。リバースプロキシに任せる。`public_base_url` は `https` を必須とし、ローカル開発のときだけ `server.allow_insecure_http = true` で `http` を許す
 - PostgreSQL 以外の DB の adapter。インメモリ実装と store の適合性テストは公開 crate `komainu-testkit` で提供する。組み込み利用者は port を実装して差し替えられ、その実装を適合性テストで確かめられる
 - 外部 IdP へのリダイレクト型の認証（SAML、OIDC）。認証 port は「ユーザー名とパスワードを確かめる」ものだけである（→ §6）
@@ -111,6 +114,7 @@ flowchart TD
 3. `redirect_uri` が不正、登録と一致しない、省略可能でないのに省略 → エラー画面
 4. `state` が不正 → `invalid_request` でリダイレクト（`state` は付けない）
 5. ほかのパラメーターの重複 → `invalid_request`
+   - 続けて、`/authorize` に直接来た `request` → `request_not_supported`、PAR の必須化と署名付きリクエストの必須化 → `invalid_request`（→ [§4.26](#426-署名付きリクエストjarrfc-9101)）、`response_mode` の誤り → `invalid_request`（→ [§4.27](#427-署名した認可応答jarm)）の順に検査する
 6. `response_type` がない → `invalid_request`、`code` 以外 → `unsupported_response_type`
 7. クライアントが `authorization_code` を許されていない、または公開クライアントで `clients.allow_public = false` → `unauthorized_client`
 8. `state` がなく `oauth.require_state = true` → `invalid_request`
@@ -224,6 +228,7 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 - リダイレクト URI のスキームは `https` である。公開クライアントだけが、ループバックの `http`（RFC 8252 §7.3）と、ドットを含む逆ドメイン形式のカスタムスキーム（RFC 8252 §7.1）を使える。機密クライアントに `http` は許さない（RFC 9700 §2.6）。ループバック URI はポートを無視して照合し、プライベート URI スキームは `clients.allow_private_use_redirect_schemes` が `true` のときだけ受け付ける（→ [§4.21](#リダイレクト-uri-の照合と登録)）。
 - `default_scopes` は `allowed_scopes` の部分集合である。`allowed_scopes` は、設定の `[[scopes]]` で定義したスコープだけを使える。
 - CORS を許す `allowed_origins` は、公開クライアントだけが最大 10 件持つ（→ [§4.21](#ブラウザベースのアプリcors)）。
+- 署名付きリクエストと署名した認可応答のための属性（`require_signed_request_object`、`response_modes`、`authorization_signed_response_alg`）は、不変条件を含めて [jar.md](jar.md#必須化)、[jarm.md](jarm.md#クライアントの属性) が扱う。
 - JWT アクセストークン、Introspection の許可、署名アルゴリズムに関する登録内容は → [tokens §4.1](../tokens/README.md#41-アクセストークンの形式)、[§4.4](../tokens/README.md#44-introspection)。
 
 ### 4.10 発行する値の形式と長さ
@@ -255,7 +260,7 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 - ログの `path` にはクエリを含めない（`code` や `state` がログに出ないようにする）。
 - メトリクスは `komainu_http_requests_total`（`method`、`route`、`status`）、`komainu_http_request_duration_seconds`（`method`、`route`）、`komainu_token_requests_total`（`grant_type` は `authorization_code`、`client_credentials`、`refresh_token`、`jwt_bearer`、`other`。`result`）、`komainu_authorization_requests_total`（`result`）、`komainu_login_attempts_total`（`result` は `success`、`invalid_credentials`、`error`）、`komainu_cleanup_runs_total`（`result` は `success`、`failure`）、`komainu_cleanup_deleted_total`（`kind` は削除した対象の種類）である。ラベルは件数の少ない値だけにする。
 - フォームのボディは既定で 16 KiB までで、超えると `413` である。
-- クライアント IP は、接続元のアドレスを記録する。`X-Forwarded-For` は読まない（→ §6 の #3）。
+- クライアント IP は、既定では接続元のアドレスを記録する。信頼するプロキシを設定したときだけ、直前の接続元がそのプロキシなら、運用者が選んだ `X-Forwarded-For` か `Forwarded` を右から辿って決める（→ [§4.25](#425-信頼するプロキシとクライアント-ip)）。
 
 ### 4.14 監査
 
@@ -411,7 +416,7 @@ PKCE の検証に失敗しても、監査には残さない。ほかの `invalid
 
 #### リダイレクトの状態コード
 
-認可の流れのリダイレクトは、GET の後も POST の後もすべて `303 See Other` である。RFC 9700 §4.12 は `307` を禁じて `303` を勧め、FAPI 2.0 Security Profile §5.3.2.2-11 は状態コードでリダイレクトするとき `303` を勧める。対象は `GET /authorize` と `POST /authorize`（ログイン画面へ、クライアントへ、リダイレクト可能なエラー）、`GET /authorize/resume`（ログイン画面へ、クライアントへ）、`POST /login` の成功（`/authorize/resume` へ）、`POST /authorize/decision` と `POST /authorize/error-redirect`（クライアントへ、セッション切れならログインへ）である。`302`、`307`、`308` は使わない。`Location` と `Set-Cookie` は状態コードによらず同じである。`redirect`（`authorize.rs`）が常に `303` を返し、ハンドラーは状態コードを選ばない。
+認可の流れのリダイレクトは、GET の後も POST の後もすべて `303 See Other` である。RFC 9700 §4.12 は `307` を禁じて `303` を勧め、FAPI 2.0 Security Profile §5.3.2.2-11 は状態コードでリダイレクトするとき `303` を勧める。対象は `GET /authorize` と `POST /authorize`（ログイン画面へ、クライアントへ、リダイレクト可能なエラー）、`GET /authorize/resume`（ログイン画面へ、クライアントへ）、`POST /login` の成功（`/authorize/resume` へ）、`POST /authorize/decision` と `POST /authorize/error-redirect`（クライアントへ、セッション切れならログインへ）である。`302`、`307`、`308` は使わない。`Location` と `Set-Cookie` は状態コードによらず同じである。`redirect`（`authorize.rs`）が常に `303` を返し、ハンドラーは状態コードを選ばない。`GET /login` と `POST /logout` はリダイレクトしない（画面を返す）。すべてのクライアントに効き、FAPI モードのクライアントだけには限らない。ハンドラーは状態コードを選ばない（`302` や `307` を誤って返す余地をなくすため）。設定で `302` に戻す口は持たない。
 
 #### 認可応答の `iss`
 
@@ -475,6 +480,18 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 - 起動ログ `komainu started` の `listen` と `ops_listen` は、実際に待ち受けている `local_addr`（`:0` の設定でも実ポートが出る）になる。フィールド `inherited` は、渡されたソケットで待ち受けているかを示す。
 - server は SIGTERM と SIGINT での停止に `tokio::signal::unix` を無条件に使っていて、Unix 以外ではもともとビルドできない。ソケットの引き継ぎも `#[cfg(unix)]` で分けず、Unix 以外は対象にしない。
 - server のテスト（`crates/server/tests/`）は、起動を伴うものすべてで、親が 2 つの listener を bind したまま子に渡し（`command-fds` で fd 3 と fd 4 に渡し、`LISTEN_FDS=2`）、`komainu serve` に引き継がせる。テスト自身が起動する場合も、プロセス内で待ち受ける場合も、同じ listener を使う。起動しないテストが設定の値のためだけにアドレスを使うときも、衝突しないアドレスを使う。
+
+### 4.25 信頼するプロキシとクライアント IP
+
+komainu は TLS を終端せず、リバースプロキシの後ろに置く。既定では接続元のアドレスを監査の `client_ip` に記録する。信頼するプロキシの CIDR を設定したときだけ、直前の接続元がそのプロキシなら、選んだ 1 つのヘッダー（`X-Forwarded-For` か `Forwarded`）を右から辿ってクライアント IP を決める。同じ設定で、TLS を終端するプロキシから RFC 9440 の `Client-Cert` と `Client-Cert-Chain` を受け取る（mTLS）。設定、辿り方、証明書の受け取りの規則、運用者の責任は [proxy.md](proxy.md#振る舞いの決定) にある。
+
+### 4.26 署名付きリクエスト（JAR、RFC 9101）
+
+`POST /par` で、署名付きのリクエストオブジェクト（`request`）を検証して、クレームから認可要求を組み立てる。`/authorize` に直接来た `request` は `request_not_supported` で拒み、外部 URL の `request_uri` は受けない。クライアント属性とサーバー全体の設定で必須にできる。検証の順序とエラー、鍵の扱い、必須化は [jar.md](jar.md#振る舞いの決定) にある。
+
+### 4.27 署名した認可応答（JARM）
+
+`response_mode=jwt`（`query.jwt`）の認可応答を、AS の署名鍵で署名した JWT にして、`response` パラメータ 1 つで返す。クライアントの `response_modes` で必須にでき、署名できない設定は登録時に拒む。`response_mode` の検証、届け方の決定、署名の失敗の扱いは [jarm.md](jarm.md#振る舞いの決定) にある。
 
 ## 5. 設計判断の記録
 
@@ -671,6 +688,18 @@ RAR の判断（`type` ごとの検証の port、絞り込みの `contains`、`j
 - 却下した案: なし。
 - 出どころ: #213、PR #216
 
+### 信頼するプロキシの判断の記録
+
+信頼するプロキシとクライアント IP の判断（ヘッダーを 1 つ選ぶ、右から辿る、解析を `komainu-resource-server` に置く、証明書の受け取りのオプトインと信頼の範囲、連鎖の検証を komainu が行う、RFC 9440 の形式だけを受け取る、`sfv` による読み取り）は [proxy.md](proxy.md#設計判断の記録) にある。
+
+### JAR の判断の記録
+
+JAR の判断（`/par` だけで受ける、鍵の取得を application のサービスに置く、作業単位を開かずに取得して読み直す、クレームだけを使う、属性を自動で外さない、属性の変更の窓）は [jar.md](jar.md#設計判断の記録) にある。
+
+### JARM の判断の記録
+
+JARM の判断（エラーも署名して届け方を早く決める、署名の可否を登録時と要求時の両方で見る、署名をコミットの前に行う、届け方を保存する、既定のアルゴリズムを入口ごとに分ける、`iss` を JWT の中だけに置く）は [jarm.md](jarm.md#設計判断の記録) にある。
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
@@ -680,14 +709,21 @@ RAR の判断（`type` ごとの検証の port、絞り込みの `contains`、`j
 | CSRF の Cookie が 1 つなので、同じブラウザで認可を並行して始めると先のタブが失敗する | #95 |
 | パスワードの変更で、既存のログインセッションと Grant を失効しない。ログアウト時の失効と、リフレッシュトークンとログインセッションの連動（RFC 10017 §6.3.2.3 の SHOULD）も今はなく、一緒に扱う | #2 |
 | 認可エンドポイントの `StoreError` を、リダイレクトの `server_error` ではなく `500` のエラー画面にしている | #96 |
-| `X-Forwarded-For` を読まず、クライアント IP に接続元を記録する。信頼するプロキシの設定が要る | #3 |
 | `ddd-toolkit` の次の破壊的変更の版が出たときの追従方針を決める（今は crates.io の 0.5） | #139 |
 | 外部 IdP へのリダイレクト型の認証を、認証 port でどう扱うかを決める | #140 |
 | 管理用の REST API と画面を用意するかを決める | #141 |
 | PKCE の検証に失敗したことを監査に残すかを決める | #97 |
 | OIDC 対応のとき、`nonce` を使う機密クライアントの PKCE を免除するかを決める（今はすべてのクライアントに PKCE を求める） | #142 |
 | 公開クライアントと機密クライアントで別のリフレッシュトークンの方針を持たせるかを決める（RFC 10017 §6.3.2.3 の MAY。ローテーションの有無は送信者制約で分かれたが、TTL と最大寿命は全クライアント共通） | #143 |
-| JAR（RFC 9101 の `request`）に対応する。今は `/par` で拒否し、`/authorize` では無視する（FAPI 2.0 Message Signing の一部） | #41 |
 | `authorization_details` の `type` ごとの中身の検査を、設定で有効にできるようにする。今は共通フィールドだけを検査し、`type` ごとの検査は `AuthorizationDetailsPolicy` の実装だけが行う（RFC 9396 §5） | #172 |
 | `/par` の検証の失敗を監査に残すかを決める。今は成功と、クライアント認証の失敗、PKCE の challenge の再利用だけを残す | #219 |
 | 管理者が CLI で DCR・CIMD のクライアントに設定した `require_pushed_authorization_requests` が、クライアント自身の更新や文書の再取得で書き戻される。管理者の設定を維持するかを決める | #220 |
+| `/authorize` の `request`（値渡しの JAR）を受けるかを決める。今は `request_not_supported` で拒み、署名付きのリクエストオブジェクトは `/par` だけで受ける（RFC 9101 §5。[jar.md](jar.md#やらないこと)） | 起票予定: C-core-1 |
+| 外部 URL の `request_uri`（参照渡しの JAR）を受けるかを決める。取得と SSRF 対策が要る。今は `/par` が出した URN だけを受ける（RFC 9101 §5.2。[jar.md](jar.md#やらないこと)） | 起票予定: C-core-2 |
+| JWE で暗号化したリクエストオブジェクトと `request_object_encryption_*` のメタデータに対応するかを決める（RFC 9101 §6.1。[jar.md](jar.md#やらないこと)） | 起票予定: C-core-3 |
+| クライアントメタデータ `request_object_signing_alg` で、クライアントごとにリクエストオブジェクトの `alg` を指定できるようにするかを決める（[jar.md](jar.md#やらないこと)） | 起票予定: C-core-4 |
+| 暗号化した認可応答（JARM §2.2 の Nested JWT）と `authorization_encrypted_response_*` に対応するかを決める（[jarm.md](jarm.md#やらないこと)） | 起票予定: C-core-5 |
+| サーバー全体で JARM を必須にする設定を足すかを決める。今はクライアントの `response_modes` だけで必須にする（[jarm.md](jarm.md#やらないこと)） | 起票予定: C-core-6 |
+| ログの span（`http_request`）と `request finished` に `client_ip` を足すかを決める（[proxy.md](proxy.md#やらないこと)） | 起票予定: C-core-7 |
+| Credential Issuer のルートでクライアント IP を決めて使うかを決める。今はそのルートはクライアント IP を決めるミドルウェアを通らない（[proxy.md](proxy.md#やらないこと)） | 起票予定: C-core-8 |
+| `Komainu` や `AppState` から、`HttpConfig`、`TrustedProxies`、クライアント IP の判定の結果を取り出す公開 API を用意するかを決める（[proxy.md](proxy.md#やらないこと)） | 起票予定: C-core-9 |
