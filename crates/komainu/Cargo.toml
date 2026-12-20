@@ -23,6 +23,8 @@ vci = [
     "dep:komainu-resource-server",
     "komainu-vc-postgres?/vci",
 ]
+# Passes through `komainu-resource-server/http-signatures` (RFC 9421), so it has the same name.
+http-signatures = ["dep:komainu-resource-server", "komainu-resource-server/http-signatures"]
 mdoc = ["vci", "komainu-vci/mdoc", "dep:komainu-mdoc", "dep:komainu-cose"]
 status-list = [
     "vci",
@@ -90,6 +92,10 @@ required-features = ["http", "postgres", "std", "reqwest", "vci", "mdoc", "statu
 [[test]]
 name = "vci_minimal"
 required-features = ["vci"]
+
+[[test]]
+name = "http_signatures_minimal"
+required-features = ["http-signatures"]
 
 [[test]]
 name = "credential_keys"

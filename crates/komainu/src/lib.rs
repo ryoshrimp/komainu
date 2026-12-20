@@ -13,6 +13,7 @@
 //! | `http` (default) | [`http`]: the axum router and the screens; [`Komainu::router`]; [`resource_server`]: Bearer token helpers and protected resource metadata (without the `jwt` and `introspection` verifiers) |
 //! | `reqwest` (default) | [`adapter_reqwest`]: SSRF-safe fetchers of `jwks_uri`, client ID metadata documents and Status List Tokens; the builder's default fetchers |
 //! | `vci` | `vci` (`komainu-vci`: Credential Issuer metadata, Nonce Endpoint, Credential Endpoint for SD-JWT VC, the Deferred Credential and Notification Endpoints, and the Credential Offer with its QR code), `vc_http` (`komainu-vc-http`: their axum routers), `sd_jwt` (`komainu-sd-jwt`) and [`resource_server`] |
+//! | `http-signatures` | [`resource_server`]`::http_signatures` (`komainu-resource-server`'s `http-signatures`): HTTP Message Signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)) for the API of the same process, with `HttpSignatureLayer`. It pulls in `reqwest` for `JwksUriClientKeys`, even without the feature `reqwest` |
 //! | `status-list` | `status_list`: `komainu-status-list` (Token Status List, draft-ietf-oauth-status-list-21), and `CredentialEndpointBuilder::status_list` of `vci` |
 //! | `mdoc` | `mso_mdoc` Credentials (ISO/IEC 18013-5 mdoc): `mdoc` (`komainu-mdoc`) and `cose` (`komainu-cose`), with `vci`; `StoreCredentialSigner::mdoc` |
 //! | `test-util` | [`jose`]`::x509::test_util`: a throwaway CA for tests and examples |
@@ -98,8 +99,11 @@ pub use komainu_adapter_reqwest as adapter_reqwest;
 #[cfg_attr(docsrs, doc(cfg(feature = "http")))]
 pub use komainu_http as http;
 
-#[cfg(any(feature = "http", feature = "vci"))]
-#[cfg_attr(docsrs, doc(cfg(any(feature = "http", feature = "vci"))))]
+#[cfg(any(feature = "http", feature = "vci", feature = "http-signatures"))]
+#[cfg_attr(
+    docsrs,
+    doc(cfg(any(feature = "http", feature = "vci", feature = "http-signatures")))
+)]
 pub use komainu_resource_server as resource_server;
 
 #[cfg(feature = "vci")]

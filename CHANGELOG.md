@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu` has a feature `http-signatures` (off by default). It enables
+  `komainu::resource_server::http_signatures` (RFC 9421 HTTP Message Signatures,
+  `HttpSignatureLayer`) without the features `http` or `vci`. It pulls in `reqwest` for
+  `JwksUriClientKeys`, even if the feature `reqwest` is off.
 - `komainu_resource_server::proxy` (feature `mtls`): `TrustedNetworks` (the trusted address
   ranges), and `client_certificate`, `client_certificate_chain` and `remove_client_certificate`
   (RFC 9440 `Client-Cert` and `Client-Cert-Chain`). `komainu-http` and `MtlsConfig` use them, so

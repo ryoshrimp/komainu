@@ -2,13 +2,14 @@
 
 Support for resource servers that accept komainu access tokens: Bearer token (RFC 6750) helpers (extracting the token from a request and building the `WWW-Authenticate` challenge responses), the RFC 9728 protected resource metadata of the resource server, and verification of the tokens by RFC 9068 JWT validation or RFC 7662 token introspection.
 
-The verification method is chosen with a Cargo feature. Neither is enabled by default, so the dependencies of a method (`reqwest`, and `komainu-jose` for `jwt` and `introspection-jwt`) are only built when you ask for it.
+The verification method is chosen with a Cargo feature. Neither is enabled by default, so the dependencies of a method (`reqwest`, and `komainu-jose` for `jwt`, `introspection-jwt`, `dpop` and `http-signatures`) are only built when you ask for it.
 
 | Feature | What it enables |
 |---|---|
 | `jwt` | The module `jwt` with `jwt::JwtVerifier`, the local validation of RFC 9068 JWT access tokens with the public keys of the authorization server |
 | `introspection` | The module `introspection` with `introspection::IntrospectionVerifier`, which asks the introspection endpoint ([RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)) about every token |
 | `introspection-jwt` | Everything in `introspection`, plus `introspection::SignedResponse`: `IntrospectionVerifierBuilder::signed_response` asks the introspection endpoint for a signed JWT answer ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)) and verifies it, as FAPI 2.0 Message Signing §5.5.2 asks. It adds the dependency `komainu-jose`, so `introspection` alone stays without it. TLS is still needed, and a request may get a 500 for a short time while the keys are being fetched after a key change |
+| `dpop` | `BearerConfig::with_dpop` with `DpopConfig`: access tokens that are bound to a DPoP proof ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)). The layer checks the `DPoP` header against the `cnf.jkt` of the token. It adds `komainu-jose`, but no `reqwest`, and works with every verifier |
 | `mtls` | `BearerConfig::with_mtls` with `MtlsConfig` and `MtlsMode`: access tokens that are bound to a client certificate ([RFC 8705](https://www.rfc-editor.org/rfc/rfc8705) §3). The layer compares the certificate that a trusted proxy forwards in `Client-Cert` ([RFC 9440](https://www.rfc-editor.org/rfc/rfc9440)) with the `cnf.x5t#S256` of the token. It adds no heavy dependency (no `komainu-jose`, no `reqwest`) and works with every verifier. The module `proxy` holds the parsing of trusted ranges and of `Client-Cert` and `Client-Cert-Chain` |
 | `http-signatures` | The module `http_signatures`: HTTP Message Signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)) with `ecdsa-p256-sha256` and the `Content-Digest` field ([RFC 9530](https://www.rfc-editor.org/rfc/rfc9530)). `HttpSignatureLayer` verifies the signature of a request and signs the response, and `RequestPolicy::fapi2()` and `ResponseSigner::fapi2` follow the FAPI 2.0 Http Signatures draft |
 

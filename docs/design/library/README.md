@@ -19,7 +19,7 @@ komainu を crates.io に公開し、利用者が自分のバイナリ crate で
 
 ### やっていること
 
-- facade crate `komainu` が、feature で引き込む公開 crate をすべて、`komainu-` を除き `-` を `_` にした名前で直下に再エクスポートする。`domain`、`application`、`jose`（常に）、`adapter_std`（feature `std`）、`adapter_postgres`（`postgres`）、`adapter_reqwest`（`reqwest`）、`http`（`http`）、`resource_server`（`http` か `vci`）、`vci`、`vc_http`、`sd_jwt`（`vci`）、`vc_postgres`（`postgres` と `vci` の両方）、`mdoc`、`cose`（`mdoc`）、`status_list`（`status-list`）である。例外は `vc_postgres` だけで、`postgres` か `vci` の片方では型を持たないので、両方が有効なときだけ再エクスポートする
+- facade crate `komainu` が、feature で引き込む公開 crate をすべて、`komainu-` を除き `-` を `_` にした名前で直下に再エクスポートする。`domain`、`application`、`jose`（常に）、`adapter_std`（feature `std`）、`adapter_postgres`（`postgres`）、`adapter_reqwest`（`reqwest`）、`http`（`http`）、`resource_server`（`http`、`vci`、`http-signatures` のどれか）、`vci`、`vc_http`、`sd_jwt`（`vci`）、`vc_postgres`（`postgres` と `vci` の両方）、`mdoc`、`cose`（`mdoc`）、`status_list`（`status-list`）である。例外は `vc_postgres` だけで、`postgres` か `vci` の片方では型を持たないので、両方が有効なときだけ再エクスポートする
 - `KomainuBuilder` で部品を一か所に集め、既定の部品（システム時計、OS の乱数、Argon2id、内蔵の認証、既定の画面、reqwest の取得器）を補う。`komainu-server` も同じ経路で組み立てる
 - 画面を `ScreenRenderer` で差し替えられる。HTML 文字列だけを返させ、フォームの宛先・隠しフィールド・CSRF トークンは komainu が決めて渡す
 - `ContentSecurityPolicy` で HTML 応答の CSP を設定できる。`frame-ancestors 'none'` は必ず付く
@@ -95,13 +95,32 @@ feature は次のとおりである。既定ではすべてが有効である。
 | `reqwest` | `komainu-adapter-reqwest`（SSRF を防ぐ JWKS と Client ID Metadata Document の取得器） | 取得器を渡さない限り、Client ID Metadata Document は有効にできない |
 | `http` | `komainu-http`、`axum`、`komainu-resource-server`（`dpop`） | `Router` と画面が付かない。応用設定を必ず渡す |
 | `vci` | `komainu-vci`（`qr`）、`komainu-vc-http`、`komainu-sd-jwt`、`komainu-resource-server`。`postgres` も有効なら `komainu-vc-postgres` の `vci` | Credential Issuer の部品が付かない |
+| `http-signatures` | `komainu-resource-server` の `http-signatures`（HTTP メッセージ署名、RFC 9421。`komainu::resource_server::http_signatures`）。`reqwest`（`JwksUriClientKeys` が使う）は facade の `reqwest` が無効でも入る | HTTP メッセージ署名が付かない |
 | `mdoc` | `vci`、`komainu-mdoc`、`komainu-cose`（`mso_mdoc` の発行） | `mso_mdoc` の Credential を発行できない |
 | `status-list` | `vci`、`komainu-status-list`（`komainu-vci`、`komainu-vc-http`、`komainu-vc-postgres` の `status-list` も） | Token Status List が付かない |
 | `test-util` | `komainu-jose/test-util`（テスト用の CA） | テスト用の CA が付かない |
 
-`vci`、`mdoc`、`status-list`、`test-util` は既定では無効である。`default-features = false` にすると、sqlx、axum、askama を引かない構成になる。`--no-default-features --features vci` では、`komainu::resource_server::BearerLayer` を組み立てて `komainu::vc_http::credential_router` に渡せる。
+`vci`、`http-signatures`、`mdoc`、`status-list`、`test-util` は既定では無効である。`default-features = false` にすると、sqlx、axum、askama を引かない構成になる。`--no-default-features --features vci` では、`komainu::resource_server::BearerLayer` を組み立てて `komainu::vc_http::credential_router` に渡せる。
 
 crate の名前は、実装の技術名（`adapter-postgres`、`adapter-std`、`adapter-reqwest`、`vc-postgres`、`vc-http`）で揃える。adapter を引き込む feature の名前は、対応する adapter の技術名と同じである。adapter でない crate を引き込む feature の名前は、その crate 名から `komainu-` を除いたものである（`mdoc`、`status-list`）。
+
+`komainu-resource-server` の feature は次のとおりである。既定の feature はなく、選んだ方法の依存だけが入る。
+
+| feature | 有効にするもの | 依存 |
+|---|---|---|
+| `jwt` | `jwt::JwtVerifier`（RFC 9068 の JWT のローカル検証） | `komainu-jose`、`reqwest` |
+| `introspection` | `introspection::IntrospectionVerifier`（RFC 7662） | `reqwest` |
+| `introspection-jwt` | `introspection` に加え、署名付きの応答（RFC 9701）の検証 | `introspection`、`komainu-jose` |
+| `dpop` | `BearerConfig::with_dpop`（RFC 9449） | `komainu-jose`（`reqwest` は入らない） |
+| `mtls` | `BearerConfig::with_mtls` と `proxy`（RFC 8705、RFC 9440） | `base64`、`ipnet`、`sfv`、`sha2`（`komainu-jose` と `reqwest` は入らない） |
+| `http-signatures` | `http_signatures`（RFC 9421、RFC 9530） | `komainu-jose`、`reqwest`、`sfv`、`sha2` |
+
+規則は次の 4 つである。
+
+1. 1 つの feature は 1 つの仕組みを有効にし、その仕組みの名前を付ける。crate を引き込む feature の命名の規則（`mdoc`、`status-list`）は、この crate には当たらない。
+2. 既定の feature は置かない。どの検証方法を使うかは利用者が選び、選んだ方法の依存だけが入る。
+3. ある feature の API を広げる feature は、元の名前を頭に付け、元の feature を有効にする（`introspection-jwt` は `introspection` を有効にする）。
+4. `cfg` の付いていない項目の rustdoc から、`cfg` の付いた項目へのリンクを張らない（同じ `cfg` の中のリンクはよい）。コードの書体で書き、feature の名前を添える。リンクが切れて、feature ごとの `cargo doc` が警告を出すためである。CI の `lint` が、feature なし、6 つの単独、全部の 8 通りで `cargo doc` と clippy を走らせて確かめる。
 
 `postgres` は `vci` が無効でも `komainu-vc-postgres` を引き込む（`vci` も `status-list` もない `komainu-vc-postgres` は型を持たない）。cargo の feature は「両方が有効なとき」という条件を書けないためで、`sqlx` は `komainu-adapter-postgres` がすでに引くので依存は増えない。
 
@@ -222,6 +241,7 @@ crate の名前は、実装の技術名（`adapter-postgres`、`adapter-std`、`
 | `komainu-vc-postgres`（全 feature） | `komainu-vci`、`komainu-status-list`、`komainu-jose`、`komainu-sd-jwt`、`komainu-cose` | `axum`、`reqwest` |
 | `komainu-vc-http`（全 feature） | `komainu-vci`、`komainu-resource-server`、`komainu-status-list`、`komainu-jose`、`komainu-sd-jwt`、`komainu-cose` | `sqlx`、`reqwest` |
 | `komainu-application` | `komainu-domain`、`komainu-jose` | なし |
+| `komainu-resource-server`（全 feature） | `komainu-jose` | なし（feature なしは `reqwest` と `komainu-jose`、`introspection` は `komainu-jose`、`dpop` は `reqwest`、`mtls` は `reqwest` と `komainu-jose` も禁止） |
 
 ### 4.8 crate の境界での型の写し替え
 
@@ -270,6 +290,7 @@ crate をまたぐ型の写し替えは次の箇所にある。
 
 - 決めたこと: adapter でない crate を引き込む feature の名前は、その crate 名から `komainu-` を除いたものにする（`mdoc`、`status-list`）。`mso-mdoc` はどの crate にもない名前なので `mdoc` に改めた。
 - 理由: feature 名から引き込まれる crate が分かり、「adapter の feature 名と crate 名は実装の技術名にする」の規則と合わせて、feature 名が crate 名から決まる。
+- 例外: 再エクスポートする crate の feature を素通しする feature は、その feature と同じ名前にする（`http-signatures` は `komainu-resource-server` の `http-signatures` をそのまま有効にする。`status-list` と同じ形の名前だが、対応する crate はない）。
 - 却下した案: 仕様の用語で名前を付ける（`mso-mdoc`。crate 名と対応しない）。
 - 出どころ: #213
 
