@@ -1,4 +1,4 @@
-//! Shared helpers: a PostgreSQL container and record fixtures.
+//! Shared helpers: an empty database on the shared PostgreSQL and record fixtures.
 #![allow(dead_code)]
 
 use komainu_domain::AuthorizationDetails;
@@ -6,28 +6,21 @@ use std::collections::BTreeSet;
 
 use komainu_adapter_postgres::{PgStoreConfig, PgUnitOfWorkFactory, connect, migrate};
 use komainu_domain::*;
+use komainu_test_support::TestDatabase;
 use sqlx::PgPool;
-use testcontainers_modules::postgres::Postgres;
-use testcontainers_modules::testcontainers::runners::AsyncRunner;
-use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
 use time::OffsetDateTime;
 
 pub struct TestDb {
     pub pool: PgPool,
     pub factory: PgUnitOfWorkFactory,
     pub url: String,
-    _container: ContainerAsync<Postgres>,
+    _database: TestDatabase,
 }
 
-/// Starts `postgres:16-alpine` without running migrations.
+/// Creates an empty database without running migrations.
 pub async fn start_raw() -> TestDb {
-    let container = Postgres::default()
-        .with_tag("16-alpine")
-        .start()
-        .await
-        .expect("start postgres container");
-    let port = container.get_host_port_ipv4(5432).await.expect("port");
-    let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+    let database = komainu_test_support::database().await;
+    let url = database.url().to_owned();
     let pool = connect(&PgStoreConfig::new(Secret::new(url.clone())))
         .await
         .expect("connect");
@@ -35,11 +28,11 @@ pub async fn start_raw() -> TestDb {
         factory: PgUnitOfWorkFactory::new(pool.clone()),
         pool,
         url,
-        _container: container,
+        _database: database,
     }
 }
 
-/// Starts a container and applies the migrations.
+/// Creates an empty database and applies the migrations.
 pub async fn start() -> TestDb {
     let db = start_raw().await;
     migrate(&db.pool).await.expect("migrate");

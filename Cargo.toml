@@ -19,6 +19,7 @@ members = [
     "crates/vc-http",
     "crates/komainu",
     "crates/server",
+    "crates/test-support",
 ]
 exclude = ["crates/jose/fuzz", "crates/cose/fuzz", "crates/mdoc/fuzz"]
 
@@ -47,6 +48,8 @@ komainu-vci = { path = "crates/vci", version = "0.1.0-alpha.5" }
 komainu-vc-postgres = { path = "crates/vc-postgres", version = "0.1.0-alpha.5" }
 komainu-vc-http = { path = "crates/vc-http", version = "0.1.0-alpha.5" }
 komainu = { path = "crates/komainu", version = "0.1.0-alpha.5" }
+# Not published: no `version`, so `cargo publish` can strip it from dev-dependencies.
+komainu-test-support = { path = "crates/test-support" }
 
 # DDD building blocks (only komainu-domain and komainu-jose depend on it)
 ddd-toolkit = { version = "0.5", default-features = false }
@@ -115,7 +118,7 @@ thiserror = "2"
 anyhow = "1"
 
 # Test-only
-testcontainers-modules = { version = "0.15", features = ["postgres"] }
+testcontainers = { version = "0.27", features = ["reusable-containers"] }
 assert_cmd = "2"
 proptest = "1"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto", "use_pem"] }

@@ -692,7 +692,13 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --features pg-tests -- -D warnings
 cargo test --workspace
-cargo test --workspace --features pg-tests   # needs Docker (PostgreSQL via testcontainers)
+cargo test --workspace --features pg-tests   # needs Docker (a shared PostgreSQL container)
+```
+
+The database tests share one PostgreSQL container (`komainu-test-postgres-16-v1`, started by the private `komainu-test-support` crate) and create an empty database per test. The container is left running after the tests so that later runs reuse it. Remove it when you no longer need it:
+
+```sh
+docker rm -f -v komainu-test-postgres-16-v1
 ```
 
 If you have [cargo-nextest](https://nexte.st) installed, `cargo nextest run --workspace` runs the same tests faster; nextest skips doctests, so also run `cargo test --doc --workspace`.
