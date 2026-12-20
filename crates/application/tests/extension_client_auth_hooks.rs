@@ -346,6 +346,12 @@ fn metadata_members_are_exposed_and_collisions_are_refused() {
     };
     assert!(!invalid(vec![Meta("a", member("x_member"))]));
     assert!(invalid(vec![Meta("a", member("issuer"))]));
+    for name in [
+        "introspection_encryption_alg_values_supported",
+        "introspection_encryption_enc_values_supported",
+    ] {
+        assert!(invalid(vec![Meta("a", member(name))]), "{name}");
+    }
     assert!(invalid(vec![Meta(
         "a",
         member(RESERVED_METADATA_MEMBERS[0])

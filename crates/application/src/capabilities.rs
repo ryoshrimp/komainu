@@ -33,6 +33,8 @@ pub const RESERVED_METADATA_MEMBERS: &[&str] = &[
     "introspection_endpoint_auth_methods_supported",
     "introspection_endpoint_auth_signing_alg_values_supported",
     "introspection_signing_alg_values_supported",
+    "introspection_encryption_alg_values_supported",
+    "introspection_encryption_enc_values_supported",
     "authorization_signing_alg_values_supported",
     "code_challenge_methods_supported",
     "authorization_response_iss_parameter_supported",

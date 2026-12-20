@@ -196,6 +196,11 @@ a breaking change bumps the minor version.
     `require_signed_request_object` is the same, `response_modes` is the same,
     `authorization_signed_response_alg` is `signed_response_alg`.
 
+- Breaking: `RESERVED_METADATA_MEMBERS` has two more names,
+  `introspection_encryption_alg_values_supported` and
+  `introspection_encryption_enc_values_supported`, which komainu already served. An
+  `ExtensionClientAuth` whose `metadata` returns one of them now fails `build` with
+  `metadata member collides`.
 - `ProtectedResourceMetadataError` has a new variant, `InvalidJwksUri`. The enum is
   `#[non_exhaustive]`.
 - `/authorize` reads `response_mode` (also from `/par` and from a Request Object). A value other

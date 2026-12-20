@@ -483,10 +483,7 @@ pub enum MetadataConfigError {
 
 #[cfg(test)]
 mod reserved_members {
-    use komainu_application::{
-        ApplicationConfig, ConfiguredAuthorizationDetailsPolicy, RESERVED_METADATA_MEMBERS,
-        ServerCapabilities,
-    };
+    use komainu_application::RESERVED_METADATA_MEMBERS;
 
     use super::*;
 
@@ -494,53 +491,61 @@ mod reserved_members {
     /// extensions') is reserved against `ExtensionClientAuth::metadata`.
     #[test]
     fn every_serialized_member_is_reserved() {
-        let app = ApplicationConfig::new("https://auth.example.com");
-        let caps = ServerCapabilities::new(
-            &app,
-            &ConfiguredAuthorizationDetailsPolicy::new(app.authorization_details_types.clone()),
-        );
-        let config = HttpConfig::new("https://auth.example.com").unwrap();
-        let mut m = AuthorizationServerMetadata::new(&config, &caps);
         let text = || "x".to_owned();
-        m.client_id_metadata_document_supported = true;
-        m.jwks_uri = Some(text());
-        m.registration_endpoint = Some(text());
-        m.pre_authorized_grant_anonymous_access_supported = Some(true);
-        m.service_documentation = Some(text());
-        m.op_policy_uri = Some(text());
-        m.op_tos_uri = Some(text());
-        m.response_types_supported = vec!["x"];
-        m.response_modes_supported = vec!["x"];
-        m.grant_types_supported = vec![text()];
-        m.token_endpoint_auth_methods_supported = vec![text()];
-        m.revocation_endpoint_auth_methods_supported = vec![text()];
-        m.introspection_endpoint_auth_methods_supported = vec![text()];
-        m.token_endpoint_auth_signing_alg_values_supported = vec![text()];
-        m.revocation_endpoint_auth_signing_alg_values_supported = vec![text()];
-        m.introspection_endpoint_auth_signing_alg_values_supported = vec![text()];
-        m.introspection_signing_alg_values_supported = vec!["x"];
-        m.authorization_signing_alg_values_supported = vec!["x"];
-        m.code_challenge_methods_supported = vec!["x"];
-        m.dpop_signing_alg_values_supported = vec!["x"];
-        m.tls_client_certificate_bound_access_tokens = true;
-        m.mtls_endpoint_aliases = Some(MtlsEndpointAliases {
+        // No `..`: a new field must be filled here, so that it is checked too.
+        let m = AuthorizationServerMetadata {
+            issuer: text(),
+            jwks_uri: Some(text()),
+            registration_endpoint: Some(text()),
+            authorization_endpoint: text(),
             token_endpoint: text(),
             revocation_endpoint: text(),
             introspection_endpoint: text(),
             pushed_authorization_request_endpoint: text(),
-        });
-        m.request_object_signing_alg_values_supported = vec!["x"];
-        m.scopes_supported = vec![text()];
-        m.authorization_details_types_supported = vec![text()];
-        m.ui_locales_supported = vec![text()];
+            require_pushed_authorization_requests: true,
+            require_signed_request_object: true,
+            response_types_supported: vec!["x"],
+            response_modes_supported: vec!["x"],
+            grant_types_supported: vec![text()],
+            token_endpoint_auth_methods_supported: vec![text()],
+            revocation_endpoint_auth_methods_supported: vec![text()],
+            token_endpoint_auth_signing_alg_values_supported: vec![text()],
+            revocation_endpoint_auth_signing_alg_values_supported: vec![text()],
+            introspection_endpoint_auth_methods_supported: vec![text()],
+            introspection_endpoint_auth_signing_alg_values_supported: vec![text()],
+            introspection_signing_alg_values_supported: vec!["x"],
+            introspection_encryption_alg_values_supported: vec!["x"],
+            introspection_encryption_enc_values_supported: vec!["x"],
+            authorization_signing_alg_values_supported: vec!["x"],
+            code_challenge_methods_supported: vec!["x"],
+            authorization_response_iss_parameter_supported: true,
+            dpop_signing_alg_values_supported: vec!["x"],
+            tls_client_certificate_bound_access_tokens: true,
+            mtls_endpoint_aliases: Some(MtlsEndpointAliases {
+                token_endpoint: text(),
+                revocation_endpoint: text(),
+                introspection_endpoint: text(),
+                pushed_authorization_request_endpoint: text(),
+            }),
+            request_object_signing_alg_values_supported: vec!["x"],
+            scopes_supported: vec![text()],
+            authorization_details_types_supported: vec![text()],
+            client_id_metadata_document_supported: true,
+            pre_authorized_grant_anonymous_access_supported: Some(true),
+            service_documentation: Some(text()),
+            ui_locales_supported: vec![text()],
+            op_policy_uri: Some(text()),
+            op_tos_uri: Some(text()),
+            extensions: serde_json::Map::new(),
+        };
         let value = serde_json::to_value(&m).unwrap();
         let members = value.as_object().unwrap();
-        assert!(members.len() > 25);
-        for name in members.keys() {
-            assert!(
-                RESERVED_METADATA_MEMBERS.contains(&name.as_str()),
-                "{name} is not in RESERVED_METADATA_MEMBERS"
-            );
-        }
+        // `signed_metadata` is added only when the response is built.
+        let mut serialized: std::collections::BTreeSet<&str> =
+            members.keys().map(String::as_str).collect();
+        serialized.insert("signed_metadata");
+        let reserved: std::collections::BTreeSet<&str> =
+            RESERVED_METADATA_MEMBERS.iter().copied().collect();
+        assert_eq!(serialized, reserved);
     }
 }
