@@ -18,7 +18,7 @@ komainu は Rust で書く OAuth 2.0 認可サーバーである。RFC 6749 の�
 ### やっていること
 
 - 認可エンドポイント（`response_type=code` のみ）とトークンエンドポイント（`authorization_code`、`client_credentials`、`refresh_token`）
-- クライアント認証 `client_secret_basic`（必須）と `client_secret_post`（クライアントごとに選ぶ）。`private_key_jwt` は後から足した拡張である（→ [clients §4.11 JWT アサーション](../clients/README.md#411-jwt-アサーション)）
+- クライアント認証 `client_secret_basic`（必須）と `client_secret_post`（クライアントごとに選ぶ）。`private_key_jwt` と mTLS（`tls_client_auth`、`self_signed_tls_client_auth`）は後から足した拡張である（→ [clients §4.11 JWT アサーション](../clients/README.md#411-jwt-アサーション)、[mTLS クライアント認証](../clients/mtls.md)）
 - リソースオーナーの認証を port で抽象化し、既定実装として内蔵のユーザーストア（ID とパスワード）、ログイン画面、ログインセッションを持つ
 - 同意画面と、同意の記憶（機密クライアントだけ）、クライアントごとの同意省略（`skip_consent`）
 - 送信者制約のないリフレッシュトークンのローテーションと、再利用の検知による Grant 単位の失効（送信者制約のあるものはローテーションしない）
@@ -155,7 +155,7 @@ flowchart TD
 
 ### 4.6 認可コードの引換え
 
-認可コードは 43 文字で、有効期間は 60 秒である（`oauth.authorization_code_ttl_secs`）。引換えは 1 つのトランザクションで、クライアント認証、コードの行ロック（`SELECT ... FOR UPDATE`）、検証、Grant・アクセストークン・リフレッシュトークンの作成、コードの引換え済みへの更新、監査、コミットまでを行う。同じコードを 10 個並行して引き換えても成功は 1 つで、残りは `invalid_grant` になる。
+認可コードは 43 文字で、有効期間は 60 秒である（`oauth.authorization_code_ttl_secs`。FAPI モードのクライアントは、設定が 60 秒より長くても 60 秒に切る。[fapi2.md](../clients/fapi2.md#制約の一覧)）。引換えは 1 つのトランザクションで、クライアント認証、コードの行ロック（`SELECT ... FOR UPDATE`）、検証、Grant・アクセストークン・リフレッシュトークンの作成、コードの引換え済みへの更新、監査、コミットまでを行う。同じコードを 10 個並行して引き換えても成功は 1 つで、残りは `invalid_grant` になる。
 
 - 引換え済みのコードをもう一度使うと、そのコードから発行した Grant を失効し（理由 `code_replay`）、その状態をコミットしてから `400 invalid_grant` を返す。失効はトークンの行を書き換えず、Grant の状態を検証のたびに見ることで効かせる。
 - クライアントの不一致、期限切れ、`redirect_uri` の不一致、PKCE の不一致のときは、`invalid_grant` を返すだけで、コードの状態を変えない（再利用の検知だけが状態を変える）。検査の順は、再利用、クライアントの不一致、期限切れ、`redirect_uri`、PKCE である。
@@ -191,7 +191,7 @@ Pragma: no-cache
 リフレッシュトークンの決定は次のとおりである。
 
 - 送信者制約のあるリフレッシュトークン（認証方式が `none` でないクライアントのもの、`dpop_jkt`、`x5t_s256` か `instance_jkt` のあるもの）はローテーションしない。`x5t_s256` は証明書に結び付いた公開クライアントのトークンで、機密クライアントのものは直接は結び付かない（[設計書 §5.3](../changes/mtls-bound-tokens/README.md#53-発行と検証komainu-application)）。応答に `refresh_token` を含めず、トークンは発行時の期限（発行時刻 + `oauth.refresh_token_ttl_secs`、既定 30 日。最大寿命があればその早いほう）まで何度でも使える。使っても期限は延びない。それ以外（結び付けのない公開クライアント）は使うたびに新しいトークンを発行し、古いものを使用済みにする。新しいトークンも発行から `refresh_token_ttl_secs` 生きる。
-- 送信者制約があるかどうかは、クライアントの認証方式（要求の時点のクライアントで見る）と、トークンの記録の鍵の紐付け（`dpop_jkt`、`x5t_s256`、`instance_jkt`）で決める。認証方式が `none` でないものには、`client_secret_*`、`private_key_jwt`、Wallet Attestation、第三者の `ExtensionClientAuth`（インスタンス鍵を返さないものも）が入る。クライアント認証そのものがトークンを結び付けるとみなす。紐付けのない公開クライアントのトークンを DPoP の Proof つきで送ると、そのときはローテーションし、新しいトークンは Proof の鍵に結び付く。次からはローテーションしない。
+- 送信者制約があるかどうかは、クライアントの認証方式（要求の時点のクライアントで見る）と、トークンの記録の鍵の紐付け（`dpop_jkt`、`x5t_s256`、`instance_jkt`）で決める。認証方式が `none` でないものには、`client_secret_*`、`private_key_jwt`、mTLS の 2 方式、Wallet Attestation、第三者の `ExtensionClientAuth`（インスタンス鍵を返さないものも）が入る。クライアント認証そのものがトークンを結び付けるとみなす。紐付けのない公開クライアントのトークンを DPoP の Proof つきで送ると、そのときはローテーションし、新しいトークンは Proof の鍵に結び付く。次からはローテーションしない。
 - ローテーションしないときに `refresh_token` を応答に含めないのは、DB にはハッシュだけを持ち、同じ値を返せないためである。RFC 6749 §6 は新しいリフレッシュトークンの発行を任意としており、クライアントは手元のトークンを使い続ける。ローテーションしない使用は、ローテーションと同じく監査に残さない（`token.issued` は残り、detail `refresh_token_issued` は `"false"` になる）。使用済み（ローテーション済み）のトークンは、送信者制約つきでも再利用とみなす。ローテーションしない使用の検査の順序はローテーションと同じで、ローテーション済み、クライアント、期限の順である。機密クライアントのリフレッシュトークンは DPoP の鍵に結び付けない（→ [tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。
 - 使用済みのリフレッシュトークンをもう一度使うと、送信者制約の有無によらず、同じ Grant の全トークンを失効し（理由 `refresh_token_replay`）、`invalid_grant` を返す。盗まれた系列が使われた時点で、正規の持ち主の系列ごと止める。
 - `oauth.refresh_token_max_lifetime_secs` を設定すると、Grant の作成時からの絶対的な上限になる。リフレッシュトークンの期限は「発行時刻 + ttl」と「Grant の作成 + 上限」の早いほうである。上限を過ぎた Grant からは、リフレッシュトークンを新しく発行せず `invalid_grant` にする。既定は上限なしである（→ [§4.21](#リフレッシュトークンの最大寿命)）。
@@ -223,12 +223,13 @@ Grant はひとつの認可から派生したトークンの集まりを表す�
 
 クライアントの集約は次の不変条件を守る。違反は管理 CLI で入力の誤り（終了コード 2）になる。
 
-- 機密クライアントはシークレット（ハッシュだけを保存）を持ち、認証方式は `client_secret_basic`、`client_secret_post`、`private_key_jwt` のどれかである。公開クライアントはシークレットを持たず、認証方式は `none`、`client_credentials` を使えない。`client_type` は作成後に変えられない。
+- 機密クライアントの認証方式は `client_secret_basic`、`client_secret_post`、`private_key_jwt`、`tls_client_auth`、`self_signed_tls_client_auth` のどれかである。`client_secret_*` はシークレット（ハッシュだけを保存）を持ち、ほかの 3 つは持たない（→ [clients §4.11](../clients/README.md#411-jwt-アサーション)、[mTLS クライアント認証](../clients/mtls.md#登録)）。公開クライアントはシークレットを持たず、認証方式は `none`、`client_credentials` を使えない。`client_type` は作成後に変えられない。
 - `authorization_code` を許すクライアントは、リダイレクト URI を 1〜10 件持つ。許さなければ持たない。`refresh_token` は `authorization_code` と一緒でなければ許されない。
 - リダイレクト URI のスキームは `https` である。公開クライアントだけが、ループバックの `http`（RFC 8252 §7.3）と、ドットを含む逆ドメイン形式のカスタムスキーム（RFC 8252 §7.1）を使える。機密クライアントに `http` は許さない（RFC 9700 §2.6）。ループバック URI はポートを無視して照合し、プライベート URI スキームは `clients.allow_private_use_redirect_schemes` が `true` のときだけ受け付ける（→ [§4.21](#リダイレクト-uri-の照合と登録)）。
 - `default_scopes` は `allowed_scopes` の部分集合である。`allowed_scopes` は、設定の `[[scopes]]` で定義したスコープだけを使える。
 - CORS を許す `allowed_origins` は、公開クライアントだけが最大 10 件持つ（→ [§4.21](#ブラウザベースのアプリcors)）。
 - 署名付きリクエストと署名した認可応答のための属性（`require_signed_request_object`、`response_modes`、`authorization_signed_response_alg`）は、不変条件を含めて [jar.md](jar.md#必須化)、[jarm.md](jarm.md#クライアントの属性) が扱う。
+- FAPI モードの属性 `security_profile` は、付けると上の不変条件に加えて、認証方式、送信者制約、PAR の必須、署名アルゴリズムの値を固定する。付け方、制約の一覧、外せない規則は [clients の FAPI モード](../clients/fapi2.md#振る舞いの決定) が扱う。
 - JWT アクセストークン、Introspection の許可、署名アルゴリズムに関する登録内容は → [tokens §4.1](../tokens/README.md#41-アクセストークンの形式)、[§4.4](../tokens/README.md#44-introspection)。
 
 ### 4.10 発行する値の形式と長さ
@@ -459,7 +460,7 @@ issuer は `ApplicationConfig::new(issuer)` で必須とし、空なら検証で
 
 ### 4.22 Pushed Authorization Requests（RFC 9126）
 
-クライアントが認可要求を `POST /par` へ先に送り、返された `request_uri` で `/authorize` を呼ぶ。`/par` と `/authorize` は同じ検証を通り、`request_uri` は認可の完了（認可コードの発行か拒否）で使い切る。クライアントごと、またはサーバー全体で PAR を必須にできる。クライアント認証、保存、一回限りの強制、必須化、RFC より厳しくしている点は [par.md](par.md#振る舞いの決定) にある。`DPoP` ヘッダーの Proof（RFC 9449 §10.1）の検証は [par.md](par.md#par-の-dpop-proof) にある。
+クライアントが認可要求を `POST /par` へ先に送り、返された `request_uri` で `/authorize` を呼ぶ。`/par` と `/authorize` は同じ検証を通り、`request_uri` は認可の完了（認可コードの発行か拒否）で使い切る。クライアントごと、またはサーバー全体で PAR を必須にできる（FAPI モードのクライアントは必須で、`redirect_uri` も必須になる。[fapi2.md](../clients/fapi2.md#制約の一覧)）。クライアント認証、保存、一回限りの強制、必須化、RFC より厳しくしている点は [par.md](par.md#振る舞いの決定) にある。`DPoP` ヘッダーの Proof（RFC 9449 §10.1）の検証は [par.md](par.md#par-の-dpop-proof) にある。
 
 ### 4.23 Rich Authorization Requests（RFC 9396）
 

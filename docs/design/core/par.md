@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-20
 - 関連仕様: [RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) 5.3.2.2 Note 3（`request_uri` の一回限りの強制）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §10.1（PAR での DPoP の Proof）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-postgres`、`komainu-testkit`、`komainu-server`
-- 関連する設計書: [conformance §4.5](../conformance/README.md#45-ブラウザ操作で通らない-5-モジュール)、[core](README.md)（認可リクエストの検証は [§4.2](README.md#42-認可リクエストの検証)）、[JAR](jar.md)（`request`）、[JARM](jarm.md)（`response_mode`）、[clients §4.11 JWT アサーション](../clients/README.md#411-jwt-アサーション)（`private_key_jwt` の `aud`）、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)、[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)（DPoP）
+- 関連する設計書: [conformance §4.5](../conformance/README.md#45-ブラウザ操作で通らない-5-モジュール)、[core](README.md)（認可リクエストの検証は [§4.2](README.md#42-認可リクエストの検証)）、[JAR](jar.md)（`request`）、[JARM](jarm.md)（`response_mode`）、[FAPI モード](../clients/fapi2.md)（`redirect_uri` の必須、有効期間の上限）、[mTLS クライアント認証](../clients/mtls.md)、[clients §4.11 JWT アサーション](../clients/README.md#411-jwt-アサーション)（`private_key_jwt` の `aud`）、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)、[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)（DPoP）
 
 クライアントが認可要求のパラメータを先に `POST /par` へ送り（クライアント認証つき）、返された `request_uri` だけを付けて `/authorize` にブラウザを送る。`/par` は `/authorize` と同じ検証をして、通ったパラメータをそのまま保存する。`/authorize` は `request_uri` から保存したパラメータを読み、同じ検証をもう一度通してから、今までどおりの流れ（ログイン、同意、認可コード）に乗せる。DPoP の Proof は `/par` でも受け、`/token` と同じ規則で検証する（[PAR の DPoP Proof](#par-の-dpop-proof)。`/token` の側は [tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。
 
@@ -11,9 +11,10 @@
 
 ### `POST /par`
 
-- **クライアント認証**は `/token` と同じ方式（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、公開クライアントの `none`）である。失敗は `/token` と同じ `401 invalid_client`（Basic を試したときは `WWW-Authenticate` 付き）。本文の `client_id` は省略でき、あって認証したクライアントと違えば `400 invalid_request` にする。`private_key_jwt` のアサーションの `aud` は、issuer、`{issuer}/token`、`{issuer}/par` のどれかを受け付ける。
+- **クライアント認証**は `/token` と同じ方式（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、mTLS の `tls_client_auth` と `self_signed_tls_client_auth`、公開クライアントの `none`）である。失敗は `/token` と同じ `401 invalid_client`（Basic を試したときは `WWW-Authenticate` 付き）。本文の `client_id` は省略でき、あって認証したクライアントと違えば `400 invalid_request` にする。`private_key_jwt` のアサーションの `aud` は、issuer、`{issuer}/token`、`{issuer}/par` のどれかを受け付ける（FAPI のクライアントは issuer の文字列だけ。[FAPI モード](../clients/fapi2.md#制約の一覧)）。
 - **未保存の CIMD クライアント**が最初に `/par` を呼んだときも、文書を取得して登録する。`/authorize` と同じ扱いで、`/token`・`/revoke`・`/introspect` は登録しない。文書が一時的に取れなければ `503`（`temporarily_unavailable`）である。
 - **検証**は `/authorize` の、クライアントを見つけた後の検査（`redirect_uri` の解決から PKCE の challenge の再利用の検知まで）をそのまま通る。順序、エラーコード、`error_description` は `/authorize` と同じで、リダイレクトの代わりに `400` の JSON（`error`、`error_description`）で返す。リダイレクトできない誤りは `invalid_request` にして、`a parameter appears more than once`、`redirect_uri is malformed`、`redirect_uri is not registered for this client`、`redirect_uri is required for this client`、`redirect_uri scheme is not allowed` のいずれかを付ける。
+- `redirect_uri` は、FAPI のクライアントと、`attest_jwt_client_auth`・`attest_jwt_client_auth_dpop` の Wallet のクライアントでは必須である。ないと `400 invalid_request`（`redirect_uri is required for this client`）で、`request` の検査の後、`dpop_jkt` の照合の前に確かめる。属性のない `private_key_jwt` のクライアントの扱いは [FAPI モード](../clients/fapi2.md#制約の一覧)が書く。
 - 本文に `request_uri` があれば `invalid_request`（`request_uri must not be pushed`）である。`request` は署名付きのリクエストオブジェクトとして検証し、通ればそのクレームだけで認可要求を組み立てる（本文のほかのパラメータは使わない。[JAR](jar.md#振る舞いの決定)）。必須にしているクライアントやサーバーでは、`request` のない `/par` は `invalid_request`（`signed request object is required`）である。
 - 確認待ち（unverified）の DCR・CIMD のクライアントも受け付ける。`/par` はブラウザを経ない直接の呼び出しなので、エラーは保留の流れに回さず、即時に `400` で返す。保留の扱いは `/authorize` の側だけで効く（[clients §4.8](../clients/README.md#48-自己申告のクライアントの画面と認可エラー)）。
 - **保存するもの**は、検証を通った生のパラメータ（`response_type`、`redirect_uri`、`scope`、`state`、`code_challenge` と方式、`authorization_details`、`dpop_jkt`、`response_mode`、すべての `resource`）を順に並べたものである。`request` を使ったときは、検証を通ったクレームから組み立てたものである。`client_id`、`request_uri`、`request` は入れない。
@@ -29,7 +30,7 @@
 - `request_uri` の形式が違う、知らない、期限切れ、使用済み、`client_id` が保存した値と違う、のどれでも、リダイレクトせずに同じ `400` のエラー画面（`ErrorKind::InvalidRequestUri`、`The request_uri is invalid, expired or already used.`）にする。理由は区別しない。`client_id` か `request_uri` の重複も、リダイレクトしないエラー画面である。
 - `request_uri` のない `/authorize` に `request`（JAR）があれば、`request_not_supported` でリダイレクトする（[JAR](jar.md#受け付ける場所)）。`request_uri` つきの `/authorize` では、クエリの `request` は見ない。ただし重複は `invalid_request` でリダイレクトする。
 - `response_mode` は、`/par` で検証して保存し、`/authorize` でもう一度検証する（[JARM](jarm.md#response_mode-の検証)）。
-- 有効期間の設定 `oauth.pushed_authorization_request_ttl_secs` は既定 60 秒で、1〜600 の範囲にする。範囲外は起動時に失敗する（サーバーの設定の検査と `ApplicationConfig::validate` の両方）。
+- 有効期間の設定 `oauth.pushed_authorization_request_ttl_secs` は既定 60 秒で、1〜600 の範囲にする。範囲外は起動時に失敗する（サーバーの設定の検査と `ApplicationConfig::validate` の両方）。FAPI のクライアントは、設定が 599 秒より長くても 599 秒に切る（`expires_in` と行の期限の両方。FAPI §5.3.2.2-12 が 600 秒未満を求める）。
 
 ### 一回限りを認可の完了時に強制する
 
@@ -52,7 +53,7 @@
 
 RFC 9449 §10.1 は、PAR を持つ AS に、PAR エンドポイントで `DPoP` ヘッダーの Proof と `dpop_jkt` の両方を受け付けることを求める。
 
-- Proof は `/token` と同じ規則と設定（`[dpop]`）で、同じ関数で検証する。`htm` は `POST`、`htu` は `{issuer}/par` である。`/par` 向けの Proof は `htu` が違うので `/token` では使えず、`/token` 向けも `/par` では使えない。
+- Proof は `/token` と同じ規則と設定（`[dpop]`）で、同じ関数で検証する。`iat` の許容幅と、FAPI のクライアントの `alg` は、クライアント認証の後に認証したクライアントについて確かめ直す（[FAPI モード](../clients/fapi2.md#設計判断の記録)の許容幅の判断）。`htm` は `POST`、`htu` は `{issuer}/par` である。`/par` 向けの Proof は `htu` が違うので `/token` では使えず、`/token` 向けも `/par` では使えない。
 - 検証と `jti` の記録は、クライアント認証の前に独自の作業単位で確定する。クライアント認証が失敗しても、その Proof は再利用できない。失敗は 400 `invalid_dpop_proof`、nonce が要るのに足りなければ 400 `use_dpop_nonce` である。`DPoP` ヘッダーが 2 個以上か、ASCII でない値のときは、`jti` を記録せずに `invalid_dpop_proof` にする（HTTP 層で判定する）。
 - Proof の鍵のサムプリントを、押し込む要求の `dpop_jkt` にする。本文（`request` を使ったときはそのクレーム）に `dpop_jkt` がなければ Proof の値を入れ、あって Proof の鍵と食い違えば 400 `invalid_dpop_proof` にする。この照合は `/authorize` と同じ検証（`redirect_uri`、scope、PKCE など）より前に行うので、ほかの誤りと重なれば `invalid_dpop_proof` が返る。食い違ったときは PAR の行も監査も残さず、記録済みの `jti` だけが残る。本文の `dpop_jkt` の形が不正なら、Proof の有無にかかわらず `invalid_request`（`dpop_jkt is malformed`）である。
 - 保存した `dpop_jkt` が認可コードに入り、`/token` で同じ鍵の Proof と照合される（[tokens §4.11](../tokens/README.md#411-dpoprfc-9449)）。

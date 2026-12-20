@@ -1,7 +1,7 @@
 # 署名鍵と JOSE の設計
 
 - 最終更新: 2026-12-20
-- 関連仕様: [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)（JWS）、[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517)（JWK）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518)（JWA）、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)（JWT）、[RFC 7520](https://www.rfc-editor.org/rfc/rfc7520)（JOSE の例）、[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)（JWK Thumbprint）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP の Proof）、[RFC 9278](https://www.rfc-editor.org/rfc/rfc9278)（JWK Thumbprint URI）、[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725)（JWT BCP）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（`jwks_uri`）
+- 関連仕様: [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)（JWS）、[RFC 7517](https://www.rfc-editor.org/rfc/rfc7517)（JWK）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7518](https://www.rfc-editor.org/rfc/rfc7518)（JWA）、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)（JWT）、[RFC 7520](https://www.rfc-editor.org/rfc/rfc7520)（JOSE の例）、[RFC 7638](https://www.rfc-editor.org/rfc/rfc7638)（JWK Thumbprint）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP の Proof）、[RFC 9278](https://www.rfc-editor.org/rfc/rfc9278)（JWK Thumbprint URI）、[RFC 8725](https://www.rfc-editor.org/rfc/rfc8725)（JWT BCP）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（`jwks_uri`）、[RFC 8705](https://www.rfc-editor.org/rfc/rfc8705) §2（mTLS のクライアント認証）、[RFC 5280](https://www.rfc-editor.org/rfc/rfc5280)（X.509）、[RFC 4514](https://www.rfc-editor.org/rfc/rfc4514)（DN の文字列）
 - 関連 crate: `komainu-jose`、`komainu-domain`、`komainu-application`、`komainu-adapter-std`、`komainu-adapter-postgres`、`komainu-http`、`komainu-server`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[credential-issuer](../credential-issuer/README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[resource-server](../resource-server/README.md)
 
@@ -26,6 +26,7 @@
 - 公開拡張点 `ExtensionClientAuth` の口（追加の方式名、メタデータへの寄与、再送防止の記録、インスタンス鍵、検証済み DPoP の鍵、challenge 系の拒否。§4.20）
 - `komainu-jose`: 鍵の生成（ES256、RSA 2048 / 3072 / 4096）、PKCS#8（PEM / DER）の秘密鍵、SPKI と公開 JWK の読み書き、JWK Set、RFC 7638 のサムプリントと JWK Thumbprint URI（RFC 9278）、`cnf` クレーム（RFC 7800）、DPoP の Proof の検証（RFC 9449。§4.19）、JWS Compact の署名と検証、JWT の符号化と復号
 - `komainu-jose::jwe`: JWE Compact の暗号化と復号（`ECDH-ES`、`ECDH-ES+A128KW`、`ECDH-ES+A256KW`、`RSA-OAEP-256` と `A128GCM`、`A256GCM`）、受信者の公開鍵と自分の復号鍵の型、`zip=DEF` の圧縮と上限つきの伸長（§4.21）
+- `komainu-jose::x509`: 証明書のサブジェクトと SAN の取り出しと照合、TLS クライアントのプロファイル、JWK Set の `x5c` の読み取り（mTLS のクライアント認証のため。§4.22）
 
 ### やらないこと
 
@@ -160,8 +161,8 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 
 ### 4.11 グラント種別とクライアント認証方式のレジストリ
 
-- `GrantHandler` の組み込みは `authorization_code`、`client_credentials`、`refresh_token`、`urn:ietf:params:oauth:grant-type:jwt-bearer`、`urn:ietf:params:oauth:grant-type:pre-authorized_code` の順、`ClientAuthMethod` は `client_secret_basic`、`client_secret_post`、`private_key_jwt`、`none` の順で、その後ろに登録した拡張が続く。
-- `is_available` は設定から使えるかを決める。`jwt-bearer` と `private_key_jwt` は `config.issuer` が要り、`none` は `allow_public_clients` が要り、`pre-authorized_code` は `CredentialDatasets`（`credential_datasets_present`）が要る。`private_key_jwt` の署名アルゴリズムは RS256 と ES256 である。
+- `GrantHandler` の組み込みは `authorization_code`、`client_credentials`、`refresh_token`、`urn:ietf:params:oauth:grant-type:jwt-bearer`、`urn:ietf:params:oauth:grant-type:pre-authorized_code` の順、`ClientAuthMethod` は `client_secret_basic`、`client_secret_post`、`private_key_jwt`、`tls_client_auth`、`self_signed_tls_client_auth`、`none` の順で、その後ろに登録した拡張が続く。
+- `is_available` は設定から使えるかを決める。`jwt-bearer` と `private_key_jwt` は `config.issuer` が要り、`self_signed_tls_client_auth` は `proxy.client_cert`（`ApplicationConfig` の `client_certificates`）が、`tls_client_auth` はさらに `oauth.tls_client_auth_trust_anchors` が要り、`none` は `allow_public_clients` が要り、`pre-authorized_code` は `CredentialDatasets`（`credential_datasets_present`）が要る。`private_key_jwt` の署名アルゴリズムは RS256 と ES256 である。
 - `ServerCapabilities` は両レジストリから `grant_types`、トークンと失効の認証方式、`*_auth_signing_algs` を作る。
 - ドメインの `GrantType` と `TokenEndpointAuthMethod` の enum は、クライアントの保存と管理が使うので残す。
 
@@ -184,7 +185,7 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 
 #### 無効にした方式の振る舞い
 
-- 設定は `[oauth]` の `disabled_grant_types`（`client_credentials`、`refresh_token`、`urn:ietf:params:oauth:grant-type:jwt-bearer`、`urn:ietf:params:oauth:grant-type:pre-authorized_code`）と `disabled_auth_methods`（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、`none`）で、既定は空である。
+- 設定は `[oauth]` の `disabled_grant_types`（`client_credentials`、`refresh_token`、`urn:ietf:params:oauth:grant-type:jwt-bearer`、`urn:ietf:params:oauth:grant-type:pre-authorized_code`）と `disabled_auth_methods`（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、`tls_client_auth`、`self_signed_tls_client_auth`、`none`）で、既定は空である。
 - 使えない、または無効なグラントは、クライアント認証より前に `unsupported_grant_type` を返す（RFC 6749 §5.2。AS が扱わないグラントの扱い）。クライアントの `grant_types` にないグラントは `unauthorized_client` を返す。`refresh_token` を無効にすると、リフレッシュトークンを発行しない。
 - 無効な認証方式は `invalid_client` を返し、監査に `method=<方式>`、`reason=method_disabled` を残す。Basic を試みたときは 401 と `WWW-Authenticate` をつける。`/revoke` も同じである。
 - 管理 CLI は、無効な方式のクライアントを新しく作れない。`AdminError::AuthMethodDisabled(method)`（`client authentication method is disabled: {}`）と `AdminError::GrantTypeDisabled(grant)`（`grant type is disabled: {}`）を既存の検査より先に返し、CLI は `Exit::usage` にする。既存のクライアントの登録内容には触れない。
@@ -351,6 +352,25 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 
 呼び出し側がこれをどの応答や結果にするかは、利用箇所の文書に書く。
 
+### 4.22 X.509 証明書の照合と TLS クライアントのプロファイル
+
+mTLS のクライアント認証（`tls_client_auth`、`self_signed_tls_client_auth`。[clients の mTLS クライアント認証](../clients/mtls.md)）が使う、証明書の照合の部品を `komainu-jose::x509` に置く。証明書は `CertificateChain::from_der` で読み、葉の鍵は RSA 2048〜4096 ビットか P-256 に限る（それ以外は読めない証明書として扱う）。連鎖の検証は既存の `validate_chain` を使う（署名、名前、有効期間、CA の制約、未知の重要な拡張。葉は CA でなく、`keyUsage` に `digitalSignature` を持つ）。失効（CRL、OCSP）は確かめない。
+
+#### サブジェクトと SAN の照合
+
+- `DistinguishedName::parse` は RFC 4514 の文字列（`CN=client-1,O=Example`）を `x509-cert` の `Name` として読む。空の文字列と RDN が 0 個は `InvalidName` である。区切り（`,`、`+`）の後ろの空白と、属性の型と `=` の間の空白は受けない（RFC 4514 §3）。値の中の空白は受ける。
+- `CertificateIdentity::of_leaf` は、葉の `subject` と、`subjectAltName` の dNSName、uniformResourceIdentifier、iPAddress（4 バイトか 16 バイト。ほかの長さは無視する）、rfc822Name を持つ。ほかの GeneralName（directoryName など）は見ない。`subjectAltName` が読めなければ `Malformed` である。
+- サブジェクトの照合（`subject_matches`）は、RDN の個数と、DER の順に並べた同じ位置の RDN が一致することを求める。RDN どうしは、属性の個数が同じで、証明書側の各属性に OID と値が一致する登録側の属性が 1 対 1 に対応すれば一致する（多値 RDN の並びは問わない）。値は、両方が文字列として読めるとき（`UTF8String`、`PrintableString`、`IA5String`、`TeletexString`（Latin-1 として）、`BMPString`）、前後の空白を取り除き、内部の連続した空白を 1 つにし、小文字にして比べる。どちらかが文字列として読めなければ、値の DER のバイト列で比べる。
+- SAN の照合は、dNSName が ASCII の大文字小文字を区別せず、ワイルドカードを展開しない。URI はバイト列の完全一致、IP は `IpAddr` の等しさ（IPv4 射影 IPv6 は IPv4 と同一視しない）、メールはローカル部をバイト列で、ドメインを ASCII の大文字小文字を区別せずに比べる。
+
+#### TLS クライアントのプロファイル
+
+`CertificateProfile::TlsClient` は、`Basic` の検査に加えて、葉に `extKeyUsage` があるとき `id-kp-clientAuth` か `anyExtendedKeyUsage` を含むことを求める。違反は `X509Error::Profile`（`extKeyUsage does not allow clientAuth`）である。`extKeyUsage` がなければ求めない。
+
+#### JWK Set の `x5c`
+
+`JwkSet::certificates` は、`JwkSet::from_json` が残した鍵のうち `x5c` を持つものについて、その先頭の証明書の DER をメンバーの順に返す。`x5c` は、1 個以上の文字列の配列で、先頭が標準の base64（RFC 7517 §4.7。パディングの `=` は必須）として読めるときだけ数える。型が違う、空、base64 でない `x5c` は無視し、エラーにしない。`x5c` の証明書の鍵と JWK の鍵の一致は確かめない。`to_json` は `x5c` を出さない。JWS のヘッダーの `x5c`（SD-JWT VC などの [credential-formats](../credential-formats/sd-jwt-vc.md#x5c-と証明書チェーン)）とは別で、クライアントの JWK Set のメンバーの `x5c` だけを扱う。
+
 ## 5. 設計判断の記録
 
 ### 署名鍵は鍵暗号化鍵があるときだけ有効にする
@@ -475,6 +495,27 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 - 対応しないもの: `DEF` 以外の圧縮（RFC 7518 で登録されているのは `DEF` だけ）。VCI 以外の JWE（アクセストークン、Introspection 応答、`JwtVerifier` の復号）の `zip`。
 - 出どころ: #39、PR #193
 
+### 証明書の解析は `x509-cert` だけで行う
+
+- 決めたこと: 証明書のサブジェクトと SAN の取り出しと照合を、`komainu-jose` の中だけで `x509-cert` を使って行う。
+- 理由: `x509-cert` は依存木にすでにあり、`validate_chain` が使っている。
+- 却下した案: `webpki`・`rustls-webpki`（サーバー証明書の検証向けで、DN の照合を持たない）。
+- 出どころ: #40、PR #283
+
+### サブジェクトの DN は RDN ごとに正規化した値で比べる
+
+- 決めたこと: RDN ごとに、属性の OID と正規化した値（前後の空白を除き、連続した空白を 1 つにし、小文字にする）を比べる。文字列として読めない値は DER のバイト列で比べる。
+- 理由: 文字列の完全一致は、空白や大文字の違いで失敗しやすい。
+- 却下した案: RFC 4518 の完全な文字列準備（Unicode の正規化まで要る）。RFC 4514 の文字列の完全一致。
+- 出どころ: #40、PR #283
+
+### JWK Set の読めない `x5c` はエラーにせず無視する
+
+- 決めたこと: `x5c` が型違い、空、base64 でないときは、今までどおり無視し、`JwkSet::from_json` をエラーにしない。
+- 理由: 未知のメンバーを無視する既存の振る舞いを変えないため（既存のテスト `ignores_unknown_members` が通る）。
+- 却下した案: なし。
+- 出どころ: #40、PR #283
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
@@ -485,3 +526,4 @@ JOSE の公開面は `jws`、`jwt`、`jwe`、`dpop`、`x509` のモジュール�
 | ~~`GrantHandler` と `ClientAuthMethod` をライブラリ利用者へ公開するかを決める~~ 解決: 狭い公開 trait で開いた（§4.11、§5） | #151 |
 | ~~JWE（暗号化）への対応~~ 解決: `komainu-jose::jwe` で対応した（[§4.21](#421-jwe-の暗号化と復号)） | #145 |
 | JWE の `A128CBC-HS256` などの CBC-HMAC 系の `enc` に対応するかを決める。RFC 7518 では実装必須だが実装しておらず、RFC 9701 で `enc` を省いた Introspection 応答の暗号化の登録は拒否している（§5） | #225 |
+| mTLS の証明書の鍵に P-256 と RSA 2048〜4096 ビット以外（P-384、Ed25519 など）を使えるようにするかを決める。`CertificateChain` の制約で、それ以外の葉の証明書は読めない（§4.22） | 起票予定: C-keys-1 |

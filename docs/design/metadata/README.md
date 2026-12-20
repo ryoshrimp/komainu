@@ -75,7 +75,7 @@
 | `response_types_supported` | `["code"]` | 常にある |
 | `response_modes_supported` | `["query"]`。署名が有効なら `["query", "query.jwt", "jwt"]`（JARM。[core の JARM](../core/jarm.md#as-メタデータ)） | 常にある |
 | `grant_types_supported` | レジストリの有効なグラント種別 | 常にある |
-| `token_endpoint_auth_methods_supported` | レジストリの有効な認証方式 | 常にある |
+| `token_endpoint_auth_methods_supported` | レジストリの有効な認証方式（mTLS の 2 方式を含む。[clients の mTLS クライアント認証](../clients/mtls.md#使える方式)） | 常にある |
 | `revocation_endpoint_auth_methods_supported` | 上と同じ | 常にある |
 | `token_endpoint_auth_signing_alg_values_supported` | `private_key_jwt` が使う署名アルゴリズム | 空なら省く |
 | `revocation_endpoint_auth_signing_alg_values_supported` | 上と同じ | 空なら省く |
@@ -96,7 +96,7 @@
 | `service_documentation`、`ui_locales_supported`、`op_policy_uri`、`op_tos_uri` | 運用者の設定 | 設定したものだけ |
 | `signed_metadata` | 署名した JWT | 有効で署名できたときだけ。最後に置く |
 
-`grant_types_supported` は、グラント種別のレジストリのうち有効なものを並べる。`authorization_code`、`client_credentials`、`refresh_token` が基本で、信頼する発行者を設定すると `urn:ietf:params:oauth:grant-type:jwt-bearer` が加わる。`client_credentials` は機密クライアントしか使えないが、サーバー全体の対応として載せる。認証方式は `client_secret_basic`、`client_secret_post`（発行者の設定があれば `private_key_jwt`）の順で並べ、公開クライアントを許すと最後に `none` が付く。失効エンドポイントはトークンエンドポイントと同じクライアント認証を使うので、両者の一覧は等しい。
+`grant_types_supported` は、グラント種別のレジストリのうち有効なものを並べる。`authorization_code`、`client_credentials`、`refresh_token` が基本で、信頼する発行者を設定すると `urn:ietf:params:oauth:grant-type:jwt-bearer` が加わる。`client_credentials` は機密クライアントしか使えないが、サーバー全体の対応として載せる。認証方式は `client_secret_basic`、`client_secret_post`、`private_key_jwt`、`tls_client_auth`、`self_signed_tls_client_auth` の順で並べ、公開クライアントを許すと最後に `none` が付く。`self_signed_tls_client_auth` は `proxy.client_cert` が真のときだけ、`tls_client_auth` はさらに `oauth.tls_client_auth_trust_anchors` があるときだけ出す（[clients の mTLS クライアント認証](../clients/mtls.md#使える方式)）。`oauth.disabled_auth_methods` で止めた方式は出さない。失効エンドポイントはトークンエンドポイントと同じクライアント認証を使うので、両者の一覧は等しい。
 
 `ServerCapabilities` は固定の一覧を明示して列挙し、enum の全 variant を並べない。実装していない variant が載るのを防ぐためである。
 

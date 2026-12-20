@@ -201,7 +201,7 @@ JWT のハッシュも `access_tokens` に保存するので、`/revoke`、認�
 | `introspection_allowed` | Introspection を許す。既定は `false` | 機密クライアントだけ。public client で `true` にすると `ClientInvariant("introspection_allowed requires a confidential client")` |
 | `introspection_resources` | 呼び出し元のリソースサーバー自身を表す Resource URI | `introspection_allowed` が `true` なら 1〜10 件必須。`false` なら 1 件以上でエラー。重複不可 |
 
-認証は `/token` と同じ仕組み（`client_secret_basic`、`client_secret_post`、`private_key_jwt`）である。`private_key_jwt` の `aud` は、issuer、`{issuer}/token`、`{issuer}/introspect` のどれかを含めばよい。`{issuer}/revoke` は受け付けない。
+認証は `/token` と同じ仕組み（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、mTLS の `tls_client_auth` と `self_signed_tls_client_auth`）である。`private_key_jwt` の `aud` は、issuer、`{issuer}/token`、`{issuer}/introspect` のどれかを含めばよい（FAPI のクライアントは issuer の文字列だけ。[FAPI モード](../clients/fapi2.md#制約の一覧)）。`{issuer}/revoke` は受け付けない。
 
 `introspection_allowed` を `false` にするとき、登録済みの `introspection_resources` を消すには `--clear-introspection-resources` を同時に指定する。
 
@@ -280,7 +280,7 @@ JSON の表現は `Introspection` の `Serialize` に置き、JSON 応答と JWT
 
 ### 4.6 失効
 
-`POST /revoke`（`application/x-www-form-urlencoded`）は、`token`（必須）と `token_type_hint`（任意）を受け取る。認証は `/token` と同じ（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、`clients.allow_public` が有効なときの public client の `client_id` だけの認証）である。
+`POST /revoke`（`application/x-www-form-urlencoded`）は、`token`（必須）と `token_type_hint`（任意）を受け取る。認証は `/token` と同じ（`client_secret_basic`、`client_secret_post`、`private_key_jwt`、mTLS の 2 方式、`clients.allow_public` が有効なときの public client の `client_id` だけの認証）である。
 
 - アクセストークンでもリフレッシュトークンでも、提示された時点で、そのグラントを失効させる。トークン単体の失効状態は持たない。トークンはグラントが active の間だけ有効なので、同じグラントのアクセストークンとリフレッシュトークンが同時に無効になる。理由は `client_request` で、監査 `grant.revoked` に残る。
 - 期限切れのトークンや、ローテーション済みのリフレッシュトークンでも、ハッシュが見つかれば、そのグラントを失効させる。このとき `refresh_token.replay_detected` は記録しない。消去（purge）済みのトークンは、見つからない扱いである。
@@ -390,9 +390,9 @@ MCP の例（`komainu-resource-server` の `jwt_mcp_server`）と `scripts/mcp-e
 #### Proof の受け付け
 
 - `DPoP` ヘッダーが 0 個なら Proof なしで、Bearer を発行する。2 個以上、または ASCII でない値は、アプリケーションを呼ばずに 400 `invalid_dpop_proof` にする。
-- Proof は `htm` が `POST`、`htu` が issuer から作ったトークンエンドポイントの URL（クエリとフラグメントは比べない）、`iat` が `dpop.iat_leeway_secs`（既定 60 秒、1〜600）の内であることを確かめる。`ath` は求めない。検証の失敗、`jti` が 255 バイトを超える、再送は、どれも 400 `invalid_dpop_proof` である。
-- 順序は、重複パラメータ、グラント種別、Proof の検証、nonce、`jti` の記録、クライアント認証、グラントへの対応、`dpop_bound_access_tokens`、グラントの処理である。
-- `jti` は `used_assertions` に種別 `dpop_proof`、発行者を鍵のサムプリント、期限を `iat` に許容幅を足した時刻として記録する。独自の作業単位で記録して確定し、閉じてからクライアント認証の作業単位を開く（1 つの要求が接続を同時に 2 本持たないため）。記録の後に失敗した要求（クライアント認証、グラントの処理）の Proof は、再利用できない。
+- Proof は `htm` が `POST`、`htu` が issuer から作ったトークンエンドポイントの URL（クエリとフラグメントは比べない）、`iat` が `dpop.iat_leeway_secs`（既定 60 秒、1〜600）の内であることを確かめる。`ath` は求めない。`iat` の確認は 2 段で、クライアントが分かる前は許容幅を `max(dpop.iat_leeway_secs, 10 秒)` にし、クライアント認証の後に認証したクライアントの許容幅で確かめ直す（FAPI モードのクライアントは `dpop.iat_leeway_secs` を 10〜60 秒に収めた値で、Proof の鍵の `alg` が `ES256` かも確かめる。[FAPI モード](../clients/fapi2.md#制約の一覧)）。検証の失敗、確かめ直しの失敗、`jti` が 255 バイトを超える、再送は、どれも 400 `invalid_dpop_proof` である。
+- 順序は、重複パラメータ、グラント種別、Proof の検証、nonce、`jti` の記録、クライアント認証、Proof の許容幅と `alg` の確かめ直し、グラントへの対応、`dpop_bound_access_tokens`、グラントの処理である。
+- `jti` は `used_assertions` に種別 `dpop_proof`、発行者を鍵のサムプリント、期限を `iat` に認証の前の許容幅を足した時刻として記録する。独自の作業単位で記録して確定し、閉じてからクライアント認証の作業単位を開く（1 つの要求が接続を同時に 2 本持たないため）。記録の後に失敗した要求（クライアント認証、グラントの処理）の Proof は、再利用できない。
 - 認証の前に記録するので、認証していない者も、自分の鍵の正しい Proof を作れば行を 1 つ書き込める。これは許す。公開クライアントはそもそも認証がなく、認証の後に回しても防げない。行は期限で切れて、定期削除が消す。要求数の制限は前段（リバースプロキシなど）で行う。
 - nonce は `dpop.nonce_secret` を設定したときだけ使う（既定は空で無効）。値は、発行時刻（Unix 秒、8 バイト）と、その時刻と文脈の文字列に対する HMAC-SHA256 の先頭 16 バイトをつなげた base64url で、状態を持たない。タグは定数時間で比べ、時刻は `dpop.nonce_lifetime_secs`（既定 300 秒、10〜3600）前から 5 秒先までを有効とする。秘密値を変えると発行済みの nonce は無効になり、クライアントは `use_dpop_nonce` を受けて再送する。秘密値は 32 バイト以上で、`signing.encryption_key` と同じ形式（標準の base64）なので `komainu key generate-encryption-key` の出力を使える。
 - nonce が有効なとき、Proof に nonce がないか無効なら 400 `use_dpop_nonce` と新しい `DPoP-Nonce` を返す。`jti` を記録する前に確かめるので、nonce を取りに来るだけの最初の要求は `jti` を使わない。Proof のない要求には nonce を求めない（Proof が要るかどうかは `dpop_bound_access_tokens` で決まる）。成功と失敗のどちらの応答にも新しい `DPoP-Nonce` を付ける。

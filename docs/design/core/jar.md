@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-20
 - 関連仕様: [RFC 9101](https://www.rfc-editor.org/rfc/rfc9101)（JAR）、[RFC 9126 §3](https://www.rfc-editor.org/rfc/rfc9126#section-3)（PAR の `request`）、[FAPI 2.0 Message Signing §5.3](https://openid.net/specs/fapi-message-signing-2_0-final.html)（署名付きリクエストオブジェクト）、[RFC 7515 §4.1.9](https://www.rfc-editor.org/rfc/rfc7515#section-4.1.9)（`typ`）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-postgres`、`komainu-testkit`、`komainu-server`
-- 関連する設計書: [core](README.md)、[PAR](par.md)（`/par` の流れ）、[JARM](jarm.md)、[RFC 9101 の準拠表](../../security/rfc9101.md)、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)、（→ `clients/` の FAPI モード）
+- 関連する設計書: [core](README.md)、[PAR](par.md)（`/par` の流れ）、[JARM](jarm.md)、[RFC 9101 の準拠表](../../security/rfc9101.md)、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)、[clients の FAPI モード](../clients/fapi2.md)
 
 `POST /par` で、クライアントが署名した認可要求（リクエストオブジェクト、`request` パラメータ）を受けて検証する。FAPI 2.0 Message Signing §5.3.1 の認可サーバーの要件（`aud` は issuer、`nbf` は 60 分以内の過去、`exp` は `nbf` から 60 分以内、`typ` の `oauth-authz-req+jwt` を受ける）を満たす。署名の鍵は `private_key_jwt` と同じく、クライアントの `jwks` か `jwks_uri` から取る。署名付きリクエストを必須にするクライアント属性 `require_signed_request_object` とサーバー全体の設定を持つ。FAPI でないクライアントも使える。
 
@@ -72,7 +72,7 @@
 - クライアント属性 `require_signed_request_object`、またはサーバー全体の `oauth.require_signed_request_object`（ライブラリでは `ApplicationConfig::require_signed_request_object`）が真のとき、`request` のない `/par` は `400 invalid_request`（`signed request object is required`）、`request_uri` のない `/authorize` は `invalid_request` のリダイレクト（同じ文言）になる。DCR・CIMD の未確認のクライアントでは、保留の流れを通る（[clients §4.8](../clients/README.md#48-自己申告のクライアントの画面と認可エラー)）。
 - 真にしても PAR の必須化は変えないが、`/authorize` に直接来た要求は拒まれるので、実際には PAR が必須になる。
 - 属性は鍵（`jwks` か `jwks_uri`）を持つクライアントだけが付けられる（不変条件 `require_signed_request_object requires keys`）。拡張の認証方式のクライアントも、鍵を持っていれば付けられる。シークレット認証のクライアントが Introspection の暗号化を外して鍵も外れる更新は、属性が真のままだと不変条件の違反で失敗する。属性を自動では外さない。外すには同じ更新で偽にする。
-- 属性は FAPI モードと連動しない。FAPI クライアントが `request` を送るときに `alg` を ES256 に限るだけである（→ `clients/` の FAPI モード）。
+- 属性は FAPI モードと連動しない。FAPI クライアントが `request` を送るときに `alg` を ES256 に限るだけである（→ [clients の FAPI モード](../clients/fapi2.md)）。
 - 属性の入口は、管理 CLI の `client create --require-signed-request-object`、`client update --require-signed-request-object true|false`（`client show` と JSON の出力に出る）、DCR の `require_signed_request_object`、CIMD の同名のメンバーである。DCR と CIMD は省くと偽（RFC 7592 の更新で省いても偽）、真偽値でなければ DCR は `invalid_client_metadata`、CIMD は文書を拒否する。鍵のないクライアントに付けると、CLI は終了コード 2、DCR は `invalid_client_metadata` になる。
 - 押し込んだ要求（PAR の行）には、署名付きだったかを保存しない。署名のない要求を押し込んだ後、`request_uri` を使うまでの間（最大 600 秒）に属性を真にしても、その `request_uri` は通る。受け入れる。
 

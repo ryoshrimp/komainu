@@ -3,7 +3,7 @@
 - 最終更新: 2026-12-20
 - 関連仕様: [JARM（Final）](https://openid.net/specs/oauth-v2-jarm-final.html)、[FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html) §5.4（署名した認可応答）と §5.3.3（`response_modes`）、[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)（認可応答の `iss`）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-postgres`、`komainu-testkit`、`komainu-server`
-- 関連する設計書: [core](README.md)（認可応答の `iss` は [§4.21](README.md#認可応答の-iss)）、[JAR](jar.md)、[PAR](par.md)、[JARM の準拠表](../../security/jarm.md)、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)、[keys §4.5](../keys/README.md#45-署名器のキャッシュ)、（→ `clients/` の FAPI モード）
+- 関連する設計書: [core](README.md)（認可応答の `iss` は [§4.21](README.md#認可応答の-iss)）、[JAR](jar.md)、[PAR](par.md)、[JARM の準拠表](../../security/jarm.md)、[metadata §4.2](../metadata/README.md#42-メンバーと出どころ)、[keys §4.5](../keys/README.md#45-署名器のキャッシュ)、[clients の FAPI モード](../clients/fapi2.md)
 
 `/authorize` の認可応答（コードの応答とエラーの応答）を、`response_mode=jwt` のとき AS の署名鍵で署名した JWT にして、`response` パラメータ 1 つで返す（JARM §2.1、§2.3.1、§2.3.4）。`response_type` は `code` だけなので、`jwt` は `query.jwt` と同じである。FAPI 2.0 Message Signing の認可応答の署名（否認防止 NR3）に使い、FAPI でないクライアントも使える。クライアントごとに、署名のアルゴリズム `authorization_signed_response_alg` と、使える response mode の一覧 `response_modes` を持つ。暗号化した応答は扱わない。
 
