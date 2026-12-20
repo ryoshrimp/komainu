@@ -86,5 +86,5 @@ signed Request Objects and take only signed responses.
 - The module `ensure-signed-request-object-with-RS256-fails` is skipped, because komainu's FAPI
   clients use ES256 only; the tests named in §5.3.1-1 cover the refusal.
 
-The HTTP Message Signatures of #41 (RFC 9421) are not part of this specification; see the
+The HTTP Message Signatures (RFC 9421) are not part of this specification; see the
 [RFC 9421 checklist](rfc9421.md).
