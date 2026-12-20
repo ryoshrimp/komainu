@@ -35,6 +35,8 @@ pub mod http_signatures;
 pub mod introspection;
 #[cfg(feature = "jwt")]
 pub mod jwt;
+#[cfg(feature = "mtls")]
+pub mod proxy;
 
 /// The default longest access token that `JwtVerifier` and `IntrospectionVerifier` accept, in bytes.
 pub const DEFAULT_MAX_ACCESS_TOKEN_LEN: usize = 16384;

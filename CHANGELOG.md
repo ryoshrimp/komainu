@@ -11,6 +11,13 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- `komainu_resource_server::proxy` (feature `mtls`): `TrustedNetworks` (the trusted address
+  ranges), and `client_certificate`, `client_certificate_chain` and `remove_client_certificate`
+  (RFC 9440 `Client-Cert` and `Client-Cert-Chain`). `komainu-http` and `MtlsConfig` use them, so
+  the parsing of trusted proxies and certificate headers is in one place and `komainu-http` no
+  longer depends on `ipnet`. Two inputs that were refused are now read: a `Client-Cert` whose
+  base64 has trailing bits that are not zero (the authorization server; the DER is still
+  checked), and a `Client-Cert` with a tab around the value (the resource server).
 - Signed introspection responses for `IntrospectionVerifier` ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701);
   FAPI 2.0 Message Signing §5.5.2; #152). `komainu-resource-server` has a feature
   `introspection-jwt` (it adds the dependency `komainu-jose`; `introspection` alone does not) and

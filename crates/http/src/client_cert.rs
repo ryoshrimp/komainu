@@ -1,21 +1,12 @@
 //! Reads the TLS client certificate a trusted proxy forwards (RFC 9440).
 
 use axum::extract::Request;
-use axum::http::{HeaderMap, HeaderName};
+use axum::http::HeaderMap;
 use axum::middleware::Next;
-use base64::Engine;
-use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use komainu_application::ClientCertificate;
-
-const CLIENT_CERT: HeaderName = HeaderName::from_static("client-cert");
-const CLIENT_CERT_CHAIN: HeaderName = HeaderName::from_static("client-cert-chain");
-const MAX_CHAIN: usize = 8;
-
-/// Standard alphabet; the padding may be present or not.
-const BASE64: GeneralPurpose = GeneralPurpose::new(
-    &base64::alphabet::STANDARD,
-    GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
-);
+use komainu_resource_server::proxy::{
+    ClientCertificateError, client_certificate, client_certificate_chain, remove_client_certificate,
+};
 
 /// Why the certificate headers were ignored. Logged at warn with the request id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,12 +20,6 @@ pub(crate) enum ClientCertError {
     MalformedChain,
 }
 
-/// Removes `Client-Cert` and `Client-Cert-Chain` without reading them.
-pub(crate) fn strip(headers: &mut HeaderMap) {
-    headers.remove(CLIENT_CERT);
-    headers.remove(CLIENT_CERT_CHAIN);
-}
-
 /// A middleware that removes `Client-Cert` and `Client-Cert-Chain` without reading them.
 ///
 /// [`router`](crate::router) does this itself. Add it to routes outside the router (such as
@@ -44,57 +29,22 @@ pub async fn strip_client_certificate_headers(
     mut request: Request,
     next: Next,
 ) -> axum::response::Response {
-    strip(request.headers_mut());
+    remove_client_certificate(request.headers_mut());
     next.run(request).await
-}
-
-/// A Structured Field Byte Sequence (RFC 8941 §3.3.5), decoded.
-fn byte_sequence(text: &str) -> Option<Vec<u8>> {
-    let inner = text
-        .trim_matches([' ', '\t'])
-        .strip_prefix(':')?
-        .strip_suffix(':')?;
-    if inner.is_empty()
-        || !inner
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
-    {
-        return None;
-    }
-    BASE64.decode(inner).ok().filter(|der| !der.is_empty())
 }
 
 /// Reads `Client-Cert` and `Client-Cert-Chain`. `Ok(None)` when `Client-Cert` is absent.
 pub(crate) fn read(headers: &HeaderMap) -> Result<Option<ClientCertificate>, ClientCertError> {
-    let mut lines = headers.get_all(CLIENT_CERT).iter();
-    let Some(line) = lines.next() else {
+    let Some(leaf) = client_certificate(headers).map_err(|e| match e {
+        ClientCertificateError::Repeated => ClientCertError::Repeated,
+        ClientCertificateError::Malformed | ClientCertificateError::MalformedChain => {
+            ClientCertError::Malformed
+        }
+    })?
+    else {
         return Ok(None);
     };
-    if lines.next().is_some() {
-        return Err(ClientCertError::Repeated);
-    }
-    let leaf = line
-        .to_str()
-        .ok()
-        .and_then(byte_sequence)
-        .ok_or(ClientCertError::Malformed)?;
-    let mut members = Vec::new();
-    let mut chain_lines = Vec::new();
-    for value in headers.get_all(CLIENT_CERT_CHAIN) {
-        chain_lines.push(
-            value
-                .to_str()
-                .map_err(|_| ClientCertError::MalformedChain)?,
-        );
-    }
-    if !chain_lines.is_empty() {
-        for item in chain_lines.join(",").split(',') {
-            members.push(byte_sequence(item).ok_or(ClientCertError::MalformedChain)?);
-        }
-        if members.len() > MAX_CHAIN {
-            return Err(ClientCertError::MalformedChain);
-        }
-    }
+    let members = client_certificate_chain(headers).map_err(|_| ClientCertError::MalformedChain)?;
     // The leaf alone first, so that a bad leaf and a bad chain member are told apart.
     ClientCertificate::from_der(leaf.clone(), Vec::new())
         .map_err(|_| ClientCertError::Malformed)?;
@@ -106,6 +56,7 @@ pub(crate) fn read(headers: &HeaderMap) -> Result<Option<ClientCertificate>, Cli
 #[cfg(test)]
 mod tests {
     use axum::http::HeaderValue;
+    use base64::Engine;
     use komainu_jose::SigningKey;
     use komainu_jose::x509::test_util::{ClientCertOptions, TestCa, TestCurve};
 

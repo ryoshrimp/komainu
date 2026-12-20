@@ -4,17 +4,16 @@
 use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{ConnectInfo, Request};
-use axum::http::{HeaderMap, HeaderName};
+use axum::http::HeaderMap;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ipnet::{IpNet, Ipv4Net};
-use sfv::{BareItem, Item, Parser};
 use sha2::{Digest, Sha256};
 
 use crate::Confirmation;
-
-const CLIENT_CERT: HeaderName = HeaderName::from_static("client-cert");
-const CLIENT_CERT_CHAIN: HeaderName = HeaderName::from_static("client-cert-chain");
+use crate::proxy::{
+    CLIENT_CERT, CLIENT_CERT_CHAIN, TrustedNetworks, TrustedNetworksError, client_certificate,
+    remove_client_certificate,
+};
 
 /// How a [`BearerLayer`](crate::BearerLayer) treats a Bearer credential when certificate-bound
 /// tokens are enabled with [`BearerConfig::with_mtls`](crate::BearerConfig::with_mtls).
@@ -70,7 +69,7 @@ pub enum MtlsMode {
 #[derive(Debug, Clone)]
 pub struct MtlsConfig {
     mode: MtlsMode,
-    proxies: Vec<IpNet>,
+    proxies: TrustedNetworks,
 }
 
 /// An invalid [`MtlsConfig`] value. The strings are the input as given.
@@ -91,18 +90,6 @@ pub enum MtlsConfigError {
     TrustsEveryAddress(String),
 }
 
-/// Rewrites an IPv4-mapped IPv6 range (`::ffff:0:0/96` and below) as an IPv4 range.
-fn canonical_net(net: IpNet) -> IpNet {
-    if let IpNet::V6(v6) = net
-        && v6.prefix_len() >= 96
-        && let Some(v4) = v6.addr().to_ipv4_mapped()
-        && let Ok(v4net) = Ipv4Net::new(v4, v6.prefix_len() - 96)
-    {
-        return IpNet::V4(v4net);
-    }
-    net
-}
-
 impl MtlsConfig {
     /// `trusted_proxies`: the CIDRs (`10.0.0.0/8`) or addresses of the proxies whose
     /// `Client-Cert` header is believed. An IPv4-mapped IPv6 range is kept as the IPv4 range.
@@ -116,26 +103,27 @@ impl MtlsConfig {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let mut proxies = Vec::new();
+        let mut nets = Vec::new();
         for entry in trusted_proxies {
             let entry = entry.as_ref();
-            let net = entry
-                .parse::<IpNet>()
-                .or_else(|_| entry.parse::<IpAddr>().map(IpNet::from))
-                .map_err(|_| MtlsConfigError::InvalidProxy(entry.to_owned()))?;
-            if net.trunc() != net {
-                return Err(MtlsConfigError::HostBitsSet(entry.to_owned()));
-            }
-            let net = canonical_net(net);
+            let net = TrustedNetworks::parse_entry(entry).map_err(|e| match e {
+                TrustedNetworksError::Invalid(_) => MtlsConfigError::InvalidProxy(entry.to_owned()),
+                TrustedNetworksError::HostBitsSet(..) => {
+                    MtlsConfigError::HostBitsSet(entry.to_owned())
+                }
+            })?;
             if net.prefix_len() == 0 {
                 return Err(MtlsConfigError::TrustsEveryAddress(entry.to_owned()));
             }
-            proxies.push(net);
+            nets.push(net);
         }
-        if proxies.is_empty() {
+        if nets.is_empty() {
             return Err(MtlsConfigError::NoTrustedProxy);
         }
-        Ok(Self { mode, proxies })
+        Ok(Self {
+            mode,
+            proxies: TrustedNetworks::from_nets(nets),
+        })
     }
 
     /// The mode given to [`new`](Self::new).
@@ -145,15 +133,8 @@ impl MtlsConfig {
 
     /// Whether `peer` is in a trusted range. An IPv4-mapped address counts as its IPv4 address.
     fn trusts(&self, peer: IpAddr) -> bool {
-        let peer = peer.to_canonical();
-        self.proxies.iter().any(|net| net.contains(&peer))
+        self.proxies.contains(peer)
     }
-}
-
-/// Removes `Client-Cert` and `Client-Cert-Chain` without reading them.
-fn strip(headers: &mut HeaderMap) {
-    headers.remove(CLIENT_CERT);
-    headers.remove(CLIENT_CERT_CHAIN);
 }
 
 /// Whether the directly connected peer is a trusted proxy.
@@ -180,7 +161,7 @@ pub(crate) fn screen(mtls: &MtlsConfig, mut req: Request) -> (Request, Peer) {
         {
             tracing::debug!("removed client certificate headers of an untrusted peer");
         }
-        strip(req.headers_mut());
+        remove_client_certificate(req.headers_mut());
     }
     (req, peer)
 }
@@ -210,16 +191,16 @@ pub(crate) fn accepts(
                 tracing::debug!("certificate-bound token from an untrusted peer");
                 false
             }
-            Peer::Trusted => match read(headers) {
-                Certificate::Absent => {
+            Peer::Trusted => match client_certificate(headers) {
+                Ok(None) => {
                     tracing::debug!("certificate-bound token without Client-Cert");
                     false
                 }
-                Certificate::Malformed => {
+                Err(_) => {
                     tracing::warn!("malformed Client-Cert from a trusted proxy");
                     false
                 }
-                Certificate::Der(der) => {
+                Ok(Some(der)) => {
                     let matches = thumbprint(&der) == *expected;
                     if !matches {
                         tracing::debug!("Client-Cert does not match the token's x5t#S256");
@@ -235,39 +216,6 @@ pub(crate) fn accepts(
     }
 }
 
-/// What the `Client-Cert` header of a trusted proxy holds.
-enum Certificate {
-    /// No `Client-Cert` header.
-    Absent,
-    /// Repeated, not a Byte Sequence Item, empty, or with parameters.
-    Malformed,
-    /// The DER of the leaf certificate.
-    Der(Vec<u8>),
-}
-
-/// Reads `Client-Cert` (RFC 9440 §2.2): exactly one line that is an Item of a non-empty Byte
-/// Sequence without parameters. The certificate is not parsed.
-fn read(headers: &HeaderMap) -> Certificate {
-    let mut lines = headers.get_all(CLIENT_CERT).iter();
-    let Some(line) = lines.next() else {
-        return Certificate::Absent;
-    };
-    if lines.next().is_some() {
-        return Certificate::Malformed;
-    }
-    let item = line
-        .to_str()
-        .ok()
-        .and_then(|text| Parser::new(text).parse::<Item>().ok());
-    match item {
-        Some(Item {
-            bare_item: BareItem::ByteSequence(der),
-            params,
-        }) if params.is_empty() && !der.is_empty() => Certificate::Der(der),
-        _ => Certificate::Malformed,
-    }
-}
-
 /// `cnf.x5t#S256` of a certificate: SHA-256 of the DER, base64url without padding.
 fn thumbprint(der: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(der))
@@ -275,20 +223,10 @@ fn thumbprint(der: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use axum::http::HeaderValue;
-
     use super::*;
 
     fn config(proxies: &[&str]) -> Result<MtlsConfig, MtlsConfigError> {
         MtlsConfig::new(MtlsMode::Allowed, proxies)
-    }
-
-    fn headers(lines: &[&str]) -> HeaderMap {
-        let mut map = HeaderMap::new();
-        for line in lines {
-            map.append("client-cert", HeaderValue::from_str(line).unwrap());
-        }
-        map
     }
 
     #[test]
@@ -303,26 +241,19 @@ mod tests {
     }
 
     #[test]
-    fn reads_one_plain_byte_sequence() {
-        assert!(matches!(read(&headers(&[])), Certificate::Absent));
-        assert!(matches!(read(&headers(&[":AQID:"])), Certificate::Der(d) if d == [1, 2, 3]));
-        for bad in [
-            ":AQID:;a=1",
-            ":AQID:, :AQID:",
-            "AQID",
-            ":!!:",
-            "::",
-            "?1",
-            "1",
-        ] {
-            assert!(
-                matches!(read(&headers(&[bad])), Certificate::Malformed),
-                "{bad}"
-            );
-        }
-        assert!(matches!(
-            read(&headers(&[":AQID:", ":AQID:"])),
-            Certificate::Malformed
-        ));
+    fn config_returns_the_first_bad_entry() {
+        assert_eq!(
+            config(&["0.0.0.0/0", "bad"]).unwrap_err(),
+            MtlsConfigError::TrustsEveryAddress("0.0.0.0/0".to_owned())
+        );
+        assert_eq!(
+            config(&["bad", "0.0.0.0/0"]).unwrap_err(),
+            MtlsConfigError::InvalidProxy("bad".to_owned())
+        );
+        assert_eq!(
+            config(&["10.0.0.1/8", "::ffff:0:0/96"]).unwrap_err(),
+            MtlsConfigError::HostBitsSet("10.0.0.1/8".to_owned())
+        );
+        assert_eq!(config(&[]).unwrap_err(), MtlsConfigError::NoTrustedProxy);
     }
 }
