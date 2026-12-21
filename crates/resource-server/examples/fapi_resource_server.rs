@@ -9,6 +9,9 @@
 //! The resource returns the `client_id`, the `sub` (or `null`) and the scopes of the token as
 //! JSON, with an `x-fapi-interaction-id` header. It does not check any scope.
 //!
+//! With two more variables, it also verifies the HTTP message signature of every request
+//! (RFC 9421, the FAPI 2.0 Message Signing profile) and signs the responses of the resource.
+//!
 //! # Prepare komainu
 //!
 //! Register two clients. The first is this server: a confidential client that may introspect
@@ -35,7 +38,7 @@
 //!
 //! ```text
 //! RS_CLIENT_ID=<client_id> RS_CLIENT_SECRET=<client_secret> \
-//!     cargo run -p komainu-resource-server --features introspection-jwt,dpop,mtls \
+//!     cargo run -p komainu-resource-server --features introspection-jwt,dpop,mtls,http-signatures \
 //!     --example fapi_resource_server
 //! ```
 //!
@@ -50,6 +53,8 @@
 //! | `RS_TRUSTED_PROXIES` | no | not set (DPoP only) |
 //! | `RS_INTROSPECTION_JWT_ISSUER` | no | not set (JSON answers) |
 //! | `RS_JWKS_URL` | if the issuer is set | |
+//! | `RS_SIGNATURE_CLIENTS` | no | not set (no HTTP signatures) |
+//! | `RS_SIGNATURE_KEY` | if the clients are set | |
 //!
 //! `RS_RESOURCE` is the Resource URI: it must equal the audience of the tokens and the
 //! `--introspection-resource` of the introspection client. The `htu` of a DPoP proof is checked
@@ -78,6 +83,24 @@
 //! authorization server: https, or http on a loopback address. Set both or neither. An empty
 //! string is the same as not set. A JSON answer is then an error, and the resource answers 500.
 //!
+//! `RS_SIGNATURE_CLIENTS` and `RS_SIGNATURE_KEY` turn on HTTP message signatures. Set both or
+//! neither. An empty string is the same as not set.
+//!
+//! - `RS_SIGNATURE_CLIENTS` lists the clients whose request signatures are accepted, as
+//!   `<client_id>=<JWK Set file>` entries separated by commas (the last `=` splits an entry).
+//!   An empty entry, an entry without `=`, a repeated `client_id` and a file that cannot be
+//!   read are errors.
+//! - `RS_SIGNATURE_KEY` is a file with the P-256 private key (PKCS#8 PEM) that signs the
+//!   responses. Its `kid` is the thumbprint of the public key.
+//!
+//! Then every request needs a valid signature (`RequestPolicy::fapi2`), and the signed target
+//! URI is `RS_ORIGIN` joined with the path of the request. The response of `/resource` carries
+//! `Signature` and `Signature-Input`, and `GET /jwks.json` publishes the response key. Without
+//! the two variables, `/jwks.json` does not exist and requests need no signature.
+//!
+//! The responses of the signature layer itself (for example a 401) are not signed. A request
+//! whose signature is missing or invalid gets a 401 with only `WWW-Authenticate: DPoP`.
+//!
 //! Exit code 2: a required variable is missing or a setting is invalid. Exit code 1: any other
 //! failure (for example the port is in use).
 //!
@@ -91,6 +114,10 @@ use axum::Router;
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use komainu_resource_server::http_signatures::{
+    HttpSignatureConfig, HttpSignatureLayer, InMemorySignatureNonceCache, JwkSet, RequestPolicy,
+    RequestVerifier, ResponseSigner, SigningKey, StaticClientKeys, jwks_router,
+};
 use komainu_resource_server::introspection::{
     Algorithm, ClientCredentials, IntrospectionEndpoint, IntrospectionVerifier, KeySource,
     SignedResponse,
@@ -136,6 +163,33 @@ fn var(name: &str, default: Option<&str>) -> Result<String, String> {
             .map(str::to_owned)
             .ok_or_else(|| format!("{name} is required")),
     }
+}
+
+/// An optional variable: `None` when it is not set or is an empty string.
+fn optional(name: &str) -> Option<String> {
+    var(name, None).ok()
+}
+
+/// The clients of `RS_SIGNATURE_CLIENTS` (`<client_id>=<file>,...`) with their keys.
+fn signature_clients(value: &str) -> Result<StaticClientKeys, String> {
+    let mut keys = StaticClientKeys::new();
+    let mut seen = std::collections::HashSet::new();
+    for entry in value.split(',') {
+        let entry = entry.trim();
+        let (client_id, path) = entry
+            .rsplit_once('=')
+            .filter(|(id, path)| !id.is_empty() && !path.is_empty())
+            .ok_or_else(|| format!("RS_SIGNATURE_CLIENTS: `{entry}` is not <client_id>=<file>"))?;
+        if !seen.insert(client_id.to_owned()) {
+            return Err(format!("RS_SIGNATURE_CLIENTS: `{client_id}` is repeated"));
+        }
+        let json = std::fs::read_to_string(path)
+            .map_err(|e| format!("RS_SIGNATURE_CLIENTS: {path}: {e}"))?;
+        let set =
+            JwkSet::from_json(&json).map_err(|e| format!("RS_SIGNATURE_CLIENTS: {path}: {e}"))?;
+        keys = keys.with_client(client_id, set);
+    }
+    Ok(keys)
 }
 
 /// How the server stopped: an invalid setting (exit code 2) or a failure at run time (1).
@@ -218,7 +272,7 @@ async fn run() -> Result<(), Failure> {
         } else {
             DpopMode::Required
         },
-        origin,
+        origin.clone(),
         Arc::new(InMemoryDpopReplayCache::default()),
     )
     .map_err(|e| config_err(&e))?;
@@ -231,15 +285,66 @@ async fn run() -> Result<(), Failure> {
         config = config.with_mtls(mtls);
     }
 
-    let app = Router::new()
-        .route("/resource", get(resource))
-        .route_layer(BearerLayer::new(config, Arc::new(verifier)));
+    // Both or neither: verifying requests needs the clients, signing responses needs the key.
+    let signatures = match (
+        optional("RS_SIGNATURE_CLIENTS"),
+        optional("RS_SIGNATURE_KEY"),
+    ) {
+        (Some(clients), Some(key_file)) => {
+            let clients = signature_clients(&clients).map_err(Failure::Config)?;
+            let pem = std::fs::read_to_string(&key_file).map_err(|e| {
+                Failure::Config(format!("RS_SIGNATURE_KEY: cannot read the file: {e}"))
+            })?;
+            let key = SigningKey::from_pkcs8_pem(&komainu_jose::Secret::new(pem))
+                .map_err(|e| {
+                    Failure::Config(format!("RS_SIGNATURE_KEY: not a P-256 PKCS#8 PEM key: {e}"))
+                })?
+                .with_thumbprint_kid();
+            let signer = ResponseSigner::fapi2(key)
+                .map_err(|e| Failure::Config(format!("RS_SIGNATURE_KEY: {e}")))?;
+            let jwks = JwkSet::new(vec![signer.verifying_key()]).map_err(|e| config_err(&e))?;
+            let verifier = RequestVerifier::new(RequestPolicy::fapi2(), Arc::new(clients))
+                .with_nonce_cache(Arc::new(InMemorySignatureNonceCache::new()));
+            let layer = HttpSignatureLayer::new(
+                HttpSignatureConfig::new(origin)
+                    .map_err(|e| config_err(&e))?
+                    .with_request_verifier(verifier)
+                    .with_response_signer(signer),
+            );
+            Some((layer, jwks))
+        }
+        (None, None) => None,
+        (Some(_), None) => {
+            return Err(Failure::Config(
+                "RS_SIGNATURE_KEY is required when RS_SIGNATURE_CLIENTS is set".to_owned(),
+            ));
+        }
+        (None, Some(_)) => {
+            return Err(Failure::Config(
+                "RS_SIGNATURE_CLIENTS is required when RS_SIGNATURE_KEY is set".to_owned(),
+            ));
+        }
+    };
+    let signature_state = if signatures.is_some() { "on" } else { "off" };
+
+    let mut resource_route = get(resource);
+    let mut app = Router::new();
+    if let Some((layer, jwks)) = signatures {
+        // The signature layer is the inner one; the JWK Set is outside `BearerLayer`.
+        resource_route = resource_route.layer(layer);
+        app = app.merge(jwks_router("/jwks.json", jwks));
+    }
+    let app = app.merge(
+        Router::new()
+            .route("/resource", resource_route)
+            .route_layer(BearerLayer::new(config, Arc::new(verifier))),
+    );
 
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .map_err(|e| runtime_err(&e))?;
     eprintln!(
-        "FAPI resource server on http://{listen} (resource {resource_uri}, introspection {format})"
+        "FAPI resource server on http://{listen} (resource {resource_uri}, introspection {format}, http signatures {signature_state})"
     );
     // `ConnectInfo<SocketAddr>` tells the layer which peer is connected.
     axum::serve(

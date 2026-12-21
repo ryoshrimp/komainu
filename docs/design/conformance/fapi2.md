@@ -30,8 +30,9 @@ komainu-server を、スイートの FAPI 2.0 Security Profile と Message Signi
 - **DPoP と証明書**: 環境変数 `RS_TRUSTED_PROXIES` がなければ DPoP 必須（`DpopMode::Required`）である。あれば `DpopMode::Allowed` と `MtlsMode::Required` で、DPoP に結び付いたトークンか、証明書に結び付いたトークンだけを受け、どちらにも結び付いていないトークンは受けない。証明書は信頼するプロキシが `Client-Cert` に入れたものを使う。リストの空の要素（`a,,b`、末尾のカンマ、空白だけの値）と `/0` の範囲は、黙って受けずに設定の誤りにする。接続元のアドレスを知るため、常に接続情報つきで動かす。`Client-Cert` は公開された証明書から誰でも作れるので、リストに入れるのは、外から来た `Client-Cert` と `Client-Cert-Chain` を必ず消すか上書きし、TLS のハンドシェイクで鍵の所持を確かめるプロキシだけにする。
 - **署名付きの Introspection 応答**: 発行者（`RS_INTROSPECTION_JWT_ISSUER`）と JWKS の URL（`RS_JWKS_URL`）が両方あれば RFC 9701 の JWT を求める。両方なければ JSON で、片方だけなら足りない変数の名前を示して設定の誤りにする。空の文字列は「ない」と同じに扱う。許すのは `ES256` だけ（FAPI 2.0 が `RS256` を許さないため）。JSON が返ったときの JSON への戻りはなく、検証に失敗した応答と同じく `500` になる。
 - **宛先と URI**: `RS_INTROSPECTION_URL` と `RS_LISTEN` の既定はループバックである。`komainu-resource-server` が受けるのは `https` か、ループバックの `http` だけなので、既定のままで komainu と同じマシンで動く。`RS_RESOURCE` はトークンの audience と、Introspection クライアントの `--introspection-resource` に一致させる Resource URI である。DPoP の `htu` は `RS_ORIGIN` とリクエストのパスを足したものと比べる。`RS_ORIGIN` はクライアントから見える origin（既定は `RS_RESOURCE` の origin）で、プロキシがパスを書き換えてはいけない。
+- **HTTP メッセージ署名**: 環境変数 `RS_SIGNATURE_CLIENTS`（`<client_id>=<JWK Set のファイル>` をカンマで区切る）と `RS_SIGNATURE_KEY`（応答の署名鍵の PKCS#8 PEM）が両方あるときだけ、`HttpSignatureLayer` を `BearerLayer` の内側に置き（`RequestPolicy::fapi2`、`ResponseSigner::fapi2`、`InMemorySignatureNonceCache`）、`GET /jwks.json` で応答の鍵を公開する。片方だけなら足りない変数の名前を示して設定の誤りにする。両方なければ今までどおりである。`run.sh` は設定しないので、適合テストの結果は変わらない。example の手引きでの使い方は [FAPI 2.0 の手引き](../../fapi2.md)にある。
 - **応答**: トークンの `client_id`、`sub`（なければ `null`）、空白区切りの scope を JSON で返す。`x-fapi-interaction-id` は、要求にあればその値、なければ新しい UUID v4 にする。スイートがこの値を UUID として検査するためである。`Date` は hyper が付ける。
-- **失敗のしかた**: 必須の環境変数がない、値が不正、検証器や設定の構築に失敗したときは、標準エラーに `error: <理由>` を出して終了コード 2 で終わる。起動後の失敗（ポートの使用中など）は終了コード 1。要求の検証の失敗は `BearerLayer` の応答で、トークンなし、Bearer への格下げ、Proof なしや不正、inactive、取り消し済み、audience 違いは `401`、komainu に届かないなどの検証器の失敗は `500` になる。起動時の行に、待ち受けのアドレス、Resource URI、Introspection の形式（`json` か `jwt`）を出し、秘密は出さない。起動に失敗すると compose の起動の失敗になり、`run.sh` は 2 で終わる。
+- **失敗のしかた**: 必須の環境変数がない、値が不正、検証器や設定の構築に失敗したときは、標準エラーに `error: <理由>` を出して終了コード 2 で終わる。起動後の失敗（ポートの使用中など）は終了コード 1。要求の検証の失敗は `BearerLayer` の応答で、トークンなし、Bearer への格下げ、Proof なしや不正、inactive、取り消し済み、audience 違いは `401`、komainu に届かないなどの検証器の失敗は `500` になる。起動時の行に、待ち受けのアドレス、Resource URI、Introspection の形式（`json` か `jwt`）と HTTP 署名の `on` か `off` を出し、秘密は出さない。起動に失敗すると compose の起動の失敗になり、`run.sh` は 2 で終わる。
 
 ### やらないこと
 
@@ -44,7 +45,7 @@ komainu-server を、スイートの FAPI 2.0 Security Profile と Message Signi
 - **中間 CA と `Client-Cert-Chain`**: Caddy が渡すのは葉だけで、葉は信頼アンカーが直接発行する。連鎖を使う構成を適合テストで確かめるかは決めていない（#322）。
 - **FAPI 2.0 の認定の申請**: この環境は手元と CI で走らせるだけで、公開スイートでの認定は範囲外である。申請するかは決めていない（#318）。HAIP の発行者プランの認定は #242 で扱う。
 - **PS256 と EdDSA の署名のモジュール**: komainu の FAPI クライアントは `ES256` だけで、PS256 のときだけ走るモジュールは飛ばされる。対応するかは別に決める（#302）。
-- **example での HTTP メッセージ署名**: FAPI 2.0 Message Signing の Final には HTTP 署名の章がなく、example は `HttpSignatureLayer` を使っていない（#315）。
+- **適合テストでの HTTP メッセージ署名**: FAPI 2.0 Message Signing の Final には HTTP 署名の章がない。example は環境変数があれば `HttpSignatureLayer` を使うが、適合テストの環境は変数を設定せず、スイートで確かめない。確かめるかは決めていない（#315）。
 - **必須チェックへの追加とブランチ保護の変更**: 理由は [README §5](README.md#必須チェックに入れずプランごとに別のジョブにする) にある。
 - **komainu 本体の修正**: 適合テストの環境は本体を変えない。不足が見つかれば Issue にする。example は環境の一部なので、example の不備は直す。
 

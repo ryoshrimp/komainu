@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- The example `fapi_resource_server` of `komainu-resource-server` verifies HTTP message signatures
+  (RFC 9421) of requests and signs the responses of `/resource` when `RS_SIGNATURE_CLIENTS` and `RS_SIGNATURE_KEY`
+  are both set, and then publishes the response key at `GET /jwks.json`. The example now needs the
+  feature `http-signatures`. Without the two variables it behaves as before (#290).
 - The example `fapi_client` of `komainu` (features `std` and `http-signatures`), which makes what a
   FAPI 2.0 client needs by hand: a P-256 key and its JWK Set (with an `x5c` certificate if given), a
   `private_key_jwt` assertion, DPoP proofs, a Request Object, and the HTTP message signature
