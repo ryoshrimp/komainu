@@ -1,6 +1,6 @@
 # conformance: FAPI 2.0 の環境（Security Profile と Message Signing）
 
-- 最終更新: 2026-12-20
+- 最終更新: 2026-12-21
 - 関連仕様: [FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html)、[FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html)、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（署名付きの Introspection 応答）、OpenID Foundation conformance suite `release-v5.3.5`（`fapi2-security-profile-final-test-plan`、`fapi2-message-signing-final-test-plan`）、[RFC 8705](https://www.rfc-editor.org/rfc/rfc8705)（mTLS）、[RFC 9440](https://www.rfc-editor.org/rfc/rfc9440)（`Client-Cert`）
 - 関連 crate: `komainu-server`（テストの対象）、`komainu-resource-server`（example `fapi_resource_server`）
 - 関連する設計書: [conformance の設計](README.md)、[FAPI モード](../clients/fapi2.md)、[resource-server の設計](../resource-server/README.md)、[core の JAR](../core/jar.md)、[core の JARM](../core/jarm.md)、[resource-server §4.6 Introspection での検証](../resource-server/README.md#46-introspection-での検証introspectionverifier)、[mTLS クライアント認証](../clients/mtls.md)、[証明書に結び付いたアクセストークン](../tokens/mtls.md)、チェックリスト [FAPI 2.0 Security Profile](../../security/fapi2-security-profile.md)、[FAPI 2.0 Message Signing](../../security/fapi2-message-signing.md)
@@ -78,6 +78,13 @@ komainu-server を、スイートの FAPI 2.0 Security Profile と Message Signi
 - 理由: 送信者制約の切り替えでは、プランごとに起動し直さずに済む。
 - 却下した案: 送信者制約のプランごとに example を起動し直す。別の example を足す。
 - 出どころ: #40、#41、#152、PR #286、PR #287
+
+### HTTP メッセージ署名は `fapi_resource_server` に足し、環境変数で有効にする
+
+- 決めたこと: HTTP メッセージ署名（RFC 9421）を、新しい example ではなく `fapi_resource_server` に足し、`RS_SIGNATURE_CLIENTS` と `RS_SIGNATURE_KEY` が両方あるときだけ有効にする。適合テストの環境（`run.sh`）は変数を設定しないので、適合テストの振る舞いは変わらない。
+- 理由: 手引き [docs/fapi2.md](../../fapi2.md) の 12 章で、`curl` を使って通して試せる。
+- 却下した案: Rust の抜粋だけを載せる（試せない）。専用の example を作る（似た example が 2 つになる）。
+- 出どころ: #290、PR #330
 
 ### Introspection と JWKS の宛先をループバックにする
 

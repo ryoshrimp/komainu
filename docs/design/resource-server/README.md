@@ -1,6 +1,6 @@
 # リソースサーバーの設計
 
-- 最終更新: 2026-12-20
+- 最終更新: 2026-12-21
 - 関連仕様: [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer トークン）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）、[RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)（HTTP Message Signatures）、[RFC 9530](https://www.rfc-editor.org/rfc/rfc9530)（Digest Fields）、[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068)（JWT アクセストークン）、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)（Introspection）、[RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)（JWT 形式の Introspection 応答）、[RFC 7800](https://www.rfc-editor.org/rfc/rfc7800)（`cnf` クレーム）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[MCP Authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization)
 - 関連 crate: `komainu-resource-server`、`komainu-http`、`komainu-jose`、`komainu`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[credential-issuer](../credential-issuer/README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)（Proof の検証と `cnf` の値型、JWE の復号）
@@ -14,7 +14,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - 検証器は 3 つある。AS と同じプロセスで使う `TokenServiceVerifier`（`komainu-http`）、AS に問い合わせる `IntrospectionVerifier`（feature `introspection`。feature `introspection-jwt` と `signed_response` で、署名付きの JWT 形式の応答も検証できる）、公開鍵で手元検証する `JwtVerifier`（feature `jwt`）。
 - `ProtectedResourceMetadata` が RFC 9728 のメタデータを組み立て、axum の `Router` として配信する。
 - feature `dpop` を有効にして `BearerConfig::with_dpop` を設定すると、`Authorization: DPoP` と Proof を検証する DPoP モードになる（§4.12）。設定しなければ、`cnf` 付きのトークンは Bearer として受け付けない（`with_mtls` で `x5t#S256` を照合する場合を除く。§4.14）。
-- MCP サーバーの example、公式 TS SDK を使う結合確認、手引き `docs/mcp.md` を持つ。FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。環境変数 2 つで JWT 形式の応答。環境変数 `RS_SIGNATURE_CLIENTS` と `RS_SIGNATURE_KEY` が両方あれば HTTP メッセージ署名）も持つ（→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）。
+- MCP サーバーの example、公式 TS SDK を使う結合確認、手引き `docs/mcp.md` を持つ。FAPI 2.0 の手引き `docs/fapi2.md` と、その手順で使うクライアント側の example `fapi_client` も扱う（§4.16）。FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。環境変数 2 つで JWT 形式の応答。環境変数 `RS_SIGNATURE_CLIENTS` と `RS_SIGNATURE_KEY` が両方あれば HTTP メッセージ署名）も持つ（→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）。
 
 ## 2. 責務と範囲
 
@@ -34,6 +34,7 @@ komainu が発行したアクセストークンで、リソースサーバー（
 - feature `http-signatures`: `HttpSignatureLayer` による HTTP メッセージ署名（RFC 9421、`Content-Digest` は RFC 9530）の検証と応答の署名（§4.15。[http-signatures.md](http-signatures.md)）
 - 信頼するプロキシの範囲の解析と判定、RFC 9440 の `Client-Cert` と `Client-Cert-Chain` の読み取りと除去（`proxy`。feature `mtls`。`komainu-http` も使う）
 - MCP サーバーの example、結合確認（`scripts/mcp-e2e`）、CI のジョブ、手引き `docs/mcp.md`
+- FAPI 2.0 の手引き `docs/fapi2.md` の範囲と環境、example `fapi_client`（クライアント側の署名の補助。§4.16）
 - FAPI 2.0 の適合テスト用の example `fapi_resource_server`（Introspection と DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書。環境変数 2 つで JWT 形式の応答。環境変数 `RS_SIGNATURE_CLIENTS` と `RS_SIGNATURE_KEY` が両方あれば HTTP メッセージ署名。→ [conformance の FAPI 2.0 の環境](../conformance/fapi2.md)）
 
 ### やらないこと
@@ -357,6 +358,19 @@ feature `mtls` を有効にして `BearerConfig::with_mtls(MtlsConfig)` を設�
 
 feature `http-signatures` が、RFC 9421 のリクエストの署名の検証（`RequestVerifier`）、応答の署名（`ResponseSigner`）、RFC 9530 の `Content-Digest`、`BearerLayer` の内側に置く層 `HttpSignatureLayer`、クライアントの検証鍵を引く `ClientKeyResolver`、応答の署名鍵を公開する PRM の `jwks_uri` と `jwks_router` を提供する。アルゴリズムは `ecdsa-p256-sha256` だけで、FAPI 2.0 Http Signatures のドラフトの必須項目はプロファイル（`RequestPolicy::fapi2`、`ResponseSigner::fapi2`）で強制する。検証の順序とエラー、層の応答、鍵の解決は [http-signatures.md](http-signatures.md) が書く。
 
+### 4.16 FAPI 2.0 の手引きと example fapi_client
+
+手引き `docs/fapi2.md`（英語）は、komainu を FAPI 2.0 の認可サーバーとして試す開発者と、FAPI のリソースサーバーを Rust で書く開発者に向けて、登録からリソースサーバーまでを手元で通して動かす手順を書く。章は、1〜4 が登録とトークンの取得、5〜7 が mTLS、8〜10 が Message Signing、11〜13 がリソースサーバーと HTTP 署名と適合テスト。章の中身（コマンド、出力）は手引きが正で、ここには写さない。本番の構成ではなく、手元の `http` と試験用の CA で動かす。
+
+- **やらないこと**: Caddy 以外のプロキシの設定例（必要な条件を文章で書く）、手引きの日本語訳（#246。日本語のサイトでは見出しだけを訳す）、応答の HTTP 署名をクライアントとして検証すること（ライブラリに検証器がないので、ヘッダーを見せるところまで。#311）、適合テストでの HTTP 署名（#315）。
+- **環境**: issuer は `http://localhost:8080`（`allow_insecure_http = true`）。DPoP と HTTP 署名は `http://localhost:8090` で試し、証明書に結び付いたトークンは Caddy の `https://localhost:9443` で試す。DPoP の `htu` と HTTP 署名の `@target-uri` は `RS_ORIGIN` から決まり、9443 では合わないからである。手引きで登録する FAPI のクライアントは、audience を Resource URI `http://localhost:8090/resource` にする。audience が空のトークンは Introspection で常に `{"active":false}` になるため。作業ファイルは `fapi2-demo/` に置く（秘密鍵を含むので、コミットせず、終わったら消すと手引きに書く）。
+- **example `fapi_client`**（`crates/komainu/examples/fapi_client.rs`。`required-features = ["std", "http-signatures"]`、`test = true`）は、手引きのコマンドをそのまま動かせるように、クライアント側の鍵、JWK Set、`private_key_jwt` のアサーション、DPoP Proof、Request Object、HTTP 署名と、受け取った JWT の確認を作る。クライアントの実装ではない。`wallet_proofs`（[credential-issuer の手引きと example](../credential-issuer/guide.md)）と同じ作りで、使い方の誤りは終了コード 2、ほかの失敗は `error: <理由>` で終了コード 1、成功は結果だけを標準出力に出して 0 とする。守る規則は次のとおり。
+  - 鍵は P-256 の PKCS#8 PEM だけを受ける。JWT は ES256 で、`kid` は JWK のサムプリントにする。DPoP Proof だけは `kid` を付けず、公開鍵を `jwk` ヘッダーに入れる。
+  - `verify` は署名（ES256 だけ）、`iss`、`aud` を確かめる。`exp` があれば今と比べ、過ぎていれば失敗にする。`exp` がなければ `iat` が今から前後 60 秒以内であることを確かめる（RFC 9701 の応答には `exp` がないため）。`typ` は確かめない。
+  - `sign-request` は `RequestSigner::fapi2` で署名し、`Content-Digest`（本文があるとき）、`Signature-Input`、`Signature` を `<名前>: <値>` の行で出す（`curl -H @FILE` に渡せる）。`--header` は署名の対象にするヘッダーで、`Authorization`（必須）と `DPoP` だけを受け（大文字小文字を区別しない）、ほかの名前、`Authorization` なし、同じ名前の繰り返しは使い方の誤りにする。渡したヘッダーは出力せず、乱数の `nonce` を常に付ける。
+  - 単体テストはサブコマンドごとに、作ったものを `komainu::jose` か `RequestVerifier` で検証する。CI の `features` ジョブが `cargo test -p komainu --no-default-features --features std,http-signatures --example fapi_client` を走らせる。
+- **手引きを直すときに守ること**: コマンドは実際に動かして出力を書き写す。見出しを変えたら、サイトの `guide-sections.ts` と `doc-headings.ts` を直す（ビルドが止まる。[site §4.3](../site/README.md#43-ガイド)、対訳表は [site §4.7](../site/README.md#47-日本語ページの表示)）。example `fapi_resource_server` の HTTP 署名の環境変数は [conformance の FAPI 2.0 の環境](../conformance/fapi2.md#example-fapi_resource_server)にある。
+
 ## 5. 設計判断の記録
 
 ### RS の部品は AS から独立した 1 つの crate にする
@@ -480,6 +494,27 @@ feature `http-signatures` が、RFC 9421 のリクエストの署名の検証（
 - 理由: `kid` は攻撃者が選んだ値ではなく、AS の応答の値だからである。取得の完了を待つと、`JwtVerifier` と共用するキャッシュの仕組みを変えることになる。
 - 却下した案: 未知の `kid` を `Ok(None)`（401）にする。取得の完了を待つ。
 - 出どころ: #152、PR #287
+
+### FAPI 2.0 の手引きのクライアント側の署名は、新しい example で作る
+
+- 決めたこと: 手引きが使うクライアント側の署名（アサーション、DPoP Proof、Request Object、HTTP 署名、JWT の確認）を、example `fapi_client` に置く。
+- 理由: 読者が手引きのコマンドをそのまま動かせる。
+- 却下した案: `wallet_proofs` に足す（ウォレット用の名前と合わない）。`openssl` とシェルで書く（ES256 の署名を DER から変換する長い関数が要る）。
+- 出どころ: #290、PR #330
+
+### 手引きのプロキシの例は Caddy だけにする
+
+- 決めたこと: mTLS のプロキシの設定例は Caddy だけを載せ、ほかのプロキシには満たすべき条件を文章で書く。
+- 理由: 適合テストと同じで、`Client-Cert` の形式（DER の base64）を設定だけで出せる。
+- 却下した案: nginx も載せる（標準の変数は PEM で、設定だけでは形式を作れない）。
+- 出どころ: #290、PR #330
+
+### 手引きの mTLS のポートは 9443 にする
+
+- 決めたこと: 手引きの mTLS のホストを `https://localhost:9443` にする。
+- 理由: 8443 は開発用のサービスがよく使い、手引きを確かめるマシンでも使用中だった。
+- 却下した案: 8443（最初の案）。
+- 出どころ: #290、PR #330
 
 ### HTTP メッセージ署名の判断の記録
 

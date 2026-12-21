@@ -165,8 +165,12 @@ every Monday at 04:00 UTC. It has one job per plan (a matrix over the five plans
 job builds komainu and the example, runs its plan, and uploads `conformance/fapi2/.work/results` as
 the artifact `conformance-fapi2-<plan>` (also when the run fails). It is not a required check and
 does not run on pull requests. A job fails only for results that the expected files do not list. The
-`security-profile` plan ran in GitHub Actions (the earlier one-job workflow, on 2026-12-14, and it
-passed). The other four plans and the five-job workflow have not run there yet.
+five-job workflow was started manually (`workflow_dispatch`) on 2026-12-21 from `develop` (commit `d64be6f`,
+[run 50763792822](https://github.com/ryoshrimp/komainu/actions/runs/50763792822)): all five jobs
+succeeded, in about five and a half minutes (08:50 to 08:55 UTC). The logs in its artifacts give the same
+counts as the table below (modules, `PASSED`, `REVIEW`, `SKIPPED`, no failure and no warning in any plan). The
+`message-signing` plan ran against a resource server with `introspection jwt`, and the other four plans
+ran against one with `introspection json`.
 
 ## Known failures
 
@@ -185,7 +189,7 @@ needed for any plan.
 In every plan the suite's summary line counts one module more than ran ("ran 48 test modules" for
 `security-profile`, then 33, 39, 42 and 62).
 
-On 2026-12-19 (18:17 to 18:24 UTC), `security-profile` and `message-signing` ran again, with the resource server asking for signed introspection answers in `message-signing`. The counts are the same (47 and 61 modules). The three mutual TLS plans were not run again.
+On 2026-12-19 (18:17 to 18:24 UTC), `security-profile` and `message-signing` ran again, with the resource server asking for signed introspection answers in `message-signing`. The counts are the same (47 and 61 modules). The three mutual TLS plans were not run again locally; they ran in CI on 2026-12-21 (see [CI](#ci)).
 
 A request with a forged `Client-Cert` header, sent without a client certificate, was checked once by
 hand: it gets `401 invalid_client` on both hosts.
