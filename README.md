@@ -222,7 +222,8 @@ Grants and endpoints:
   `self_signed_tls_client_auth`) and by server settings (lifetimes, TLS). A client with
   `security_profile = "fapi2"` (FAPI mode) gets the client-side constraints and the lifetimes at
   once. See
-  [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md)
+  [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md), and
+  [docs/fapi2.md](docs/fapi2.md) for a guide that you can run
 - [FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html)
   (authorization server): a checklist of the requirements for signed authorization requests (JAR,
   §5.3.1), signed authorization responses (JARM, §5.4.1) and signed introspection responses
@@ -230,7 +231,8 @@ Grants and endpoints:
   meets with `IntrospectionVerifier` and `signed_response`. Signed Request Objects and JARM responses are met by
   registering the client (`--require-signed-request-object`, `--response-mode jwt`), not by
   `security_profile = "fapi2"` alone. See
-  [docs/security/fapi2-message-signing.md](docs/security/fapi2-message-signing.md)
+  [docs/security/fapi2-message-signing.md](docs/security/fapi2-message-signing.md), and
+  [docs/fapi2.md](docs/fapi2.md) for a guide that you can run
 - JWT bearer authorization grant ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) §2.1,
   [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)): a client exchanges an assertion signed by a
   trusted external issuer (`komainu issuer`) for an access token. The assertion's `sub` is mapped
@@ -314,6 +316,8 @@ RFC 9700 (OAuth 2.0 Security Best Current Practice).
 
 To protect an MCP server with komainu as its authorization server, see [docs/mcp.md](docs/mcp.md).
 To issue Credentials with `komainu-server`, see [docs/credential-issuance.md](docs/credential-issuance.md).
+To try FAPI 2.0 from client registration to a protected API, see [docs/fapi2.md](docs/fapi2.md).
+To run the FAPI 2.0 conformance tests, see [docs/conformance/fapi2.md](docs/conformance/fapi2.md).
 
 Not supported (yet): OpenID Connect, the implicit
 and password grants, external identity providers, rate limiting of logins and of `POST /register` (do both in the reverse proxy), TLS termination (use a reverse proxy),

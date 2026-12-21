@@ -10,7 +10,7 @@
 //! JSON, with an `x-fapi-interaction-id` header. It does not check any scope.
 //!
 //! With two more variables, it also verifies the HTTP message signature of every request
-//! (RFC 9421, the FAPI 2.0 Message Signing profile) and signs the responses of the resource.
+//! (RFC 9421, as the draft FAPI 2.0 Http Signatures profile uses it) and signs the responses of the resource.
 //!
 //! # Prepare komainu
 //!
@@ -99,7 +99,9 @@
 //! the two variables, `/jwks.json` does not exist and requests need no signature.
 //!
 //! The responses of the signature layer itself (for example a 401) are not signed. A request
-//! whose signature is missing or invalid gets a 401 with only `WWW-Authenticate: DPoP`.
+//! whose signature is missing or invalid gets a 401. Without `RS_TRUSTED_PROXIES`
+//! (`DpopMode::Required`), its only challenge is `WWW-Authenticate: DPoP`. With it
+//! (`DpopMode::Allowed`), there are two challenges, `Bearer` and `DPoP`.
 //!
 //! Exit code 2: a required variable is missing or a setting is invalid. Exit code 1: any other
 //! failure (for example the port is in use).

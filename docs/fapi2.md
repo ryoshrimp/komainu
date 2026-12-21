@@ -22,7 +22,7 @@ what the server does for it:
 | Bind the access token to a DPoP key or to a certificate | `--dpop-bound-access-tokens`, `--tls-client-certificate-bound-access-tokens` | sections 4 and 7 |
 | Sign the authorization request (JAR, RFC 9101) | `--require-signed-request-object` | section 8 |
 | Sign the authorization response (JARM) | `--response-mode jwt` | section 9 |
-| Sign the introspection response (RFC 9701) | `--introspection-signed-response-alg` (set by the profile) | section 10 |
+| Sign the introspection response (RFC 9701) | `--introspection-signed-response-alg` of the client that introspects (`ES256` by default) | section 10 |
 | Check the access token at the API | `komainu-resource-server` | sections 11 and 12 |
 
 The guide has three parts. Sections 2 to 4 register a client and get a token. Sections 5 to 7 add mutual TLS
@@ -685,3 +685,506 @@ because of `mtls_base_url`.
 
 Check: the introspection of the first token has `cnf` with `x5t#S256` equal to the hash you made, the second
 introspection has the same `cnf`, and the third has `cnf` with `jkt` and `token_type` `DPoP`.
+
+## 8. Sign the authorization request
+
+FAPI 2.0 Message Signing asks a client to send its authorization request as a signed JWT, a Request Object
+(JAR, [RFC 9101](https://www.rfc-editor.org/rfc/rfc9101)). The server then knows that the request comes from the client
+and that nobody changed it on the way. In komainu, `--require-signed-request-object` makes `/par` take only such
+requests from a client. Sections 8 and 9 use one new client, which also takes signed authorization responses
+(`--response-mode jwt`, section 9). It uses the key of section 3, and `fapi-demo` stays as it is:
+
+```sh
+komainu client create --name fapi-signed \
+  --security-profile fapi2 \
+  --jwks-file fapi2-demo/client-jwks.json \
+  --redirect-uri https://localhost:3000/callback \
+  --grant-type authorization_code --scope "read write" \
+  --access-token-audience http://localhost:8090/resource \
+  --require-signed-request-object --response-mode jwt \
+  --output json > fapi2-demo/client-signed.json
+SIGNED_ID=$(jq -r .client_id fapi2-demo/client-signed.json)
+jq '{client_id, require_signed_request_object, response_modes, authorization_signed_response_alg}' fapi2-demo/client-signed.json
+```
+
+```json
+{
+  "client_id": "01a2973a-1b98-7194-90f4-a474de9fa85c",
+  "require_signed_request_object": true,
+  "response_modes": [
+    "jwt"
+  ],
+  "authorization_signed_response_alg": "ES256"
+}
+```
+
+`request-object` signs the request with the client key. It sets `iss`, `client_id`, `aud` (the issuer), `iat`, `nbf`,
+`exp` (5 minutes) and a random `jti`, and `--param` adds the other claims. The Request Object holds the whole
+authorization request, because komainu reads the parameters from its claims and ignores the ones in the body. This
+client accepts only `response_mode=jwt`, so the request names it. Push the request: the body has only the
+`client_id`, the client assertion and the `request`, and the `DPoP` header is the same as in section 4:
+
+```sh
+VERIFIER=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
+CHALLENGE=$(printf %s "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+REQUEST=$(fapi_client request-object --key fapi2-demo/client.pem --client-id $SIGNED_ID --aud $ISSUER \
+  --param response_type=code --param response_mode=jwt --param scope=read --param state=xyz \
+  --param redirect_uri=https://localhost:3000/callback \
+  --param code_challenge=$CHALLENGE --param code_challenge_method=S256)
+ASSERTION=$(fapi_client assertion --key fapi2-demo/client.pem --client-id $SIGNED_ID --aud $ISSUER)
+DPOP=$(fapi_client dpop --key fapi2-demo/dpop.pem --method POST --url $ISSUER/par)
+curl -s -o fapi2-demo/par-signed.json -w 'HTTP %{http_code}\n' $ISSUER/par -H "DPoP: $DPOP" \
+  -d client_id=$SIGNED_ID \
+  -d client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer \
+  -d client_assertion=$ASSERTION \
+  --data-urlencode request=$REQUEST
+jq . fapi2-demo/par-signed.json
+```
+
+```text
+HTTP 201
+{
+  "request_uri": "urn:ietf:params:oauth:request_uri:A_EMGF_p6...",
+  "expires_in": 60
+}
+```
+
+The same request without the signature, with the parameters in the body as in section 4, is refused:
+
+```sh
+ASSERTION=$(fapi_client assertion --key fapi2-demo/client.pem --client-id $SIGNED_ID --aud $ISSUER)
+DPOP=$(fapi_client dpop --key fapi2-demo/dpop.pem --method POST --url $ISSUER/par)
+curl -s -w '\nHTTP %{http_code}\n' $ISSUER/par -H "DPoP: $DPOP" \
+  -d client_id=$SIGNED_ID \
+  -d client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer \
+  -d client_assertion=$ASSERTION \
+  -d response_type=code -d response_mode=jwt -d scope=read -d state=xyz \
+  --data-urlencode redirect_uri=https://localhost:3000/callback \
+  -d code_challenge=$CHALLENGE -d code_challenge_method=S256
+```
+
+```text
+{"error":"invalid_request","error_description":"signed request object is required"}
+HTTP 400
+```
+
+A Request Object that fails a check (a wrong `aud`, a missing `nbf`, a signature of another key) is
+`400 invalid_request_object`. To require a Request Object from every client, not only from the clients that have the
+option, set `require_signed_request_object = true` in the `[oauth]` section of `komainu.toml` and restart
+komainu. That setting also applies to `fapi-demo`, so a request like the one of section 4 stops working while it is on.
+
+Check: the request with the Request Object is `201` and the request without it is `400`. Keep `par-signed.json`
+for section 9.
+
+## 9. Sign the authorization response
+
+A client with `--response-mode jwt` gets the result of the authorization (JARM). It is one signed JWT, in the
+`response` parameter of the redirect: the `code` and the `state` are claims of the JWT, and there are no
+`code`, `state` or `iss` parameters beside it. The same holds for an error. Save the public keys of komainu, which
+check the JWT, and open the authorization URL within 60 seconds of the `/par` request of section 8 (if more time
+has passed, push the request again with the signed command of section 8):
+
+```sh
+curl -s $ISSUER/jwks > fapi2-demo/komainu-jwks.json
+echo "$ISSUER/authorize?client_id=$SIGNED_ID&request_uri=$(jq -r .request_uri fapi2-demo/par-signed.json)"
+```
+
+Sign in as `alice` and allow the access. The browser is redirected to
+`https://localhost:3000/callback?response=eyJhbGciOiJFUzI1NiIs...`. Copy the whole value after `response=`, and let
+`fapi_client verify` check it: the signature (`ES256`), the issuer, the audience (the `client_id` of the client)
+and `exp` (5 minutes after the response):
+
+```sh
+RESPONSE=...
+fapi_client verify --jwks fapi2-demo/komainu-jwks.json --iss $ISSUER --aud $SIGNED_ID $RESPONSE
+```
+
+```json
+{
+  "aud": "01a2973a-1b98-7194-90f4-a474de9fa85c",
+  "code": "dFXmVbaj...",
+  "exp": 1797833831,
+  "iss": "http://localhost:8080",
+  "state": "xyz"
+}
+```
+
+The `code` goes to `/token` as in section 4, with `$SIGNED_ID` in place of `$CLIENT_ID` and the `VERIFIER` of
+section 8. A response with another `iss`, another `aud` or a wrong signature makes
+`verify` fail (`error: aud does not match`, for example). A real client has to do the same checks before it
+trusts the `code`.
+
+Check: `fapi_client verify` prints a `code` and the `state` `xyz`, and the redirect has no `code` parameter.
+
+## 10. Sign the introspection response
+
+The API of section 11 asks komainu about every access token. FAPI 2.0 Message Signing (§5.5) wants that answer to be
+a signed JWT too (RFC 9701), so that nobody can change it on the way. A caller asks for it with
+`Accept: application/token-introspection+jwt`. The caller is the resource server of section 3, and komainu signs the
+answer with the `introspection_signed_response_alg` of that client, not of the client that got the token. It is
+`ES256` unless you set it, because that is the default of `komainu client create`. Ask about the access token of
+section 4 (it lasts 3600 seconds; after an hour, get a new one as in section 4), and check the answer. Its `aud` is
+the `client_id` of the caller, not of the client that got the token:
+
+```sh
+TOKEN=$(jq -r .access_token fapi2-demo/token.json)
+INTROSPECTION=$(curl -s -u "$RS_ID:$RS_SECRET" -H 'Accept: application/token-introspection+jwt' \
+  -d token="$TOKEN" $ISSUER/introspect)
+fapi_client verify --jwks fapi2-demo/komainu-jwks.json --iss $ISSUER --aud $RS_ID $INTROSPECTION
+```
+
+```json
+{
+  "aud": "01a29738-84a5-7cb4-8818-18d2aa3844bd",
+  "iat": 1797833539,
+  "iss": "http://localhost:8080",
+  "token_introspection": {
+    "active": true,
+    "aud": "http://localhost:8090/resource",
+    "client_id": "01a2972b-d9dd-7bdf-ab80-1eba8ea04bbf",
+    "cnf": {
+      "jkt": "yTxZMWlUWsvxnz4oZ1KSveniETkXlWVRcdeqcgMm00E"
+    },
+    "exp": 1797837055,
+    "iat": 1797833455,
+    "iss": "http://localhost:8080",
+    "scope": "read",
+    "sub": "01a29738-29f1-7fb8-95f7-f4b8856ef38d",
+    "token_type": "DPoP"
+  }
+}
+```
+
+Without the `Accept` header, the answer is plain JSON, as in section 7. Here the same data is the claim
+`token_introspection` of a JWT that also has `iss`, `aud` and `iat`. The JWT has no `exp` (RFC 9701 does not
+put one there), so `verify` checks instead that `iat` is within a minute of now.
+
+Check: `verify` prints `token_introspection` with `"active": true`, and `iss` and `aud` as above.
+
+## 11. Protect an API
+
+`fapi_resource_server` is an API with one resource, `GET /resource`. It asks komainu about every token, and accepts a
+token only when it is bound to the key of a DPoP proof or to the certificate of the connection. It is an example of
+`komainu-resource-server`, and section 12 uses it too. It runs until you stop it, so start it in a third terminal,
+in the repository root. It is the resource server of section 3 (`fapi-rs`) and asks for signed introspection
+answers (section 10). `RS_TRUSTED_PROXIES` lets it believe the `Client-Cert` header of the proxy of
+section 5, and `RS_RESOURCE` is the Resource URI, the audience of the tokens:
+
+```sh
+export PATH="$PWD/target/release/examples:$PATH"
+export RS_CLIENT_ID=$(jq -r .client_id fapi2-demo/resource-server.json)
+export RS_CLIENT_SECRET=$(jq -r .client_secret fapi2-demo/resource-server.json)
+export RS_RESOURCE=http://localhost:8090/resource
+export RS_TRUSTED_PROXIES=127.0.0.1
+export RS_INTROSPECTION_JWT_ISSUER=http://localhost:8080
+export RS_JWKS_URL=http://localhost:8080/jwks
+fapi_resource_server
+```
+
+```text
+FAPI resource server on http://127.0.0.1:8090 (resource http://localhost:8090/resource, introspection jwt, http signatures off)
+```
+
+It listens on `127.0.0.1:8090`. The proxy of section 5 sends `/resource*` there, and a client can also call it directly.
+The checks of a DPoP proof and of a signature use the origin that the client calls, `RS_ORIGIN`, which is
+`http://localhost:8090` here. Without `RS_TRUSTED_PROXIES` the server accepts DPoP-bound tokens only. Like komainu
+(section 5), it believes `Client-Cert` from every program at `127.0.0.1`, so a program on this machine can send that
+header to port 8090 itself. Do not set `RS_TRUSTED_PROXIES` like this in production.
+
+### DPoP-bound tokens
+
+Call the API with the token of section 4 (after an hour it has expired; get a new one as in section 4). The proof is
+made for this request: the method `GET`, the URL, and the token (`--access-token`, which puts its hash in the proof).
+Make a new proof for every request:
+
+```sh
+TOKEN=$(jq -r .access_token fapi2-demo/token.json)
+DPOP=$(fapi_client dpop --key fapi2-demo/dpop.pem --method GET --url http://localhost:8090/resource --access-token $TOKEN)
+curl -s -i http://localhost:8090/resource -H "Authorization: DPoP $TOKEN" -H "DPoP: $DPOP" \
+  | grep -i -v '^\(date\|content-length\)'
+```
+
+```text
+HTTP/1.1 200 OK
+content-type: application/json
+x-fapi-interaction-id: 70e3a362-5dc4-4330-b567-2a60471eff02
+
+{"client_id":"01a2972b-d9dd-7bdf-ab80-1eba8ea04bbf","scope":"read","sub":"01a29738-29f1-7fb8-95f7-f4b8856ef38d"}
+```
+
+The resource tells the `client_id`, the `sub` (the user, or `null` for a token of the `client_credentials` grant) and
+the scopes of the token. A request that has no token, or has the token without a proof (as a Bearer token), is refused:
+
+```sh
+curl -s -i http://localhost:8090/resource | grep -i '^\(HTTP\|www-authenticate\)'
+curl -s -i http://localhost:8090/resource -H "Authorization: Bearer $TOKEN" | grep -i '^\(HTTP\|www-authenticate\)'
+```
+
+```text
+HTTP/1.1 401 Unauthorized
+www-authenticate: Bearer
+www-authenticate: DPoP algs="ES256 RS256"
+HTTP/1.1 401 Unauthorized
+www-authenticate: Bearer error="invalid_token", error_description="The access token is invalid, expired, revoked, or not for this resource."
+www-authenticate: DPoP algs="ES256 RS256"
+```
+
+A DPoP proof for `https://localhost:9443/resource` does not work either (`invalid_dpop_proof`): the `htu` of the proof
+has to be the origin in `RS_ORIGIN`, so this API takes a DPoP-bound token at `http://localhost:8090` only.
+
+Check: the first call is `200`, and the two refused calls are `401`.
+
+### Certificate-bound tokens
+
+A token that is bound to a certificate (section 7) goes through the proxy, which sends the certificate of the
+connection to the API in `Client-Cert`. Use the token of the first mutual TLS client of section 6, and its
+certificate (the token lasts 3600 seconds; after that, get a new one as in section 6):
+
+```sh
+TOKEN=$(jq -r .access_token fapi2-demo/tls-token.json)
+curl -s -i --cacert fapi2-demo/server.crt --cert fapi2-demo/client-tls.crt --key fapi2-demo/client-tls.key \
+  https://localhost:9443/resource -H "Authorization: Bearer $TOKEN" | grep -i -v '^\(date\|content-length\|alt-svc\|via\)'
+```
+
+```text
+HTTP/2 200 
+content-type: application/json
+x-fapi-interaction-id: 9d952930-c73e-4c5f-afc2-f9465ab51ea4
+
+{"client_id":"01a2972d-88d2-7ab4-bd39-07983f7921be","scope":"read","sub":null}
+```
+
+The token is a Bearer token, and the API compares the hash of the certificate with the `x5t#S256` of the token. Without
+the certificate, or with the certificate of another client (`client-self.crt`), the answer is `401` with
+`invalid_token`:
+
+```sh
+curl -s -i --cacert fapi2-demo/server.crt https://localhost:9443/resource -H "Authorization: Bearer $TOKEN" \
+  | grep -i '^\(HTTP\|www-authenticate\)'
+curl -s -i --cacert fapi2-demo/server.crt --cert fapi2-demo/client-self.crt --key fapi2-demo/client-self.key \
+  https://localhost:9443/resource -H "Authorization: Bearer $TOKEN" | grep -i '^\(HTTP\|www-authenticate\)'
+```
+
+```text
+HTTP/2 401 
+www-authenticate: Bearer error="invalid_token", error_description="The access token is invalid, expired, revoked, or not for this resource."
+www-authenticate: DPoP algs="ES256 RS256"
+HTTP/2 401 
+www-authenticate: Bearer error="invalid_token", error_description="The access token is invalid, expired, revoked, or not for this resource."
+www-authenticate: DPoP algs="ES256 RS256"
+```
+
+A call that has no token at all gets `401` as in the first part of this section.
+
+Check: the call with the right certificate is `200`, and both calls without it are `401`.
+
+### In your own service
+
+`fapi_resource_server` is built from `BearerLayer` of `komainu-resource-server`. In your own service, depend on that
+crate with the features `introspection`, `dpop` and `mtls`, and on `axum` and `tokio`. This is the same setup as the
+example, without the signed introspection answers: the verifier asks komainu about each token, `DpopConfig`
+takes DPoP-bound tokens, and `MtlsConfig` takes certificate-bound tokens that come through a trusted proxy:
+
+```rust
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::{Router, routing::get};
+use komainu_resource_server::introspection::{
+    ClientCredentials, IntrospectionEndpoint, IntrospectionVerifier,
+};
+use komainu_resource_server::{
+    Authenticated, BearerConfig, BearerLayer, DpopConfig, DpopMode, InMemoryDpopReplayCache,
+    MtlsConfig, MtlsMode,
+};
+
+const RESOURCE: &str = "http://localhost:8090/resource";
+
+async fn resource(auth: Authenticated) -> String {
+    format!("hello, {}", auth.token().client_id)
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Ask komainu about every token (RFC 7662).
+    let verifier = IntrospectionVerifier::builder(
+        IntrospectionEndpoint::Url("http://localhost:8080/introspect".into()),
+        ClientCredentials::new("<client_id of fapi-rs>", "<client_secret of fapi-rs>"),
+    )
+    .build()?;
+
+    // DPoP-bound tokens, checked against the proof and the origin that the client calls.
+    let dpop = DpopConfig::new(
+        DpopMode::Allowed,
+        "http://localhost:8090".parse()?,
+        Arc::new(InMemoryDpopReplayCache::default()),
+    )?;
+    // Certificate-bound tokens, with the certificate from a trusted proxy.
+    let mtls = MtlsConfig::new(MtlsMode::Required, ["127.0.0.1"])?;
+
+    let config = BearerConfig::new(RESOURCE)?.with_dpop(dpop).with_mtls(mtls);
+    let app = Router::new()
+        .route("/resource", get(resource))
+        .route_layer(BearerLayer::new(config, Arc::new(verifier)));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:8090").await?;
+    // The layer needs the address of the peer to know if it comes from a trusted proxy.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
+    Ok(())
+}
+```
+
+`BearerConfig::new` takes the Resource URI, which must be the audience of the tokens. With `MtlsMode::Required`, a
+Bearer token without a certificate hash is refused; `DpopMode::Allowed` lets DPoP and certificate-bound tokens in
+together, and `DpopMode::Required` (without `with_mtls`) takes DPoP-bound tokens only. Without
+`into_make_service_with_connect_info`, every request counts as coming from a peer that is not trusted. Use
+`auth.require_scopes(&["read"])?` in a handler to check scopes; for the `?`, the handler has to return
+`Result<_, BearerRejection>` (a type of `komainu_resource_server`).
+
+You do not have to ask komainu about every token. If the client is registered with `--access-token-format jwt` (the
+audience stays the Resource URI), the API can check the signature with the keys of komainu. Replace the verifier with
+`JwtVerifier` (feature `jwt`); the layers around it stay as they are:
+
+```rust
+use komainu_resource_server::jwt::{Algorithm, JwtVerifier, KeySource};
+
+let verifier = JwtVerifier::builder("http://localhost:8080", RESOURCE, KeySource::Discover)
+    .algorithms([Algorithm::Es256])
+    .build()?;
+verifier.warm_up().await?; // fetch the keys now, and fail at start-up if that does not work
+```
+
+This saves a call per request, but the API then does not learn that a token was revoked before it expires. For the
+rules in detail, see the documentation of the crate
+([README](https://github.com/ryoshrimp/komainu/blob/main/crates/resource-server/README.md)).
+
+## 12. Sign HTTP messages
+
+[RFC 9421](https://www.rfc-editor.org/rfc/rfc9421) signs parts of an HTTP message, so a request and its response are
+tied to a key. The FAPI 2.0 Http Signatures profile uses it for the API calls. It is a draft, and the
+Message Signing specification of the sections above does not need it. `komainu-resource-server` follows the draft
+with `HttpSignatureLayer`, and `fapi_resource_server` turns it on when you give it two variables:
+
+| Variable | Meaning |
+|---|---|
+| `RS_SIGNATURE_CLIENTS` | `<client_id>=<JWK Set file>`, separated by commas: the clients whose signatures are accepted, and their public keys |
+| `RS_SIGNATURE_KEY` | The P-256 private key (PKCS#8 PEM) with which the API signs its responses |
+
+Stop `fapi_resource_server` in the third terminal (Ctrl-C), and start it again with the two variables. The client of
+section 3 signs with the key in `client-jwks.json`:
+
+```sh
+fapi_client key > fapi2-demo/rs-signing.pem
+export RS_SIGNATURE_CLIENTS=$(jq -r .client_id fapi2-demo/client.json)=fapi2-demo/client-jwks.json
+export RS_SIGNATURE_KEY=fapi2-demo/rs-signing.pem
+fapi_resource_server
+```
+
+```text
+FAPI resource server on http://127.0.0.1:8090 (resource http://localhost:8090/resource, introspection jwt, http signatures on)
+```
+
+While they are set, **every** request to `/resource` needs a valid signature, and the signed URL is `RS_ORIGIN` and
+the path, so call `http://localhost:8090/resource`. `sign-request` makes the signature of a request: it signs the
+method, the URL and the `Authorization` and `DPoP` headers, which you give it with `--header`, and prints the
+headers `Signature-Input` and `Signature` (and `Content-Digest` if there is a body, `--body FILE`). It adds a random
+`nonce`. Make the DPoP request of section 11 again (with the token of section 4, which needs a new one after an
+hour), with the signature headers, which `curl` reads
+from the file:
+
+```sh
+TOKEN=$(jq -r .access_token fapi2-demo/token.json)
+DPOP=$(fapi_client dpop --key fapi2-demo/dpop.pem --method GET --url http://localhost:8090/resource --access-token $TOKEN)
+fapi_client sign-request --key fapi2-demo/client.pem --method GET --url http://localhost:8090/resource \
+  --header "Authorization: DPoP $TOKEN" --header "DPoP: $DPOP" > fapi2-demo/signature-headers.txt
+cat fapi2-demo/signature-headers.txt
+curl -s -i http://localhost:8090/resource -H "Authorization: DPoP $TOKEN" -H "DPoP: $DPOP" \
+  -H @fapi2-demo/signature-headers.txt | grep -i '^\(HTTP\|content-digest\|signature\)'
+```
+
+```text
+Signature-Input: sig1=("@method" "@target-uri" "authorization" "dpop");created=1797833637;keyid="xdtr9lr2...";nonce="UZvAsB6V...";tag="fapi-2-request"
+Signature: sig1=:aGKpEk10...:
+HTTP/1.1 200 OK
+content-digest: sha-256=:1//lpb1B...:
+signature-input: sig1=("@status" "content-digest" "@method";req "@target-uri";req "authorization";req "dpop";req ...
+signature: sig1=:5sBO39OH...:
+```
+
+The response is signed too: `Content-Digest` is the hash of the body, and the signature covers the status, the
+digest and parts of the request (`;req`). `fapi_client` has no command that checks a response signature, so this
+guide stops at the headers. The API publishes the key of its responses at `/jwks.json`. Its `kid` is the `keyid` of the
+`Signature-Input` of the response:
+
+```sh
+curl -s http://localhost:8090/jwks.json | jq '.keys[0] | {kty, kid, alg, crv}'
+```
+
+```json
+{
+  "kty": "EC",
+  "kid": "OTL5tpeKOCVSf5u5p1gkH5Dic2yS49Tca5KIsubuuvk",
+  "alg": "ES256",
+  "crv": "P-256"
+}
+```
+
+A request without a signature is refused, even when the token and the proof are right. Make a new proof, and send the
+same call without `-H @fapi2-demo/signature-headers.txt`:
+
+```sh
+DPOP=$(fapi_client dpop --key fapi2-demo/dpop.pem --method GET --url http://localhost:8090/resource --access-token $TOKEN)
+curl -s -i http://localhost:8090/resource -H "Authorization: DPoP $TOKEN" -H "DPoP: $DPOP" \
+  | grep -i '^\(HTTP\|www-authenticate\)'
+```
+
+```text
+HTTP/1.1 401 Unauthorized
+www-authenticate: Bearer
+www-authenticate: DPoP algs="ES256 RS256"
+```
+
+The answer does not say that the signature is the reason, and a 401 that the signature layer makes is not signed. A
+wrong signature (made with another key, or for another URL) gets the same answer. Do not leave the variables set. To
+go on without signatures, stop the server, unset them and start it again. The call of section 11 works again:
+
+```sh
+unset RS_SIGNATURE_CLIENTS RS_SIGNATURE_KEY
+fapi_resource_server
+```
+
+Check: the signed request is `200` and has the headers `signature` and `signature-input`, and the request without
+a signature is `401`. After you unset the variables and start the server again, the start line says
+`http signatures off`.
+
+## 13. Conformance tests
+
+komainu is tested with the [OpenID conformance suite](https://openid.net/certification/conformance-testing/). The
+environment runs five plans: the Security Profile with DPoP, with the two mutual TLS methods of section 6 (CA and
+self-signed certificate), with `private_key_jwt` and a certificate-bound token (section 7), and Message Signing, which
+runs JAR (section 8) and JARM (section 9) together. The suite plays the client, and komainu and `fapi_resource_server`
+of section 11 run behind a proxy like the one of section 5. The plans do not use HTTP signatures (section 12).
+
+The steps and the results are in [docs/conformance/fapi2.md](conformance/fapi2.md): what each plan covers, how to
+run one (`conformance/fapi2/run.sh message-signing`, for example; it needs Docker), and the result of the last run.
+What komainu meets in the two specifications is in the checklists
+[docs/security/fapi2-security-profile.md](security/fapi2-security-profile.md) and
+[docs/security/fapi2-message-signing.md](security/fapi2-message-signing.md), which give the status of each
+requirement.
+
+When you are done, clean up. Stop `fapi_resource_server` and `komainu serve` (Ctrl-C), and remove the Caddy container
+and the directory with the keys:
+
+```sh
+docker rm -f fapi2-caddy
+rm -r fapi2-demo
+```
+
+Take the `[proxy]` keys and `tls_client_auth_trust_anchors` of section 5 out of `komainu.toml`, and unset the variables
+of this guide (`RS_*`, `ISSUER`) in your shells. Keep `KOMAINU_SIGNING__ENCRYPTION_KEY` if you go on with the same
+database: komainu stored its signing keys with it. The clients of this guide stay in the database; delete the database
+(or the PostgreSQL container) if you do not need them.

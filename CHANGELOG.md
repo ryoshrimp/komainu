@@ -11,6 +11,11 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- A guide for FAPI 2.0, [docs/fapi2.md](docs/fapi2.md), that you can run from top to bottom: register a FAPI
+  client, get a DPoP-bound token, set up a proxy for mutual TLS (`tls_client_auth` and
+  `self_signed_tls_client_auth`, certificate-bound tokens), sign requests (JAR), authorization responses (JARM) and
+  introspection responses (RFC 9701), protect an API with `fapi_resource_server` and `BearerLayer`, sign HTTP
+  messages (RFC 9421), and find the conformance tests (#290).
 - The example `fapi_resource_server` of `komainu-resource-server` verifies HTTP message signatures
   (RFC 9421) of requests and signs the responses of `/resource` when `RS_SIGNATURE_CLIENTS` and `RS_SIGNATURE_KEY`
   are both set, and then publishes the response key at `GET /jwks.json`. The example now needs the
