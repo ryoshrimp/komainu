@@ -11,6 +11,19 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- A guide for FAPI 2.0, [docs/fapi2.md](docs/fapi2.md), that you can run from top to bottom: register a FAPI
+  client, get a DPoP-bound token, set up a proxy for mutual TLS (`tls_client_auth` and
+  `self_signed_tls_client_auth`, certificate-bound tokens), sign requests (JAR), authorization responses (JARM) and
+  introspection responses (RFC 9701), protect an API with `fapi_resource_server` and `BearerLayer`, sign HTTP
+  messages (RFC 9421), and find the conformance tests (#290).
+- The example `fapi_resource_server` of `komainu-resource-server` verifies HTTP message signatures
+  (RFC 9421) of requests and signs the responses of `/resource` when `RS_SIGNATURE_CLIENTS` and `RS_SIGNATURE_KEY`
+  are both set, and then publishes the response key at `GET /jwks.json`. The example now needs the
+  feature `http-signatures`. Without the two variables it behaves as before (#290).
+- The example `fapi_client` of `komainu` (features `std` and `http-signatures`), which makes what a
+  FAPI 2.0 client needs by hand: a P-256 key and its JWK Set (with an `x5c` certificate if given), a
+  `private_key_jwt` assertion, DPoP proofs, a Request Object, and the HTTP message signature
+  (RFC 9421) of a request; it also checks a JWT that the server returned (#290).
 - `komainu` has a feature `http-signatures` (off by default). It enables
   `komainu::resource_server::http_signatures` (RFC 9421 HTTP Message Signatures,
   `HttpSignatureLayer`) without the features `http` or `vci`. It pulls in `reqwest` for

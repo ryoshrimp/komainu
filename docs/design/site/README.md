@@ -1,6 +1,6 @@
 # site の設計
 
-- 最終更新: 2026-12-20
+- 最終更新: 2026-12-21
 - 関連仕様: なし（サイトは仕様を実装せず、リポジトリの文書を公開する）。使う道具は [Astro](https://astro.build/)、[marked](https://marked.js.org/)、[BudouX](https://github.com/google/budoux)
 - 関連 crate: なし（`crates/` のコードは持たない。コードは `site/` にある）
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、チェックリストの書き方は [docs/security/README.md](../../security/README.md)、`main` が本番ブランチであることは [docs/releasing.md](../../releasing.md)
@@ -9,7 +9,7 @@
 
 `site/` は https://komainu.id の静的サイトで、Astro で作る。英語のページと、同じパスの日本語ページ（`/ja/`）がある。内容は、トップ、Get started（サーバーを動かす手順とガイド）、対応する仕様の一覧と、仕様ごとの要件のチェックリストのページである。
 
-本文の元はリポジトリの英語の文書（`README.md`、`docs/getting-started.md`、`docs/credential-issuance.md`、`docs/mcp.md`、`docs/security/*.md`）で、サイト専用の本文は書かない（手書きの例外は → [5 設計判断の記録](#サイト専用の本文は書かない)）。サイトは、その文書の節を選び、Markdown を HTML にし、リンクをサイトの中か GitHub に向け直す。文書を直せばサイトも変わる。
+本文の元はリポジトリの英語の文書（`README.md`、`docs/getting-started.md`、`docs/credential-issuance.md`、`docs/fapi2.md`、`docs/mcp.md`、`docs/security/*.md`）で、サイト専用の本文は書かない（手書きの例外は → [5 設計判断の記録](#サイト専用の本文は書かない)）。サイトは、その文書の節を選び、Markdown を HTML にし、リンクをサイトの中か GitHub に向け直す。文書を直せばサイトも変わる。
 
 利用者は、komainu を試す開発者（英語、日本語）と、文書を保守するメンテナーである。開発者は、サーバーを動かす手順と、どの仕様にどこまで対応しているかを知りたい。メンテナーは、文書だけを直せばサイトに反映される状態を保ちたい。
 
@@ -35,6 +35,7 @@
 - 仕様の一覧の絞り込みを複数選べる形にすること（理由の記録はない）
 - サイトの変更を `CHANGELOG.md` に書くこと（理由の記録はない）
 - `docs/getting-started.md` の `## Issuing Credentials` の節をガイドに載せること。中身は `docs/credential-issuance.md` への案内だけで、その手引きは別のページに載る。この節へのアンカーは Run the server のページに向く
+- `docs/getting-started.md` の `## FAPI 2.0 (optional)` の節をガイドに載せること。中身は `docs/fapi2.md` への入口だけで、その手引きは別の 4 ページに載る。この節へのアンカーは Run the server のページに向く
 - ガイドや仕様のページの URL を移す、消すときのリダイレクト（#327）
 - サイトの型の検査（`tsc`、`astro check`）。理由と今の確かめ方は → [5 UI の文言を TypeScript の辞書にする](#ui-の文言を-typescript-の辞書にする)（#326）
 - 手書きの説明（`plain`、`summary`、ホームの文言）が、チェックリストと食い違っていないかを確かめる仕組み（#328）
@@ -71,9 +72,9 @@ graph LR
 
 ### 4.2 ページ
 
-- **トップ**: 手書き。2 つの節で、対応する仕様のページへ案内する。どちらも阿吽の 2 面のカードを並べる。`#mcp` は認可サーバーとリソースサーバー、`#credentials` は認可サーバーと Credential Issuer。
+- **トップ**: 手書き。3 つの節で、対応する仕様のページへ案内する。どれも阿吽の 2 面のカードを並べる。`#mcp` は認可サーバーとリソースサーバー、`#credentials` は認可サーバーと Credential Issuer、`#fapi` は認可サーバーとリソースサーバー。
 - **Get started**: 最初のページ（Run the server）は、サーバーを動かす手順の手書きで、日本語版は手順を訳す（コードは訳さない）。以降が 4.3 のガイド。左の目次は「クイックスタート」「ガイド」「Credential の発行」「リファレンス」の 4 つで、リファレンスには仕様の一覧と docs.rs へのリンクも並べる。最初のページの最後の「Where to next」は、Authorization code flow、Protect an MCP server、Issue a Credential、Embed in an axum app の 4 枚で、仕様の一覧のカードは置かない（ヘッダーのナビと目次のリファレンスから行ける）。
-- **仕様の一覧**: 仕様をグループ（Core、Tokens、Clients、Discovery and resources、Verifiable credentials）に分けて並べる。各行は番号、題名、1 行の説明と、チェックリストへのリンク。All、Needed for MCP、Needed for credential issuance の 3 つの絞り込みは JavaScript があるときだけ出る（なくても一覧は全部読める）。選べるのは 1 つだけで、絞り込みで行がなくなったグループは見出しごと消える。一覧の最後に、JOSE の RFC のカードと、未対応の機能のカード（#35 のロードマップへのリンクつき）を置く。未対応の機能のカードは、ロードマップに残る機能だけを書く。
+- **仕様の一覧**: 仕様をグループ（Core、Tokens、Clients、Discovery and resources、Verifiable credentials）に分けて並べる。各行は番号、題名、1 行の説明と、チェックリストへのリンク。All、Needed for MCP、Needed for credential issuance、Needed for FAPI 2.0 の 4 つの絞り込みは JavaScript があるときだけ出る（なくても一覧は全部読める）。選べるのは 1 つだけで、絞り込みで行がなくなったグループは見出しごと消える。一覧の最後に、JOSE の RFC のカードと、未対応の機能のカード（#35 のロードマップへのリンクつき）を置く。未対応の機能のカードは、ロードマップに残る機能だけを書く。
 - **仕様ページ**: 4.4。
 - **404**: 英語と日本語の 1 枚ずつ。
 
@@ -81,17 +82,17 @@ graph LR
 
 ### 4.3 ガイド
 
-ガイドは、元文書（`README.md`、`docs/getting-started.md`、`docs/credential-issuance.md`、`docs/mcp.md`）の `## ` 見出しの節を、1 ページに割り当てて作る。ページごとに、元文書、取り込む見出し（順に並べる）、題名（英語、日本語）、目次のグループ（クイックスタート、ガイド、Credential の発行、リファレンス）と、続きであることの注記を出すときの前のページ（`continuesFrom`）を `guide-sections.ts` で決める。
+ガイドは、元文書（`README.md`、`docs/getting-started.md`、`docs/credential-issuance.md`、`docs/fapi2.md`、`docs/mcp.md`）の `## ` 見出しの節を、1 ページに割り当てて作る。ページごとに、元文書、取り込む見出し（順に並べる）、題名（英語、日本語）、目次のグループ（クイックスタート、ガイド、FAPI 2.0、Credential の発行、リファレンス。FAPI 2.0 はガイドと Credential の発行の間）と、続きであることの注記を出すときの前のページ（`continuesFrom`）を `guide-sections.ts` で決める。
 
-- `docs/credential-issuance.md` は、§1〜§8（準備から Credential Offer まで）を Issue a Credential の 1 ページにし、§9 以降は 1 節ずつ別のページにする（分け方の理由の記録はない）。`docs/getting-started.md` の RAR、DPoP、FAPI 2.0、Wallet Attestation の節も、それぞれ 1 ページにする。目次のグループは元文書ではなく主題で決め、Wallet Attestation は Credential の発行のグループに置く。暗号化のページ（`encrypted-credentials`）は、元の節が手引きの §10 にあっても slug と題名を保つ（理由の記録はない）。
+- `docs/credential-issuance.md` は、§1〜§8（準備から Credential Offer まで）を Issue a Credential の 1 ページにし、§9 以降は 1 節ずつ別のページにする（分け方の理由の記録はない）。`docs/getting-started.md` の RAR、DPoP、Wallet Attestation の節も、それぞれ 1 ページにする。`docs/fapi2.md` は 4 ページ（1〜4 章の `fapi2`、5〜7 章の `fapi2-mtls`、8〜10 章の `fapi2-message-signing`、11〜13 章の `fapi2-resource-server`）に分け、目次の「FAPI 2.0」のグループに置く。目次のグループは元文書ではなく主題で決め、Wallet Attestation は Credential の発行のグループに置く。暗号化のページ（`encrypted-credentials`）は、元の節が手引きの §10 にあっても slug と題名を保つ（理由の記録はない）。
 - 取り込む見出しが 1 つなら、その節の本文だけを出す（見出しそのものは出さず、ページの題名が代わりになる）。2 つ以上なら、各節を見出しつきで順に出す。`docs/mcp.md` は題名より後ろの全部を出す。
 - 見出しが元文書にないときはビルドを止める。文書の見出しを書き換えたら、ガイドの対応も直す。
-- ページの下に、元文書の「Edit this page on GitHub」へのリンクを出す。`continuesFrom` があるページには、ページの上に前のページからの続きであることを書く。`docs/getting-started.md` のページと Issue a Credential は Run the server の続き、`docs/credential-issuance.md` の §9〜§13 のページ（mDL、暗号化、任意の機能、HAIP、組み込み）は Issue a Credential の続き。`continuesFrom` の slug がガイドにないときはビルドを止める。
+- ページの下に、元文書の「Edit this page on GitHub」へのリンクを出す。`continuesFrom` があるページには、ページの上に前のページからの続きであることを書く。`docs/getting-started.md` のページと Issue a Credential は Run the server の続き、`docs/fapi2.md` の後ろの 3 ページ（mTLS、Message Signing、リソースサーバー）は FAPI 2.0 クライアントを用意するページの続き、`docs/credential-issuance.md` の §9〜§13 のページ（mDL、暗号化、任意の機能、HAIP、組み込み）は Issue a Credential の続き。`continuesFrom` の slug がガイドにないときはビルドを止める。
 - 元文書の見出しのアンカーから、それを載せているページを引ける。`docs/getting-started.md` のアンカーのうち、ガイドのページに見つからないものはすべて、アンカーなしの Run the server のページを返す。見出しを探すときはコードブロックの中を除く。同じ名前の見出しに GitHub が付ける `-1` などの連番は扱わない。
 
 ### 4.4 仕様の一覧と仕様ページ
 
-仕様の一覧は `data/specs.ts` が持つ。1 つの仕様は、`docs/security/<id>.md`（チェックリスト）に対応する id、英日の説明、関連仕様（`related`）、「In komainu」に出すガイド（`guides`）、Credential の発行に要る仕様かどうか（`vc`。MCP に要るかを示す `mcp` と並ぶ）などを持つ。`mcp` と `vc` は、一覧の行、仕様ページの 1 行の説明の下の行（`.meta`。バッジのあとに、仕様の本文へのリンクと `Checked on` の日付が並ぶ）、関連仕様のカードにバッジ（MCP、VC の順）として出す。絞り込みの Needed for credential issuance は `vc` の仕様を残す。`related` と `guides` の id や slug が実在しないとき、番号と仕様の本文の URL の数が合わないときは、読み込み時にビルドを止める。`continuesFrom` の slug が実在しないときも、`guide-sections.ts` を読み込むときにビルドを止める。
+仕様の一覧は `data/specs.ts` が持つ。1 つの仕様は、`docs/security/<id>.md`（チェックリスト）に対応する id、英日の説明、関連仕様（`related`）、「In komainu」に出すガイド（`guides`）、Credential の発行に要る仕様かどうか（`vc`。MCP に要るかを示す `mcp` と並ぶ）、FAPI 2.0 に要る仕様かどうか（`fapi`）などを持つ。`mcp`、`vc`、`fapi` は、一覧の行、仕様ページの 1 行の説明の下の行（`.meta`。バッジのあとに、仕様の本文へのリンクと `Checked on` の日付が並ぶ）、関連仕様のカードにバッジ（MCP、VC、FAPI の順）として出す。絞り込みの Needed for credential issuance は `vc` の仕様を、Needed for FAPI 2.0 は `fapi` の仕様を残す。`related` と `guides` の id や slug が実在しないとき、番号と仕様の本文の URL の数が合わないときは、読み込み時にビルドを止める。`continuesFrom` の slug が実在しないときも、`guide-sections.ts` を読み込むときにビルドを止める。
 
 仕様ページは、上から次の順に並べる。
 
@@ -124,7 +125,7 @@ Markdown は marked（GFM）で HTML にする。見出し（`##`〜`####`）に
 
 1. `https:` などスキーム付きは、そのまま。
 2. `docs/security/<id>.md` で、`<id>` が仕様の一覧にあるものは、仕様ページ（`/specs/<id>/`）に向ける。アンカーは残す。
-3. ガイドの元文書（`docs/getting-started.md`、`docs/credential-issuance.md`、`docs/mcp.md`、`README.md`）へのリンクは、アンカーがあり、取り込んだ節に見出しがあれば、そのガイドのページに向ける。アンカーがなければ、`docs/getting-started.md` は Run the server（`/get-started/`）、`docs/credential-issuance.md` は Issue a Credential（`/get-started/issue-a-credential/`）、`docs/mcp.md` は Protect an MCP server（`/get-started/protect-an-mcp-server/`）のページに向ける。同じ文書の中のリンクで、アンカーが取り込んだ節になければ、アンカーだけを残す。
+3. ガイドの元文書（`docs/getting-started.md`、`docs/credential-issuance.md`、`docs/fapi2.md`、`docs/mcp.md`、`README.md`）へのリンクは、アンカーがあり、取り込んだ節に見出しがあれば、そのガイドのページに向ける。アンカーがなければ、`docs/getting-started.md` は Run the server（`/get-started/`）、`docs/credential-issuance.md` は Issue a Credential（`/get-started/issue-a-credential/`）、`docs/fapi2.md` は Set up a FAPI 2.0 client（`/get-started/fapi2/`）、`docs/mcp.md` は Protect an MCP server（`/get-started/protect-an-mcp-server/`）のページに向ける。同じ文書の中のリンクで、アンカーが取り込んだ節になければ、アンカーだけを残す。
 4. それ以外は、`https://github.com/ryoshrimp/komainu/blob/main/<パス>`（アンカーつき）に向ける。ディレクトリへのリンクも同じ形にする。
 
 日本語ページでは、向け先に `/ja` を付ける。`guide-sections.ts` と `specs.ts` は `markdown.ts` を import しない（循環を作らない）。
@@ -209,11 +210,17 @@ Markdown は marked（GFM）で HTML にする。見出し（`##`〜`####`）に
 - 却下した案: なし
 - 出どころ: #253、PR #256
 
+### FAPI 2.0 に必要な仕様に `fapi` を付ける基準
+
+- 決めたこと: FAPI 2.0 の 2 つの準拠表（`docs/security/fapi2-security-profile.md`、`docs/security/fapi2-message-signing.md`）で、認可サーバーかリソースサーバーの MUST を満たすのに使う仕様に `fapi` を付ける（12 件。FAPI 2.0 の 2 仕様、RFC 7636、9207、9126、9101、JARM、9449、9701、7523、8705、8414）。基礎の RFC 6749 と、指針の RFC 9700 には付けない。ドラフトの FAPI 2.0 Http Signatures だけが使う RFC 9421 にも付けない。
+- 理由: RFC 6749 は MCP、VC の絞り込みでも付けていないのと同じ扱いにする。RFC 9421 は準拠表の MUST に入らない。
+- 却下した案: なし
+- 出どころ: docs/design/changes/fapi2-guide/README.md
+
 ## 6. 未対応と今後
 
 | 内容 | Issue |
 |---|---|
-| FAPI 2.0 の手引きを作り、ガイドのページ、トップと仕様の一覧の表示、日本語の対訳を M3 に合わせる | #290 |
 | 仕様の解説ページ（`/learn/<id>/`）を新設し、仕様ページの「In plain words」とマンガをそこへ移す。「サイト専用の本文は書かない」方針（5）を変える | #162 |
 | `site/` だけの変更では Rust のジョブを省く | #166 |
 | サイトマップを出すかを決める | #243 |

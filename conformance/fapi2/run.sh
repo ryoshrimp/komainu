@@ -110,7 +110,7 @@ if [ ! -x "$KOMAINU_BIN" ]; then
   (cd "$REPO" && cargo build --release -p komainu-server)
 fi
 if [ ! -x "$RS_BIN" ]; then
-  (cd "$REPO" && cargo build --release -p komainu-resource-server --features introspection-jwt,dpop,mtls --example fapi_resource_server)
+  (cd "$REPO" && cargo build --release -p komainu-resource-server --features introspection-jwt,dpop,mtls,http-signatures --example fapi_resource_server)
 fi
 KOMAINU_BIN="$(cd "$(dirname "$KOMAINU_BIN")" && pwd)/$(basename "$KOMAINU_BIN")"
 RS_BIN="$(cd "$(dirname "$RS_BIN")" && pwd)/$(basename "$RS_BIN")"

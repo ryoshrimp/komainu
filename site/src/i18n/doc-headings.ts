@@ -39,6 +39,25 @@ const ja: Record<string, string> = {
   '5. Try it locally': '5. ローカルで試す',
   '6. Known gaps': '6. 未対応の項目',
 
+  // docs/fapi2.md（「1. Overview」と「2. Before you start」は docs/mcp.md と docs/credential-issuance.md のものを共用）
+  '3. Register a FAPI client': '3. FAPI クライアントを登録する',
+  'Register the resource server': 'リソースサーバーを登録する',
+  '4. Get a token': '4. トークンを取得する',
+  '5. Set up the proxy for mutual TLS': '5. mTLS 用のプロキシを用意する',
+  '6. Authenticate with a certificate': '6. 証明書で認証する',
+  'With a certificate from a CA': 'CA が発行した証明書を使う',
+  'With a self-signed certificate': '自己署名証明書を使う',
+  '7. Certificate-bound access tokens': '7. 証明書に結び付いたアクセストークン',
+  '8. Sign the authorization request': '8. 認可リクエストに署名する',
+  '9. Sign the authorization response': '9. 認可レスポンスに署名する',
+  '10. Sign the introspection response': '10. イントロスペクションのレスポンスに署名する',
+  '11. Protect an API': '11. API を保護する',
+  'DPoP-bound tokens': 'DPoP に結び付いたトークン',
+  'Certificate-bound tokens': '証明書に結び付いたトークン',
+  'In your own service': '自前のサービスで',
+  '12. Sign HTTP messages': '12. HTTP メッセージに署名する',
+  '13. Conformance tests': '13. 適合テスト',
+
   // docs/security/*.md に共通
   Notes: '補足',
   'Using it': '使い方',

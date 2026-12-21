@@ -173,7 +173,7 @@ AS は、クライアントの `jwks` と `jwks_uri` を `private_key_jwt` の�
 - 署名値そのものを記録して、`nonce` なしの再送を防ぐこと。`created` の窓と任意の `nonce` の確認だけを行う（#312）。
 - 層自身が返す応答（401、413、400、500、503）への署名（#313）。
 - AS と同じプロセスで、AS のクライアント登録から鍵を引く `ClientKeyResolver`（#314）。
-- 適合テスト用の example `fapi_resource_server` での HTTP メッセージ署名（#315）。
+- 適合テストでの HTTP メッセージ署名の使用（#315）。example `fapi_resource_server` は環境変数 `RS_SIGNATURE_CLIENTS` と `RS_SIGNATURE_KEY` が両方あるときだけ `HttpSignatureLayer` を使うが、適合テストの環境は設定しない。
 - PRM の `resource_signing_alg_values_supported`（上の「応答の鍵の公開」）。
 
 ## 設計判断の記録

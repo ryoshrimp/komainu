@@ -221,4 +221,4 @@ graph LR
 | 適合テストで `fapi_client_credentials_grant` のバリアントを走らせるかを決める（[fapi2.md](fapi2.md#やらないこと)） | #321 |
 | 適合テストで中間 CA と `Client-Cert-Chain` を使う構成を確かめるかを決める（[fapi2.md](fapi2.md#やらないこと)） | #322 |
 | FAPI 2.0 の PS256 と EdDSA の署名に対応するかを決める。対応すると、PS256 のときだけ走る 2 つのモジュールが走る（[fapi2.md](fapi2.md#やらないこと)） | #302 |
-| 適合テスト用の example `fapi_resource_server` で HTTP メッセージ署名を使い、スイートで確かめるかを決める（[fapi2.md](fapi2.md#やらないこと)） | #315 |
+| 適合テストの環境で example `fapi_resource_server` の HTTP メッセージ署名を有効にし、スイートで確かめるかを決める（[fapi2.md](fapi2.md#やらないこと)） | #315 |

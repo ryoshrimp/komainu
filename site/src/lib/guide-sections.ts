@@ -1,8 +1,8 @@
-// 元文書（docs/getting-started.md、docs/credential-issuance.md、docs/mcp.md、README.md）の節を、どのガイドのページに出すかを決める。
+// 元文書（docs/getting-started.md、docs/credential-issuance.md、docs/fapi2.md、docs/mcp.md、README.md）の節を、どのガイドのページに出すかを決める。
 import type { Localized } from '../i18n';
 import { readRepoFile } from './repo';
 
-export type GuideGroup = 'first' | 'guides' | 'credentials' | 'reference';
+export type GuideGroup = 'first' | 'guides' | 'fapi' | 'credentials' | 'reference';
 
 export interface GuidePage {
   slug: string;
@@ -21,6 +21,7 @@ export interface GuidePage {
 
 const GS = 'docs/getting-started.md';
 const CI = 'docs/credential-issuance.md';
+const FAPI = 'docs/fapi2.md';
 
 export const guidePages: GuidePage[] = [
   { slug: 'authorization-code', title: { en: 'Authorization code flow', ja: '認可コードフロー' }, group: 'first', source: GS, headings: ['6. Authorization code'], continuesFrom: '' },
@@ -34,7 +35,10 @@ export const guidePages: GuidePage[] = [
   { slug: 'browser-based-apps', title: { en: 'Browser-based apps', ja: 'ブラウザーベースのアプリ' }, group: 'guides', source: GS, headings: ['Browser-based apps (SPA)'], continuesFrom: '' },
   { slug: 'rich-authorization-requests', title: { en: 'Rich authorization requests', ja: 'Rich Authorization Requests' }, group: 'guides', source: GS, headings: ['Rich authorization requests (optional)'], continuesFrom: '' },
   { slug: 'dpop', title: { en: 'DPoP', ja: 'DPoP' }, group: 'guides', source: GS, headings: ['DPoP (optional)'], continuesFrom: '' },
-  { slug: 'fapi2', title: { en: 'FAPI 2.0', ja: 'FAPI 2.0' }, group: 'guides', source: GS, headings: ['FAPI 2.0 (optional)'], continuesFrom: '' },
+  { slug: 'fapi2', title: { en: 'Set up a FAPI 2.0 client', ja: 'FAPI 2.0 クライアントを用意する' }, group: 'fapi', source: FAPI, headings: ['1. Overview', '2. Before you start', '3. Register a FAPI client', '4. Get a token'], continuesFrom: '' },
+  { slug: 'fapi2-mtls', title: { en: 'Mutual TLS', ja: 'mTLS（相互 TLS）' }, group: 'fapi', source: FAPI, headings: ['5. Set up the proxy for mutual TLS', '6. Authenticate with a certificate', '7. Certificate-bound access tokens'], continuesFrom: 'fapi2' },
+  { slug: 'fapi2-message-signing', title: { en: 'Message Signing', ja: 'Message Signing' }, group: 'fapi', source: FAPI, headings: ['8. Sign the authorization request', '9. Sign the authorization response', '10. Sign the introspection response'], continuesFrom: 'fapi2' },
+  { slug: 'fapi2-resource-server', title: { en: 'FAPI 2.0 resource server', ja: 'FAPI 2.0 のリソースサーバー' }, group: 'fapi', source: FAPI, headings: ['11. Protect an API', '12. Sign HTTP messages', '13. Conformance tests'], continuesFrom: 'fapi2' },
   { slug: 'operations', title: { en: 'Operations', ja: '運用' }, group: 'guides', source: GS, headings: ['Operations notes'], continuesFrom: '' },
   { slug: 'issue-a-credential', title: { en: 'Issue a Credential', ja: 'Credential を発行する' }, group: 'credentials', source: CI, headings: ['1. Overview', '2. Before you start', '3. Issuer keys and certificates', '4. Configure the Credential Issuer', '5. Store the claims', '6. Register the wallet', '7. Issue a Credential', '8. Start from a Credential Offer'], continuesFrom: '' },
   { slug: 'mdoc', title: { en: 'Add an mDL (mdoc)', ja: 'mDL（mdoc）を発行する' }, group: 'credentials', source: CI, headings: ['9. Add an mDL (mdoc)'], continuesFrom: 'issue-a-credential' },

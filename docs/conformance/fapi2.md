@@ -42,11 +42,15 @@ Certification with the public suite is out of scope; the environment runs locall
 
 You need Docker (with Compose), `python3`, `openssl`, `git`, `curl` and a Rust toolchain. `run.sh`
 builds komainu (`cargo build --release -p komainu-server`) and the resource server
-(`cargo build --release -p komainu-resource-server --features introspection-jwt,dpop,mtls --example fapi_resource_server`)
+(`cargo build --release -p komainu-resource-server --features introspection-jwt,dpop,mtls,http-signatures --example fapi_resource_server`)
 when they are missing. `run.sh` uses the binaries that exist and does not rebuild them. After you
 update the source, build both again (or delete `target/release/komainu` and
 `target/release/examples/fapi_resource_server`); an example built without the feature `mtls` does not
 work with the mTLS plans, and one built before `introspection-jwt` ignores the settings for signed answers (the `message-signing` plan then runs with JSON).
+
+The example can also verify HTTP message signatures (RFC 9421) when `RS_SIGNATURE_CLIENTS` and
+`RS_SIGNATURE_KEY` are set. The conformance environment sets neither, so no plan uses HTTP signatures
+(the feature `http-signatures` is only needed to build the example).
 
 ```sh
 conformance/fapi2/run.sh                   # all five plans, about 14 minutes
