@@ -413,60 +413,16 @@ A Wallet sends the proof to the Credential Endpoint too; see
 
 A client with `security_profile = "fapi2"` gets the constraints of the
 [FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) in one
-step. It needs a JWK Set for `private_key_jwt`, and the `ES256` signing key of
-[JWT access tokens](#jwt-access-tokens) when the access tokens are JWTs:
+step. It needs a JWK Set for `private_key_jwt`, and the [signing keys](#7-enable-signing-keys-optional) for JWT
+access tokens and signed responses:
 
 ```sh
-komainu client create --name bank-app \
-  --security-profile fapi2 \
-  --jwks-file client-jwks.json \
-  --redirect-uri https://app.example.com/callback \
-  --grant-type authorization_code --scope "read write"
+komainu client create --name bank-app --security-profile fapi2 --jwks-file client-jwks.json \
+  --redirect-uri https://app.example.com/callback --grant-type authorization_code --scope "read write"
 ```
 
-Without other options, the client:
-
-- is confidential and authenticates with `private_key_jwt` (`--auth-method`);
-- gets DPoP-bound access tokens (`--dpop-bound-access-tokens`), or, with `tls_client_auth` or
-  `self_signed_tls_client_auth`, access tokens bound to its client certificate
-  (`--tls-client-certificate-bound-access-tokens`, needs `proxy.client_cert`; see
-  [Operations notes](#operations-notes)), and must push its authorization
-  requests to `/par` (`--require-pushed-authorization-requests`), and `/par` requires its
-  `redirect_uri`;
-- has access tokens and introspection responses signed with `ES256` (`--access-token-signing-alg`
-  and `--introspection-signed-response-alg`);
-- has an authorization code that lives 60 seconds at most and a `request_uri` that lives 599
-  seconds at most, and the `iat` of its DPoP proofs may be off by `dpop.iat_leeway_secs` held
-  within 10 to 60 seconds;
-- must put the issuer identifier, as a string, in the `aud` of its client assertion, and use `ES256`
-  for every JWS it sends (client assertion, `jwt-bearer` assertion, DPoP proof, software statement).
-
-A value that breaks one of these (`--auth-method client_secret_basic`, `--type public`,
-`--dpop-bound-access-tokens false` for a `private_key_jwt` client, `--access-token-signing-alg RS256`)
-is refused with exit code 2. A FAPI client must have `--dpop-bound-access-tokens` or
-`--tls-client-certificate-bound-access-tokens`, or both. At `create`, giving one of them fills the
-other (`--tls-client-certificate-bound-access-tokens true` alone gives `dpop_bound_access_tokens`
-`false`). `client update` keeps an omitted value, so to move a DPoP client to certificate-bound
-tokens, pass `--tls-client-certificate-bound-access-tokens true --dpop-bound-access-tokens false`.
-To add the profile to a client that exists, run
-`komainu client update <client_id> --security-profile fapi2`; it fills the omitted values and fails
-when the client uses an authentication method other than `private_key_jwt`, `tls_client_auth` and
-`self_signed_tls_client_auth`.
-To remove it, run `komainu client update <client_id> --security-profile none`. The values that the
-profile set stay as they are.
-
-A client can ask for the profile with `security_profile` in its Dynamic Client Registration request
-or in its Client ID Metadata Document, and the same rules apply (DCR answers
-`400 invalid_client_metadata`). A document must name `private_key_jwt` itself, because an omitted
-method means `none`, which the profile does not allow. DCR cannot remove the profile. A client that comes from a Client ID
-Metadata Document cannot lose it at all: the operator cannot update such a client, and a document
-that drops `security_profile` is refused on the next fetch. To stop using the profile for it, delete
-the client. The URL is free again only after the cleanup job purges the deleted row; then the
-client is created again from the document, and it is not a FAPI client if the document has no
-`security_profile`.
-
-The authorization server metadata describes the whole server, so it does not change for a FAPI
-client. See [docs/security/fapi2-security-profile.md](security/fapi2-security-profile.md).
+[FAPI 2.0 with komainu](fapi2.md) goes on to tokens, mutual TLS and signed messages, and lists what
+the profile sets and refuses. The [checklist](security/fapi2-security-profile.md) shows what komainu meets.
 
 ## Wallet Attestation (optional)
 
@@ -792,7 +748,8 @@ see the [checklist](security/rfc10017.md)).
   `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and
   `--tls-client-auth-san-email`), or with `--auth-method self_signed_tls_client_auth` and a
   `--jwks-file` or `--jwks-uri` whose keys have an `x5c` certificate. See
-  [docs/security/rfc8705.md](security/rfc8705.md).
+  [docs/security/rfc8705.md](security/rfc8705.md). A walk-through with Caddy is in
+  [FAPI 2.0 with komainu](fapi2.md#5-set-up-the-proxy-for-mutual-tls).
 - Certificate-bound access tokens (RFC 8705 §3): the access token gets `cnf` with `x5t#S256`, the
   SHA-256 of the client certificate, and `token_type` stays `Bearer`. A client with
   `tls_client_auth` or `self_signed_tls_client_auth` gets them without further setup. Any other
