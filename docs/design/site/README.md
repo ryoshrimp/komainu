@@ -73,7 +73,7 @@ graph LR
 ### 4.2 ページ
 
 - **トップ**: 手書き。3 つの節で、対応する仕様のページへ案内する。どれも阿吽の 2 面のカードを並べる。`#mcp` は認可サーバーとリソースサーバー、`#credentials` は認可サーバーと Credential Issuer、`#fapi` は認可サーバーとリソースサーバー。
-- **Get started**: 最初のページ（Run the server）は、サーバーを動かす手順の手書きで、日本語版は手順を訳す（コードは訳さない）。以降が 4.3 のガイド。左の目次は「クイックスタート」「ガイド」「Credential の発行」「リファレンス」の 4 つで、リファレンスには仕様の一覧と docs.rs へのリンクも並べる。最初のページの最後の「Where to next」は、Authorization code flow、Protect an MCP server、Issue a Credential、Embed in an axum app の 4 枚で、仕様の一覧のカードは置かない（ヘッダーのナビと目次のリファレンスから行ける）。
+- **Get started**: 最初のページ（Run the server）は、サーバーを動かす手順の手書きで、日本語版は手順を訳す（コードは訳さない）。以降が 4.3 のガイド。左の目次は「クイックスタート」「ガイド」「FAPI 2.0」「Credential の発行」「リファレンス」の 5 つで、リファレンスには仕様の一覧と docs.rs へのリンクも並べる。最初のページの最後の「Where to next」は、Authorization code flow、Protect an MCP server、Issue a Credential、Embed in an axum app の 4 枚で、仕様の一覧のカードは置かない（ヘッダーのナビと目次のリファレンスから行ける）。
 - **仕様の一覧**: 仕様をグループ（Core、Tokens、Clients、Discovery and resources、Verifiable credentials）に分けて並べる。各行は番号、題名、1 行の説明と、チェックリストへのリンク。All、Needed for MCP、Needed for credential issuance、Needed for FAPI 2.0 の 4 つの絞り込みは JavaScript があるときだけ出る（なくても一覧は全部読める）。選べるのは 1 つだけで、絞り込みで行がなくなったグループは見出しごと消える。一覧の最後に、JOSE の RFC のカードと、未対応の機能のカード（#35 のロードマップへのリンクつき）を置く。未対応の機能のカードは、ロードマップに残る機能だけを書く。
 - **仕様ページ**: 4.4。
 - **404**: 英語と日本語の 1 枚ずつ。
@@ -215,7 +215,21 @@ Markdown は marked（GFM）で HTML にする。見出し（`##`〜`####`）に
 - 決めたこと: FAPI 2.0 の 2 つの準拠表（`docs/security/fapi2-security-profile.md`、`docs/security/fapi2-message-signing.md`）で、認可サーバーかリソースサーバーの MUST を満たすのに使う仕様に `fapi` を付ける（12 件。FAPI 2.0 の 2 仕様、RFC 7636、9207、9126、9101、JARM、9449、9701、7523、8705、8414）。基礎の RFC 6749 と、指針の RFC 9700 には付けない。ドラフトの FAPI 2.0 Http Signatures だけが使う RFC 9421 にも付けない。
 - 理由: RFC 6749 は MCP、VC の絞り込みでも付けていないのと同じ扱いにする。RFC 9421 は準拠表の MUST に入らない。
 - 却下した案: なし
-- 出どころ: docs/design/changes/fapi2-guide/README.md
+- 出どころ: #290、PR #330
+
+### FAPI 2.0 の手引きを 4 ページに分ける
+
+- 決めたこと: `docs/fapi2.md` を、1〜4 章、5〜7 章、8〜10 章、11〜13 章の 4 ページに分け、目次の「FAPI 2.0」のグループに置く。
+- 理由: 1 ページでは長すぎる。`/get-started/fapi2/` の URL は保てる。
+- 却下した案: 1 ページに全部載せる。
+- 出どころ: #290、PR #330
+
+### FAPI 2.0 の対応は、トップの節と仕様の一覧の絞り込みの両方で見せる
+
+- 決めたこと: トップに `#fapi` の節を置き、仕様の一覧に `fapi` のバッジと「Needed for FAPI 2.0」の絞り込みを足す。
+- 理由: MCP、Credential の発行と同じ見せ方になる。
+- 却下した案: どちらか一方だけにする。説明文の更新だけにする。
+- 出どころ: #290、PR #330
 
 ## 6. 未対応と今後
 
