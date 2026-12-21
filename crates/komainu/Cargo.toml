@@ -85,6 +85,11 @@ name = "wallet_proofs"
 required-features = ["std"]
 test = true
 
+[[example]]
+name = "fapi_client"
+required-features = ["std", "http-signatures"]
+test = true
+
 [[test]]
 name = "facade_paths"
 required-features = ["http", "postgres", "std", "reqwest", "vci", "mdoc", "status-list"]
@@ -133,6 +138,8 @@ tower.workspace = true
 http-body-util.workspace = true
 base64.workspace = true
 serde_json.workspace = true
+axum.workspace = true
+komainu-jose = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

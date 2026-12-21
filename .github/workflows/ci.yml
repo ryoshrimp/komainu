@@ -184,6 +184,7 @@ jobs:
       - run: cargo test -p komainu --features vci
       - run: cargo test -p komainu --features mdoc,test-util
       - run: cargo test -p komainu --no-default-features --features http,std,test-util --test wallet_attestation
+      - run: cargo test -p komainu --no-default-features --features std,http-signatures --example fapi_client
       - run: cargo test -p komainu --no-default-features --features http-signatures --test http_signatures_minimal
       - run: cargo check -p komainu --features status-list
       - run: cargo check -p komainu --no-default-features --features vci

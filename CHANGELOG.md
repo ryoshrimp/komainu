@@ -11,6 +11,10 @@ a breaking change bumps the minor version.
 
 ### Added
 
+- The example `fapi_client` of `komainu` (features `std` and `http-signatures`), which makes what a
+  FAPI 2.0 client needs by hand: a P-256 key and its JWK Set (with an `x5c` certificate if given), a
+  `private_key_jwt` assertion, DPoP proofs, a Request Object, and the HTTP message signature
+  (RFC 9421) of a request; it also checks a JWT that the server returned (#290).
 - `komainu` has a feature `http-signatures` (off by default). It enables
   `komainu::resource_server::http_signatures` (RFC 9421 HTTP Message Signatures,
   `HttpSignatureLayer`) without the features `http` or `vci`. It pulls in `reqwest` for
