@@ -18,6 +18,8 @@ export interface Spec {
   mcp?: boolean;
   /** OpenID4VCI と HAIP での Credential の発行に必要。一覧の絞り込みとバッジ VC に使う。 */
   vc?: boolean;
+  /** FAPI 2.0 の準拠表で、認可サーバーかリソースサーバーの MUST を満たすのに使う。一覧の絞り込みとバッジ FAPI に使う。 */
+  fapi?: boolean;
   /** 関連仕様の id（1〜4 個）。 */
   related: string[];
   /** 「In komainu」に出すガイドの slug（0〜3 個）。'' は Run the server。 */
@@ -78,6 +80,7 @@ export const specGroups: SpecGroup[] = [
         },
         mcp: true,
         vc: true,
+        fapi: true,
         related: ['rfc9700', 'rfc6749'],
         guides: ['authorization-code', 'native-apps', 'browser-based-apps'],
       },
@@ -101,6 +104,7 @@ export const specGroups: SpecGroup[] = [
           ],
         },
         vc: true,
+        fapi: true,
         related: ['rfc9700', 'rfc8414'],
         guides: [],
       },
@@ -127,6 +131,7 @@ export const specGroups: SpecGroup[] = [
           ],
         },
         vc: true,
+        fapi: true,
         related: ['rfc9449', 'haip', 'rfc6749', 'rfc9101'],
         guides: ['haip'],
       },
@@ -152,8 +157,9 @@ export const specGroups: SpecGroup[] = [
             'komainu は POST /par の request パラメーターで署名付き Request Object を受け取ります。署名はクライアントの鍵による RS256 または ES256（FAPI クライアントは ES256 のみ）で、使うのはクレームだけです。FAPI 2.0 Message Signing の規則に従い、aud は issuer、nbf と exp は必須で、nbf は 60 分以内の過去、exp は nbf から 60 分以内です。不正なものは invalid_request_object で拒みます。運用者は、すべてのクライアント（サーバー設定の require_signed_request_object）または特定のクライアントに署名付き Request Object を必須にできます。/authorize の request パラメーター、暗号化された Request Object、サーバーが取得する request_uri には対応していません。',
           ],
         },
+        fapi: true,
         related: ['jarm', 'rfc9126', 'fapi2-security-profile', 'fapi2-message-signing'],
-        guides: [],
+        guides: ['fapi2-message-signing'],
       },
       {
         id: 'jarm',
@@ -177,8 +183,9 @@ export const specGroups: SpecGroup[] = [
             'komainu は、クライアントが response_mode=jwt（または query.jwt）を指定したときに返します。リダイレクトのパラメーターは response だけで、別の iss は付きません。JWT のクレームは code と state、または error、error_description、state で、有効期間は 5 分です。署名アルゴリズムはクライアントの authorization_signed_response_alg（ES256 または RS256、FAPI クライアントは ES256 のみ）で、署名が有効である必要があります。運用者は response_modes でクライアントに必須にできます。サーバーメタデータの response_modes_supported に query.jwt と jwt を、authorization_signing_alg_values_supported に署名アルゴリズムを載せます。暗号化したレスポンス、fragment、form_post には対応していません。',
           ],
         },
+        fapi: true,
         related: ['rfc9101', 'rfc9207', 'fapi2-security-profile', 'fapi2-message-signing'],
-        guides: [],
+        guides: ['fapi2-message-signing'],
       },
       {
         id: 'rfc9396',
@@ -240,15 +247,16 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'OAuth 2.0 leaves many choices open, and some of them are unsafe for APIs that guard money or personal data. This profile closes them: authorization requests go through PAR, PKCE is mandatory, tokens are bound to the sender, and clients authenticate with an asymmetric key instead of a shared secret.',
-            'komainu has a checklist of the requirements that concern an authorization server, with the status of each. Most are met as shipped; the others are met by registering the client and by server settings. A client with security_profile = "fapi2" (FAPI mode) gets the constraints on the client and the lifetimes at once, and a registration that breaks one is refused. Tokens are bound to the sender with DPoP or with a TLS client certificate (mutual TLS, which also works for client authentication). The conformance test plan has not been run with the mutual TLS variant yet.',
+            'komainu has a checklist of the requirements that concern an authorization server, with the status of each. Most are met as shipped; the others are met by registering the client and by server settings. A client with security_profile = "fapi2" (FAPI mode) gets the constraints on the client and the lifetimes at once, and a registration that breaks one is refused. Tokens are bound to the sender with DPoP or with a TLS client certificate (mutual TLS, which also works for client authentication). The conformance test plans have been run with the mutual TLS variants as well, with no unexpected failures.',
           ],
           ja: [
             'OAuth 2.0 は選択の余地が多く残っており、お金や個人情報を守る API にとっては安全でない選び方もあります。このプロファイルはそれを絞ります。認可リクエストは PAR で送り、PKCE を必須にし、トークンには送信者制約をかけ、クライアントは共有シークレットではなく非対称鍵で認証します。',
-            'komainu には、認可サーバーに関わる要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。多くの要件はそのままで満たし、残りはクライアントの登録とサーバーの設定で満たせます。security_profile = "fapi2" を持つクライアント（FAPI モード）には、クライアントに関する制約と有効期間の上限が一度に適用され、1 つでも破る登録は拒まれます。トークンの送信者制約は、DPoP と、TLS クライアント証明書（mTLS。クライアント認証にも使えます）のどちらでもかけられます。適合テストの mTLS 版はまだ実行していません。',
+            'komainu には、認可サーバーに関わる要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。多くの要件はそのままで満たし、残りはクライアントの登録とサーバーの設定で満たせます。security_profile = "fapi2" を持つクライアント（FAPI モード）には、クライアントに関する制約と有効期間の上限が一度に適用され、1 つでも破る登録は拒まれます。トークンの送信者制約は、DPoP と、TLS クライアント証明書（mTLS。クライアント認証にも使えます）のどちらでもかけられます。適合テストは mTLS の 3 つの組み合わせでも実行しており、想定外の失敗はありません。',
           ],
         },
+        fapi: true,
         related: ['rfc9700', 'rfc9126', 'rfc9449', 'haip'],
-        guides: ['fapi2'],
+        guides: ['fapi2', 'fapi2-mtls'],
       },
       {
         id: 'fapi2-message-signing',
@@ -269,8 +277,9 @@ export const specGroups: SpecGroup[] = [
             'komainu には、認可サーバーに関わる要件と、リソースサーバーが署名付きのイントロスペクションのレスポンスを要求して検証する要件を 1 つずつ挙げ、それぞれの状態を示したチェックリストがあります。署名付きのリクエストとレスポンスは、クライアントの登録で満たします。--require-signed-request-object を付けると署名付き Request Object を送らせ、--response-mode jwt を付けると署名付きのレスポンスだけを受け取らせます。security_profile = "fapi2" だけでは有効になりません。JWT 形式のイントロスペクションのレスポンスは、常に署名されます。komainu-resource-server の IntrospectionVerifier は、signed_response を設定すると、それを求めて検証できます。komainu は署名付きのメッセージを保存せず、FAPI クライアントには ES256 で署名します。',
           ],
         },
+        fapi: true,
         related: ['fapi2-security-profile', 'rfc9101', 'jarm', 'rfc9701'],
-        guides: ['fapi2'],
+        guides: ['fapi2-message-signing', 'fapi2-resource-server'],
       },
     ],
   },
@@ -359,14 +368,15 @@ export const specGroups: SpecGroup[] = [
         plain: {
           en: [
             'A bearer token works for anyone who holds it. DPoP ties the token to a key pair instead. With every request, the client sends a short signed JWT, the proof, in the DPoP header. The proof names the HTTP method and the URL, and when it goes to an API it also carries a hash of the access token. The authorization server issues a token that is bound to the key of the proof, and an API refuses the token unless the request has a proof signed with that key. A stolen token is of no use without the private key.',
-            'komainu supports DPoP at the token endpoint, at /par and in komainu-resource-server (the dpop feature). A client that sends a proof gets a token whose token_type is DPoP and that has cnf.jkt. A client registered with dpop_bound_access_tokens must always send one, while a client without the setting still gets a Bearer token if it sends no proof, so you can roll DPoP out one client at a time. A public client\'s refresh token is bound to the key as well. Only ES256 and RS256 proofs are accepted, and a proof that was used before is refused. Setting [dpop] nonce_secret turns on nonces from the server. Tokens bound by mutual TLS (RFC 8705) are not supported.',
+            'komainu supports DPoP at the token endpoint, at /par and in komainu-resource-server (the dpop feature). A client that sends a proof gets a token whose token_type is DPoP and that has cnf.jkt. A client registered with dpop_bound_access_tokens must always send one, while a client without the setting still gets a Bearer token if it sends no proof, so you can roll DPoP out one client at a time. A public client\'s refresh token is bound to the key as well. Only ES256 and RS256 proofs are accepted, and a proof that was used before is refused. Setting [dpop] nonce_secret turns on nonces from the server. komainu also supports tokens bound to a TLS client certificate, a separate method (RFC 8705).',
           ],
           ja: [
             'Bearer トークンは、持っていれば誰でも使えます。DPoP は、代わりにトークンを鍵ペアに結び付けます。クライアントは、リクエストのたびに、署名付きの短い JWT である Proof を DPoP ヘッダーに載せて送ります。Proof には HTTP メソッドと URL が入り、API に送るときはアクセストークンのハッシュ値も入ります。認可サーバーは、Proof の鍵に結び付けたトークンを発行し、API は、その鍵で署名した Proof がないリクエストのトークンを拒否します。トークンを盗まれても、秘密鍵がなければ使えません。',
-            'komainu は、トークンエンドポイント、/par、komainu-resource-server（feature dpop）で DPoP に対応しています。Proof を送ったクライアントには、token_type が DPoP で cnf.jkt を持つトークンを発行します。dpop_bound_access_tokens を登録したクライアントは常に Proof を送る必要があり、登録していないクライアントは Proof を送らなければ Bearer トークンを受け取るので、DPoP はクライアントを 1 つずつ有効にして展開できます。パブリッククライアントのリフレッシュトークンも、鍵に結び付けます。対応する Proof は ES256 と RS256 だけで、使用済みの Proof は拒否します。[dpop] の nonce_secret を設定すると、サーバーからの nonce が有効になります。mTLS に結び付けたトークン（RFC 8705）には対応していません。',
+            'komainu は、トークンエンドポイント、/par、komainu-resource-server（feature dpop）で DPoP に対応しています。Proof を送ったクライアントには、token_type が DPoP で cnf.jkt を持つトークンを発行します。dpop_bound_access_tokens を登録したクライアントは常に Proof を送る必要があり、登録していないクライアントは Proof を送らなければ Bearer トークンを受け取るので、DPoP はクライアントを 1 つずつ有効にして展開できます。パブリッククライアントのリフレッシュトークンも、鍵に結び付けます。対応する Proof は ES256 と RS256 だけで、使用済みの Proof は拒否します。[dpop] の nonce_secret を設定すると、サーバーからの nonce が有効になります。TLS クライアント証明書に結び付けたトークンは別の方式で、RFC 8705 のとおりに対応しています。',
           ],
         },
         vc: true,
+        fapi: true,
         related: ['rfc7800', 'rfc9278', 'haip', 'rfc9126'],
         guides: ['dpop', 'issue-a-credential'],
       },
@@ -393,7 +403,7 @@ export const specGroups: SpecGroup[] = [
           ],
         },
         related: ['rfc9449', 'rfc9728', 'fapi2-security-profile'],
-        guides: [],
+        guides: ['fapi2-resource-server'],
       },
       {
         id: 'rfc7800',
@@ -484,8 +494,9 @@ export const specGroups: SpecGroup[] = [
             'komainu は、リソースサーバーのリクエストに応じて、イントロスペクションのレスポンスを JSON または署名付き JWT で返します。署名付きのレスポンスには、JWT アクセストークンと同様に署名鍵の設定が必要です。',
           ],
         },
+        fapi: true,
         related: ['rfc7662', 'rfc8707', 'rfc9068', 'rfc6750'],
-        guides: ['token-introspection'],
+        guides: ['token-introspection', 'fapi2-message-signing'],
       },
     ],
   },
@@ -511,6 +522,7 @@ export const specGroups: SpecGroup[] = [
             'komainu は両方の用途に対応し、どちらも同じ検証処理を通ります。private_key_jwt によるクライアント認証と、jwt-bearer グラントです。署名アルゴリズムは RS256 と ES256 のみ、アサーションの有効期間は最長 300 秒で、同じ jti は 1 回しか使えません。SAML アサーションには対応していません。',
           ],
         },
+        fapi: true,
         related: ['rfc6749', 'rfc8414', 'rfc9068', 'client-id-metadata-document'],
         guides: [],
       },
@@ -533,8 +545,9 @@ export const specGroups: SpecGroup[] = [
             'komainu はクライアント認証について両方の方式（tls_client_auth と self_signed_tls_client_auth）に対応しています。TLS は終端せず、信頼するリバースプロキシが証明書を求め、Client-Cert ヘッダー（RFC 9440）で渡します。PKI 方式の CA は設定に書きます。証明書の失効は確認しません。証明書に結び付けたアクセストークン（仕様の第 3 節）にも対応しています。トークンには証明書の SHA-256 が入り、それを確かめるリソースサーバー（komainu-resource-server は mtls フィーチャーで確かめます）は、同じ証明書を示すクライアントからのトークンだけを受け付けます。盗まれたトークンは、その証明書の秘密鍵がなければ使えません。',
           ],
         },
+        fapi: true,
         related: ['rfc7523', 'fapi2-security-profile', 'rfc9449'],
-        guides: [],
+        guides: ['fapi2-mtls'],
       },
       {
         id: 'wallet-attestation',
@@ -700,6 +713,7 @@ export const specGroups: SpecGroup[] = [
         },
         mcp: true,
         vc: true,
+        fapi: true,
         related: ['rfc9728', 'rfc7662', 'rfc9207', 'mcp-authorization'],
         guides: ['protect-an-mcp-server', 'operations'],
       },
