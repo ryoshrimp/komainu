@@ -22,7 +22,7 @@ fn unregistered<T>(parsed: Result<T, komainu_domain::DomainError>) -> Option<Adm
 }
 
 /// The auth method and grant types must not be in `disabled_auth_methods` / `disabled_grant_types`.
-/// `device_code` is always refused: there are no settings that turn it on yet.
+/// `device_code` also needs the Device Authorization Grant to be configured.
 pub(crate) fn check_enabled(
     deps: &Dependencies,
     auth_method: Option<&TokenEndpointAuthMethod>,
@@ -67,11 +67,10 @@ pub(crate) fn check_enabled(
     {
         return Err(AdminError::AuthMethodDisabled(method.clone()));
     }
-    if let Some(grant) = grant_types
-        .into_iter()
-        .flatten()
-        .find(|g| **g == GrantType::DeviceCode || config.disabled_grant_types.contains(g))
-    {
+    if let Some(grant) = grant_types.into_iter().flatten().find(|g| {
+        (**g == GrantType::DeviceCode && config.active_device_authorization().is_none())
+            || config.disabled_grant_types.contains(g)
+    }) {
         return Err(AdminError::GrantTypeDisabled(grant.clone()));
     }
     Ok(())

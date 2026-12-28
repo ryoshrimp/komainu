@@ -8,7 +8,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
-use crate::ids::new_opaque_token;
+use crate::ids::{new_opaque_token, random_string};
 use crate::port::{SecureRandom, StoreError};
 use crate::support::{AuditEventExt, append_all, pre_authorized_code_events};
 
@@ -256,21 +256,10 @@ impl PreAuthorizationService {
     }
 }
 
-/// Uniform over the alphabet: bytes that would bias the choice are drawn again.
 fn generate_tx_code(random: &dyn SecureRandom, spec: &TxCodeSpec) -> String {
     let alphabet: &[u8] = match spec.input_mode {
         TxCodeInputMode::Numeric => NUMERIC_DIGITS,
         TxCodeInputMode::Text => TEXT_ALPHABET,
     };
-    // The largest multiple of the alphabet size that fits in a byte.
-    let limit = 256 - 256 % alphabet.len();
-    let mut out = String::with_capacity(spec.length.into());
-    let mut byte = [0u8; 1];
-    while out.len() < usize::from(spec.length) {
-        random.fill_bytes(&mut byte);
-        if usize::from(byte[0]) < limit {
-            out.push(char::from(alphabet[usize::from(byte[0]) % alphabet.len()]));
-        }
-    }
-    out
+    random_string(random, alphabet, spec.length.into())
 }

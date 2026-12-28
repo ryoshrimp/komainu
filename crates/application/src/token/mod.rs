@@ -93,7 +93,7 @@ fn origin_grant_type(origin: &GrantOrigin) -> GrantType {
 
 #[derive(Clone)]
 pub struct TokenService {
-    deps: Dependencies,
+    pub(crate) deps: Dependencies,
     grants: Arc<GrantRegistry>,
     auth_methods: Arc<AuthMethodRegistry>,
 }
@@ -106,6 +106,8 @@ pub(crate) enum Endpoint {
     Introspection,
     /// `POST /par` (RFC 9126).
     PushedAuthorization,
+    /// `POST /device_authorization` (RFC 8628).
+    DeviceAuthorization,
 }
 
 impl Endpoint {
@@ -118,6 +120,7 @@ impl Endpoint {
             Self::Revocation => "revoke",
             Self::Introspection => "introspect",
             Self::PushedAuthorization => "par",
+            Self::DeviceAuthorization => "device_authorization",
         };
         format!("{base}/{path}")
     }
@@ -127,7 +130,9 @@ impl Endpoint {
     fn resolve_endpoint(self) -> ResolveEndpoint {
         match self {
             Self::PushedAuthorization => ResolveEndpoint::Authorize,
-            Self::Token | Self::Revocation | Self::Introspection => ResolveEndpoint::Token,
+            Self::Token | Self::Revocation | Self::Introspection | Self::DeviceAuthorization => {
+                ResolveEndpoint::Token
+            }
         }
     }
 }

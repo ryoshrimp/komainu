@@ -544,6 +544,8 @@ mod reserved_members {
         let mut serialized: std::collections::BTreeSet<&str> =
             members.keys().map(String::as_str).collect();
         serialized.insert("signed_metadata");
+        // Reserved ahead of the endpoint: the metadata does not serialize it yet.
+        serialized.insert("device_authorization_endpoint");
         let reserved: std::collections::BTreeSet<&str> =
             RESERVED_METADATA_MEMBERS.iter().copied().collect();
         assert_eq!(serialized, reserved);

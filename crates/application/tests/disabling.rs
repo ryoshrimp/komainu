@@ -8,7 +8,8 @@ use std::sync::Arc;
 use common::*;
 use komainu_application::{
     AdminError, AdminService, ApplicationConfig, ApplicationConfigError, AuditKind,
-    ClientAuthentication, RevocationError, RevocationRequest, TokenError, TokenService,
+    ClientAuthentication, DeviceAuthorizationConfig, RevocationError, RevocationRequest,
+    TokenError, TokenService,
 };
 use komainu_domain::{GrantType, TokenEndpointAuthMethod};
 use time::Duration;
@@ -61,29 +62,42 @@ fn disabled_client_credentials() {
 }
 
 #[test]
-fn device_code_cannot_be_registered_yet() {
-    let fx = Fixture::new();
+fn device_code_needs_the_flow_to_be_on() {
+    let off = Fixture::new();
+    let disabled = Fixture::with_config(
+        config()
+            .with_device_authorization(DeviceAuthorizationConfig::new())
+            .with_disabled_grant_types(grants(&[GrantType::DeviceCode])),
+    );
+    for fx in [off, disabled] {
+        let mut input = confidential(&[GrantType::DeviceCode]);
+        input.redirect_uris = Vec::new();
+        let err = block_on(fx.admin.register_client(&ctx(), input)).unwrap_err();
+        assert!(matches!(
+            err,
+            AdminError::GrantTypeDisabled(GrantType::DeviceCode)
+        ));
+
+        let client = register(&fx, confidential(&[GrantType::AuthorizationCode]));
+        let update = komainu_domain::ClientUpdate {
+            grant_types: Some(grants(&[
+                GrantType::AuthorizationCode,
+                GrantType::DeviceCode,
+            ])),
+            ..Default::default()
+        };
+        let err = block_on(fx.admin.update_client(&ctx(), &client.id, update)).unwrap_err();
+        assert!(matches!(
+            err,
+            AdminError::GrantTypeDisabled(GrantType::DeviceCode)
+        ));
+    }
+
+    let on =
+        Fixture::with_config(config().with_device_authorization(DeviceAuthorizationConfig::new()));
     let mut input = confidential(&[GrantType::DeviceCode]);
     input.redirect_uris = Vec::new();
-    let err = block_on(fx.admin.register_client(&ctx(), input)).unwrap_err();
-    assert!(matches!(
-        err,
-        AdminError::GrantTypeDisabled(GrantType::DeviceCode)
-    ));
-
-    let client = register(&fx, confidential(&[GrantType::AuthorizationCode]));
-    let update = komainu_domain::ClientUpdate {
-        grant_types: Some(grants(&[
-            GrantType::AuthorizationCode,
-            GrantType::DeviceCode,
-        ])),
-        ..Default::default()
-    };
-    let err = block_on(fx.admin.update_client(&ctx(), &client.id, update)).unwrap_err();
-    assert!(matches!(
-        err,
-        AdminError::GrantTypeDisabled(GrantType::DeviceCode)
-    ));
+    register(&on, input);
 }
 
 #[test]

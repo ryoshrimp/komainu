@@ -13,7 +13,7 @@ use crate::authorization_details::validate_new;
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::port::{AuthorizationDetailStage, IssuerStateRequest, StoreError, UnitOfWork};
-use crate::support::{AuditEventExt, audit_event};
+use crate::support::{AuditEventExt, ResourceRejection, audit_event, resolve_resources};
 
 /// A redirectable error found by `validate_request`, before it is either redirected or
 /// deferred.
@@ -253,33 +253,15 @@ pub(crate) async fn validate_request(
             .map_err(|_| fail(AuthorizeErrorCode::InvalidScope, "scope is not allowed"))?;
 
         // Target resources (RFC 8707): the allow list when omitted, else a subset of it.
-        let resources = if params.resources.is_empty() {
-            client.access_token_audiences().to_vec()
-        } else {
-            // §5.1 on every value first, then the allow list.
-            let mut resources: Vec<ResourceUri> = Vec::new();
-            for raw in &params.resources {
-                let uri = ResourceUri::try_new(raw.as_str()).map_err(|_| {
-                    fail(
-                        AuthorizeErrorCode::InvalidTarget,
-                        "resource is not a valid resource uri",
-                    )
-                })?;
-                if !resources.contains(&uri) {
-                    resources.push(uri);
-                }
-            }
-            if resources
-                .iter()
-                .any(|uri| !client.access_token_audiences().contains(uri))
-            {
-                return Err(fail(
-                    AuthorizeErrorCode::InvalidTarget,
-                    "resource is not allowed for this client",
-                ));
-            }
-            resources
-        };
+        let resources = resolve_resources(client, &params.resources).map_err(|reason| {
+            fail(
+                AuthorizeErrorCode::InvalidTarget,
+                match reason {
+                    ResourceRejection::Malformed => "resource is not a valid resource uri",
+                    ResourceRejection::NotAllowed => "resource is not allowed for this client",
+                },
+            )
+        })?;
 
         // authorization_details (RFC 9396). Empty values count as absent.
         let authorization_details = match params.authorization_details.as_deref() {

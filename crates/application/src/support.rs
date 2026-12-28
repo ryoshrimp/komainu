@@ -5,14 +5,16 @@ use std::collections::BTreeMap;
 
 use komainu_domain::{
     AggregateRoot, AuthorizationCode, AuthorizationCodeEvent, AuthorizationRequest,
-    AuthorizationRequestEvent, Client, ClientEvent, ClientId, Consent, ConsentEvent, Grant,
-    GrantEvent, IssuerEvent, PreAuthorizedCode, PreAuthorizedCodeEvent, RefreshToken,
-    RefreshTokenEvent, RevocationReason, Subject, TrustedIssuer, User, UserEvent,
+    AuthorizationRequestEvent, Client, ClientEvent, ClientId, Consent, ConsentEvent,
+    DeviceAuthorization, DeviceAuthorizationEvent, Grant, GrantEvent, IssuerEvent,
+    PreAuthorizedCode, PreAuthorizedCodeEvent, RefreshToken, RefreshTokenEvent, ResourceUri,
+    RevocationReason, Subject, TrustedIssuer, User, UserEvent,
 };
 
 use crate::audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
+use crate::device::DeviceNetwork;
 use crate::ids::new_uuid_v7;
 use crate::port::{StoreError, UnitOfWork};
 
@@ -458,6 +460,133 @@ pub(crate) fn refresh_events(
             | RefreshTokenEvent::Used { .. } => None,
         })
         .collect()
+}
+
+/// `Redeemed` is folded into `token.issued`. `network` is recorded on a decision; it is `None`
+/// where no user decides (issue and replay).
+pub(crate) fn device_events(
+    deps: &Dependencies,
+    ctx: &RequestContext,
+    authorization: &mut DeviceAuthorization,
+    network: Option<DeviceNetwork>,
+) -> Vec<AuditEvent> {
+    let types = details_types(authorization.authorization_details());
+    let requested_ip = authorization.requested_ip();
+    authorization
+        .pull_events()
+        .into_iter()
+        .filter_map(|event| {
+            let (kind, outcome, client_id, subject, scope) = match event {
+                DeviceAuthorizationEvent::Issued {
+                    client_id, scope, ..
+                } => {
+                    return Some(
+                        audit_event(
+                            deps,
+                            ctx,
+                            AuditKind::DeviceAuthorizationIssued,
+                            AuditOutcome::Success,
+                            AuditActor::Client,
+                        )
+                        .client(&client_id)
+                        .detail("scope", scope.to_string()),
+                    );
+                }
+                DeviceAuthorizationEvent::Replayed {
+                    client_id,
+                    subject,
+                    grant_id,
+                    ..
+                } => {
+                    return Some(
+                        audit_event(
+                            deps,
+                            ctx,
+                            AuditKind::DeviceAuthorizationReplayed,
+                            AuditOutcome::Failure,
+                            AuditActor::Client,
+                        )
+                        .client(&client_id)
+                        .subject(&subject)
+                        .detail("grant_id", grant_id.as_inner().to_string()),
+                    );
+                }
+                DeviceAuthorizationEvent::Approved {
+                    client_id,
+                    subject,
+                    scope,
+                    ..
+                } => (
+                    AuditKind::DeviceAuthorizationApproved,
+                    AuditOutcome::Success,
+                    client_id,
+                    subject,
+                    scope,
+                ),
+                DeviceAuthorizationEvent::Denied {
+                    client_id,
+                    subject,
+                    scope,
+                    ..
+                } => (
+                    AuditKind::DeviceAuthorizationDenied,
+                    AuditOutcome::Failure,
+                    client_id,
+                    subject,
+                    scope,
+                ),
+                DeviceAuthorizationEvent::Redeemed { .. } => return None,
+            };
+            let mut out = audit_event(deps, ctx, kind, outcome, AuditActor::User)
+                .client(&client_id)
+                .subject(&subject)
+                .detail("scope", scope.to_string());
+            if let Some(ip) = requested_ip {
+                out = out.detail("requested_ip", ip.to_string());
+            }
+            if let Some(network) = network {
+                out = out.detail("network", network.as_str());
+            }
+            if !types.is_empty() {
+                out = out.detail("authorization_details_types", types.clone());
+            }
+            Some(out)
+        })
+        .collect()
+}
+
+/// Why the `resource` values of a request were refused.
+pub(crate) enum ResourceRejection {
+    /// A value is not a valid resource URI.
+    Malformed,
+    /// A value is not in the client's allow list.
+    NotAllowed,
+}
+
+/// The target resources (RFC 8707) of a request: the client's allow list when `raw` is empty,
+/// else `raw` without duplicates, which must be a subset of it.
+pub(crate) fn resolve_resources(
+    client: &Client,
+    raw: &[String],
+) -> Result<Vec<ResourceUri>, ResourceRejection> {
+    if raw.is_empty() {
+        return Ok(client.access_token_audiences().to_vec());
+    }
+    // §5.1 on every value first, then the allow list.
+    let mut resources: Vec<ResourceUri> = Vec::new();
+    for value in raw {
+        let uri = ResourceUri::try_new(value.as_str()).map_err(|_| ResourceRejection::Malformed)?;
+        if !resources.contains(&uri) {
+            resources.push(uri);
+        }
+    }
+    if resources
+        .iter()
+        .any(|uri| !client.access_token_audiences().contains(uri))
+    {
+        return Err(ResourceRejection::NotAllowed);
+    }
+    Ok(resources)
 }
 
 /// Every value of `name`, in the order they appear. Empty values are kept (unlike

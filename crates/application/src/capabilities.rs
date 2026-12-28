@@ -22,6 +22,7 @@ pub const RESERVED_METADATA_MEMBERS: &[&str] = &[
     "introspection_endpoint",
     "pushed_authorization_request_endpoint",
     "require_pushed_authorization_requests",
+    "device_authorization_endpoint",
     "require_signed_request_object",
     "response_types_supported",
     "response_modes_supported",
@@ -101,6 +102,9 @@ pub struct ServerCapabilities {
     pub request_object_signing_algs: Vec<Algorithm>,
     /// `ApplicationConfig::require_signed_request_object`.
     pub require_signed_request_object: bool,
+    /// The Device Authorization Grant (RFC 8628) is on: see
+    /// `ApplicationConfig::active_device_authorization`.
+    pub device_authorization: bool,
     /// `ApplicationConfig::client_certificates`: access tokens can be bound to a client
     /// certificate (RFC 8705 §3).
     pub tls_client_certificate_bound_access_tokens: bool,
@@ -145,6 +149,7 @@ impl ServerCapabilities {
             require_pushed_authorization_requests: config.require_pushed_authorization_requests,
             request_object_signing_algs: vec![Algorithm::Rs256, Algorithm::Es256],
             require_signed_request_object: config.require_signed_request_object,
+            device_authorization: config.active_device_authorization().is_some(),
             tls_client_certificate_bound_access_tokens: config.client_certificates,
             mtls_base_url: config.effective_mtls_base_url().map(str::to_owned),
         }
