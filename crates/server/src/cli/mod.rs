@@ -11,6 +11,7 @@ pub(crate) mod key;
 mod output;
 mod resource_server;
 mod user;
+mod user_claims;
 
 use std::path::PathBuf;
 
@@ -107,7 +108,8 @@ fn admin_exit(error: AdminError) -> Exit {
         | AdminError::AccessTokenAlgorithmNotEnabled(_)
         | AdminError::IntrospectionAlgorithmNotEnabled(_)
         | AdminError::AuthorizationResponseAlgorithmNotEnabled(_)
-        | AdminError::UnknownClient(_)) => Exit::usage(error),
+        | AdminError::UnknownClient(_)
+        | AdminError::InvalidUserClaims(_)) => Exit::usage(error),
         AdminError::NotFound => Exit::new(3, "not found"),
         AdminError::ClientDeleted => Exit::new(4, "client is deleted"),
         AdminError::Conflict => Exit::new(4, "already exists"),

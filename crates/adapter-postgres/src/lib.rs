@@ -28,6 +28,7 @@ mod trusted_issuer;
 mod uow;
 mod used_assertion;
 mod user;
+mod user_claims;
 
 use std::borrow::Cow;
 use std::time::Duration;
@@ -316,6 +317,14 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0034_certificate_bound_tokens.sql").into_sql_str(),
         false,
     );
+    // 0035 is left free for the Device Authorization Grant.
+    let user_claims = Migration::new(
+        36,
+        Cow::Borrowed("user_claims"),
+        MigrationType::Simple,
+        include_str!("../migrations/0036_user_claims.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -351,6 +360,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         signed_authorization_response,
         client_tls_client_auth,
         certificate_bound_tokens,
+        user_claims,
     ])
     .run(pool)
     .await

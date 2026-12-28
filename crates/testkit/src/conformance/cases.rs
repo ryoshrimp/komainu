@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use komainu_application::{
     AssertionKind, AuditActor, AuditEvent, AuditKind, AuditOutcome, ListPage, PurgeCounts,
-    RecordOutcome, StoreError, UnitOfWork, UnitOfWorkFactory, UsedAssertion,
+    RecordOutcome, StoreError, UnitOfWork, UnitOfWorkFactory, UsedAssertion, UserClaimsRecord,
 };
 use komainu_domain::*;
 
@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 47] = [
+pub(super) static CASES: [StoreCase; 48] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -79,6 +79,7 @@ pub(super) static CASES: [StoreCase; 47] = [
     case!(private_key_jwt_client_and_jwt_bearer_grant_roundtrip),
     case!(trusted_issuer_roundtrip),
     case!(subject_mapping_roundtrip),
+    case!(user_claims_roundtrip),
     case!(resource_server_roundtrip),
     case!(used_assertion_replay),
     case!(dpop_client_and_jkt_updates_roundtrip),
@@ -2368,6 +2369,60 @@ async fn resource_server_roundtrip(store: Store) -> CaseResult {
     ensure!(
         uow.resource_servers().find(&first.uri).await?.is_none(),
         "resource_servers().find after delete"
+    );
+    Ok(())
+}
+
+async fn user_claims_roundtrip(store: Store) -> CaseResult {
+    let record = |claims: serde_json::Value, at: i64| UserClaimsRecord {
+        subject: subject("alice"),
+        claims: claims.as_object().cloned().unwrap_or_default(),
+        updated_at: t(at),
+    };
+    let first = record(
+        serde_json::json!({
+            "name": "Alice",
+            "email_verified": true,
+            "updated_at": 1_700_000_000,
+            "address": {"country": "JP", "locality": ""},
+            "custom": {"list": [1, "two", null, {"ok": false}]},
+        }),
+        0,
+    );
+    {
+        let mut uow = store.begin().await?;
+        uow.user_claims().upsert(&first).await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.user_claims().find(&subject("alice")).await?,
+        Some(first),
+        "user_claims().find"
+    );
+    ensure!(
+        uow.user_claims().find(&subject("bob")).await?.is_none(),
+        "user_claims().find of an unknown subject returned a row"
+    );
+    // Replaced as a whole: no member of the first value remains.
+    let replaced = record(serde_json::json!({"nickname": "Al"}), 7);
+    uow.user_claims().upsert(&replaced).await?;
+    ensure_eq!(
+        uow.user_claims().find(&subject("alice")).await?,
+        Some(replaced),
+        "user_claims().find after replacing upsert"
+    );
+    ensure!(
+        uow.user_claims().delete(&subject("alice")).await?,
+        "user_claims().delete of an existing row returned false"
+    );
+    ensure!(
+        uow.user_claims().find(&subject("alice")).await?.is_none(),
+        "user_claims().find after delete returned a row"
+    );
+    ensure!(
+        !uow.user_claims().delete(&subject("alice")).await?,
+        "user_claims().delete of a missing row returned true"
     );
     Ok(())
 }

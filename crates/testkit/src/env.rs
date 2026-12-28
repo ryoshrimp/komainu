@@ -5,7 +5,7 @@ use komainu_application::{
     ApplicationConfig, AssertionSubjectResolver, BuiltinAuthenticator,
     ConfiguredAuthorizationDetailsPolicy, Dependencies, EncryptionKeyResolver, JwksFetcher,
     JwksResolver, MappingTableSubjectResolver, MetadataDocumentFetcher, SigningConfig,
-    SigningKeyService,
+    SigningKeyService, StoredUserClaims, UserClaims,
 };
 use time::{Date, Month};
 
@@ -52,6 +52,7 @@ impl TestEnv {
             extension_grants: Vec::new(),
             extension_client_auths: Vec::new(),
             credential_datasets: None,
+            user_claims: Arc::new(StoredUserClaims),
         };
         Self { deps, store, clock }
     }
@@ -128,6 +129,12 @@ impl TestEnv {
                 datasets.clone(),
             ));
         self.deps.credential_datasets = Some(datasets);
+        self
+    }
+
+    /// Replaces the source of user claims. Build the services after this call.
+    pub fn with_user_claims(mut self, user_claims: Arc<dyn UserClaims>) -> Self {
+        self.deps.user_claims = user_claims;
         self
     }
 

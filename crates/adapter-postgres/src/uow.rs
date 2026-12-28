@@ -8,7 +8,7 @@ use komainu_application::{
     PurgeRepository, PushedAuthorizationRequestRepository, RefreshTokenRepository,
     ResourceServerRepository, SigningKeyRepository, StoreError, SubjectMappingRepository,
     TrustedIssuerRepository, UnitOfWork, UnitOfWorkFactory, UsedAssertionRepository,
-    UserRepository,
+    UserClaimsRepository, UserRepository,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -97,6 +97,9 @@ impl UnitOfWork for PgUnitOfWork {
         self
     }
     fn subject_mappings(&mut self) -> &mut dyn SubjectMappingRepository {
+        self
+    }
+    fn user_claims(&mut self) -> &mut dyn UserClaimsRepository {
         self
     }
     fn resource_servers(&mut self) -> &mut dyn ResourceServerRepository {

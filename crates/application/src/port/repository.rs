@@ -283,6 +283,36 @@ pub trait SubjectMappingRepository: Send {
     ) -> BoxFuture<'_, Result<Vec<SubjectMapping>, StoreError>>;
 }
 
+/// The stored claims of one resource owner. `Debug` shows neither claim names nor values.
+#[derive(Clone, PartialEq)]
+pub struct UserClaimsRecord {
+    pub subject: Subject,
+    pub claims: serde_json::Map<String, serde_json::Value>,
+    pub updated_at: OffsetDateTime,
+}
+
+impl std::fmt::Debug for UserClaimsRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UserClaimsRecord")
+            .field("subject", &self.subject)
+            .field("claims", &format_args!("<redacted>"))
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
+/// Does not validate the claims; the use case that writes them does.
+pub trait UserClaimsRepository: Send {
+    fn find(
+        &mut self,
+        subject: &Subject,
+    ) -> BoxFuture<'_, Result<Option<UserClaimsRecord>, StoreError>>;
+    /// Inserts the row, or replaces `claims` and `updated_at` of the existing one as a whole.
+    fn upsert(&mut self, record: &UserClaimsRecord) -> BoxFuture<'_, Result<(), StoreError>>;
+    /// `true` when a row was deleted, `false` when there was none.
+    fn delete(&mut self, subject: &Subject) -> BoxFuture<'_, Result<bool, StoreError>>;
+}
+
 /// Where an assertion was presented. Part of the replay key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]

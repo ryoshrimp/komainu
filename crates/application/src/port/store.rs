@@ -38,6 +38,7 @@ pub trait UnitOfWork: Send {
     fn audit_log(&mut self) -> &mut dyn AuditLogRepository;
     fn trusted_issuers(&mut self) -> &mut dyn TrustedIssuerRepository;
     fn subject_mappings(&mut self) -> &mut dyn SubjectMappingRepository;
+    fn user_claims(&mut self) -> &mut dyn UserClaimsRepository;
     fn used_assertions(&mut self) -> &mut dyn UsedAssertionRepository;
     fn signing_keys(&mut self) -> &mut dyn SigningKeyRepository;
     fn credential_signing_keys(&mut self) -> &mut dyn CredentialSigningKeyRepository;

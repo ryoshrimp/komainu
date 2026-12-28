@@ -2464,6 +2464,7 @@ dependencies = [
  "base64 0.23.1",
  "komainu-application",
  "komainu-domain",
+ "serde_json",
  "sha2",
  "time",
  "tokio",

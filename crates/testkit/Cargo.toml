@@ -13,6 +13,7 @@ categories = ["authentication", "development-tools::testing"]
 base64.workspace = true
 komainu-application.workspace = true
 komainu-domain.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["macros"] }

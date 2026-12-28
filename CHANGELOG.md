@@ -9,6 +9,32 @@ a breaking change bumps the minor version.
 
 ## [Unreleased]
 
+### Added
+
+- Claims about a resource owner, such as the name and the email address (#34). No endpoint returns
+  them yet: there is no UserInfo endpoint.
+  - The port `UserClaims` with `UserClaimsRequest` and `UserClaimsError`, and its default
+    implementation `StoredUserClaims`. `KomainuBuilder::user_claims` replaces it, and
+    `Komainu::user_claims` returns the one in use. `find_user_claims`, `claim_names_for_scope` and
+    `validate_user_claims` (`komainu_application`).
+  - `AdminService::set_user_claims`, `get_user_claims` and `delete_user_claims`, for a user or for
+    any subject (`UserClaimsOwner`). A change is audited as `user.claims_updated` or
+    `user.claims_deleted`, without claim names or values.
+  - `komainu user claims set`, `show` and `delete`.
+  - `komainu-testkit` has `StaticUserClaims` and `TestEnv::with_user_claims`.
+  - The PostgreSQL schema needs migration 0036 (run `komainu migrate`).
+
+### Changed
+
+- Breaking (new method): `UnitOfWork::user_claims`. A custom store must implement
+  `UserClaimsRepository`; the conformance suite of `komainu-testkit` has the new case
+  `user_claims_roundtrip`.
+- Breaking (new member): `Dependencies::user_claims`. Code that builds `Dependencies` with a struct
+  literal no longer compiles.
+- Breaking (new variants), for code that matches these enums exhaustively:
+  `AdminError::InvalidUserClaims`, and `AuditKind::UserClaimsUpdated` and `UserClaimsDeleted`
+  (`komainu_application`).
+
 ## [0.1.0-alpha.6] - 2026-12-28
 
 ### Added
