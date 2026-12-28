@@ -1,7 +1,7 @@
 # 認証の文脈の記録と判定（I-1） 設計書
 
-- 状態: 実装済み
-- 最終更新: 2026-12-28
+- 状態: 実装中（T5）
+- 最終更新: 2026-12-29
 - 関連: [#34](https://github.com/ryoshrimp/komainu/issues/34)、[OIDC の着手前の決定](../oidc-groundwork/README.md)（F-1、F-2、§6.2 の I-1）、契約は [authentication.md](../oidc-groundwork/authentication.md)、[OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html)、[RFC 9470](https://www.rfc-editor.org/rfc/rfc9470)
 
 ## 1. 概要
@@ -27,6 +27,7 @@ OIDC の着手前の決定のうち I-1 を実装する。ログインの時刻�
 - セッションの判定と、エラーで終える処理
 - `LoginMode`（`Screen` と `External`）と `complete_login`
 - 内蔵のログイン画面のユーザー名欄に `login_hint` を初期表示する
+- Device Authorization Grant（RFC 8628）の、`External` でのログインと、認証の文脈の記録
 
 やらないこと:
 
@@ -45,6 +46,7 @@ OIDC の着手前の決定のうち I-1 を実装する。ログインの時刻�
 | F-2 | [oidc-groundwork F-2](../oidc-groundwork/README.md#23-機能要件) | 同左 |
 | F-3 | 利用者のルートでログインを完了できる | `LoginMode::External` で、`GET /login` が `login_url` へ `303` で送り、`Komainu::complete_login` の後に認可が続く |
 | F-4 | 再認証の要求を、利用者のルートが見落とさない | `max_age` か `prompt=login` のある要求で `auth_time` を渡さずに `complete_login` を呼ぶと `InvalidAuthentication` になり、セッションはできない |
+| F-5 | 端末のログインも利用者のルートで済ませられる | `External` で、未ログインの `/device` が `login_url` へ送り、`Komainu::complete_device_login` の後にコードの入力画面が出る。komainu のパスワード画面は出ない |
 
 細かい受け入れ条件は [authentication.md の一覧](../oidc-groundwork/authentication.md#受け入れ条件)で、全部を I-1 のテストにする。
 
@@ -114,16 +116,17 @@ impl AuthenticationRequirements {
 | `NewAuthorizationRequest` | `authentication_requirements: AuthenticationRequirements` |
 | `AuthorizationRequestRecord` | `authentication_requirements`、`login_completed_at: Option<OffsetDateTime>`、`authentication: Option<AuthenticationContext>` |
 | `AuthorizationRequest` | 上の 3 つと `created_at()` の読み出し。`complete_login(&mut self, now) -> Result<(), AuthorizationRequestError>`（保留中で期限内のときだけ。イベントは残さない。2 回目は時刻を上書きする）。`approve(subject, authentication: AuthenticationContext, now)`、`deny(subject: Option<Subject>, now)` |
-| `AuthorizationCodeRecord`、`GrantRecord` | `authentication: Option<AuthenticationContext>`。集約に `authentication()` を足す |
+| `AuthorizationCodeRecord`、`GrantRecord`、`DeviceAuthorizationRecord` | `authentication: Option<AuthenticationContext>`。集約に `authentication()` を足す |
+| `DeviceAuthorization::approve` | `subject` の次に `authentication: AuthenticationContext` を受ける。`Grant::from_device_authorization` が引き継ぐ |
 
 拒否では文脈を写さない（`NULL` のまま）。
 
 ### 4.2 データベース
 
-`crates/adapter-postgres/migrations/0035_authentication_context.sql` で、[authentication.md の表](../oidc-groundwork/authentication.md#データ)の列を一度に全部足す。`login_sessions.auth_time` は `created_at` で埋めてから `NOT NULL` にする。さらに、次の `CHECK` を付ける。
+`crates/adapter-postgres/migrations/0037_authentication_context.sql` で（0035 と 0036 は `develop` が使っている）、[authentication.md の表](../oidc-groundwork/authentication.md#データ)の列を一度に全部足す。`login_sessions.auth_time` は `created_at` で埋めてから `NOT NULL` にする。さらに、次の `CHECK` を付ける。
 
 - `authorization_requests.max_age` は `NULL` か 0 以上
-- `authorization_requests`、`authorization_codes`、`grants` で、`auth_time` が `NULL` なら `acr` は `NULL`、`amr` は空
+- `authorization_requests`、`authorization_codes`、`grants`、`device_authorizations` で、`auth_time` が `NULL` なら `acr` は `NULL`、`amr` は空
 
 `AuthorizationRequestRepository::update` は `login_completed_at` と文脈の列も書く。読み出した値が型の規則に反すれば、ほかの列と同じく `corrupted` にする。
 
@@ -198,7 +201,7 @@ pub login_hint: Option<LoginHint>,
 
 | 値 | 条件 | 場所 |
 |---|---|---|
-| `LoginUrlInvalid` | `http`・`https` の絶対 URL でない、フラグメントを持つ、クエリに `request_id` を持つ | `ApplicationConfig::validate` |
+| `LoginUrlInvalid` | `http`・`https` の絶対 URL でない、フラグメントを持つ、クエリに `request_id`、`device_login`、`user_code` のどれかを持つ | `ApplicationConfig::validate` |
 | `LoginUrlInsecure` | `issuer` が `https` で `login_url` が `http` | 同上 |
 | `LoginUrlHostMismatch` | `login_url` のホストが `issuer` と違う、または `issuer` が URL でない | 同上 |
 | `PasswordLoginDisabledWithoutIdentityProvider` | `Screen { password: false }`。IdP がまだないので、I-5 までは常にこの誤り | `KomainuBuilder::build` |
@@ -247,6 +250,8 @@ impl Komainu {
 
 `/authorize/decision` は、クライアントへ送る応答（`Err(AuthorizeError::Redirect)` を含む）では `komainu_csrf` を消し、確認画面と `/login` への送りでは残す。`/authorize` と `/authorize/resume` は今と同じく消さない。
 
+端末のログインは、`AppState` と `Komainu` に同じ形の `complete_device_login` を置く。動作は[契約の表](../oidc-groundwork/authentication.md#ログインと同意の方法)のとおりで、メトリクスは `complete_login` と同じ `komainu_login_attempts_total` で数える。監査は `method=external` で、クライアントを付けない。`DeviceAuthorizationService::login` を `Screen { password: true }` 以外で呼ぶと、照合せずに `RequestNotFound` を返す。`DeviceAuthorizationService::complete_login` を `External` 以外で呼ぶと、`external login is not enabled` を返し、監査に残さない。
+
 ## 5. コンポーネント詳細
 
 [authentication.md](../oidc-groundwork/authentication.md)
@@ -255,7 +260,7 @@ impl Komainu {
 
 ```mermaid
 graph LR
-  T1 --> T2 --> T3 --> T4
+  T1 --> T2 --> T3 --> T4 --> T5
 ```
 
 どのタスクも、最後に次を通す（以下「共通の検証」）。
@@ -273,7 +278,7 @@ cargo test --doc --workspace --features pg-tests
 - 依存: なし
 - 対象: `crates/domain/src/{identity,authorization,token}`、`crates/application/src/{port/authenticator.rs,authentication.rs,support.rs,authorization}`、`crates/adapter-postgres/{migrations,src}`、`crates/testkit/src`、`crates/http/src/login.rs`、`CHANGELOG.md`、これらの変更でコンパイルできなくなる呼び出し側
 - 内容: §4.1 と §4.2 の全部。`AuthenticatedUser` と `AuthenticationOutcome` の変更、`BuiltinAuthenticator` の `amr = ["pwd"]`。`login` を完了の処理に作り替え、`login_completed_at`、監査の `method=password`、`LoginError` の 2 つの値を足す（`login_post` では、どちらも `500` にする。`Inactive` は `login` からは返らない）。承認で文脈を写し、コードと Grant が引き継ぐ。`AuthenticationRequirements` は型と保存だけで、`start` は既定値（空）を渡す
-- 完了条件: F-1 のテストが通る。`auth_time` が 60 秒先なら丸め、61 秒先なら `InvalidAuthentication` になる。`amr` が 11 件か重複ありでも同じ誤りになる。`run_store_conformance` に、新しい列の往復と `update` のケースがある。0034 までの DB にあるセッションが、移行後に `auth_time = created_at` になる
+- 完了条件: F-1 のテストが通る。`auth_time` が 60 秒先なら丸め、61 秒先なら `InvalidAuthentication` になる。`amr` が 11 件か重複ありでも同じ誤りになる。`run_store_conformance` に、新しい列の往復と `update` のケースがある。0036 までの DB にあるセッションが、移行後に `auth_time = created_at` になる
 - 検証: 共通の検証
 
 ### T2. 認可要求のパラメーターを解析する
@@ -300,6 +305,14 @@ cargo test --doc --workspace --features pg-tests
 - 内容: §4.4 と §4.5、`login_hint` の初期表示。`LoginScreen` の `Debug` は `username` を伏せる。`Komainu::complete_login` の rustdoc に、自分のルートで `Komainu::login_form` を読み、本人確認の後に `complete_login` を呼ぶ例（コンパイルするもの）を書く。例は `RequestContext` を手で組み、プロキシの背後では接続元の代わりに利用者が信頼できる値を入れるよう注意する。この文書の状態を「実装済み」にする
 - 完了条件: `LoginScreen` の `Debug` に `username` の値が出ない。`login_hint` は、CSRF の一致する Cookie があるときだけ `login_form` に入る。F-3 と F-4 のテストがある（router と利用者のルートをつないで、`/authorize` からコードの発行まで通す）。設定の誤り 4 つと、認証 port のない `External` が `build` で失敗する。`login_url` に元からあるクエリが残る。`External` での `POST /login` は `400` になる。10 分前の `auth_time` の `complete_login` は、`prompt=login` の要求を `login_required` で終える。`complete_login` のエラー画面に `Content-Security-Policy` と `X-Frame-Options` が付く
 - 検証: 共通の検証と、`cd site && npm ci && npm run build && npm run check:links`
+
+### T5. 端末のログインと記録を合わせる
+
+- 依存: T4
+- 対象: `crates/domain/src/{authorization/device.rs,token/grant.rs}`、`crates/adapter-postgres/{migrations/0037_authentication_context.sql,src/device_authorization.rs,tests}`、`crates/testkit/src`、`crates/application/src/{config.rs,login.rs,device/mod.rs}`、`crates/http/src/{device.rs,login.rs}`、`crates/komainu/{src/builder.rs,tests}`、`CHANGELOG.md`、この文書の状態
+- 内容: 契約の `/device` の表、`complete_device_login`、`device_authorizations` の列と、許可から Grant までの記録。Device Authorization Grant は `develop` に後から入ったので、別のタスクにした
+- 完了条件: F-5 と、契約の受け入れ条件のうち端末の 2 つがテストになっている。`External` での `POST /device/login` は `400` で、認証 port の `authenticate` が呼ばれない。`verification_uri_complete` が有効なら、`External` のログインを挟んでもコードが欄に入り、無効なら入らない。内蔵のログインで許可した `device_code` の Grant に `auth_time` と `amr=["pwd"]` が残り、リフレッシュしても変わらない。拒否した端末の認可には残らない。`run_store_conformance` に列の往復がある。`Screen` での `/device` の既存のテストの期待値は変わらない
+- 検証: 共通の検証と、T4 のサイトの確認
 
 ## 7. 未決事項
 

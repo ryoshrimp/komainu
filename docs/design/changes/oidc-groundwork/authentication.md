@@ -91,6 +91,8 @@ pub enum LoginError {
 }
 ```
 
+`DeviceAuthorizationService` には、端末のログイン（[RFC 8628 の設計書](../device-authorization-grant/README.md)）のために、認可要求を取らない `complete_login(ctx, user) -> Result<LoggedIn, LoginError>` を足す。CSRF は、今の `/device/login` と同じく HTTP の層が確かめる。
+
 facade は、Cookie とリダイレクトまで済ませる次の関数も出す（feature `http`）。
 
 ```rust
@@ -102,6 +104,18 @@ impl Komainu {
         ctx: &RequestContext,
         headers: &HeaderMap,
         request_id: AuthorizationRequestId,
+        user: AuthenticatedUser,
+    ) -> Response;
+
+    /// 端末のログイン。device_login と user_code は、login_url に付いてきた値をそのまま渡す。
+    /// device_login が komainu_device_csrf の Cookie と一致し、本人確認が済んでいれば、
+    /// komainu_session を付けて /device へ 303 を返す。
+    pub async fn complete_device_login(
+        &self,
+        ctx: &RequestContext,
+        headers: &HeaderMap,
+        device_login: &str,
+        user_code: Option<&str>,
         user: AuthenticatedUser,
     ) -> Response;
 }
@@ -137,6 +151,16 @@ pub enum ConsentMode {
 
 URL に元からあるクエリは保ち、パラメーターを後ろに足す。`External` の `login_url` は、`complete_login` が `komainu_csrf` の Cookie を読めるように、`public_base_url` と同じホストに限る（ポートは違ってよい）。`Delegated` は別のホストでよい。CSRF の Cookie がないときは、どの方法でも今と同じ `CsrfMismatch` である。
 
+Device Authorization Grant の `/device` は、`External` では次のように動く。`Screen` では今のままである。`Delegated` での扱いは I-6 で決める。
+
+| 要求 | `External` での動作 |
+|---|---|
+| 未ログインの `GET /device` | `komainu_device_csrf` の Cookie を今と同じく作るか延ばし、`303` で `{login_url}?device_login={Cookie の値}` へ送る。引き継ぐコードがあれば `&user_code={コード}` も付ける |
+| `POST /device/login` | `400` のエラー画面（`DeviceCodeNotFound`）。パスワードの照合をしない |
+| `Komainu::complete_device_login` | `device_login` と Cookie を定数時間で比べ、Cookie がないか違えば `400`（`CsrfMismatch`）で、申告を検査しない。成功なら `komainu_session` を設定し、`komainu_device_csrf` を消して、`303` で `/device` へ送る（引き継ぐコードの条件は今と同じ）。ほかの失敗とセキュリティヘッダーは `Komainu::complete_login` と同じ |
+
+`device_login` は URL に載るが、同じ値の Cookie（`HttpOnly`）がなければ使えない。端末のログインには再認証の要求がないので、`auth_time` は省ける。
+
 ## データ
 
 マイグレーションで次の列を足す。
@@ -145,9 +169,10 @@ URL に元からあるクエリは保ち、パラメーターを後ろに足す�
 |---|---|---|
 | `login_sessions` | `auth_time timestamptz NOT NULL`、`acr text`、`amr text[] NOT NULL DEFAULT '{}'` | `auth_time = created_at` |
 | `authorization_requests` | `max_age integer`、`acr_values text[] NOT NULL DEFAULT '{}'`、`prompt text[] NOT NULL DEFAULT '{}'`、`login_hint text`、`login_completed_at timestamptz`、`auth_time timestamptz`、`acr text`、`amr text[] NOT NULL DEFAULT '{}'` | `NULL` と空 |
-| `authorization_codes`、`grants` | `auth_time timestamptz`、`acr text`、`amr text[] NOT NULL DEFAULT '{}'` | `NULL` と空 |
+| `authorization_codes`、`grants`、`device_authorizations` | `auth_time timestamptz`、`acr text`、`amr text[] NOT NULL DEFAULT '{}'` | `NULL` と空 |
 
 - 承認（`AuthorizationRequest::approve`）のときに、セッションの文脈を認可要求へ写す。認可コードと Grant はそれを引き継ぐ。
+- 端末の許可（`DeviceAuthorization::approve`）のときも、許可したセッションの文脈を写し、`device_code` の Grant が引き継ぐ。拒否では写さない。
 - ユーザーのログインを経ない Grant（`client_credentials`、`jwt_bearer`、`pre-authorized_code`、拡張グラント）は、`auth_time` が `NULL` である。
 - リフレッシュでは Grant の値をそのまま使う（OIDC Core §12.2）。
 
@@ -231,10 +256,10 @@ URL に元からあるクエリは保ち、パラメーターを後ろに足す�
 
 | 状況 | 返すもの | 呼び出し側の扱い |
 |---|---|---|
-| `complete_login` を `External` 以外で呼ぶ | `LoginError::InvalidAuthentication("external login is not enabled")` | 設定の誤り。500 にする |
+| `complete_login`（端末のものも）を `External` 以外で呼ぶ | `LoginError::InvalidAuthentication("external login is not enabled")` | 設定の誤り。500 にする |
 | 申告の値が不正 | `LoginError::InvalidAuthentication` | facade の関数は `500` のエラー画面（`TemporarilyUnavailable`）にし、ログに出す |
 | ユーザーが無効 | `LoginError::Inactive` | facade の関数は `403` のエラー画面（`ErrorKind::LoginRejected`） |
-| `login_url` か `consent_url` が `http`・`https` の絶対 URL でない、フラグメントを持つ、`login_url` のクエリに `request_id` がある | `ApplicationConfig::validate` の誤り。サーバーは終了コード 2 | 設定を直す |
+| `login_url` か `consent_url` が `http`・`https` の絶対 URL でない、フラグメントを持つ、`login_url` のクエリに `request_id`、`device_login`、`user_code` のどれかがある | `ApplicationConfig::validate` の誤り。サーバーは終了コード 2 | 設定を直す |
 | 公開 URL が `https` なのに `login_url` か `consent_url` が `http`。`External` の `login_url` のホストが公開 URL と違う | `BuildError::InvalidConfig`。サーバーは終了コード 2 | 同上 |
 | `Screen { password: false }` で IdP がない | `BuildError::InvalidConfig`（IdP は builder に渡すため） | 同上 |
 | `External` か `Delegated` で IdP がある | 同上 | 同上 |
@@ -263,4 +288,6 @@ URL に元からあるクエリは保ち、パラメーターを後ろに足す�
 - `External` で認証 port を渡さない builder は、`build` が失敗する。
 - `External` で、`max_age` か `prompt=login` のある要求に `auth_time` なしで `complete_login` を呼ぶと、`InvalidAuthentication` になる。
 - `max_age` を過ぎてから同意画面で拒否すると、ログインを求めずに `access_denied` が返る。
+- `External` で、未ログインの `/device` から `login_url` へ送られ、`complete_device_login` の後にコードを入力して許可すると、端末がトークンを得る。Grant に申告した `auth_time`・`acr`・`amr` が残る。
+- `External` で、`device_login` が Cookie と違う `complete_device_login` は `400` になり、セッションを作らない。
 - 新しいパラメーターのない要求では、既存のテストの応答が変わらない。

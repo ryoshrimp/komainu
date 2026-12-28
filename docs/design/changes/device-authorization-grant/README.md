@@ -242,6 +242,7 @@ pub fn active_device_authorization(&self) -> Option<&DeviceAuthorizationConfig>;
 | | ログイン済み | 200 コードの入力画面 |
 | `POST /device/login` | 成功 | `komainu_session` を設定し、303 で `/device` へ（引き継ぐコードがあれば `?user_code=` を付ける） |
 | | 失敗 | 200 ログイン画面（`LoginErrorKind::InvalidCredentials`） |
+| `GET /device`、`POST /device/login` | `LoginMode::External` | [authentication.md](../oidc-groundwork/authentication.md#ログインと同意の方法) の表のとおり |
 | `POST /device` | コードが正しい | 200 確認画面 |
 | | コードが違う | 200 入力画面（`DeviceCodeErrorKind::InvalidCode`） |
 | | 回数の上限 | 429 入力画面（`TooManyAttempts`）と `Retry-After`（秒、切り上げ） |
