@@ -1,0 +1,65 @@
+version: 2
+updates:
+  # Cargo treats 0.x minor bumps as breaking, but Dependabot calls them "minor",
+  # so only patch updates are grouped. Everything else gets its own pull request.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      cargo-patch:
+        update-types: [patch]
+
+  # The fuzz crates are outside the workspace and have their own lockfiles.
+  - package-ecosystem: cargo
+    directories:
+      - /crates/jose/fuzz
+      - /crates/cose/fuzz
+      - /crates/mdoc/fuzz
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      cargo-fuzz:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directories:
+      - /site
+      - /scripts/mcp-e2e
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]

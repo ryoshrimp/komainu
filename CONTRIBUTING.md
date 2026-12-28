@@ -57,6 +57,26 @@ If you changed `site/`, `docs/` or `Cargo.toml`, also build the site:
 cd site && npm ci && npm run build && npm run check:links
 ```
 
+## Dependency updates
+
+Dependabot opens pull requests against `develop` every Monday. It is configured in
+[.github/dependabot.yml](.github/dependabot.yml).
+
+- Cargo patch updates in the workspace arrive grouped, and so do minor and patch updates for npm
+  and GitHub Actions. The updates for the fuzz crates are grouped into one pull request, whatever
+  the size of the version bump. Every other update arrives in its own pull request.
+- Security updates do not wait for Monday and are never grouped.
+- Before merging, look at the results of `mcp-e2e` and `deny` as well as `check`. Neither of the two
+  is a required check.
+- Dependabot pull requests do not need an issue reference or a changelog entry. If an update has a
+  user-visible effect, a maintainer adds it to the changelog.
+- Some crates have to be upgraded together (the RustCrypto crates, for example), so CI may fail on
+  the separate pull requests. In that case, upgrade them by hand in one pull request. Dependabot
+  closes its own pull requests once they are no longer needed.
+- When you add a GitHub Action, pin it to a commit SHA and put the version in a comment.
+- Dependabot does not update the Rust toolchain or the images in `conformance/`. Update them by
+  hand.
+
 ## Commits and changelog
 
 - Commit subjects follow [Conventional Commits](https://www.conventionalcommits.org/)
