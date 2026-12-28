@@ -1,6 +1,6 @@
 # コアの設計
 
-- 最終更新: 2026-12-20
+- 最終更新: 2026-12-28
 - 関連仕様: [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)（認可コード §4.1、クライアントクレデンシャル §4.4、リフレッシュトークン §6）、[RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)、[RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)（PAR）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（RAR）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §10.1（PAR での DPoP の Proof）、[RFC 9101](https://www.rfc-editor.org/rfc/rfc9101)（JAR）、[JARM](https://openid.net/specs/oauth-v2-jarm-final.html)、[RFC 7239](https://www.rfc-editor.org/rfc/rfc7239) と [RFC 9440](https://www.rfc-editor.org/rfc/rfc9440)（信頼するプロキシ）
 - 関連 crate: `komainu-domain`、`komainu-application`、`komainu-http`、`komainu-adapter-postgres`、`komainu-adapter-std`、`komainu-testkit`、`komainu-server`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[PAR（`par.md`）](par.md)、[RAR（`rar.md`）](rar.md)、[信頼するプロキシ（`proxy.md`）](proxy.md)、[JAR（`jar.md`）](jar.md)、[JARM（`jarm.md`）](jarm.md)
@@ -35,14 +35,14 @@ komainu は Rust で書く OAuth 2.0 認可サーバーである。RFC 6749 の�
 
 ### やらないこと
 
-- OpenID Connect。まだ設計していない（順番は[ロードマップ](../README.md#ロードマップ)の「未定」）
+- OpenID Connect。本体はまだ設計していない（#34。順番は[ロードマップ](../README.md#ロードマップ)の「未定」）。着手前の決定は済んだ（[OIDC の着手前の決定](../changes/oidc-groundwork/README.md)）
 - Implicit グラント（§4.2）と Resource Owner Password Credentials グラント（§4.3）。どちらも RFC 9700 が使わないよう求めており、アクセストークンを URL やパスワードで扱う危険があるため、永続的に実装しない
 - 認可リクエストの部分的な同意。同意は要求したスコープ全体への承認か拒否だけである。クライアントが要求していないスコープをユーザーが選び直す体験は、仕様が求めておらず、画面と状態が増えるため採らない
 - 同梱の画面の多言語化。同梱の `DefaultScreens` は英語だけである。差し替えと多言語化は `ScreenRenderer` の実装で行う（→ [library §4.2](../library/README.md#42-画面の差し替え)）
 - ログイン試行の回数制限。失敗は監査に残すだけで、制限はリバースプロキシや WAF に任せる
 - TLS の終端。リバースプロキシに任せる。`public_base_url` は `https` を必須とし、ローカル開発のときだけ `server.allow_insecure_http = true` で `http` を許す
 - PostgreSQL 以外の DB の adapter。インメモリ実装と store の適合性テストは公開 crate `komainu-testkit` で提供する。組み込み利用者は port を実装して差し替えられ、その実装を適合性テストで確かめられる
-- 外部 IdP へのリダイレクト型の認証（SAML、OIDC）。認証 port は「ユーザー名とパスワードを確かめる」ものだけである（→ §6）
+- 外部 IdP へのリダイレクト型の認証（SAML、OIDC）。今の認証 port は「ユーザー名とパスワードを確かめる」ものだけである。OIDC の IdP 連携は同梱すると決めたが、まだ実装していない（#140、[IdP 連携](../changes/oidc-groundwork/identity-provider.md)）。認証 port はリダイレクト型に広げない。SAML は XML 署名の検証が要るので保留する
 - 管理用の REST API と画面。管理は CLI だけである（→ §6）
 
 ## 3. 構成
@@ -572,6 +572,7 @@ komainu は TLS を終端せず、リバースプロキシの後ろに置く。�
 - 理由: OAuth 2.1 ドラフト §7.5.1 と RFC 9700 §2.1.1 が PKCE を省いてよいとするのは、OpenID Connect の `nonce` で認可コードの差し込みを防いでいる機密クライアントだけである。komainu は OIDC に対応していないので、この例外は当てはまらない。設定を変えなくても OAuth 2.1 と同じ水準の保護が最初から有効になる。
 - 却下した案: `plain` 方式の許可、PKCE を任意にする設定、クライアントごとの設定。
 - 出どころ: PR #21（PKCE の設計）
+- 置き換える予定（#142、未実装）: 既定は必須のまま、管理者が機密クライアントごとに `required`・`nonce`・`optional` を選べるようになる。`S256` だけなのは変わらない（[PKCE の要否](../changes/oidc-groundwork/pkce.md)）
 
 ### `code_verifier` の欠落と形式の誤りを、コードを探す前に弾く
 
@@ -579,6 +580,7 @@ komainu は TLS を終端せず、リバースプロキシの後ろに置く。�
 - 理由: 再利用の検知は Grant を失効させる。コードを盗んだだけで `code_verifier` を知らない者が、コードの再送で正規の Grant を失効させられるようでは、PKCE が防ぎたい攻撃者に DoS の手段を与える。形式の正しい検証子を持つ要求だけを再利用の検知に進ませる。欠落も `invalid_grant` にするのは、PKCE の失敗（欠落、形式の誤り、不一致）のエラーをそろえるためと、FAPI 2.0 の適合テスト `fapi2-security-profile-final-ensure-pkce-code-verifier-required` が `invalid_grant` を期待するため（RFC 6749 §5.2 は `invalid_request` だが、RFC 7636 §4.6 の検証の失敗とみなす）。
 - 却下した案: コードの検索を先にして、再利用の検知を最初に行う。
 - 出どころ: PR #21。欠落時のエラーを `invalid_grant` にしたのは #39
+- 置き換える予定（#142、未実装）: `required` 以外のクライアントでは、`code_verifier` の欠落は、コードを読んで challenge の有無を見てから決めるようになる（[PKCE の要否](../changes/oidc-groundwork/pkce.md)）
 
 ### challenge を持たない認可リクエストと認可コードを持たない
 
@@ -586,6 +588,7 @@ komainu は TLS を終端せず、リバースプロキシの後ろに置く。�
 - 理由: challenge を持たない行は、PKCE が必須の流れでは使えない。
 - 影響: challenge の再利用の検知は、challenge を保存した認可コードの間でだけ効く。
 - 出どころ: PR #21
+- 置き換える予定（#142、未実装）: `required` 以外のクライアントでは、challenge のない行も保存するようになる（[PKCE の要否](../changes/oidc-groundwork/pkce.md)）
 
 ### challenge の再利用の検知に既存の認可コードの表を使う
 
@@ -711,10 +714,10 @@ JARM の判断（エラーも署名して届け方を早く決める、署名の
 | パスワードの変更で、既存のログインセッションと Grant を失効しない。ログアウト時の失効と、リフレッシュトークンとログインセッションの連動（RFC 10017 §6.3.2.3 の SHOULD）も今はなく、一緒に扱う | #2 |
 | 認可エンドポイントの `StoreError` を、リダイレクトの `server_error` ではなく `500` のエラー画面にしている | #96 |
 | `ddd-toolkit` の次の破壊的変更の版が出たときの追従方針を決める（今は crates.io の 0.5） | #139 |
-| 外部 IdP へのリダイレクト型の認証を、認証 port でどう扱うかを決める | #140 |
+| OIDC の IdP 連携を同梱する。認証 port はリダイレクト型に広げず、SAML は保留する。方針は決まっていて、まだ実装していない（[IdP 連携](../changes/oidc-groundwork/identity-provider.md)） | #140 |
 | 管理用の REST API と画面を用意するかを決める | #141 |
 | PKCE の検証に失敗したことを監査に残すかを決める | #97 |
-| OIDC 対応のとき、`nonce` を使う機密クライアントの PKCE を免除するかを決める（今はすべてのクライアントに PKCE を求める） | #142 |
+| PKCE の要否を、管理者が機密クライアントごとに `required`（既定）・`nonce`・`optional` から選べるようにする。方針は決まっていて、まだ実装していない（今はすべてのクライアントに PKCE を求める。[PKCE の要否](../changes/oidc-groundwork/pkce.md)） | #142 |
 | 公開クライアントと機密クライアントで別のリフレッシュトークンの方針を持たせるかを決める（RFC 10017 §6.3.2.3 の MAY。ローテーションの有無は送信者制約で分かれたが、TTL と最大寿命は全クライアント共通） | #143 |
 | `authorization_details` の `type` ごとの中身の検査を、設定で有効にできるようにする。今は共通フィールドだけを検査し、`type` ごとの検査は `AuthorizationDetailsPolicy` の実装だけが行う（RFC 9396 §5） | #172 |
 | `/par` の検証の失敗を監査に残すかを決める。今は成功と、クライアント認証の失敗、PKCE の challenge の再利用だけを残す | #219 |
