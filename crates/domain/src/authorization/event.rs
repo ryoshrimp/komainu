@@ -57,6 +57,41 @@ pub enum ConsentEvent {
     },
 }
 
+/// Events recorded by the `DeviceAuthorization` aggregate. They never carry a code or a
+/// hash of one.
+#[derive(Debug, Clone, PartialEq, Eq, DomainEvent)]
+pub enum DeviceAuthorizationEvent {
+    Issued {
+        client_id: ClientId,
+        scope: ScopeSet,
+        occurred_at: OffsetDateTime,
+    },
+    Approved {
+        client_id: ClientId,
+        subject: Subject,
+        scope: ScopeSet,
+        occurred_at: OffsetDateTime,
+    },
+    Denied {
+        client_id: ClientId,
+        subject: Subject,
+        scope: ScopeSet,
+        occurred_at: OffsetDateTime,
+    },
+    Replayed {
+        client_id: ClientId,
+        subject: Subject,
+        grant_id: GrantId,
+        occurred_at: OffsetDateTime,
+    },
+    Redeemed {
+        client_id: ClientId,
+        subject: Subject,
+        grant_id: GrantId,
+        occurred_at: OffsetDateTime,
+    },
+}
+
 /// Events recorded by the `PreAuthorizedCode` aggregate. They never carry the code, its
 /// hash or the `tx_code`.
 #[derive(Debug, Clone, PartialEq, Eq, DomainEvent)]

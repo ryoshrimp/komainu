@@ -64,7 +64,7 @@ pub(super) fn validate(
                         _ => Err(e),
                     })
                     .map_err(domain_error)?;
-                if grant == GrantType::JwtBearer {
+                if matches!(grant, GrantType::JwtBearer | GrantType::DeviceCode) {
                     return Err(RegistrationError::metadata(format!(
                         "grant type is not supported: {item}"
                     )));

@@ -298,6 +298,20 @@ fn unsupported_values_are_invalid_client_metadata() {
             json!({ "grant_types": ["authorization_code", "urn:ietf:params:oauth:grant-type:jwt-bearer"] }),
         ),
     ));
+    // Neither is device_code.
+    let error = register(
+        &service,
+        with(json!({
+            "grant_types": ["authorization_code", "urn:ietf:params:oauth:grant-type:device_code"]
+        })),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:?}")
+            .contains("grant type is not supported: urn:ietf:params:oauth:grant-type:device_code"),
+        "{error:?}"
+    );
+    assert_metadata_error(Err(error));
     // Extension names are not registered (pre-authorized_code: see its own test).
     for extra in [
         json!({ "grant_types": ["authorization_code", "urn:example:grant"] }),

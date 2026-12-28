@@ -61,6 +61,32 @@ fn disabled_client_credentials() {
 }
 
 #[test]
+fn device_code_cannot_be_registered_yet() {
+    let fx = Fixture::new();
+    let mut input = confidential(&[GrantType::DeviceCode]);
+    input.redirect_uris = Vec::new();
+    let err = block_on(fx.admin.register_client(&ctx(), input)).unwrap_err();
+    assert!(matches!(
+        err,
+        AdminError::GrantTypeDisabled(GrantType::DeviceCode)
+    ));
+
+    let client = register(&fx, confidential(&[GrantType::AuthorizationCode]));
+    let update = komainu_domain::ClientUpdate {
+        grant_types: Some(grants(&[
+            GrantType::AuthorizationCode,
+            GrantType::DeviceCode,
+        ])),
+        ..Default::default()
+    };
+    let err = block_on(fx.admin.update_client(&ctx(), &client.id, update)).unwrap_err();
+    assert!(matches!(
+        err,
+        AdminError::GrantTypeDisabled(GrantType::DeviceCode)
+    ));
+}
+
+#[test]
 fn disabled_grant_is_refused_before_client_authentication() {
     let fx = Fixture::new();
     let (token, _) = with_config(

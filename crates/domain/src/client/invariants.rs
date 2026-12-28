@@ -259,9 +259,15 @@ impl Client {
         let violation = DomainError::ClientInvariant;
         if self.supports_grant(&GrantType::RefreshToken)
             && !self.supports_grant(&GrantType::AuthorizationCode)
+            && !self.supports_grant(&GrantType::DeviceCode)
         {
             return Err(violation(
-                "refresh_token requires the authorization_code grant",
+                "refresh_token requires the authorization_code or device_code grant",
+            ));
+        }
+        if self.supports_grant(&GrantType::DeviceCode) && self.origin != ClientOrigin::Admin {
+            return Err(violation(
+                "device_code is only allowed for clients registered by an administrator",
             ));
         }
         if !self.default_scopes.is_subset(&self.allowed_scopes) {
@@ -384,6 +390,9 @@ impl Client {
     fn check_fapi(&self) -> Result<(), DomainError> {
         let violation = DomainError::ClientInvariant;
         if self.security_profile == Some(SecurityProfile::Fapi2) {
+            if self.supports_grant(&GrantType::DeviceCode) {
+                return Err(violation("fapi2 client must not use the device_code grant"));
+            }
             if !SecurityProfile::FAPI2_AUTH_METHODS.contains(&self.auth_method) {
                 return Err(violation(
                     "fapi2 client must use private_key_jwt, tls_client_auth or self_signed_tls_client_auth",
