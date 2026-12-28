@@ -168,7 +168,7 @@ graph LR
 |---|---|---|---|---|
 | I-1 | 認証の文脈の記録と判定、`openid` などのパラメーターの解析、ログインの完了の API。`LoginMode` は `Screen` と `External` だけを足す | なし | [authentication.md](authentication.md) | F-1、F-2 |
 | I-2 | PKCE の要否の設定と、`nonce` の検査と保存 | I-1 | [pkce.md](pkce.md) | F-10 |
-| I-3 | ユーザーのクレームの port、表、CLI | なし | [user-claims.md](user-claims.md) | F-8、F-9 |
+| I-3 | ユーザーのクレームの port、表、CLI（タスクは [user-claims.md](user-claims.md#タスク計画)） | なし | [user-claims.md](user-claims.md) | F-8、F-9 |
 | I-4 | OIDC Core（ID トークン、UserInfo） | I-1、I-2、I-3 | #34 で設計する | — |
 | I-5 | IdP 連携。`login.password`、`acr_values_supported` の組み立て、ログイン画面のボタンを含む | I-1、I-3 | [identity-provider.md](identity-provider.md) | F-3、F-4 |
 | I-6 | 委譲 API。`LoginMode::Delegated` と `ConsentMode` を含む | I-1、I-3 | [delegation.md](delegation.md) | F-5〜F-7 |
