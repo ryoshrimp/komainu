@@ -11,6 +11,16 @@ use url::Url;
 use crate::oauth_error::JSON_CONTENT_TYPE;
 use crate::state::{AppState, HttpConfig};
 
+/// RFC 8705 §5: the endpoints a client reaches with mutual TLS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct MtlsEndpointAliases {
+    pub token_endpoint: String,
+    pub revocation_endpoint: String,
+    pub introspection_endpoint: String,
+    pub pushed_authorization_request_endpoint: String,
+}
+
 /// RFC 8414 authorization server metadata, serialized as the response body.
 ///
 /// Field names are the RFC 8414 / RFC 7009 / RFC 7636 / RFC 7662 / RFC 9396 / RFC 9449 / RFC 9701
@@ -35,6 +45,8 @@ pub struct AuthorizationServerMetadata {
     pub pushed_authorization_request_endpoint: String,
     /// RFC 9126 §5: `ApplicationConfig::require_pushed_authorization_requests`.
     pub require_pushed_authorization_requests: bool,
+    /// RFC 9101 §10.5: `ApplicationConfig::require_signed_request_object`. Always set.
+    pub require_signed_request_object: bool,
     pub response_types_supported: Vec<&'static str>,
     pub response_modes_supported: Vec<&'static str>,
     pub grant_types_supported: Vec<String>,
@@ -57,11 +69,23 @@ pub struct AuthorizationServerMetadata {
     /// RFC 9701 §7. The `enc` values of an encrypted introspection response.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub introspection_encryption_enc_values_supported: Vec<&'static str>,
+    /// JARM §4. The `[signing]` algorithms; empty (and omitted) when signing is off.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub authorization_signing_alg_values_supported: Vec<&'static str>,
     pub code_challenge_methods_supported: Vec<&'static str>,
     /// Always `true` (RFC 9207). Serialized after `code_challenge_methods_supported`.
     pub authorization_response_iss_parameter_supported: bool,
     /// RFC 9449 §5.1. The algorithms of a DPoP proof; always present.
     pub dpop_signing_alg_values_supported: Vec<&'static str>,
+    /// RFC 8705 §3.3: `true` when access tokens can be bound to a client certificate
+    /// (`proxy.client_cert`); omitted otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tls_client_certificate_bound_access_tokens: bool,
+    /// RFC 8705 §5. Set when `ServerCapabilities::mtls_base_url` is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mtls_endpoint_aliases: Option<MtlsEndpointAliases>,
+    /// RFC 8414 §2 / RFC 9101 §4: the algorithms of a request object at `/par`. Always set.
+    pub request_object_signing_alg_values_supported: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scopes_supported: Vec<String>,
     /// RFC 9396 §10. The types the `AuthorizationDetailsPolicy` supports; omitted when it
@@ -109,6 +133,7 @@ impl AuthorizationServerMetadata {
             pushed_authorization_request_endpoint: format!("{issuer}/par"),
             require_pushed_authorization_requests: capabilities
                 .require_pushed_authorization_requests,
+            require_signed_request_object: capabilities.require_signed_request_object,
             issuer,
             jwks_uri: None,
             registration_endpoint: None,
@@ -163,6 +188,7 @@ impl AuthorizationServerMetadata {
             introspection_signing_alg_values_supported: Vec::new(),
             introspection_encryption_alg_values_supported: Vec::new(),
             introspection_encryption_enc_values_supported: Vec::new(),
+            authorization_signing_alg_values_supported: Vec::new(),
             code_challenge_methods_supported: capabilities
                 .code_challenge_methods
                 .iter()
@@ -171,6 +197,21 @@ impl AuthorizationServerMetadata {
             authorization_response_iss_parameter_supported: true,
             dpop_signing_alg_values_supported: capabilities
                 .dpop_signing_algs
+                .iter()
+                .map(|v| v.as_str())
+                .collect(),
+            tls_client_certificate_bound_access_tokens: capabilities
+                .tls_client_certificate_bound_access_tokens,
+            mtls_endpoint_aliases: capabilities.mtls_base_url.as_deref().map(|base| {
+                MtlsEndpointAliases {
+                    token_endpoint: format!("{base}/token"),
+                    revocation_endpoint: format!("{base}/revoke"),
+                    introspection_endpoint: format!("{base}/introspect"),
+                    pushed_authorization_request_endpoint: format!("{base}/par"),
+                }
+            }),
+            request_object_signing_alg_values_supported: capabilities
+                .request_object_signing_algs
                 .iter()
                 .map(|v| v.as_str())
                 .collect(),
@@ -442,10 +483,7 @@ pub enum MetadataConfigError {
 
 #[cfg(test)]
 mod reserved_members {
-    use komainu_application::{
-        ApplicationConfig, ConfiguredAuthorizationDetailsPolicy, RESERVED_METADATA_MEMBERS,
-        ServerCapabilities,
-    };
+    use komainu_application::RESERVED_METADATA_MEMBERS;
 
     use super::*;
 
@@ -453,44 +491,61 @@ mod reserved_members {
     /// extensions') is reserved against `ExtensionClientAuth::metadata`.
     #[test]
     fn every_serialized_member_is_reserved() {
-        let app = ApplicationConfig::new("https://auth.example.com");
-        let caps = ServerCapabilities::new(
-            &app,
-            &ConfiguredAuthorizationDetailsPolicy::new(app.authorization_details_types.clone()),
-        );
-        let config = HttpConfig::new("https://auth.example.com").unwrap();
-        let mut m = AuthorizationServerMetadata::new(&config, &caps);
         let text = || "x".to_owned();
-        m.client_id_metadata_document_supported = true;
-        m.jwks_uri = Some(text());
-        m.registration_endpoint = Some(text());
-        m.pre_authorized_grant_anonymous_access_supported = Some(true);
-        m.service_documentation = Some(text());
-        m.op_policy_uri = Some(text());
-        m.op_tos_uri = Some(text());
-        m.response_types_supported = vec!["x"];
-        m.response_modes_supported = vec!["x"];
-        m.grant_types_supported = vec![text()];
-        m.token_endpoint_auth_methods_supported = vec![text()];
-        m.revocation_endpoint_auth_methods_supported = vec![text()];
-        m.introspection_endpoint_auth_methods_supported = vec![text()];
-        m.token_endpoint_auth_signing_alg_values_supported = vec![text()];
-        m.revocation_endpoint_auth_signing_alg_values_supported = vec![text()];
-        m.introspection_endpoint_auth_signing_alg_values_supported = vec![text()];
-        m.introspection_signing_alg_values_supported = vec!["x"];
-        m.code_challenge_methods_supported = vec!["x"];
-        m.dpop_signing_alg_values_supported = vec!["x"];
-        m.scopes_supported = vec![text()];
-        m.authorization_details_types_supported = vec![text()];
-        m.ui_locales_supported = vec![text()];
+        // No `..`: a new field must be filled here, so that it is checked too.
+        let m = AuthorizationServerMetadata {
+            issuer: text(),
+            jwks_uri: Some(text()),
+            registration_endpoint: Some(text()),
+            authorization_endpoint: text(),
+            token_endpoint: text(),
+            revocation_endpoint: text(),
+            introspection_endpoint: text(),
+            pushed_authorization_request_endpoint: text(),
+            require_pushed_authorization_requests: true,
+            require_signed_request_object: true,
+            response_types_supported: vec!["x"],
+            response_modes_supported: vec!["x"],
+            grant_types_supported: vec![text()],
+            token_endpoint_auth_methods_supported: vec![text()],
+            revocation_endpoint_auth_methods_supported: vec![text()],
+            token_endpoint_auth_signing_alg_values_supported: vec![text()],
+            revocation_endpoint_auth_signing_alg_values_supported: vec![text()],
+            introspection_endpoint_auth_methods_supported: vec![text()],
+            introspection_endpoint_auth_signing_alg_values_supported: vec![text()],
+            introspection_signing_alg_values_supported: vec!["x"],
+            introspection_encryption_alg_values_supported: vec!["x"],
+            introspection_encryption_enc_values_supported: vec!["x"],
+            authorization_signing_alg_values_supported: vec!["x"],
+            code_challenge_methods_supported: vec!["x"],
+            authorization_response_iss_parameter_supported: true,
+            dpop_signing_alg_values_supported: vec!["x"],
+            tls_client_certificate_bound_access_tokens: true,
+            mtls_endpoint_aliases: Some(MtlsEndpointAliases {
+                token_endpoint: text(),
+                revocation_endpoint: text(),
+                introspection_endpoint: text(),
+                pushed_authorization_request_endpoint: text(),
+            }),
+            request_object_signing_alg_values_supported: vec!["x"],
+            scopes_supported: vec![text()],
+            authorization_details_types_supported: vec![text()],
+            client_id_metadata_document_supported: true,
+            pre_authorized_grant_anonymous_access_supported: Some(true),
+            service_documentation: Some(text()),
+            ui_locales_supported: vec![text()],
+            op_policy_uri: Some(text()),
+            op_tos_uri: Some(text()),
+            extensions: serde_json::Map::new(),
+        };
         let value = serde_json::to_value(&m).unwrap();
         let members = value.as_object().unwrap();
-        assert!(members.len() > 25);
-        for name in members.keys() {
-            assert!(
-                RESERVED_METADATA_MEMBERS.contains(&name.as_str()),
-                "{name} is not in RESERVED_METADATA_MEMBERS"
-            );
-        }
+        // `signed_metadata` is added only when the response is built.
+        let mut serialized: std::collections::BTreeSet<&str> =
+            members.keys().map(String::as_str).collect();
+        serialized.insert("signed_metadata");
+        let reserved: std::collections::BTreeSet<&str> =
+            RESERVED_METADATA_MEMBERS.iter().copied().collect();
+        assert_eq!(serialized, reserved);
     }
 }

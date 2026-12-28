@@ -27,7 +27,8 @@ You need Docker (with Compose), `python3`, `openssl`, `git`, `curl` and a built 
 conformance/vci/run.sh haip-sdjwt-wallet      # or haip-sdjwt-issuer, haip-mdoc-wallet, haip-mdoc-issuer, all
 ```
 
-`run.sh` starts the suite (pinned in `conformance/vci/versions.env`), Postgres, komainu and a TLS
+`run.sh` starts the suite (pinned in `conformance/common/versions.env`; the
+[FAPI 2.0 environment](fapi2.md) uses the same version), Postgres, komainu and a TLS
 proxy for `https://komainu.test` in Docker, creates a test PKI under `conformance/vci/.work/pki`
 (keys never leave this ignored directory), prepares komainu with its own CLI (user, clients, issuer
 keys, claims) and runs the plan with the suite's `run-test-plan.py`. The komainu binary comes from
@@ -70,7 +71,7 @@ leave the containers running and `conformance/vci/run.sh --down` to remove them.
 
 `run.sh` also builds the CRL of the test PKI's issuing CA on every run, and Caddy serves it at
 `http://komainu.test/crl/iaca.crl` (the CRL distribution point of the document signer and other
-certificates). To count the results, run `python3 -I conformance/vci/lib/conditions.py <zip>...` on
+certificates). To count the results, run `python3 -I conformance/common/lib/conditions.py <zip>...` on
 the exported log zips; it prints the number of FAILURE and WARNING conditions per `(result, src)`.
 
 For the issuer-initiated plans, `lib/deliver_offers.py` waits for a test module to ask for a
@@ -89,7 +90,7 @@ Set `OFFER_BY_REFERENCE=1` to hand over `credential_offer_uri` offers.
    `--grant-type authorization_code --grant-type refresh_token` (the suite's refresh token module
    needs a refresh token) and `--access-token-audience <public_base_url>/credential`.
 3. Write the suite configuration like `conformance/vci/plans/haip.json` (the `@name@` marks are
-   filled by `lib/render.py`), with your client IDs and keys.
+   filled by `conformance/common/lib/render.py`), with your client IDs and keys.
 4. If you issue mdoc, serve the issuing CA's CRL at the CRL distribution point of the document
    signer certificate: a DER CRL (`application/pkix-crl`, ISO/IEC 18013-5 Table B.10) whose
    `nextUpdate` is at most 90 days ahead. Give the signing certificates a `notBefore` at least the

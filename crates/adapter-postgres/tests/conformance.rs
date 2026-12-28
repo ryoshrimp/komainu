@@ -2,33 +2,24 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use komainu_adapter_postgres::{PgStoreConfig, PgUnitOfWorkFactory, connect, migrate};
 use komainu_application::UnitOfWorkFactory;
 use komainu_domain::Secret;
 use komainu_testkit::conformance::run_store_conformance;
 
-/// One container; every case gets its own empty database.
+/// Every case gets its own empty database on the shared container. The databases are kept
+/// until the end of the test, then dropped.
 #[tokio::test]
 async fn pg_store_passes_conformance() {
-    let db = common::start_raw().await;
-    let mut n = 0u32;
+    let databases = Arc::new(Mutex::new(Vec::new()));
     run_store_conformance(|| {
-        n += 1;
-        let n = n;
-        let pool = db.pool.clone();
-        let url = db.url.clone();
+        let databases = Arc::clone(&databases);
         async move {
-            let name = format!("conformance_{n}");
-            sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
-                .execute(&pool)
-                .await
-                .expect("create database");
-            let base = url
-                .strip_suffix("/postgres")
-                .expect("url ends with /postgres");
-            let url = format!("{base}/{name}");
+            let database = komainu_test_support::database().await;
+            let url = database.url().to_owned();
+            databases.lock().unwrap().push(database);
             let pool = connect(&PgStoreConfig::new(Secret::new(url)))
                 .await
                 .expect("connect");
@@ -37,4 +28,5 @@ async fn pg_store_passes_conformance() {
         }
     })
     .await;
+    drop(databases);
 }

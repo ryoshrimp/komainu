@@ -10,8 +10,9 @@ use komainu_application::{
     ScopeDefinition, TokenService,
 };
 use komainu_domain::{
-    AccessTokenFormat, ClientId, ClientName, ClientType, GrantType, NewPassword, OpaqueToken,
-    RedirectUri, ScopeSet, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod, Username,
+    AccessTokenFormat, AccessTokenSettings, AuthorizationSettings, ClientId, ClientName,
+    ClientType, GrantType, IntrospectionSettings, NewPassword, OpaqueToken, RedirectUri, ScopeSet,
+    ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod, Username,
 };
 use komainu_http::{AppState, HttpConfig};
 use komainu_testkit::TestEnv;
@@ -155,6 +156,7 @@ pub fn ctx() -> RequestContext {
     RequestContext {
         request_id: "test".to_owned(),
         client_ip: None,
+        client_certificate: None,
     }
 }
 
@@ -173,15 +175,39 @@ pub fn confidential(grants: &[GrantType]) -> RegisterClient {
         keys: None,
         allowed_origins: Vec::new(),
         frame_ancestors: Vec::new(),
-        access_token_format: AccessTokenFormat::Opaque,
-        access_token_audiences: Vec::new(),
-        access_token_signing_alg: SigningAlgorithm::Rs256,
-        introspection_allowed: false,
-        introspection_signed_response_alg: SigningAlgorithm::Rs256,
-        introspection_encryption: None,
-        introspection_resources: Vec::new(),
-        dpop_bound_access_tokens: false,
-        require_pushed_authorization_requests: false,
+        tls_client_auth_subject: None,
+        security_profile: None,
+        access_token: AccessTokenSettings {
+            tls_client_certificate_bound: false,
+            format: AccessTokenFormat::Opaque,
+            audiences: Vec::new(),
+            signing_alg: SigningAlgorithm::Rs256,
+            dpop_bound: false,
+        },
+        introspection: IntrospectionSettings {
+            allowed: false,
+            signed_response_alg: SigningAlgorithm::Rs256,
+            encryption: None,
+            resources: Vec::new(),
+        },
+        authorization: AuthorizationSettings {
+            require_pushed_requests: false,
+            require_signed_request_object: false,
+            response_modes: None,
+            signed_response_alg: SigningAlgorithm::Es256,
+        },
+    }
+}
+
+/// A `private_key_jwt` client whose `jwks` holds the public parts of `keys`.
+pub fn private_key_jwt(grants: &[GrantType], keys: &[&komainu_jose::SigningKey]) -> RegisterClient {
+    let set = komainu_jose::JwkSet::new(keys.iter().map(|k| k.verifying_key()).collect()).unwrap();
+    RegisterClient {
+        auth_method: TokenEndpointAuthMethod::PrivateKeyJwt,
+        keys: Some(komainu_domain::ClientKeys::Jwks(
+            komainu_domain::JwksDocument::try_new(set.to_json()).unwrap(),
+        )),
+        ..confidential(grants)
     }
 }
 
@@ -322,6 +348,32 @@ impl DpopKey {
         if let Some(nonce) = nonce {
             claims["nonce"] = nonce.into();
         }
+        let input = format!(
+            "{}.{}",
+            B64.encode(header.to_string()),
+            B64.encode(claims.to_string())
+        );
+        let sig: p256::ecdsa::Signature = self.key.sign(input.as_bytes());
+        format!("{input}.{}", B64.encode(sig.to_bytes()))
+    }
+}
+
+impl DpopKey {
+    /// A proof for a request to a resource server: `{method} {url}`, bound to `access_token`
+    /// with `ath`. It is made at the real time, because `BearerLayer` checks `iat` against the
+    /// system clock.
+    pub fn resource_proof(&self, method: &str, url: &str, access_token: &str, jti: &str) -> String {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+        use p256::ecdsa::signature::Signer;
+        let header = serde_json::json!({"typ": "dpop+jwt", "alg": "ES256", "jwk": self.jwk});
+        let claims = serde_json::json!({
+            "jti": jti,
+            "htm": method,
+            "htu": url,
+            "iat": time::OffsetDateTime::now_utc().unix_timestamp(),
+            "ath": komainu_jose::dpop::access_token_hash(access_token),
+        });
         let input = format!(
             "{}.{}",
             B64.encode(header.to_string()),

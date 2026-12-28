@@ -274,6 +274,48 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0028_pushed_request_completion.sql").into_sql_str(),
         false,
     );
+    let client_security_profile = Migration::new(
+        29,
+        Cow::Borrowed("client_security_profile"),
+        MigrationType::Simple,
+        include_str!("../migrations/0029_client_security_profile.sql").into_sql_str(),
+        false,
+    );
+    let client_require_signed_request_object = Migration::new(
+        30,
+        Cow::Borrowed("client_require_signed_request_object"),
+        MigrationType::Simple,
+        include_str!("../migrations/0030_client_require_signed_request_object.sql").into_sql_str(),
+        false,
+    );
+    let client_authorization_response = Migration::new(
+        31,
+        Cow::Borrowed("client_authorization_response"),
+        MigrationType::Simple,
+        include_str!("../migrations/0031_client_authorization_response.sql").into_sql_str(),
+        false,
+    );
+    let signed_authorization_response = Migration::new(
+        32,
+        Cow::Borrowed("signed_authorization_response"),
+        MigrationType::Simple,
+        include_str!("../migrations/0032_signed_authorization_response.sql").into_sql_str(),
+        false,
+    );
+    let client_tls_client_auth = Migration::new(
+        33,
+        Cow::Borrowed("client_tls_client_auth"),
+        MigrationType::Simple,
+        include_str!("../migrations/0033_client_tls_client_auth.sql").into_sql_str(),
+        false,
+    );
+    let certificate_bound_tokens = Migration::new(
+        34,
+        Cow::Borrowed("certificate_bound_tokens"),
+        MigrationType::Simple,
+        include_str!("../migrations/0034_certificate_bound_tokens.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -303,6 +345,12 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         credential_data,
         credential_key_status_list,
         pushed_request_completion,
+        client_security_profile,
+        client_require_signed_request_object,
+        client_authorization_response,
+        signed_authorization_response,
+        client_tls_client_auth,
+        certificate_bound_tokens,
     ])
     .run(pool)
     .await

@@ -1086,9 +1086,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der",
  "digest",
@@ -2159,7 +2159,7 @@ dependencies = [
 
 [[package]]
 name = "komainu"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2189,16 +2189,16 @@ dependencies = [
 
 [[package]]
 name = "komainu-adapter-postgres"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "komainu-adapter-std",
  "komainu-application",
  "komainu-domain",
  "komainu-jose",
+ "komainu-test-support",
  "komainu-testkit",
  "serde_json",
  "sqlx",
- "testcontainers-modules",
  "thiserror",
  "time",
  "tokio",
@@ -2207,7 +2207,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-adapter-reqwest"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "axum",
  "komainu-application",
@@ -2224,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-adapter-std"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2239,7 +2239,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-application"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "base64 0.23.1",
  "hmac",
@@ -2258,7 +2258,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-cose"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "komainu-jose",
  "proptest",
@@ -2267,7 +2267,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-domain"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "base64 0.23.1",
  "ddd-toolkit",
@@ -2283,7 +2283,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-http"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "askama",
  "axum",
@@ -2312,7 +2312,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-jose"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2339,7 +2339,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-mdoc"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "komainu-cose",
  "komainu-jose",
@@ -2352,29 +2352,33 @@ dependencies = [
 
 [[package]]
 name = "komainu-resource-server"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "axum",
  "base64 0.23.1",
  "form_urlencoded",
  "http-body-util",
+ "ipnet",
  "komainu-jose",
  "p256",
  "reqwest",
  "rmcp",
  "serde",
  "serde_json",
+ "sfv",
+ "sha2",
  "thiserror",
  "time",
  "tokio",
  "tower",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
 name = "komainu-sd-jwt"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "base64 0.23.1",
  "komainu-jose",
@@ -2388,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-server"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -2403,6 +2407,7 @@ dependencies = [
  "komainu-jose",
  "komainu-resource-server",
  "komainu-status-list",
+ "komainu-test-support",
  "komainu-testkit",
  "komainu-vc-http",
  "komainu-vc-postgres",
@@ -2418,7 +2423,6 @@ dependencies = [
  "sha2",
  "sqlx",
  "subtle",
- "testcontainers-modules",
  "time",
  "tokio",
  "tracing",
@@ -2428,7 +2432,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-status-list"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2444,8 +2448,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "komainu-test-support"
+version = "0.1.0-alpha.6"
+dependencies = [
+ "sqlx",
+ "testcontainers",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "komainu-testkit"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "base64 0.23.1",
  "komainu-application",
@@ -2458,7 +2472,7 @@ dependencies = [
 
 [[package]]
 name = "komainu-vc-http"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2482,20 +2496,20 @@ dependencies = [
 
 [[package]]
 name = "komainu-vc-postgres"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "komainu-status-list",
+ "komainu-test-support",
  "komainu-vci",
  "serde_json",
  "sqlx",
- "testcontainers-modules",
  "time",
  "tokio",
 ]
 
 [[package]]
 name = "komainu-vci"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "base64 0.23.1",
  "hmac",
@@ -2890,9 +2904,9 @@ dependencies = [
 
 [[package]]
 name = "p521"
-version = "0.14.0"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ad64cc32c2dc466317c12ee5853e61f159f9eab1fe7efade0395dc2e7b43449"
+checksum = "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08"
 dependencies = [
  "base16ct",
  "ecdsa",
@@ -4057,6 +4071,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sfv"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ad2f82c45c83ee1bf0628f2d677a4fd6b08d755c25fad27a9f5600fb2e470b2"
+dependencies = [
+ "base64 0.23.1",
+ "indexmap 2.14.2",
+ "ref-cast",
+]
+
+[[package]]
 name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4526,15 +4551,6 @@ dependencies = [
  "tokio-stream",
  "tokio-util",
  "url",
-]
-
-[[package]]
-name = "testcontainers-modules"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5985fde5befe4ffa77a052e035e16c2da86e8bae301baa9f9904ad3c494d357"
-dependencies = [
- "testcontainers",
 ]
 
 [[package]]

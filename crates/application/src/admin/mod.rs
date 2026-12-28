@@ -9,9 +9,10 @@ mod resource_server;
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientName,
-    ClientOrigin, ClientType, ClientUpdate, GrantType, JweSettings, NewClient, NewPassword,
-    OpaqueToken, Origin, RedirectUri, ResourceUri, RevocationReason, ScopeSet, SigningAlgorithm,
+    AccessTokenFormat, AccessTokenSettings, AuthorizationDetailType, AuthorizationSettings, Client,
+    ClientId, ClientKeys, ClientName, ClientOrigin, ClientType, ClientUpdate, GrantType,
+    IntrospectionSettings, NewClient, NewPassword, OpaqueToken, Origin, RedirectUri,
+    RevocationReason, ScopeSet, SecurityProfile, SigningAlgorithm, TlsClientAuthSubject,
     TokenEndpointAuthMethod, User, UserId, Username,
 };
 use time::OffsetDateTime;
@@ -49,20 +50,19 @@ pub struct RegisterClient {
     pub allowed_origins: Vec<Origin>,
     /// Origins that may frame the login and consent screens.
     pub frame_ancestors: Vec<Origin>,
-    pub access_token_format: AccessTokenFormat,
-    pub access_token_audiences: Vec<ResourceUri>,
+    pub access_token: AccessTokenSettings,
+    pub introspection: IntrospectionSettings,
+    /// `authorization.response_modes` is not the same type as `capabilities::ResponseMode`.
+    /// `authorization.signed_response_alg` (JARM §3) must be enabled by `[signing]` when
+    /// `response_modes` names `jwt`.
+    pub authorization: AuthorizationSettings,
     /// `authorization_details` types the client may use. Each must be supported by the server.
     pub authorization_details_types: Vec<AuthorizationDetailType>,
-    pub access_token_signing_alg: SigningAlgorithm,
-    pub introspection_allowed: bool,
-    pub introspection_signed_response_alg: SigningAlgorithm,
-    /// Encrypts JWT introspection responses to `keys`.
-    pub introspection_encryption: Option<JweSettings>,
-    pub introspection_resources: Vec<ResourceUri>,
-    /// RFC 9449 `dpop_bound_access_tokens`.
-    pub dpop_bound_access_tokens: bool,
-    /// The client must push its authorization requests to `/par` (RFC 9126).
-    pub require_pushed_authorization_requests: bool,
+    /// FAPI mode. Not normalized here: the caller fills in the profile's values.
+    pub security_profile: Option<SecurityProfile>,
+    /// The certificate field a `tls_client_auth` client is identified by. Required for
+    /// `tls_client_auth` and forbidden otherwise.
+    pub tls_client_auth_subject: Option<TlsClientAuthSubject>,
 }
 
 /// Read model of a client. Never contains the secret hash.
@@ -81,18 +81,13 @@ pub struct ClientView {
     pub allowed_origins: Vec<Origin>,
     /// Origins that may frame the login and consent screens.
     pub frame_ancestors: Vec<Origin>,
-    pub access_token_format: AccessTokenFormat,
-    pub access_token_audiences: Vec<ResourceUri>,
+    pub access_token: AccessTokenSettings,
+    pub introspection: IntrospectionSettings,
+    pub authorization: AuthorizationSettings,
     /// `authorization_details` types the client may use. Each must be supported by the server.
     pub authorization_details_types: Vec<AuthorizationDetailType>,
-    pub access_token_signing_alg: SigningAlgorithm,
-    pub introspection_allowed: bool,
-    pub introspection_signed_response_alg: SigningAlgorithm,
-    /// Encrypts JWT introspection responses to `keys`.
-    pub introspection_encryption: Option<JweSettings>,
-    pub introspection_resources: Vec<ResourceUri>,
-    pub dpop_bound_access_tokens: bool,
-    pub require_pushed_authorization_requests: bool,
+    pub security_profile: Option<SecurityProfile>,
+    pub tls_client_auth_subject: Option<TlsClientAuthSubject>,
     pub active: bool,
     pub origin: ClientOrigin,
     /// Set once the client is logically deleted.
@@ -124,16 +119,12 @@ impl ClientView {
             keys: client.keys().cloned(),
             allowed_origins: client.allowed_origins().to_vec(),
             frame_ancestors: client.frame_ancestors().to_vec(),
-            access_token_format: client.access_token_format(),
-            access_token_audiences: client.access_token_audiences().to_vec(),
+            access_token: client.access_token().clone(),
+            introspection: client.introspection().clone(),
+            authorization: client.authorization().clone(),
             authorization_details_types: client.authorization_details_types().to_vec(),
-            access_token_signing_alg: client.access_token_signing_alg(),
-            introspection_allowed: client.introspection_allowed(),
-            introspection_signed_response_alg: client.introspection_signed_response_alg(),
-            introspection_encryption: client.introspection_encryption(),
-            introspection_resources: client.introspection_resources().to_vec(),
-            dpop_bound_access_tokens: client.dpop_bound_access_tokens(),
-            require_pushed_authorization_requests: client.require_pushed_authorization_requests(),
+            security_profile: client.security_profile(),
+            tls_client_auth_subject: client.tls_client_auth_subject().cloned(),
             active: client.is_active(),
             origin: client.origin(),
             deleted_at: client.deleted_at(),
@@ -234,6 +225,26 @@ impl AdminService {
         }
     }
 
+    /// Collects `pick(client)` for every client where it returns `Some`. Pages through
+    /// `clients().list` 1000 at a time, in client id order.
+    async fn scan_clients<T>(
+        &self,
+        mut pick: impl FnMut(&Client) -> Option<T>,
+    ) -> Result<Vec<T>, AdminError> {
+        let mut uow = self.deps.store.begin().await?;
+        let mut found = Vec::new();
+        let mut after = None;
+        loop {
+            let page = ListPage { after, limit: 1000 };
+            let clients = uow.clients().list(&page).await?;
+            found.extend(clients.iter().filter_map(&mut pick));
+            match clients.last() {
+                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
+                _ => return Ok(found),
+            }
+        }
+    }
+
     /// Jwt-format clients whose `access_token_signing_alg` is not enabled by
     /// `Dependencies::signing_keys` (all jwt-format clients when it is `None`).
     /// Pages through `clients().list` 1000 at a time, in client id order.
@@ -241,23 +252,80 @@ impl AdminService {
         &self,
         _ctx: &RequestContext,
     ) -> Result<Vec<(ClientId, SigningAlgorithm)>, AdminError> {
-        let mut uow = self.deps.store.begin().await?;
-        let mut found = Vec::new();
-        let mut after = None;
-        loop {
-            let page = ListPage { after, limit: 1000 };
-            let clients = uow.clients().list(&page).await?;
-            found.extend(
-                clients
-                    .iter()
-                    .filter(|c| !self.access_token_alg_enabled(c))
-                    .map(|c| (c.id().clone(), c.access_token_signing_alg())),
-            );
-            match clients.last() {
-                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
-                _ => return Ok(found),
-            }
+        self.scan_clients(|c| {
+            (!self.access_token_alg_enabled(c))
+                .then(|| (c.id().clone(), c.access_token_signing_alg()))
+        })
+        .await
+    }
+
+    /// Whether the client's JWT introspection responses can be signed: true when signing is
+    /// not configured, when the client cannot introspect, or when its algorithm is enabled.
+    /// Unlike `access_token_alg_enabled`, a missing `signing_keys` is not a mismatch: signing
+    /// may be off on purpose when nobody asks for JWT responses.
+    fn introspection_alg_enabled(&self, client: &Client) -> bool {
+        !client.introspection_allowed()
+            || self.deps.signing_keys.as_ref().is_none_or(|s| {
+                s.config()
+                    .algorithms()
+                    .contains(&client.introspection_signed_response_alg())
+            })
+    }
+
+    fn check_introspection_alg(&self, client: &Client) -> Result<(), AdminError> {
+        if self.introspection_alg_enabled(client) {
+            Ok(())
+        } else {
+            Err(AdminError::IntrospectionAlgorithmNotEnabled(
+                client.introspection_signed_response_alg(),
+            ))
         }
+    }
+
+    fn check_authorization_response_alg(&self, client: &Client) -> Result<(), AdminError> {
+        checks::check_authorization_response_signing(
+            &self.deps.config,
+            client.response_modes(),
+            client.authorization_signed_response_alg(),
+        )
+    }
+
+    /// Clients that declare a signed response (`Client::declares_signed_response`) whose
+    /// `authorization_signed_response_alg` is not enabled by `Dependencies::signing_keys`
+    /// (all such clients when it is `None`). Pages through `clients().list` 1000 at a time,
+    /// in client id order.
+    pub async fn clients_with_disabled_authorization_response_alg(
+        &self,
+        _ctx: &RequestContext,
+    ) -> Result<Vec<(ClientId, SigningAlgorithm)>, AdminError> {
+        self.scan_clients(|c| {
+            (c.declares_signed_response()
+                && self.deps.signing_keys.as_ref().is_none_or(|s| {
+                    !s.config()
+                        .algorithms()
+                        .contains(&c.authorization_signed_response_alg())
+                }))
+            .then(|| (c.id().clone(), c.authorization_signed_response_alg()))
+        })
+        .await
+    }
+
+    /// Introspection clients (`introspection_allowed`) whose
+    /// `introspection_signed_response_alg` is not enabled by `Dependencies::signing_keys`.
+    /// Empty when signing is not configured. Pages through `clients().list` 1000 at a time,
+    /// in client id order.
+    pub async fn introspection_clients_with_disabled_alg(
+        &self,
+        _ctx: &RequestContext,
+    ) -> Result<Vec<(ClientId, SigningAlgorithm)>, AdminError> {
+        if self.deps.signing_keys.is_none() {
+            return Ok(Vec::new());
+        }
+        self.scan_clients(|c| {
+            (!self.introspection_alg_enabled(c))
+                .then(|| (c.id().clone(), c.introspection_signed_response_alg()))
+        })
+        .await
     }
 
     /// Introspection clients (`introspection_allowed`) whose
@@ -268,23 +336,11 @@ impl AdminService {
         &self,
         _ctx: &RequestContext,
     ) -> Result<Vec<ClientId>, AdminError> {
-        let mut uow = self.deps.store.begin().await?;
-        let mut found = Vec::new();
-        let mut after = None;
-        loop {
-            let page = ListPage { after, limit: 1000 };
-            let clients = uow.clients().list(&page).await?;
-            found.extend(
-                clients
-                    .iter()
-                    .filter(|c| c.introspection_allowed() && c.introspection_resources().is_empty())
-                    .map(|c| c.id().clone()),
-            );
-            match clients.last() {
-                Some(last) if clients.len() == 1000 => after = Some(last.id().clone()),
-                _ => return Ok(found),
-            }
-        }
+        self.scan_clients(|c| {
+            (c.introspection_allowed() && c.introspection_resources().is_empty())
+                .then(|| c.id().clone())
+        })
+        .await
     }
 
     /// Loads the client for update. A deleted client is [`AdminError::ClientDeleted`].
@@ -348,7 +404,12 @@ impl AdminService {
             deps,
             &input.auth_method,
             input.keys.as_ref(),
-            input.introspection_encryption,
+            input.introspection.encryption,
+        )?;
+        checks::check_tls_client_auth_subject(input.tls_client_auth_subject.as_ref())?;
+        checks::check_certificate_bound(
+            &deps.config,
+            input.access_token.tls_client_certificate_bound,
         )?;
         let secret = matches!(
             input.auth_method,
@@ -375,21 +436,19 @@ impl AdminService {
                 keys: input.keys,
                 allowed_origins: input.allowed_origins,
                 frame_ancestors: input.frame_ancestors,
-                access_token_format: input.access_token_format,
-                access_token_audiences: input.access_token_audiences,
+                access_token: input.access_token,
+                introspection: input.introspection,
+                authorization: input.authorization,
                 authorization_details_types: input.authorization_details_types,
-                access_token_signing_alg: input.access_token_signing_alg,
-                introspection_allowed: input.introspection_allowed,
-                introspection_signed_response_alg: input.introspection_signed_response_alg,
-                introspection_encryption: input.introspection_encryption,
-                introspection_resources: input.introspection_resources,
-                dpop_bound_access_tokens: input.dpop_bound_access_tokens,
-                require_pushed_authorization_requests: input.require_pushed_authorization_requests,
+                security_profile: input.security_profile,
+                tls_client_auth_subject: input.tls_client_auth_subject,
             },
             secret.as_ref().map(OpaqueToken::hash),
             deps.clock.now(),
         )?;
         self.check_access_token_alg(&client)?;
+        self.check_introspection_alg(&client)?;
+        self.check_authorization_response_alg(&client)?;
         let mut uow = deps.store.begin().await?;
         uow.clients().insert(&client).await?;
         append_all(
@@ -426,9 +485,19 @@ impl AdminService {
         let mut uow = deps.store.begin().await?;
         let mut client = Self::load_client_for_edit(uow.as_mut(), id).await?;
         let checks_redirects = update.redirect_uris.is_some();
-        let rechecks_keys =
-            update.keys.is_some() || matches!(update.introspection_encryption, Some(Some(_)));
+        let rechecks_keys = update.keys.is_some()
+            || update.auth_method.is_some()
+            || matches!(update.introspection.encryption, Some(Some(_)));
+        let checks_subject = update.tls_client_auth_subject.is_some();
+        let was_certificate_bound = client.tls_client_certificate_bound_access_tokens();
         client.update(update, deps.clock.now())?;
+        // A client that is already bound stays editable while client certificates are off.
+        if !was_certificate_bound {
+            checks::check_certificate_bound(
+                &deps.config,
+                client.tls_client_certificate_bound_access_tokens(),
+            )?;
+        }
         if rechecks_keys {
             checks::check_keys(
                 deps,
@@ -436,6 +505,9 @@ impl AdminService {
                 client.keys(),
                 client.introspection_encryption(),
             )?;
+        }
+        if checks_subject {
+            checks::check_tls_client_auth_subject(client.tls_client_auth_subject())?;
         }
         if checks_redirects {
             let grants: Vec<GrantType> = client.grant_types().iter().cloned().collect();
@@ -448,6 +520,8 @@ impl AdminService {
             .map_err(AdminError::Invalid)?;
         }
         self.check_access_token_alg(&client)?;
+        self.check_introspection_alg(&client)?;
+        self.check_authorization_response_alg(&client)?;
         uow.clients().update(&client).await?;
         append_all(
             uow.as_mut(),

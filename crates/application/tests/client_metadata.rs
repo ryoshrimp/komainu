@@ -263,6 +263,64 @@ fn dpop_bound_access_tokens_defaults_off_and_must_be_a_boolean() {
 }
 
 #[test]
+fn certificate_bound_flag_is_read_only_with_client_certificates() {
+    let members = || {
+        json!({
+            "token_endpoint_auth_method": "private_key_jwt",
+            "jwks": jwks_member(),
+            "tls_client_certificate_bound_access_tokens": true,
+        })
+    };
+    let s = setup_with(base_config().with_client_certificates(true));
+    s.set(ok(doc(members())));
+    s.authorize().unwrap();
+    assert!(
+        s.client(URL)
+            .unwrap()
+            .tls_client_certificate_bound_access_tokens()
+    );
+
+    // Without client certificates the member is ignored, even a value of the wrong type.
+    for value in [json!(true), json!("true")] {
+        let s = setup();
+        let mut m = members();
+        m["tls_client_certificate_bound_access_tokens"] = value;
+        s.set(ok(doc(m)));
+        s.authorize().unwrap();
+        assert!(
+            !s.client(URL)
+                .unwrap()
+                .tls_client_certificate_bound_access_tokens()
+        );
+    }
+
+    // With them, a wrong type is an invalid document.
+    let s = setup_with(base_config().with_client_certificates(true));
+    let mut m = members();
+    m["tls_client_certificate_bound_access_tokens"] = json!("true");
+    s.set(ok(doc(m)));
+    assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+}
+
+#[test]
+fn fapi2_document_with_only_the_certificate_flag_needs_dpop_without_client_certificates() {
+    let flag = || fapi2_doc(json!({ "tls_client_certificate_bound_access_tokens": true }));
+    let s = setup_with(base_config().with_client_certificates(true));
+    s.set(ok(flag()));
+    s.authorize().unwrap();
+    let client = s.client(URL).unwrap();
+    assert!(!client.dpop_bound_access_tokens());
+    assert!(client.tls_client_certificate_bound_access_tokens());
+
+    let s = setup();
+    s.set(ok(flag()));
+    s.authorize().unwrap();
+    let client = s.client(URL).unwrap();
+    assert!(client.dpop_bound_access_tokens());
+    assert!(!client.tls_client_certificate_bound_access_tokens());
+}
+
+#[test]
 fn name_defaults_to_the_host() {
     let s = setup();
     s.set(ok(doc(json!({"client_name": null}))));
@@ -1281,6 +1339,30 @@ fn require_pushed_authorization_requests_is_read_from_the_document() {
 }
 
 #[test]
+fn require_signed_request_object_is_read_from_the_document() {
+    let signed = |value: Value| {
+        doc(json!({
+            "token_endpoint_auth_method": "private_key_jwt",
+            "jwks": jwks_member(),
+            "require_signed_request_object": value,
+        }))
+    };
+    let s = setup();
+    s.set(ok(signed(json!(true))));
+    s.authorize().unwrap();
+    assert!(s.client(URL).unwrap().require_signed_request_object());
+
+    let s = setup();
+    s.set(ok(doc(json!({}))));
+    s.authorize().unwrap();
+    assert!(!s.client(URL).unwrap().require_signed_request_object());
+
+    let s = setup();
+    s.set(ok(signed(json!("yes"))));
+    assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+}
+
+#[test]
 fn non_boolean_require_pushed_authorization_requests_makes_an_invalid_document() {
     for value in [json!("true"), json!(1), json!([true])] {
         let s = setup();
@@ -1304,4 +1386,173 @@ fn non_boolean_require_pushed_authorization_requests_makes_an_invalid_document()
     s.set(ok(raw));
     assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
     assert!(s.client(URL).is_none());
+}
+
+// ---- security_profile (FAPI mode; fapi2-mode design §5.4) ---------------------------------
+
+/// A `fapi2` document with `jwks` and, unless `extra` names a method, `private_key_jwt`.
+fn fapi2_doc(extra: Value) -> String {
+    let mut members = json!({ "security_profile": "fapi2", "jwks": jwks_member() });
+    if extra.get("token_endpoint_auth_method").is_none()
+        && extra.get("token_endpoint_auth_methods_supported").is_none()
+    {
+        members["token_endpoint_auth_method"] = json!("private_key_jwt");
+    }
+    members
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    doc(members)
+}
+
+#[test]
+fn fapi2_document_gets_the_fapi_values() {
+    let s = setup();
+    s.set(ok(fapi2_doc(json!({}))));
+    s.authorize().unwrap();
+    let client = s.client(URL).unwrap();
+    assert_eq!(client.auth_method(), TokenEndpointAuthMethod::PrivateKeyJwt);
+    assert!(client.dpop_bound_access_tokens());
+    assert!(client.require_pushed_authorization_requests());
+    assert_eq!(client.access_token_signing_alg(), SigningAlgorithm::Es256);
+    assert_eq!(
+        client.introspection_signed_response_alg(),
+        SigningAlgorithm::Es256
+    );
+    assert_eq!(
+        client.security_profile(),
+        Some(komainu_domain::SecurityProfile::Fapi2)
+    );
+}
+
+#[test]
+fn invalid_fapi2_documents_are_rejected() {
+    for extra in [
+        json!({ "token_endpoint_auth_method": "none" }),
+        json!({ "token_endpoint_auth_methods_supported": ["none"] }),
+        // No method at all is `none`.
+        json!({ "token_endpoint_auth_method": null }),
+        json!({ "dpop_bound_access_tokens": false }),
+        json!({ "require_pushed_authorization_requests": false }),
+        json!({ "security_profile": "other" }),
+        json!({ "security_profile": 1 }),
+        json!({ "jwks": null }),
+    ] {
+        let s = setup();
+        s.set(ok(fapi2_doc(extra.clone())));
+        assert_eq!(
+            terminal(s.authorize()),
+            TerminalReason::InvalidDocument,
+            "{extra}"
+        );
+        assert!(s.client(URL).is_none());
+    }
+}
+
+#[test]
+fn fapi2_with_a_public_candidate_picks_private_key_jwt() {
+    let s = setup();
+    s.set(ok(fapi2_doc(
+        json!({ "token_endpoint_auth_methods_supported": ["none", "private_key_jwt"] }),
+    )));
+    s.authorize().unwrap();
+    assert_eq!(
+        s.client(URL).unwrap().auth_method(),
+        TokenEndpointAuthMethod::PrivateKeyJwt
+    );
+}
+
+#[test]
+fn removing_the_profile_on_refetch_is_an_invalid_document() {
+    let s = setup();
+    s.set(ok(fapi2_doc(json!({}))));
+    s.authorize().unwrap();
+    // Control: a refetch that keeps the profile succeeds.
+    s.expire();
+    s.authorize().unwrap();
+    s.expire();
+    s.set(ok(doc(
+        json!({ "jwks": jwks_member(), "token_endpoint_auth_method": "private_key_jwt" }),
+    )));
+    assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+}
+
+#[test]
+fn fapi2_needs_es256_signing_for_jwt_access_tokens() {
+    let config = jwt_config(SigningAlgorithm::Rs256);
+    let signing = komainu_application::SigningConfig::new(
+        vec![SigningAlgorithm::Rs256],
+        komainu_domain::SigningPolicy::default(),
+    )
+    .unwrap();
+    let fetcher = StaticMetadataDocumentFetcher::new();
+    let env = TestEnv::new(config)
+        .with_signing(signing)
+        .with_metadata_document_fetcher(Arc::new(fetcher.clone()));
+    let s = Setup { env, fetcher };
+    s.set(ok(fapi2_doc(json!({}))));
+    assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+}
+
+#[test]
+fn response_modes_and_authorization_signed_response_alg_are_read_from_the_document() {
+    let signing = komainu_application::SigningConfig::new(
+        vec![SigningAlgorithm::Es256],
+        komainu_domain::SigningPolicy::default(),
+    )
+    .unwrap();
+    let signed_setup = || {
+        let fetcher = StaticMetadataDocumentFetcher::new();
+        let env = TestEnv::new(base_config())
+            .with_signing(signing.clone())
+            .with_metadata_document_fetcher(Arc::new(fetcher.clone()));
+        Setup { env, fetcher }
+    };
+
+    let s = signed_setup();
+    s.set(ok(doc(json!({
+        "response_modes": ["jwt"],
+        "authorization_signed_response_alg": "ES256",
+    }))));
+    s.authorize().unwrap();
+    let client = s.client(URL).unwrap();
+    assert_eq!(
+        client.response_modes(),
+        Some(&[komainu_domain::ResponseMode::Jwt][..])
+    );
+    assert_eq!(
+        client.authorization_signed_response_alg(),
+        SigningAlgorithm::Es256
+    );
+
+    // Omitted: RS256 and no list (ES256 for fapi2).
+    let s = setup();
+    s.set(ok(doc(json!({}))));
+    s.authorize().unwrap();
+    let client = s.client(URL).unwrap();
+    assert_eq!(client.response_modes(), None);
+    assert_eq!(
+        client.authorization_signed_response_alg(),
+        SigningAlgorithm::Rs256
+    );
+    let s = setup();
+    s.set(ok(fapi2_doc(json!({}))));
+    s.authorize().unwrap();
+    assert_eq!(
+        s.client(URL).unwrap().authorization_signed_response_alg(),
+        SigningAlgorithm::Es256
+    );
+
+    // Unknown mode, jwt without an enabled algorithm (RS256 default), jwt without signing.
+    for (s, extra) in [
+        (signed_setup(), json!({ "response_modes": ["fragment"] })),
+        (signed_setup(), json!({ "response_modes": ["jwt"] })),
+        (
+            setup(),
+            json!({ "response_modes": ["jwt"], "authorization_signed_response_alg": "ES256" }),
+        ),
+    ] {
+        s.set(ok(doc(extra)));
+        assert_eq!(terminal(s.authorize()), TerminalReason::InvalidDocument);
+    }
 }

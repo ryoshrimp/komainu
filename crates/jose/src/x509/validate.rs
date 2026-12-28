@@ -3,12 +3,16 @@
 use time::OffsetDateTime;
 use x509_cert::Certificate;
 use x509_cert::der::{Decode, Encode};
-use x509_cert::ext::pkix::{BasicConstraints, KeyUsage, KeyUsages};
+use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage, KeyUsages};
+use x509_cert::spki::ObjectIdentifier;
 
 use super::profile::check_mdoc_document_signer;
 use super::signature::verify_certificate;
 use super::{CertificateProfile, TrustAnchors, X509Error, validity_of};
 use crate::x5c::CertificateChain;
+
+const CLIENT_AUTH: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.2");
+const ANY_EXTENDED_KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.37.0");
 
 /// Extensions that are understood (a critical extension not in this list is rejected).
 /// `nameConstraints` is deliberately absent: it is not supported, so a critical one is rejected.
@@ -137,6 +141,20 @@ fn check_leaf(cert: &Certificate) -> Result<(), X509Error> {
     }
 }
 
+fn check_tls_client(cert: &Certificate) -> Result<(), X509Error> {
+    match extension::<ExtendedKeyUsage>(cert)? {
+        Some((_, usage))
+            if !usage.0.contains(&CLIENT_AUTH) && !usage.0.contains(&ANY_EXTENDED_KEY_USAGE) =>
+        {
+            Err(X509Error::Profile(
+                0,
+                "extKeyUsage does not allow clientAuth",
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Validates `chain` (the leaf first) against `anchors` at `now`.
 ///
 /// Trailing certificates of `chain` that are trust anchors themselves (same DER) are dropped.
@@ -227,6 +245,9 @@ pub fn validate_chain(
     }
     check_ca(anchor, count, count - 1)?;
     check_leaf(&certs[0])?;
+    if profile == CertificateProfile::TlsClient {
+        check_tls_client(&certs[0])?;
+    }
     for (depth, cert) in certs.iter().enumerate() {
         check_critical_extensions(cert, depth)?;
     }

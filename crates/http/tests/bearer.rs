@@ -92,8 +92,8 @@ fn items(token: &str) -> Request<Body> {
 fn client_for(audience: &str, format: AccessTokenFormat) -> komainu_application::RegisterClient {
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
-    input.access_token_format = format;
-    input.access_token_audiences = vec![ResourceUri::try_new(audience.to_owned()).unwrap()];
+    input.access_token.format = format;
+    input.access_token.audiences = vec![ResourceUri::try_new(audience.to_owned()).unwrap()];
     input
 }
 

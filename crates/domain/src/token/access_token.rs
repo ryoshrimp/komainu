@@ -5,6 +5,7 @@ use super::event::AccessTokenEvent;
 use crate::error::DomainError;
 use crate::{
     AuthorizationDetails, ClientId, Grant, GrantId, Jkt, ResourceUri, ScopeSet, Subject, TokenHash,
+    X5tS256,
 };
 
 /// An access token. Its id is the SHA-256 of the token.
@@ -19,6 +20,7 @@ pub struct AccessToken {
     audiences: Vec<ResourceUri>,
     authorization_details: AuthorizationDetails,
     dpop_jkt: Option<Jkt>,
+    x5t_s256: Option<X5tS256>,
     issued_at: OffsetDateTime,
     expires_at: OffsetDateTime,
     jti: Option<String>,
@@ -37,6 +39,8 @@ pub struct AccessTokenRecord {
     pub audiences: Vec<ResourceUri>,
     pub authorization_details: AuthorizationDetails,
     pub dpop_jkt: Option<Jkt>,
+    /// The certificate the token is bound to (RFC 8705). Not set together with `dpop_jkt`.
+    pub x5t_s256: Option<X5tS256>,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     /// The `jti` of a JWT access token. `None` for an opaque token and for a row stored before
@@ -76,6 +80,7 @@ impl AccessToken {
             audiences,
             authorization_details,
             dpop_jkt,
+            x5t_s256: None,
             issued_at: now,
             expires_at: now.saturating_add(ttl),
             jti: None,
@@ -98,6 +103,21 @@ impl AccessToken {
         }
         self.jti = Some(jti);
         Ok(self)
+    }
+
+    /// Binds the token to a certificate (RFC 8705). `InvalidState` when it is bound to a DPoP
+    /// key.
+    pub fn with_certificate(mut self, x5t: X5tS256) -> Result<Self, DomainError> {
+        if self.dpop_jkt.is_some() {
+            return Err(DomainError::InvalidState("token is bound to a DPoP key"));
+        }
+        self.x5t_s256 = Some(x5t);
+        Ok(self)
+    }
+
+    /// `Some` when this is a certificate-bound token.
+    pub fn x5t_s256(&self) -> Option<&X5tS256> {
+        self.x5t_s256.as_ref()
     }
 
     /// The `jti` of a JWT access token; `None` for an opaque token or a token stored before the
@@ -158,6 +178,7 @@ impl AccessToken {
             audiences: self.audiences.clone(),
             authorization_details: self.authorization_details.clone(),
             dpop_jkt: self.dpop_jkt.clone(),
+            x5t_s256: self.x5t_s256.clone(),
             issued_at: self.issued_at,
             expires_at: self.expires_at,
             jti: self.jti.clone(),
@@ -175,6 +196,7 @@ impl AccessToken {
             audiences: record.audiences,
             authorization_details: record.authorization_details,
             dpop_jkt: record.dpop_jkt,
+            x5t_s256: record.x5t_s256,
             issued_at: record.issued_at,
             expires_at: record.expires_at,
             jti: record.jti,
@@ -218,6 +240,34 @@ mod tests {
             AccessToken::from_record(token.to_record()).to_record(),
             token.to_record()
         );
+    }
+
+    #[test]
+    fn with_certificate_binds_unless_dpop_bound() {
+        let x5t = crate::X5tS256::of_der(b"cert");
+        let issue = |jkt: Option<Jkt>| {
+            AccessToken::issue(
+                HASH,
+                &code_grant(),
+                scopes("read"),
+                vec![],
+                AuthorizationDetails::none(),
+                jkt,
+                t0(),
+                Duration::seconds(3600),
+            )
+            .unwrap()
+        };
+        let token = issue(None).with_certificate(x5t.clone()).unwrap();
+        assert_eq!(token.x5t_s256(), Some(&x5t));
+        let restored = AccessToken::from_record(token.to_record());
+        assert_eq!(restored.x5t_s256(), Some(&x5t));
+        let jkt = Jkt::parse("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs").unwrap();
+        assert!(matches!(
+            issue(Some(jkt)).with_certificate(x5t),
+            Err(DomainError::InvalidState(_))
+        ));
+        assert_eq!(issue(None).x5t_s256(), None);
     }
 
     #[test]

@@ -175,10 +175,10 @@ fn encrypting_fixture(keys: komainu_domain::ClientKeys) -> (Fixture, Registered)
     block_on(service.rotate_due(&ctx())).unwrap();
     register_encrypting_rs(&fx, keys);
     let mut input = ext_client(&[ext_grant()]);
-    input.access_token_format = komainu_domain::AccessTokenFormat::Jwt;
-    input.access_token_audiences =
+    input.access_token.format = komainu_domain::AccessTokenFormat::Jwt;
+    input.access_token.audiences =
         vec![komainu_domain::ResourceUri::try_new(ENCRYPTING_RS).unwrap()];
-    input.access_token_signing_alg = komainu_domain::SigningAlgorithm::Rs256;
+    input.access_token.signing_alg = komainu_domain::SigningAlgorithm::Rs256;
     let client = register(&fx, input);
     (fx, client)
 }

@@ -1,0 +1,49 @@
+name: Conformance (FAPI 2.0)
+
+# Runs the OpenID Foundation FAPI 2.0 test plans (Security Profile in four combinations of client authentication and
+# sender constraint, and Message Signing) against komainu-server, one job per plan, so a failure in one does not
+# stop the others.
+# Manual or weekly; it is not a required check and does not run on pull requests.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  conformance:
+    # ubuntu-24.04 so that the glibc of the build host matches RUNTIME_IMAGE (ubuntu:24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        plan: [security-profile, security-profile-mtls, security-profile-private-key-jwt-mtls, security-profile-mtls-dpop, message-signing]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: fapi2
+      - name: Build komainu
+        run: cargo build --release -p komainu-server
+      - name: Build the resource server example
+        run: cargo build --release -p komainu-resource-server --features introspection-jwt,dpop,mtls,http-signatures --example fapi_resource_server
+      - name: Run the plan
+        env:
+          PLAN: ${{ matrix.plan }}
+        run: conformance/fapi2/run.sh "$PLAN"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-fapi2-${{ matrix.plan }}
+          path: conformance/fapi2/.work/results
+          if-no-files-found: ignore

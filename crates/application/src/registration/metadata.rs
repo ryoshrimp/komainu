@@ -162,6 +162,23 @@ pub(super) fn client_information(
         "require_pushed_authorization_requests".to_owned(),
         json!(client.require_pushed_authorization_requests()),
     );
+    body.insert(
+        "require_signed_request_object".to_owned(),
+        json!(client.require_signed_request_object()),
+    );
+    body.insert(
+        "authorization_signed_response_alg".to_owned(),
+        json!(client.authorization_signed_response_alg().as_str()),
+    );
+    if let Some(modes) = client.response_modes() {
+        body.insert(
+            "response_modes".to_owned(),
+            json!(modes.iter().map(|m| m.as_str()).collect::<Vec<_>>()),
+        );
+    }
+    if let Some(subject) = client.tls_client_auth_subject() {
+        body.insert(subject.member().to_owned(), json!(subject.value()));
+    }
     match client.keys() {
         Some(ClientKeys::Jwks(doc)) => {
             if let Ok(jwks) = serde_json::from_str::<Value>(doc.as_str()) {
@@ -177,7 +194,14 @@ pub(super) fn client_information(
         "dpop_bound_access_tokens".to_owned(),
         json!(client.dpop_bound_access_tokens()),
     );
+    body.insert(
+        "tls_client_certificate_bound_access_tokens".to_owned(),
+        json!(client.tls_client_certificate_bound_access_tokens()),
+    );
     body.insert("client_name".to_owned(), json!(client.name().as_inner()));
+    if let Some(profile) = client.security_profile() {
+        body.insert("security_profile".to_owned(), json!(profile.as_str()));
+    }
     if let Some(meta) = client.registration_metadata() {
         put_localized(&mut body, "client_name", &meta.client_name, String::as_str);
         put_localized(&mut body, "client_uri", &meta.client_uri, |u| u.as_str());

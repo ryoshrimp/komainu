@@ -63,8 +63,9 @@ mod flow {
         RequestContext, ResourceOwnerAuthenticator, ScopeDefinition, StoreError, UnitOfWork,
     };
     use komainu::domain::{
-        AccessTokenFormat, ClientName, ClientType, GrantType, NewPassword, RedirectUri, ScopeSet,
-        ScopeToken, Secret, SigningAlgorithm, Subject, TokenEndpointAuthMethod, Username,
+        AccessTokenFormat, AccessTokenSettings, AuthorizationSettings, ClientName, ClientType,
+        GrantType, IntrospectionSettings, NewPassword, RedirectUri, ScopeSet, ScopeToken, Secret,
+        SigningAlgorithm, Subject, TokenEndpointAuthMethod, Username,
     };
     use komainu::http::{
         ConsentScreen, DefaultScreens, ErrorScreen, HttpConfig, LoggedOutScreen, LoginScreen,
@@ -101,6 +102,7 @@ mod flow {
         RequestContext {
             request_id: "test".to_owned(),
             client_ip: None,
+            client_certificate: None,
         }
     }
 
@@ -123,15 +125,27 @@ mod flow {
                     keys: None,
                     allowed_origins: Vec::new(),
                     frame_ancestors: Vec::new(),
-                    access_token_format: AccessTokenFormat::Opaque,
-                    access_token_audiences: Vec::new(),
-                    access_token_signing_alg: SigningAlgorithm::Rs256,
-                    introspection_allowed: false,
-                    introspection_signed_response_alg: SigningAlgorithm::Rs256,
-                    introspection_encryption: None,
-                    introspection_resources: Vec::new(),
-                    dpop_bound_access_tokens: false,
-                    require_pushed_authorization_requests: false,
+                    tls_client_auth_subject: None,
+                    security_profile: None,
+                    access_token: AccessTokenSettings {
+                        tls_client_certificate_bound: false,
+                        format: AccessTokenFormat::Opaque,
+                        audiences: Vec::new(),
+                        signing_alg: SigningAlgorithm::Rs256,
+                        dpop_bound: false,
+                    },
+                    introspection: IntrospectionSettings {
+                        allowed: false,
+                        signed_response_alg: SigningAlgorithm::Rs256,
+                        encryption: None,
+                        resources: Vec::new(),
+                    },
+                    authorization: AuthorizationSettings {
+                        require_pushed_requests: false,
+                        require_signed_request_object: false,
+                        response_modes: None,
+                        signed_response_alg: SigningAlgorithm::Es256,
+                    },
                 },
             )
             .await
@@ -236,7 +250,7 @@ mod flow {
         create_alice(&komainu).await;
 
         let start = send(&komainu, get(&authorize_uri(&client_id), "")).await;
-        assert_eq!(start.status, StatusCode::FOUND);
+        assert_eq!(start.status, StatusCode::SEE_OTHER);
         let request_id = query_param(start.header("location"), "request_id");
         let csrf = start.cookie_value("komainu_csrf");
         let cookies = format!("komainu_csrf={csrf}");
@@ -443,6 +457,74 @@ mod flow {
         let served: serde_json::Value = serde_json::from_slice(reply.body.as_bytes()).unwrap();
         assert_eq!(served, serde_json::to_value(komainu.metadata()).unwrap());
         assert_eq!(served["issuer"], BASE);
+    }
+
+    #[tokio::test]
+    async fn trusted_proxies_switch_overrides_application_client_certificates() {
+        let methods = |komainu: &Komainu| {
+            serde_json::to_value(komainu.metadata()).unwrap()["token_endpoint_auth_methods_supported"]
+                .to_string()
+        };
+        let proxies = komainu::http::TrustedProxies::new(
+            ["10.0.0.0/8"],
+            komainu::http::ClientIpHeader::default(),
+        )
+        .unwrap();
+        let on = HttpConfig::new(BASE)
+            .unwrap()
+            .with_trusted_proxies(proxies.clone().with_client_certificates(true));
+        let komainu = builder().http_config(on).build().unwrap();
+        assert!(methods(&komainu).contains("self_signed_tls_client_auth"));
+        // The HTTP side wins even when the application configuration says otherwise.
+        let off = HttpConfig::new(BASE).unwrap().with_trusted_proxies(proxies);
+        let komainu = builder()
+            .application_config(config().with_client_certificates(true))
+            .http_config(off)
+            .build()
+            .unwrap();
+        assert!(!methods(&komainu).contains("self_signed_tls_client_auth"));
+    }
+
+    #[tokio::test]
+    async fn mtls_base_url_of_the_http_config_overrides_the_application_one() {
+        let aliases = |komainu: &Komainu| {
+            serde_json::to_value(komainu.metadata()).unwrap()["mtls_endpoint_aliases"].clone()
+        };
+        let proxies = komainu::http::TrustedProxies::new(
+            ["10.0.0.0/8"],
+            komainu::http::ClientIpHeader::default(),
+        )
+        .unwrap()
+        .with_client_certificates(true);
+        let http = HttpConfig::new(BASE)
+            .unwrap()
+            .with_trusted_proxies(proxies)
+            .with_mtls_base_url("https://mtls.auth.example.com")
+            .unwrap();
+        let komainu = builder().http_config(http.clone()).build().unwrap();
+        assert_eq!(
+            aliases(&komainu)["token_endpoint"],
+            "https://mtls.auth.example.com/token"
+        );
+        // The HTTP side wins, also when it has no alias.
+        let plain = HttpConfig::new(BASE).unwrap().with_trusted_proxies(
+            komainu::http::TrustedProxies::new(
+                ["10.0.0.0/8"],
+                komainu::http::ClientIpHeader::default(),
+            )
+            .unwrap()
+            .with_client_certificates(true),
+        );
+        let komainu = builder()
+            .application_config(
+                config()
+                    .with_client_certificates(true)
+                    .with_mtls_base_url(Some("https://other.example.com".to_owned())),
+            )
+            .http_config(plain)
+            .build()
+            .unwrap();
+        assert!(aliases(&komainu).is_null());
     }
 
     #[tokio::test]

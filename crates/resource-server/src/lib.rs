@@ -11,20 +11,34 @@ mod confirmation;
 mod dpop;
 mod error;
 mod extract;
+#[cfg(any(feature = "jwt", feature = "introspection-jwt"))]
+mod keys;
 mod layer;
 mod metadata;
-#[cfg(any(feature = "jwt", feature = "introspection"))]
+#[cfg(feature = "mtls")]
+mod mtls;
+#[cfg(any(
+    feature = "jwt",
+    feature = "introspection",
+    feature = "http-signatures"
+))]
 mod remote;
+#[cfg(any(feature = "dpop", feature = "http-signatures"))]
+mod replay;
 #[cfg(any(feature = "jwt", feature = "introspection"))]
 mod scope;
 #[cfg(any(feature = "jwt", feature = "introspection"))]
 mod server_url;
 mod verifier;
 
+#[cfg(feature = "http-signatures")]
+pub mod http_signatures;
 #[cfg(feature = "introspection")]
 pub mod introspection;
 #[cfg(feature = "jwt")]
 pub mod jwt;
+#[cfg(feature = "mtls")]
+pub mod proxy;
 
 /// The default longest access token that `JwtVerifier` and `IntrospectionVerifier` accept, in bytes.
 pub const DEFAULT_MAX_ACCESS_TOKEN_LEN: usize = 16384;
@@ -45,6 +59,8 @@ pub use error::{BearerError, InvalidRequestReason};
 pub use extract::{BearerToken, bearer_from_form, bearer_from_headers};
 pub use layer::{BearerLayer, BearerService};
 pub use metadata::{ProtectedResourceMetadata, ProtectedResourceMetadataError};
+#[cfg(feature = "mtls")]
+pub use mtls::{MtlsConfig, MtlsConfigError, MtlsMode};
 pub use verifier::{BoxFuture, TokenVerifier, VerifiedToken, VerifyError};
 
 #[cfg(doctest)]

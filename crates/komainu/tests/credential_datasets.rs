@@ -17,9 +17,9 @@ use komainu::application::{
     RegisterClient, RequestContext, ScopeDefinition,
 };
 use komainu::domain::{
-    AccessTokenFormat, AuthorizationDetailType, ClientName, ClientType, GrantType, NewPassword,
-    RedirectUri, ResourceUri, ScopeSet, ScopeToken, Secret, SigningAlgorithm,
-    TokenEndpointAuthMethod, Username,
+    AccessTokenFormat, AccessTokenSettings, AuthorizationDetailType, AuthorizationSettings,
+    ClientName, ClientType, GrantType, IntrospectionSettings, NewPassword, RedirectUri,
+    ResourceUri, ScopeSet, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod, Username,
 };
 use komainu::http::{HttpConfig, TokenServiceVerifier};
 use komainu::resource_server::{BearerToken, TokenVerifier};
@@ -111,6 +111,7 @@ fn ctx() -> RequestContext {
     RequestContext {
         request_id: "test".to_owned(),
         client_ip: None,
+        client_certificate: None,
     }
 }
 
@@ -149,15 +150,27 @@ fn client_input(format: AccessTokenFormat) -> RegisterClient {
         keys: None,
         allowed_origins: Vec::new(),
         frame_ancestors: Vec::new(),
-        access_token_format: format,
-        access_token_audiences: vec![ResourceUri::try_new(AUD.to_owned()).unwrap()],
-        access_token_signing_alg: SigningAlgorithm::Es256,
-        introspection_allowed: false,
-        introspection_signed_response_alg: SigningAlgorithm::Es256,
-        introspection_encryption: None,
-        introspection_resources: Vec::new(),
-        dpop_bound_access_tokens: false,
-        require_pushed_authorization_requests: false,
+        tls_client_auth_subject: None,
+        security_profile: None,
+        access_token: AccessTokenSettings {
+            tls_client_certificate_bound: false,
+            format,
+            audiences: vec![ResourceUri::try_new(AUD.to_owned()).unwrap()],
+            signing_alg: SigningAlgorithm::Es256,
+            dpop_bound: false,
+        },
+        introspection: IntrospectionSettings {
+            allowed: false,
+            signed_response_alg: SigningAlgorithm::Es256,
+            encryption: None,
+            resources: Vec::new(),
+        },
+        authorization: AuthorizationSettings {
+            require_pushed_requests: false,
+            require_signed_request_object: false,
+            response_modes: None,
+            signed_response_alg: SigningAlgorithm::Es256,
+        },
     }
 }
 
@@ -211,9 +224,9 @@ async fn env(datasets: Arc<Datasets>) -> Env {
     rs_input.grant_types = [GrantType::ClientCredentials].into_iter().collect();
     rs_input.redirect_uris.clear();
     rs_input.authorization_details_types.clear();
-    rs_input.access_token_audiences.clear();
-    rs_input.introspection_allowed = true;
-    rs_input.introspection_resources = vec![ResourceUri::try_new(AUD.to_owned()).unwrap()];
+    rs_input.access_token.audiences.clear();
+    rs_input.introspection.allowed = true;
+    rs_input.introspection.resources = vec![ResourceUri::try_new(AUD.to_owned()).unwrap()];
     let rs = register(&komainu, rs_input).await;
     Env {
         router: komainu.router(),
@@ -304,7 +317,7 @@ impl Env {
     /// Logs in and returns the cookies, the request ID, the CSRF token and the consent page.
     async fn consent(&self, client_id: &str, details: &str) -> (String, String, String, String) {
         let start = self.authorize(client_id, details, "").await;
-        assert_eq!(start.status, StatusCode::FOUND, "{}", start.body);
+        assert_eq!(start.status, StatusCode::SEE_OTHER, "{}", start.body);
         let location = start.location();
         let request_id = query_param(&location, "request_id").expect("request_id");
         let csrf = start.cookie("komainu_csrf").unwrap();
@@ -432,7 +445,7 @@ async fn f2_unknown_configuration_and_client_credentials_are_rejected() {
             &cookies,
         )
         .await;
-    assert_eq!(unknown.status, StatusCode::FOUND);
+    assert_eq!(unknown.status, StatusCode::SEE_OTHER);
     assert!(
         unknown
             .location()

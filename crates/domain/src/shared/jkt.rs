@@ -10,17 +10,22 @@ pub struct Jkt(String);
 #[error("invalid jkt: not a canonical 43-character base64url SHA-256 thumbprint")]
 pub struct InvalidJkt;
 
+/// 43 base64url characters that decode to 32 bytes, with the unused bits of the last character
+/// set to zero (the canonical form of an unpadded SHA-256).
+pub(super) fn is_canonical_sha256(value: &str) -> bool {
+    value.len() == 43
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        // The last character carries 4 bits of data and 2 bits that must be zero.
+        && value.ends_with(|c| "AEIMQUYcgkosw048".contains(c))
+}
+
 impl Jkt {
     /// Accepts 43 base64url characters that decode to 32 bytes, with the unused bits of the
     /// last character set to zero (the canonical form).
     pub fn parse(value: &str) -> Result<Self, InvalidJkt> {
-        let ok = value.len() == 43
-            && value
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            // The last character carries 4 bits of data and 2 bits that must be zero.
-            && value.ends_with(|c| "AEIMQUYcgkosw048".contains(c));
-        if ok {
+        if is_canonical_sha256(value) {
             Ok(Self(value.to_owned()))
         } else {
             Err(InvalidJkt)

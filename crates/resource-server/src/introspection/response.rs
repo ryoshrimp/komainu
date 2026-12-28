@@ -23,6 +23,18 @@ pub(crate) fn parse_response(body: &[u8], url: &str) -> Result<Parsed, Introspec
     let Ok(Value::Object(members)) = serde_json::from_slice::<Value>(body) else {
         return Err(invalid("not a JSON object"));
     };
+    classify(members, url)
+}
+
+/// Checks `active` of an object that is already read.
+pub(crate) fn classify(
+    members: Map<String, Value>,
+    url: &str,
+) -> Result<Parsed, IntrospectionError> {
+    let invalid = |reason| IntrospectionError::InvalidResponse {
+        url: url.to_owned(),
+        reason,
+    };
     match members.get("active") {
         Some(Value::Bool(false)) => Ok(Parsed::Inactive),
         Some(Value::Bool(true)) => Ok(Parsed::Active(members)),

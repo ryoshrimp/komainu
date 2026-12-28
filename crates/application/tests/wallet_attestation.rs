@@ -16,8 +16,9 @@ use komainu_application::{
     WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
 };
 use komainu_domain::{
-    Client, ClientId, ClientName, ClientType, DynamicRegistration, GrantType, NewClient,
-    OpaqueToken, RedirectUri, RegistrationMetadata, Secret, TokenEndpointAuthMethod,
+    AccessTokenSettings, AuthorizationSettings, Client, ClientId, ClientName, ClientType,
+    DynamicRegistration, GrantType, IntrospectionSettings, NewClient, OpaqueToken, RedirectUri,
+    RegistrationMetadata, Secret, TokenEndpointAuthMethod,
 };
 use komainu_jose::jws::{self, SignOptions};
 use komainu_jose::x509::TrustAnchors;
@@ -96,16 +97,28 @@ fn insert_client(fx: &Fixture, id: &str, method: &str) {
             keys: None,
             allowed_origins: Vec::new(),
             frame_ancestors: Vec::new(),
-            access_token_format: template.access_token_format,
-            access_token_audiences: Vec::new(),
             authorization_details_types: Vec::new(),
-            access_token_signing_alg: template.access_token_signing_alg,
-            introspection_allowed: false,
-            introspection_signed_response_alg: template.introspection_signed_response_alg,
-            introspection_encryption: template.introspection_encryption,
-            introspection_resources: Vec::new(),
-            dpop_bound_access_tokens: false,
-            require_pushed_authorization_requests: false,
+            tls_client_auth_subject: None,
+            security_profile: None,
+            access_token: AccessTokenSettings {
+                tls_client_certificate_bound: false,
+                format: template.access_token.format,
+                audiences: Vec::new(),
+                signing_alg: template.access_token.signing_alg,
+                dpop_bound: false,
+            },
+            introspection: IntrospectionSettings {
+                allowed: false,
+                signed_response_alg: template.introspection.signed_response_alg,
+                encryption: template.introspection.encryption,
+                resources: Vec::new(),
+            },
+            authorization: AuthorizationSettings {
+                require_pushed_requests: false,
+                require_signed_request_object: false,
+                response_modes: None,
+                signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
+            },
         },
         None,
         DynamicRegistration {
@@ -653,6 +666,59 @@ fn par_takes_the_combined_mode() {
     assert_eq!(
         failure_reasons(&s.fx).last().map(String::as_str),
         Some("dpop_key_mismatch")
+    );
+}
+
+#[test]
+fn par_needs_redirect_uri_in_both_modes() {
+    let client = ClientId::try_new(ID.to_owned()).unwrap();
+    let assert_redirect_uri_required =
+        |result: Result<_, komainu_application::PushedAuthorizationError>| match result {
+            Err(komainu_application::PushedAuthorizationError::Rejected { code, description }) => {
+                assert_eq!(code.as_str(), "invalid_request");
+                assert_eq!(description, "redirect_uri is required for this client");
+            }
+            other => panic!("expected a rejection, got {other:?}"),
+        };
+    let body = || {
+        let mut body = params(&client, &[("scope", "read")]);
+        body.client_id = None;
+        body.redirect_uri = None;
+        body
+    };
+    let s = s_normal();
+    let service = PushedAuthorizationService::new(s.fx.authz.clone(), s.fx.token.clone());
+    let pop = s.pop(|_| {});
+    assert_redirect_uri_required(block_on(service.push(
+        &ctx(),
+        present(&s.attestation(), Some(&pop)),
+        body(),
+        None,
+    )));
+    assert!(
+        s.fx.env
+            .store
+            .state()
+            .pushed_authorization_requests
+            .is_empty()
+    );
+    let s = setup(ATTEST_JWT_CLIENT_AUTH_DPOP, |c| c);
+    let service = PushedAuthorizationService::new(s.fx.authz.clone(), s.fx.token.clone());
+    let dpop = DpopKey::new();
+    let att = s.attestation_with(dpop.jwk.clone(), |_| {});
+    let proof = dpop.proof_for("POST", &format!("{ISSUER}/par"), "p1", s.now, None);
+    assert_redirect_uri_required(block_on(service.push(
+        &ctx(),
+        present(&att, None),
+        body(),
+        Some(&proof),
+    )));
+    assert!(
+        s.fx.env
+            .store
+            .state()
+            .pushed_authorization_requests
+            .is_empty()
     );
 }
 

@@ -4,6 +4,7 @@ use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, Client, GrantType, ResourceUri, ScopeToken, Secret,
     SigningAlgorithm, SigningPolicy, TokenEndpointAuthMethod,
 };
+use komainu_jose::x509::TrustAnchors;
 use time::Duration;
 
 use crate::port::AuthorizationDetailTypeDefinition;
@@ -327,6 +328,8 @@ pub struct ApplicationConfig {
     pub pre_authorized_code_ttl: Duration,
     /// Every `/authorize` request must carry a `request_uri` from `/par`. Defaults to `false`.
     pub require_pushed_authorization_requests: bool,
+    /// RFC 9101 §10.5: every client must push a signed request object. Default `false`.
+    pub require_signed_request_object: bool,
     pub login_session_ttl: Duration,
     pub require_state: bool,
     pub allow_public_clients: bool,
@@ -358,6 +361,18 @@ pub struct ApplicationConfig {
     pub disabled_grant_types: BTreeSet<GrantType>,
     /// Client authentication methods turned off. Defaults to empty.
     pub disabled_auth_methods: BTreeSet<TokenEndpointAuthMethod>,
+    /// Client certificates reach the use cases (RFC 8705). Default `false`: the mutual TLS
+    /// methods are unavailable. `KomainuBuilder` overwrites it with
+    /// `HttpConfig::trusted_proxies().client_certificates()`.
+    pub client_certificates: bool,
+    /// The base URL of the endpoints that ask for a client certificate (RFC 8705 §5), without a
+    /// trailing `/`. Default `None`. Used only while `client_certificates` is on: it is
+    /// advertised as `mtls_endpoint_aliases`, and a DPoP proof `htu` or a client assertion `aud`
+    /// may name it. `KomainuBuilder` overwrites it with `HttpConfig::mtls_base_url()`; a caller
+    /// that builds `AppState` directly sets it with [`ApplicationConfig::with_mtls_base_url`].
+    pub mtls_base_url: Option<String>,
+    /// Trust anchors of `tls_client_auth`. Default `None`: `tls_client_auth` is unavailable.
+    pub tls_client_auth_trust_anchors: Option<TrustAnchors>,
     /// Dynamic client registration. Defaults to [`RegistrationMode::Disabled`].
     pub registration: RegistrationPolicy,
     /// Client ID metadata documents. Defaults to disabled.
@@ -420,6 +435,13 @@ impl ApplicationConfig {
     #[must_use]
     pub fn with_require_pushed_authorization_requests(mut self, value: bool) -> Self {
         self.require_pushed_authorization_requests = value;
+        self
+    }
+
+    /// Sets `require_signed_request_object`.
+    #[must_use]
+    pub fn with_require_signed_request_object(mut self, value: bool) -> Self {
+        self.require_signed_request_object = value;
         self
     }
 
@@ -501,6 +523,48 @@ impl ApplicationConfig {
     pub fn with_disabled_grant_types(mut self, value: BTreeSet<GrantType>) -> Self {
         self.disabled_grant_types = value;
         self
+    }
+
+    /// Sets `client_certificates`.
+    #[must_use]
+    pub fn with_client_certificates(mut self, value: bool) -> Self {
+        self.client_certificates = value;
+        self
+    }
+
+    /// Sets `mtls_base_url`.
+    #[must_use]
+    pub fn with_mtls_base_url(mut self, value: Option<String>) -> Self {
+        self.mtls_base_url = value;
+        self
+    }
+
+    /// The `mtls_base_url` that is in force: `None` unless `client_certificates` is on. The
+    /// metadata, the DPoP `htu` check and the assertion `aud` check all use this value, so that
+    /// the aliases that are advertised and the aliases that are accepted never differ.
+    pub(crate) fn effective_mtls_base_url(&self) -> Option<&str> {
+        self.mtls_base_url
+            .as_deref()
+            .filter(|_| self.client_certificates)
+    }
+
+    /// Sets `tls_client_auth_trust_anchors`.
+    #[must_use]
+    pub fn with_tls_client_auth_trust_anchors(mut self, value: Option<TrustAnchors>) -> Self {
+        self.tls_client_auth_trust_anchors = value;
+        self
+    }
+
+    /// Whether `self_signed_tls_client_auth` can be used: client certificates reach the use
+    /// cases.
+    pub(crate) fn self_signed_tls_client_auth_available(&self) -> bool {
+        self.client_certificates
+    }
+
+    /// Whether `tls_client_auth` can be used: client certificates reach the use cases and
+    /// there are trust anchors.
+    pub(crate) fn tls_client_auth_available(&self) -> bool {
+        self.client_certificates && self.tls_client_auth_trust_anchors.is_some()
     }
 
     /// Sets `disabled_auth_methods`.
@@ -732,6 +796,7 @@ impl ApplicationConfig {
             pushed_authorization_request_ttl: Duration::seconds(60),
             pre_authorized_code_ttl: Duration::seconds(300),
             require_pushed_authorization_requests: false,
+            require_signed_request_object: false,
             login_session_ttl: Duration::hours(8),
             require_state: false,
             allow_public_clients: false,
@@ -744,6 +809,9 @@ impl ApplicationConfig {
             signing: None,
             disabled_grant_types: BTreeSet::new(),
             disabled_auth_methods: BTreeSet::new(),
+            client_certificates: false,
+            mtls_base_url: None,
+            tls_client_auth_trust_anchors: None,
             registration: RegistrationPolicy::default(),
             client_metadata_document: ClientMetadataDocumentPolicy::default(),
             dpop: DpopPolicy::new(),

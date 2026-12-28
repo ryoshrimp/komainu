@@ -1,5 +1,7 @@
 //! Rendering of views as text or JSON.
 
+use std::collections::BTreeMap;
+
 use clap::ValueEnum;
 use komainu::application::{
     ClientView, InitialAccessTokenView, IssuedInitialAccessToken, IssuerView, ResourceServerView,
@@ -105,7 +107,14 @@ struct ClientJson<'a> {
     introspection_encrypted_response_enc: Option<&'static str>,
     introspection_resources: Vec<&'a str>,
     dpop_bound_access_tokens: bool,
+    tls_client_certificate_bound_access_tokens: bool,
     require_pushed_authorization_requests: bool,
+    require_signed_request_object: bool,
+    response_modes: Option<Vec<&'static str>>,
+    authorization_signed_response_alg: &'static str,
+    #[serde(flatten)]
+    tls_client_auth_subject: Option<BTreeMap<&'static str, String>>,
+    security_profile: Option<&'static str>,
     keys: Option<KeysJson>,
     active: bool,
     origin: &'static str,
@@ -125,9 +134,10 @@ impl<'a> ClientJson<'a> {
             redirect_uris: view.redirect_uris.iter().map(|u| u.as_str()).collect(),
             allowed_origins: view.allowed_origins.iter().map(|o| o.as_str()).collect(),
             frame_ancestors: view.frame_ancestors.iter().map(|o| o.as_str()).collect(),
-            access_token_format: view.access_token_format.as_str(),
+            access_token_format: view.access_token.format.as_str(),
             access_token_audiences: view
-                .access_token_audiences
+                .access_token
+                .audiences
                 .iter()
                 .map(|u| u.as_str())
                 .collect(),
@@ -136,7 +146,7 @@ impl<'a> ClientJson<'a> {
                 .iter()
                 .map(|t| t.as_str())
                 .collect(),
-            access_token_signing_alg: view.access_token_signing_alg.as_str(),
+            access_token_signing_alg: view.access_token.signing_alg.as_str(),
             grant_types: view
                 .grant_types
                 .iter()
@@ -145,21 +155,39 @@ impl<'a> ClientJson<'a> {
             allowed_scopes: view.allowed_scopes.iter().map(|s| s.as_str()).collect(),
             default_scopes: view.default_scopes.iter().map(|s| s.as_str()).collect(),
             skip_consent: view.skip_consent,
-            introspection_allowed: view.introspection_allowed,
-            introspection_signed_response_alg: view.introspection_signed_response_alg.as_str(),
+            introspection_allowed: view.introspection.allowed,
+            introspection_signed_response_alg: view.introspection.signed_response_alg.as_str(),
             introspection_encrypted_response_alg: view
-                .introspection_encryption
+                .introspection
+                .encryption
                 .map(|e| e.alg.as_str()),
             introspection_encrypted_response_enc: view
-                .introspection_encryption
+                .introspection
+                .encryption
                 .map(|e| e.enc.as_str()),
             introspection_resources: view
-                .introspection_resources
+                .introspection
+                .resources
                 .iter()
                 .map(|u| u.as_str())
                 .collect(),
-            dpop_bound_access_tokens: view.dpop_bound_access_tokens,
-            require_pushed_authorization_requests: view.require_pushed_authorization_requests,
+            dpop_bound_access_tokens: view.access_token.dpop_bound,
+            tls_client_certificate_bound_access_tokens: view
+                .access_token
+                .tls_client_certificate_bound,
+            require_pushed_authorization_requests: view.authorization.require_pushed_requests,
+            require_signed_request_object: view.authorization.require_signed_request_object,
+            response_modes: view
+                .authorization
+                .response_modes
+                .as_ref()
+                .map(|modes| modes.iter().map(|m| m.as_str()).collect()),
+            authorization_signed_response_alg: view.authorization.signed_response_alg.as_str(),
+            tls_client_auth_subject: view
+                .tls_client_auth_subject
+                .as_ref()
+                .map(|s| BTreeMap::from([(s.member(), s.value())])),
+            security_profile: view.security_profile.map(|p| p.as_str()),
             keys: view.keys.as_ref().map(KeysJson::new),
             active: view.active,
             origin: view.origin.as_str(),
@@ -370,11 +398,12 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
                 "frame_ancestors: {}",
                 join(view.frame_ancestors.iter().map(|o| o.as_str()).collect())
             );
-            println!("access_token_format: {}", view.access_token_format.as_str());
+            println!("access_token_format: {}", view.access_token.format.as_str());
             println!(
                 "access_token_audiences: {}",
                 join(
-                    view.access_token_audiences
+                    view.access_token
+                        .audiences
                         .iter()
                         .map(|u| u.as_str())
                         .collect()
@@ -391,7 +420,7 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
             );
             println!(
                 "access_token_signing_alg: {}",
-                view.access_token_signing_alg.as_str()
+                view.access_token.signing_alg.as_str()
             );
             println!(
                 "grant_types: {}",
@@ -400,12 +429,12 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
             println!("allowed_scopes: {}", view.allowed_scopes);
             println!("default_scopes: {}", view.default_scopes);
             println!("skip_consent: {}", view.skip_consent);
-            println!("introspection_allowed: {}", view.introspection_allowed);
+            println!("introspection_allowed: {}", view.introspection.allowed);
             println!(
                 "introspection_signed_response_alg: {}",
-                view.introspection_signed_response_alg.as_str()
+                view.introspection.signed_response_alg.as_str()
             );
-            if let Some(encryption) = view.introspection_encryption {
+            if let Some(encryption) = view.introspection.encryption {
                 println!(
                     "introspection_encrypted_response_alg: {}",
                     encryption.alg.as_str()
@@ -418,19 +447,47 @@ pub fn print_client_details(format: OutputFormat, view: &ClientView) -> Result<(
             println!(
                 "introspection_resources: {}",
                 join(
-                    view.introspection_resources
+                    view.introspection
+                        .resources
                         .iter()
                         .map(|u| u.as_str())
                         .collect()
                 )
             );
+            println!("dpop_bound_access_tokens: {}", view.access_token.dpop_bound);
             println!(
-                "dpop_bound_access_tokens: {}",
-                view.dpop_bound_access_tokens
+                "tls_client_certificate_bound_access_tokens: {}",
+                view.access_token.tls_client_certificate_bound
             );
             println!(
                 "require_pushed_authorization_requests: {}",
-                view.require_pushed_authorization_requests
+                view.authorization.require_pushed_requests
+            );
+            println!(
+                "require_signed_request_object: {}",
+                view.authorization.require_signed_request_object
+            );
+            if let Some(subject) = &view.tls_client_auth_subject {
+                println!("{}: {}", subject.member(), subject.value());
+            }
+            println!(
+                "response_modes: {}",
+                join(
+                    view.authorization
+                        .response_modes
+                        .iter()
+                        .flatten()
+                        .map(|m| m.as_str())
+                        .collect()
+                )
+            );
+            println!(
+                "authorization_signed_response_alg: {}",
+                view.authorization.signed_response_alg.as_str()
+            );
+            println!(
+                "security_profile: {}",
+                view.security_profile.map_or("", |p| p.as_str())
             );
             if let Some(keys) = &view.keys {
                 println!("{}", keys_line(keys));

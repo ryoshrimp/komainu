@@ -84,9 +84,22 @@ struct AsState {
     meta: Mutex<Reply>,
     meta_paths: Mutex<Vec<String>>,
     last: Mutex<Option<Recorded>>,
+    jwks: Mutex<String>,
+    jwks_hits: AtomicUsize,
+    jwks_hold: Mutex<Option<Hold>>,
 }
 
-/// A fake authorization server on `127.0.0.1:0`: `/introspect`, and a counter for requests to
+/// Holds the answer of one `/jwks` request until it is released.
+#[derive(Clone)]
+pub struct Hold {
+    /// Signaled when the request has arrived (its body is already decided).
+    pub arrived: Arc<tokio::sync::Notify>,
+    /// Wait for this before answering.
+    pub release: Arc<tokio::sync::Notify>,
+}
+
+/// A fake authorization server on `127.0.0.1:0`: `/introspect`, `/jwks` (a string that the
+/// test sets, and a counter), and a counter for requests to
 /// `/.well-known/oauth-authorization-server*`.
 pub struct FakeAs {
     pub base: String,
@@ -122,6 +135,15 @@ async fn handle(
             body,
         });
         s.introspect.lock().unwrap().clone()
+    } else if path == "/jwks" {
+        s.jwks_hits.fetch_add(1, Ordering::SeqCst);
+        let body = s.jwks.lock().unwrap().clone();
+        let hold = s.jwks_hold.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.arrived.notify_one();
+            hold.release.notified().await;
+        }
+        Reply::Json(body)
     } else if path.starts_with("/.well-known/oauth-authorization-server") {
         s.meta_hits.fetch_add(1, Ordering::SeqCst);
         s.meta_paths.lock().unwrap().push(path);
@@ -150,6 +172,9 @@ impl FakeAs {
             meta: Mutex::new(Reply::Status(404)),
             meta_paths: Mutex::new(Vec::new()),
             last: Mutex::new(None),
+            jwks: Mutex::new(r#"{"keys":[]}"#.to_owned()),
+            jwks_hits: AtomicUsize::new(0),
+            jwks_hold: Mutex::new(None),
         });
         let app = axum::Router::new()
             .fallback(handle)
@@ -162,6 +187,30 @@ impl FakeAs {
 
     pub fn url(&self) -> String {
         format!("{}/introspect", self.base)
+    }
+
+    pub fn jwks_url(&self) -> String {
+        format!("{}/jwks", self.base)
+    }
+
+    /// What `/jwks` answers (a JSON string).
+    pub fn set_jwks(&self, json: impl Into<String>) {
+        *self.state.jwks.lock().unwrap() = json.into();
+    }
+
+    /// Holds the answer of the next `/jwks` request until `release` is signaled. The body is
+    /// the one set when the request arrives.
+    pub fn hold_next_jwks(&self) -> Hold {
+        let hold = Hold {
+            arrived: Arc::default(),
+            release: Arc::default(),
+        };
+        *self.state.jwks_hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+
+    pub fn jwks_hits(&self) -> usize {
+        self.state.jwks_hits.load(Ordering::SeqCst)
     }
 
     pub fn set(&self, reply: Reply) {

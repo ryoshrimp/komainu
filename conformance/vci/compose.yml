@@ -1,5 +1,5 @@
 # Conformance suite (same layout as the suite's docker-compose-prebuilt.yml) plus komainu behind Caddy.
-# Used by run.sh; the variables come from versions.env and run.sh.
+# Used by run.sh; the variables come from ../common/versions.env and run.sh.
 name: komainu-vci-conformance
 
 services:
@@ -52,7 +52,7 @@ services:
 
   komainu:
     build:
-      context: .
+      context: ../common
       dockerfile: Dockerfile.runtime
       args:
         RUNTIME_IMAGE: ${RUNTIME_IMAGE}

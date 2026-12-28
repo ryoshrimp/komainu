@@ -1,6 +1,6 @@
 //! The verification shared by `private_key_jwt` and jwt-bearer (RFC 7521 §5.2, RFC 7523 §3).
 
-use komainu_jose::jwt::{self, NoCustomClaims, Validation};
+use komainu_jose::jwt::{self, Audience, NoCustomClaims, Validation};
 use komainu_jose::{JoseError, VerifyingKey};
 use time::OffsetDateTime;
 
@@ -14,6 +14,8 @@ pub(crate) struct Expected<'a> {
     /// The issuer and the endpoint URLs that may be the audience; `aud` must contain at
     /// least one. Must not be empty.
     pub audiences: &'a [&'a str],
+    /// If `true`, `aud` must be a single JSON string (FAPI 2.0 clients), not an array.
+    pub single_audience: bool,
 }
 
 /// The claims of an assertion that passed [`verify_assertion`].
@@ -39,6 +41,8 @@ pub(crate) enum AssertionError {
     SubjectMismatch,
     /// `jti` is missing, empty or longer than 255 bytes.
     MissingJti,
+    /// The `alg` header is not the one a `fapi2` client may use.
+    AlgorithmNotAllowed,
 }
 
 impl AssertionError {
@@ -56,6 +60,7 @@ impl AssertionError {
             Self::MissingSubject => "missing_sub",
             Self::SubjectMismatch => "subject_mismatch",
             Self::MissingJti => "missing_jti",
+            Self::AlgorithmNotAllowed => "algorithm_not_allowed",
         }
     }
 }
@@ -110,6 +115,9 @@ pub(crate) fn verify_assertion(
     let registered = jwt::decode::<NoCustomClaims>(token, keys, &validation, now)?
         .claims
         .registered;
+    if expected.single_audience && !matches!(registered.aud, Some(Audience::One(_))) {
+        return Err(AssertionError::Audience);
+    }
 
     let subject = registered
         .sub
@@ -168,6 +176,7 @@ mod tests {
             issuer: ISS,
             subject: None,
             audiences: &[AS, "https://as.example.com/token"],
+            single_audience: false,
         }
     }
 
@@ -240,6 +249,28 @@ mod tests {
         let mut c = claims(T + 60);
         c.aud = None;
         assert_eq!(f.check(c).err(), Some(AssertionError::Audience));
+    }
+
+    #[test]
+    fn single_audience_accepts_only_a_string() {
+        let f = Fixture::new();
+        let mut want = expected();
+        want.single_audience = true;
+        let run = |aud| {
+            let mut c = claims(T + 60);
+            c.aud = Some(aud);
+            let token = sign(c, &f.key);
+            verify_assertion(&token, &[f.key.verifying_key()], &want, at(T))
+        };
+        assert!(run(Audience::One(AS.into())).is_ok());
+        assert_eq!(
+            run(Audience::Many(vec![AS.into()])).err(),
+            Some(AssertionError::Audience)
+        );
+        assert_eq!(
+            run(Audience::Many(vec![AS.into(), "x".into()])).err(),
+            Some(AssertionError::Audience)
+        );
     }
 
     #[test]

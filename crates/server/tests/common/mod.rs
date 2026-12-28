@@ -1,4 +1,4 @@
-//! Shared helpers: a PostgreSQL container, a config file and the `komainu` binary.
+//! Shared helpers: an empty database on the shared PostgreSQL, a config file and the `komainu` binary.
 #![allow(dead_code)]
 
 use std::net::{SocketAddr, TcpListener};
@@ -8,26 +8,19 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use komainu::adapter_postgres::{PgStoreConfig, connect, migrate};
 use komainu::domain::Secret;
+use komainu_test_support::TestDatabase;
 use sqlx::PgPool;
-use testcontainers_modules::postgres::Postgres;
-use testcontainers_modules::testcontainers::runners::AsyncRunner;
-use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
 
 pub struct TestDb {
     pub pool: PgPool,
     pub url: String,
-    _container: ContainerAsync<Postgres>,
+    _database: TestDatabase,
 }
 
-/// Starts `postgres:16-alpine` and applies the migrations.
+/// Creates an empty database and applies the migrations.
 pub async fn start_db() -> TestDb {
-    let container = Postgres::default()
-        .with_tag("16-alpine")
-        .start()
-        .await
-        .expect("start postgres container");
-    let port = container.get_host_port_ipv4(5432).await.expect("port");
-    let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+    let database = komainu_test_support::database().await;
+    let url = database.url().to_owned();
     let pool = connect(&PgStoreConfig::new(Secret::new(url.clone())))
         .await
         .expect("connect");
@@ -35,7 +28,7 @@ pub async fn start_db() -> TestDb {
     TestDb {
         pool,
         url,
-        _container: container,
+        _database: database,
     }
 }
 
@@ -202,6 +195,32 @@ pub fn run(config: &std::path::Path, args: &[&str], stdin: Option<&str>) -> Outp
 
 pub fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// The rest of the first line of `out` that starts with `<name>: `.
+///
+/// # Panics
+/// With `out` in the message when there is no such line.
+pub fn field(out: &str, name: &str) -> String {
+    out.lines()
+        .find_map(|l| l.strip_prefix(&format!("{name}: ")))
+        .unwrap_or_else(|| panic!("no {name} in {out}"))
+        .to_owned()
+}
+
+/// Adds `[proxy]` with `client_cert = true` and `[oauth]` with the trust anchors of
+/// `tls_client_auth` to a configuration file that has neither section.
+pub fn append_mtls(config: &std::path::Path) {
+    use komainu_jose::x509::test_util::{TestCa, TestCurve};
+    let ca = TestCa::iaca(TestCurve::P256, time::OffsetDateTime::now_utc());
+    let anchors = config.with_file_name("client-anchors.pem");
+    std::fs::write(&anchors, ca.certificate_pem()).expect("write anchors");
+    let mut body = std::fs::read_to_string(config).expect("read config");
+    body.push_str(&format!(
+        "\n[proxy]\ntrusted = [\"10.0.0.0/8\"]\nclient_cert = true\n\n[oauth]\ntls_client_auth_trust_anchors = \"{}\"\n",
+        anchors.display()
+    ));
+    std::fs::write(config, body).expect("write config");
 }
 
 /// Adds `[signing]`, `[credential_keys]` and a `[credential_issuer]` with the configuration

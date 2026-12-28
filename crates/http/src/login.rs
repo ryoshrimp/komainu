@@ -32,7 +32,6 @@ pub(crate) async fn login_get(
         state: &state,
         headers: &headers,
         request_id: &ctx.request_id,
-        redirect_status: StatusCode::FOUND,
     };
     let Some(request_id) = query
         .ok()
@@ -96,7 +95,6 @@ pub(crate) async fn login_post(
         state: &state,
         headers: &headers,
         request_id: &ctx.request_id,
-        redirect_status: StatusCode::SEE_OTHER,
     };
     let not_found = || screens.bad_request(NonRedirectableError::RequestNotFound);
     let Some(form) = Form::parse(&headers, &body) else {
@@ -139,7 +137,7 @@ pub(crate) async fn login_post(
                 logged_in.max_age.whole_seconds(),
                 state.config.cookie_secure(),
             );
-            with_cookie(redirect(screens.redirect_status, &location), cookie)
+            with_cookie(redirect(&location), cookie)
         }
         Err(LoginError::InvalidCredentials) => {
             count_login_attempt("invalid_credentials");
@@ -175,7 +173,6 @@ pub(crate) async fn logout(
         state: &state,
         headers: &headers,
         request_id: &ctx.request_id,
-        redirect_status: StatusCode::SEE_OTHER,
     };
     let screen = LoggedOutScreen {
         request: screens.request(),

@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Fixture, caps_of, config};
+use common::{Fixture, caps_of, config, mtls_config};
 use komainu_application::{ApplicationConfig, ResponseMode, ResponseType, ServerCapabilities};
 use komainu_domain::{CodeChallengeMethod, GrantType, TokenEndpointAuthMethod};
 
@@ -45,6 +45,7 @@ fn scopes_follow_configuration_order() {
 
 #[test]
 fn fixed_lists() {
+    use komainu_jose::Algorithm;
     let caps = caps_of(&config());
     assert_eq!(caps.response_types, [ResponseType::Code]);
     assert_eq!(caps.response_modes, [ResponseMode::Query]);
@@ -58,8 +59,20 @@ fn fixed_lists() {
         ]
     );
     assert_eq!(caps.code_challenge_methods, [CodeChallengeMethod::S256]);
+    assert_eq!(
+        caps.request_object_signing_algs,
+        [Algorithm::Rs256, Algorithm::Es256]
+    );
     assert_eq!(ResponseType::Code.as_str(), "code");
     assert_eq!(ResponseMode::Query.as_str(), "query");
+}
+
+#[test]
+fn require_signed_request_object_follows_the_configuration() {
+    assert!(!caps_of(&config()).require_signed_request_object);
+    assert!(
+        caps_of(&config().with_require_signed_request_object(true)).require_signed_request_object
+    );
 }
 
 #[test]
@@ -109,6 +122,10 @@ fn private_key_jwt_and_algs_are_advertised_unless_disabled() {
             .with_disabled_grant_types([GrantType::JwtBearer].into()),
     );
     assert!(plain.token_endpoint_auth_signing_algs.is_empty());
+    assert_eq!(
+        plain.request_object_signing_algs,
+        [Algorithm::Rs256, Algorithm::Es256]
+    );
     assert!(!plain.grant_types.contains(&GrantType::JwtBearer));
 }
 
@@ -152,4 +169,46 @@ fn authorization_details_types_are_the_ones_of_the_policy() {
     let policy = ConfiguredAuthorizationDetailsPolicy::new(vec![definition("c")]);
     let caps = ServerCapabilities::new(&cfg, &policy);
     assert_eq!(caps.authorization_details_types, ["c"]);
+}
+
+#[test]
+fn mutual_tls_methods_follow_certificates_and_anchors() {
+    use TokenEndpointAuthMethod::*;
+    let base = [ClientSecretBasic, ClientSecretPost, PrivateKeyJwt];
+    let with = |methods: &[TokenEndpointAuthMethod]| {
+        let mut all = base.to_vec();
+        all.extend_from_slice(methods);
+        all
+    };
+    // No client certificates: neither.
+    assert_eq!(caps_of(&config()).token_endpoint_auth_methods, with(&[]));
+    // Certificates without anchors: only self-signed.
+    let certs = config().with_client_certificates(true);
+    assert_eq!(
+        caps_of(&certs).token_endpoint_auth_methods,
+        with(&[SelfSignedTlsClientAuth])
+    );
+    // Certificates and anchors: both, before none.
+    let both = caps_of(&mtls_config().with_allow_public_clients(true));
+    assert_eq!(
+        both.token_endpoint_auth_methods,
+        with(&[TlsClientAuth, SelfSignedTlsClientAuth, None])
+    );
+    assert_eq!(
+        both.introspection_endpoint_auth_methods,
+        with(&[TlsClientAuth, SelfSignedTlsClientAuth])
+    );
+    // No algorithm is advertised for them.
+    assert_eq!(
+        both.token_endpoint_auth_signing_algs,
+        caps_of(&config()).token_endpoint_auth_signing_algs
+    );
+    // Disabling wins over the anchors.
+    let disabled_config = mtls_config().with_disabled_auth_methods([TlsClientAuth].into());
+    assert!(disabled_config.validate().is_ok());
+    let disabled = caps_of(&disabled_config);
+    assert_eq!(
+        disabled.token_endpoint_auth_methods,
+        with(&[SelfSignedTlsClientAuth])
+    );
 }

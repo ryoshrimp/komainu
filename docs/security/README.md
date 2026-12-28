@@ -16,17 +16,20 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | RFC 7800, Proof-of-Possession Key Semantics for JWTs | [rfc7800.md](rfc7800.md) | Resource server | — |
 | RFC 8252, OAuth 2.0 for Native Apps | [rfc8252.md](rfc8252.md) | Authorization server | — |
 | RFC 8414, Authorization Server Metadata | [rfc8414.md](rfc8414.md) | Authorization server | — |
+| RFC 8705, OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens | [rfc8705.md](rfc8705.md) | Authorization server | — |
 | RFC 8707, Resource Indicators | [rfc8707.md](rfc8707.md) | Authorization server | — |
 | RFC 8949, CBOR | [rfc8949.md](rfc8949.md) | Library (`komainu-cose`) | — |
 | RFC 9052 and RFC 9053, COSE | [rfc9052.md](rfc9052.md) | Library (`komainu-cose`) | — |
 | RFC 9068, JWT Profile for Access Tokens | [rfc9068.md](rfc9068.md) | Authorization server | — |
+| RFC 9101, JWT-Secured Authorization Request (JAR) | [rfc9101.md](rfc9101.md) | Authorization server | — |
 | RFC 9126, Pushed Authorization Requests | [rfc9126.md](rfc9126.md) | Authorization server | — |
 | RFC 9207, Issuer Identification | [rfc9207.md](rfc9207.md) | Authorization server | — |
 | RFC 9278, JWK Thumbprint URI | [rfc9278.md](rfc9278.md) | Library (`komainu-jose`) | — |
 | RFC 9396, Rich Authorization Requests | [rfc9396.md](rfc9396.md) | Authorization server | #171, #172 |
+| RFC 9421, HTTP Message Signatures (with RFC 9530 Content-Digest and FAPI 2.0 Http Signatures) | [rfc9421.md](rfc9421.md) | Resource server | — |
 | RFC 9449, DPoP | [rfc9449.md](rfc9449.md) | Authorization server and resource server | — |
-| RFC 9700, Security Best Current Practice | [rfc9700.md](rfc9700.md) | Authorization server | #2, #40 |
-| RFC 9701, JWT Response for Token Introspection | [rfc9701.md](rfc9701.md) | Authorization server | #67 |
+| RFC 9700, Security Best Current Practice | [rfc9700.md](rfc9700.md) | Authorization server | #2 |
+| RFC 9701, JWT Response for Token Introspection | [rfc9701.md](rfc9701.md) | Authorization server and resource server | #67 |
 | RFC 9728, Protected Resource Metadata | [rfc9728.md](rfc9728.md) | Resource server | — |
 | RFC 9901, SD-JWT | [rfc9901.md](rfc9901.md) | Issuer | — |
 | SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) | [sd-jwt-vc.md](sd-jwt-vc.md) | Issuer | — |
@@ -36,7 +39,10 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | MCP authorization (version 2026-07-28) | [mcp-authorization.md](mcp-authorization.md) | Authorization server and resource server | #104, #105, #127 |
 | Attestation-Based Client Authentication (draft-ietf-oauth-attestation-based-client-auth-12) and HAIP 1.0 §4.4.1 | [wallet-attestation.md](wallet-attestation.md) | Authorization server | #205, #206 |
 | OpenID for Verifiable Credential Issuance 1.0 | [oid4vci.md](oid4vci.md) | Credential issuer | #247, #248, #249 |
-| OpenID4VC High Assurance Interoperability Profile 1.0 (HAIP) | [haip.md](haip.md) | Credential issuer and authorization server | #40, #203 |
+| OpenID4VC High Assurance Interoperability Profile 1.0 (HAIP) | [haip.md](haip.md) | Credential issuer and authorization server | #203 |
+| JWT Secured Authorization Response Mode (JARM) | [jarm.md](jarm.md) | Authorization server | — |
+| FAPI 2.0 Security Profile | [fapi2-security-profile.md](fapi2-security-profile.md) | Authorization server | #137 |
+| FAPI 2.0 Message Signing | [fapi2-message-signing.md](fapi2-message-signing.md) | Authorization server (and §5.5.2 of the resource server) | #137 |
 | ISO/IEC 18013-5, mdoc (issuer side) | [iso18013-5.md](iso18013-5.md) | Issuer | — |
 
 Not covered: the JOSE specifications (RFC 7515 to RFC 7519) and the JWT BCP (RFC 8725), which
@@ -180,13 +186,40 @@ written like any checklist above, with these differences.
   draft the suite checks against, so it is not evidence that the versions match.
 - **Gaps.** One gap, one issue. The tracking issue of the profile is not the number of a `Gap`; the
   body of a new issue ends with `- トラッキング: #<tracking issue>`.
+- **FAPI 2.0 tables.** The FAPI 2.0 tables follow these rules in addition.
+  - *Numbers.* `Section` joins the section and the position of the item, in the form of the
+    conformance module names: `§5.3.2.1-8`, `§5.4.1-1.2`, and `§5.4.3-3` for step 3 of the example.
+    A note follows the items of its section (`§5.3.2.2 Note 3`; `§5.4.1 NOTE` in the Message
+    Signing table), and one without a keyword starts `Note (no keyword):`. An item with two
+    requirements is one row that states both. A condition goes first: `MUST (if DPoP is used): ...`.
+  - *Keywords.* `shall` is written `MUST`, `shall not` `MUST NOT`, `should` `SHOULD`, `may` `MAY`.
+  - *Per client.* komainu applies the profile to a client (`security_profile = "fapi2"`), not to
+    the server. A requirement that a client attribute or a server setting meets is `Met when
+    configured`, and `Notes` names them.
+  - *Limits.* When the default meets the specification but the operator can set a value that does
+    not (the lifetime of an authorization code or of a `request_uri`, the `iat` window of a DPoP
+    proof), the row is `Met when configured`. `Notes` says what to set, and that
+    `security_profile = "fapi2"` holds the value within the profile's range for that client.
+  - *Tests.* `Notes` names the tests, and they come before `The rest is tracked by`. A row that
+    refers to another checklist still names the tests that check its requirement, so that the reader
+    need not open the other one. Three kinds of row name no test: `Not applicable`, a row that points
+    to a whole table (§5 of Message Signing), and a row that is met because komainu does not have the
+    feature (§6.1 of Message Signing).
+  - *HAIP.* The rows that HAIP takes are set by `### HAIP` of the Security Profile table. It leaves
+    out the rows that HAIP replaces (client authentication, clause 1 of §5.4.1) and the rows about
+    OpenID Connect.
+  - *Message Signing.* A row for the authorization server that points to a JAR, JARM or RFC 9701
+    row looks only at the rows that it names, and does not copy the `Status` of the other rows of the
+    same section. (The §5.5.2 rows are for `komainu-resource-server` and do not follow this.)
 
 **Decisions.**
 
 - A gap is not fixed in the change that writes the table. It gets an issue, as in the
   [Decisions](#decisions) of the review below.
-- The table does not cover the whole of FAPI 2.0 Security Profile. The parts that HAIP takes from it
-  are rows that point to the checklists for PKCE, PAR, `iss`, DPoP and the others.
+- FAPI 2.0 Security Profile has its own table ([fapi2-security-profile.md](fapi2-security-profile.md)),
+  and the HAIP table refers to the rows of that table that HAIP takes. FAPI 2.0 Message Signing has
+  its own table too ([fapi2-message-signing.md](fapi2-message-signing.md)), and the FAPI sections of
+  `rfc9101.md`, `jarm.md` and `rfc9701.md` only link to it.
 - OpenID4VP, and the requirements of a Wallet and of a Verifier, are one row at the end.
 - komainu follows the newer drafts of SD-JWT VC and Token Status List, not the drafts that HAIP
   pins. The rows are judged against komainu's versions, and the differences are in `## Notes`.

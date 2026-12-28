@@ -37,15 +37,17 @@ Grants and endpoints:
   at once. A refresh token is always `active: false`. A resource server that sends `Accept: application/token-introspection+jwt`
   gets the answer as a signed JWT
   ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)), verifiable with `GET /jwks`. The
-  algorithm is the client's `introspection_signed_response_alg` (default `RS256`, so
-  `[signing].algorithms` must contain `RS256`, or register the client with
-  `--introspection-signed-response-alg ES256`; otherwise the request gets a `500`). The answer is
+  algorithm is the client's `introspection_signed_response_alg` (default `ES256`). Signing must
+  be on and `[signing].algorithms` must contain it; `komainu client create` and `client update`
+  refuse an introspection client whose algorithm is not enabled. The answer is
   encrypted (JWE) only for a client with `--introspection-encrypted-response-alg` and
   `--introspection-encrypted-response-enc`; see
   [An encrypted JWT answer](docs/getting-started.md#an-encrypted-jwt-answer). A resource server can
   call it with the `IntrospectionVerifier` of the `introspection` feature of the
   `komainu-resource-server` crate (see its
-  [documentation](crates/resource-server/src/introspection/mod.rs))
+  [documentation](crates/resource-server/src/introspection/mod.rs)). With the feature
+  `introspection-jwt` and `signed_response` it asks for the signed JWT answer and verifies it
+  (FAPI 2.0 Message Signing §5.5.2); it does not decrypt an encrypted answer
 - Resource indicators ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)): `resource` on
   `/authorize` and `/token`, which can be repeated. Each value must be in the client's
   `--access-token-audience` list, else `invalid_target`; the requested values are the audience
@@ -58,6 +60,31 @@ Grants and endpoints:
   (`oauth.require_pushed_authorization_requests`) or for one client
   (`--require-pushed-authorization-requests`). See the checklist
   [docs/security/rfc9126.md](docs/security/rfc9126.md).
+- Signed request objects ([RFC 9101](https://www.rfc-editor.org/rfc/rfc9101), JAR):
+  `POST /par` takes a Request Object in `request`, signed with `RS256` or `ES256` (`ES256` only
+  for a FAPI client) by a key of the client (`jwks` or `jwks_uri`). Only its claims are used. It
+  follows FAPI 2.0 Message Signing §5.3.1: `aud` is the issuer, and `nbf` and `exp` are required
+  (`nbf` at most 60 minutes in the past, `exp` at most 60 minutes after `nbf`). A bad one is
+  `400 invalid_request_object`. Requiring one for all clients (`oauth.require_signed_request_object`)
+  or for one client (`--require-signed-request-object`) makes `/par` and `/authorize` refuse a
+  request without it. `request` at `/authorize`, encrypted Request Objects and a fetched
+  `request_uri` are not supported. See the checklist
+  [docs/security/rfc9101.md](docs/security/rfc9101.md).
+- Signed authorization responses ([JARM](https://openid.net/specs/oauth-v2-jarm-final.html)):
+  `response_mode=jwt` or `query.jwt` returns the answer of `/authorize` as one `response`
+  parameter, a JWT with `iss`, `aud` (the `client_id`) and `exp` (5 minutes) and the parameters of
+  the response (`code` and `state`, or `error`, `error_description` and `state`) as claims. There
+  is no `iss` query parameter then (FAPI 2.0 Message Signing §5.4.1). It signs every redirect error
+  too. The algorithm is the client's `authorization_signed_response_alg`, set with
+  `--authorization-signed-response-alg` (`ES256` by default for `komainu client create`, and
+  `ES256` only for a FAPI client).
+  `--response-mode jwt` makes a client use it. It needs signing (`[signing]`), and registering a
+  client whose `response_modes` has `jwt` is refused when signing cannot use the algorithm. With
+  DCR and CIMD, an omitted `authorization_signed_response_alg` is `RS256` (`ES256` for `fapi2`), so
+  with the default `[signing]` (`["ES256"]`) a registration with `response_modes: ["jwt"]` must set
+  `ES256`. The metadata has `query.jwt` and `jwt` in `response_modes_supported` and
+  `authorization_signing_alg_values_supported`. Responses are not encrypted, and `fragment` and
+  `form_post` modes are not supported. See the checklist [docs/security/jarm.md](docs/security/jarm.md).
 - Rich Authorization Requests ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)):
   `authorization_details` on `/authorize` and `/token`. The server defines the types it supports
   (`[[authorization_details_types]]`), and each client may use only the types in its
@@ -83,8 +110,19 @@ Grants and endpoints:
   (`Confirmation`), the JWK Thumbprint types and the JWK Thumbprint URI, and
   `komainu-resource-server` reads `cnf` into `VerifiedToken::confirmation`. `BearerLayer` answers
   `401 invalid_token` to a token that has `cnf`, because it does not accept a sender-constrained
-  token as a Bearer token. The authorization server issues DPoP-bound tokens, and `BearerLayer`
-  accepts them in its DPoP mode (`BearerConfig::with_dpop`, feature `dpop`)
+  token as a Bearer token. The authorization server issues DPoP-bound tokens and certificate-bound
+  tokens (`x5t#S256`). `BearerLayer` accepts DPoP-bound tokens in its DPoP mode
+  (`BearerConfig::with_dpop`, feature `dpop`), and certificate-bound tokens when the `Client-Cert`
+  header of a trusted proxy holds the certificate (`BearerConfig::with_mtls`, feature `mtls`)
+- HTTP Message Signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421), with the
+  `Content-Digest` field of [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530), checklist
+  [docs/security/rfc9421.md](docs/security/rfc9421.md)) for a resource server, in the feature
+  `http-signatures` of `komainu-resource-server` (and of `komainu`, as `komainu::resource_server::http_signatures`): `HttpSignatureLayer` (inside `BearerLayer`)
+  verifies the signature of a request and signs the response, with `ecdsa-p256-sha256` only. The
+  profile of the FAPI 2.0 Http Signatures draft is `RequestPolicy::fapi2()` and
+  `ResponseSigner::fapi2`. A client's key comes from `StaticClientKeys` or from its `jwks_uri`
+  (`JwksUriClientKeys`), and the response key is published with the `jwks_uri` of the protected
+  resource metadata and `jwks_router`
 - Credential Issuer metadata and the Credential Endpoint ([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) §8, §12.2): the
   `komainu-vci` crate builds and checks the metadata (Credential configurations for `dc+sd-jwt`
   and `mso_mdoc`, their claims and display, `batch_size`); `komainu-vc-http` serves it with an axum `Router`.
@@ -148,6 +186,21 @@ Grants and endpoints:
   (RS256 or ES256) with its private key, and komainu verifies it with the public keys registered
   for the client, either as an inline JWK Set (`--jwks-file`) or as a `jwks_uri` that komainu
   fetches and caches (`--jwks-uri`). Used on `/token`, `/revoke` and `/introspect`
+- Client authentication with a TLS client certificate
+  ([RFC 8705](https://www.rfc-editor.org/rfc/rfc8705) §2): `tls_client_auth` (the certificate chain
+  is checked against the CAs in `oauth.tls_client_auth_trust_anchors`, and its subject DN or SAN
+  must match the one registered) and `self_signed_tls_client_auth` (the certificate must be one of
+  the `x5c` certificates in the client's `jwks` or `jwks_uri`). A reverse proxy that terminates TLS
+  forwards the certificate in the RFC 9440 `Client-Cert` header (`[proxy] client_cert`). See
+  [docs/security/rfc8705.md](docs/security/rfc8705.md)
+- Certificate-bound access tokens ([RFC 8705](https://www.rfc-editor.org/rfc/rfc8705) §3): a client
+  that uses mutual TLS, or has `tls_client_certificate_bound_access_tokens`
+  (`--tls-client-certificate-bound-access-tokens`), gets access tokens with `cnf` `x5t#S256`,
+  also in introspection responses. The refresh token of a public client is bound to the
+  certificate too. The metadata has `tls_client_certificate_bound_access_tokens`, and
+  `mtls_endpoint_aliases` when `[proxy] mtls_base_url` is set. `komainu-resource-server` (feature
+  `mtls`) checks the certificate at the resource server. See
+  [docs/security/rfc8705.md](docs/security/rfc8705.md)
 - Wallet Attestation client authentication
   ([draft-ietf-oauth-attestation-based-client-auth-12](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-attestation-based-client-auth-12),
   HAIP 1.0 §4.4.1): a wallet authenticates with an attestation signed by its wallet provider and a
@@ -159,8 +212,27 @@ Grants and endpoints:
   (HAIP, issuer side): a checklist of the requirements that concern a Credential Issuer and its
   authorization server, with the status of each. Issuing SD-JWT VC and mdoc from one authorization
   is met. Signed Credential Issuer Metadata is a gap (#203); the FAPI 2.0 Security Profile provisions
-  are partially met: the rest of FAPI 2.0 (#40) is not done yet. See
-  [docs/security/haip.md](docs/security/haip.md)
+  that HAIP takes are met. See
+  [docs/security/haip.md](docs/security/haip.md) and
+  [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md)
+- [FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html)
+  (authorization server): a checklist of the requirements of §5.3.2 and §5.4, with the status of each.
+  Most are met as shipped; the others are met by registering the client (DPoP-bound or
+  certificate-bound tokens, PAR, `private_key_jwt`, `tls_client_auth` or
+  `self_signed_tls_client_auth`) and by server settings (lifetimes, TLS). A client with
+  `security_profile = "fapi2"` (FAPI mode) gets the client-side constraints and the lifetimes at
+  once. See
+  [docs/security/fapi2-security-profile.md](docs/security/fapi2-security-profile.md), and
+  [docs/fapi2.md](docs/fapi2.md) for a guide that you can run
+- [FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html)
+  (authorization server): a checklist of the requirements for signed authorization requests (JAR,
+  §5.3.1), signed authorization responses (JARM, §5.4.1) and signed introspection responses
+  (RFC 9701, §5.5.1), with the status of each. It also covers §5.5.2, which a resource server
+  meets with `IntrospectionVerifier` and `signed_response`. Signed Request Objects and JARM responses are met by
+  registering the client (`--require-signed-request-object`, `--response-mode jwt`), not by
+  `security_profile = "fapi2"` alone. See
+  [docs/security/fapi2-message-signing.md](docs/security/fapi2-message-signing.md), and
+  [docs/fapi2.md](docs/fapi2.md) for a guide that you can run
 - JWT bearer authorization grant ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) §2.1,
   [RFC 7521](https://www.rfc-editor.org/rfc/rfc7521)): a client exchanges an assertion signed by a
   trusted external issuer (`komainu issuer`) for an access token. The assertion's `sub` is mapped
@@ -244,6 +316,8 @@ RFC 9700 (OAuth 2.0 Security Best Current Practice).
 
 To protect an MCP server with komainu as its authorization server, see [docs/mcp.md](docs/mcp.md).
 To issue Credentials with `komainu-server`, see [docs/credential-issuance.md](docs/credential-issuance.md).
+To try FAPI 2.0 from client registration to a protected API, see [docs/fapi2.md](docs/fapi2.md).
+To run the FAPI 2.0 conformance tests, see [docs/conformance/fapi2.md](docs/conformance/fapi2.md).
 
 Not supported (yet): OpenID Connect, the implicit
 and password grants, external identity providers, rate limiting of logins and of `POST /register` (do both in the reverse proxy), TLS termination (use a reverse proxy),
@@ -333,13 +407,21 @@ komainu client create --name NAME [--type confidential|public] [--auth-method M]
                       [--redirect-uri URI]... [--grant-type G]... [--scope "a b"]
                       [--default-scope "a"] [--skip-consent] [--introspection-allowed]
                       [--introspection-resource URI]...
+                      [--introspection-signed-response-alg ES256|RS256]
+                      [--response-mode query|query.jwt|jwt]...
+                      [--authorization-signed-response-alg ES256|RS256]
                       [--output text|json]
                       [--access-token-format opaque|jwt] [--access-token-audience URI]...
                       [--access-token-signing-alg RS256|ES256]
                       [--authorization-details-types "type1 type2"]
-                      [--dpop-bound-access-tokens true|false]
+                      [--dpop-bound-access-tokens true|false] [--security-profile fapi2]
+                      [--tls-client-certificate-bound-access-tokens true|false]
 komainu client create --name NAME --auth-method private_key_jwt --grant-type client_credentials
                       (--jwks-file PATH | --jwks-uri URL) [--scope "a b"]
+komainu client create --name NAME --auth-method tls_client_auth --grant-type client_credentials
+                      (--tls-client-auth-subject-dn DN | --tls-client-auth-san-dns NAME |
+                       --tls-client-auth-san-uri URI | --tls-client-auth-san-ip IP |
+                       --tls-client-auth-san-email EMAIL)
 komainu client create --name NAME --auth-method client_secret_basic --grant-type client_credentials
                       --introspection-allowed --introspection-resource URI (--jwks-file PATH | --jwks-uri URL)
                       --introspection-encrypted-response-alg ALG --introspection-encrypted-response-enc ENC
@@ -596,7 +678,7 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 | `komainu-adapter-postgres` | PostgreSQL implementation of the ports, with migrations |
 | `komainu-adapter-std` | clock, CSPRNG and Argon2 password hasher |
 | `komainu-adapter-reqwest` | `ReqwestJwksFetcher`, `ReqwestMetadataDocumentFetcher` and `ReqwestStatusListFetcher`, which fetch client `jwks_uri`, client ID metadata documents and Status List Tokens, and `StatusListAttestationCheck`, the `AttestationStatusCheck` that checks the `status` of an attestation against a Status List Token |
-| `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token; `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process |
+| `komainu-resource-server` | RFC 6750 helper for resource servers: token extraction, `WWW-Authenticate` challenges, an axum layer that does not accept a token with a `cnf` claim as a Bearer token (`mtls` feature: it accepts a certificate-bound token when the `Client-Cert` header of a trusted proxy matches); `jwt` feature: `JwtVerifier`, a `TokenVerifier` that checks RFC 9068 JWT access tokens locally, for a resource server in another process; `introspection` feature: `IntrospectionVerifier`, a `TokenVerifier` that asks the authorization server's RFC 7662 introspection endpoint about every token, for a resource server in another process (`introspection-jwt` feature: it can ask for a signed RFC 9701 JWT answer and verify it) |
 | `komainu-vci` | Credential Issuer metadata (OpenID4VCI 1.0 §12.2): configurations for `dc+sd-jwt` and `mso_mdoc`, a checking builder for the metadata served at `/.well-known/openid-credential-issuer`; JWT VC Issuer Metadata (`/.well-known/jwt-vc-issuer`); the Credential Endpoint (immediate issuance of `dc+sd-jwt`, and `mso_mdoc` with the feature `mdoc`), the Credential Offer endpoint and store; with `qr`, `qr_svg`; with the feature `status-list`, a Status List entry and `status` claim for every Credential; depends only on `komainu-jose` and `komainu-sd-jwt` (plus `komainu-mdoc` and `komainu-cose` with the feature `mdoc`, and `komainu-status-list` with the feature `status-list`); no HTTP framework |
 | `komainu-vc-postgres` | PostgreSQL stores (sqlx) with migrations for `komainu-vci` (`PostgresIssuanceStore`, `PostgresCredentialOfferStore`, feature `vci`) and `komainu-status-list` (`PostgresStatusListStore`, feature `status-list`) |
 | `komainu-vc-http` | axum `Router`s for `komainu-vci` (Credential Issuer metadata, JWT VC Issuer Metadata, Nonce Endpoint, Credential, Deferred Credential and Notification Endpoints behind a `BearerLayer`, Credential Offer) and, with the feature `status-list`, for `komainu-status-list` (Status List Tokens and the Aggregation) |
@@ -614,7 +696,13 @@ The `komainu-testkit` crate has in-memory adapters and a conformance suite
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --features pg-tests -- -D warnings
 cargo test --workspace
-cargo test --workspace --features pg-tests   # needs Docker (PostgreSQL via testcontainers)
+cargo test --workspace --features pg-tests   # needs Docker (a shared PostgreSQL container)
+```
+
+The database tests share one PostgreSQL container (`komainu-test-postgres-16-v1`, started by the private `komainu-test-support` crate) and create an empty database per test. The container is left running after the tests so that later runs reuse it. Remove it when you no longer need it:
+
+```sh
+docker rm -f -v komainu-test-postgres-16-v1
 ```
 
 If you have [cargo-nextest](https://nexte.st) installed, `cargo nextest run --workspace` runs the same tests faster; nextest skips doctests, so also run `cargo test --doc --workspace`.

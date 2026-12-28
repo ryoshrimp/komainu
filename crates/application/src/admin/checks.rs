@@ -3,12 +3,15 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AuthorizationDetailType, ClientKeys, ClientType, GrantType, JweSettings, JwksDocument,
-    ScopeSet, TokenEndpointAuthMethod,
+    AccessTokenFormat, AuthorizationDetailType, ClientKeys, ClientType, DomainError, GrantType,
+    JweSettings, JwksDocument, ResponseMode, ScopeSet, SecurityProfile, SigningAlgorithm,
+    TlsClientAuthSubject, TokenEndpointAuthMethod,
 };
 use komainu_jose::JwkSet;
+use komainu_jose::x509::DistinguishedName;
 
 use super::AdminError;
+use crate::config::ApplicationConfig;
 use crate::deps::Dependencies;
 use crate::encryption::select_key;
 
@@ -52,6 +55,17 @@ pub(crate) fn check_enabled(
     {
         return Err(AdminError::AuthMethodDisabled(method.clone()));
     }
+    if let Some(method) = auth_method
+        && !match method {
+            TokenEndpointAuthMethod::TlsClientAuth => config.tls_client_auth_available(),
+            TokenEndpointAuthMethod::SelfSignedTlsClientAuth => {
+                config.self_signed_tls_client_auth_available()
+            }
+            _ => true,
+        }
+    {
+        return Err(AdminError::AuthMethodDisabled(method.clone()));
+    }
     if let Some(grant) = grant_types
         .into_iter()
         .flatten()
@@ -60,6 +74,38 @@ pub(crate) fn check_enabled(
         return Err(AdminError::GrantTypeDisabled(grant.clone()));
     }
     Ok(())
+}
+
+/// A client that declares a signed response (`response_modes` names `jwt` or `query.jwt`)
+/// needs `alg` enabled by `config.signing`. Others are not checked.
+pub(crate) fn check_authorization_response_signing(
+    config: &ApplicationConfig,
+    response_modes: Option<&[ResponseMode]>,
+    alg: SigningAlgorithm,
+) -> Result<(), AdminError> {
+    if !response_modes.is_some_and(|modes| modes.iter().any(ResponseMode::is_jwt)) {
+        return Ok(());
+    }
+    match &config.signing {
+        Some(signing) if signing.algorithms().contains(&alg) => Ok(()),
+        _ => Err(AdminError::AuthorizationResponseAlgorithmNotEnabled(alg)),
+    }
+}
+
+/// A `fapi2` client with jwt-format access tokens needs `ES256` enabled by `config.signing`.
+pub(crate) fn check_profile_signing(
+    config: &ApplicationConfig,
+    profile: Option<SecurityProfile>,
+    format: AccessTokenFormat,
+) -> Result<(), AdminError> {
+    if profile.is_none() || format != AccessTokenFormat::Jwt {
+        return Ok(());
+    }
+    let alg = SecurityProfile::FAPI2_SIGNING_ALG;
+    match &config.signing {
+        Some(signing) if signing.algorithms().contains(&alg) => Ok(()),
+        _ => Err(AdminError::AccessTokenAlgorithmNotEnabled(alg)),
+    }
 }
 
 /// Every scope must be defined in `ApplicationConfig::scopes`.
@@ -112,7 +158,10 @@ pub(crate) fn check_keys(
     if let Some(ClientKeys::Jwks(doc)) = keys {
         let signs = matches!(
             auth_method,
-            TokenEndpointAuthMethod::PrivateKeyJwt | TokenEndpointAuthMethod::Extension(_)
+            TokenEndpointAuthMethod::PrivateKeyJwt
+                | TokenEndpointAuthMethod::TlsClientAuth
+                | TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+                | TokenEndpointAuthMethod::Extension(_)
         );
         if signs || introspection_encryption.is_none() {
             check_jwks(doc)?;
@@ -121,6 +170,41 @@ pub(crate) fn check_keys(
             select_key(doc.as_str(), settings.alg)
                 .map_err(|e| AdminError::InvalidJwks(e.to_string()))?;
         }
+        if *auth_method == TokenEndpointAuthMethod::SelfSignedTlsClientAuth {
+            let set = JwkSet::from_json(doc.as_str())
+                .map_err(|e| AdminError::InvalidJwks(e.to_string()))?;
+            if set.certificates().is_empty() {
+                return Err(AdminError::InvalidJwks(
+                    "self_signed_tls_client_auth needs a key with x5c".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `tls_client_certificate_bound_access_tokens` needs `client_certificates` (RFC 8705 §3).
+pub(crate) fn check_certificate_bound(
+    config: &ApplicationConfig,
+    value: bool,
+) -> Result<(), AdminError> {
+    if value && !config.client_certificates {
+        return Err(AdminError::ClientCertificatesDisabled);
+    }
+    Ok(())
+}
+
+/// A `tls_client_auth_subject_dn` must be an RFC 4514 name.
+pub(crate) fn check_tls_client_auth_subject(
+    subject: Option<&TlsClientAuthSubject>,
+) -> Result<(), AdminError> {
+    if let Some(TlsClientAuthSubject::SubjectDn(dn)) = subject
+        && DistinguishedName::parse(dn).is_err()
+    {
+        return Err(AdminError::Invalid(DomainError::InvalidValue {
+            field: "tls_client_auth_subject_dn",
+            reason: "not an RFC 4514 name",
+        }));
     }
     Ok(())
 }

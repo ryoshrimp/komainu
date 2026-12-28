@@ -221,3 +221,159 @@ fn duration_settings_are_limited_to_100_years() {
         load_text(&ok).unwrap_or_else(|e| panic!("{name} = {value}: {e}"));
     }
 }
+
+fn with_proxy(trusted: &str, header: &str) -> String {
+    EXAMPLE
+        .replace("trusted = []", &format!("trusted = {trusted}"))
+        .replace(
+            "client_ip_header = \"x-forwarded-for\"",
+            &format!("client_ip_header = \"{header}\""),
+        )
+}
+
+#[test]
+fn proxy_defaults_apply_without_the_section() {
+    let file = EXAMPLE
+        .lines()
+        .filter(|l| {
+            !l.starts_with("[proxy]")
+                && !l.starts_with("trusted =")
+                && !l.starts_with("client_ip_header =")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let config = load_text(&file).expect("valid");
+    assert!(config.proxy.trusted.is_empty());
+    assert_eq!(
+        config.proxy.client_ip_header,
+        ClientIpHeaderSetting::XForwardedFor
+    );
+}
+
+#[test]
+fn proxy_settings_are_read() {
+    let file = with_proxy(
+        r#"["10.0.0.0/8", "2001:db8::/32", "192.0.2.1"]"#,
+        "forwarded",
+    );
+    let config = load_text(&file).expect("valid");
+    assert_eq!(config.proxy.trusted.len(), 3);
+    assert_eq!(
+        config.proxy.client_ip_header,
+        ClientIpHeaderSetting::Forwarded
+    );
+}
+
+#[test]
+fn bad_proxy_entries_are_rejected() {
+    let error = load_text(&with_proxy(r#"["10.0.0.0/33"]"#, "x-forwarded-for"))
+        .expect_err("/33 is rejected")
+        .to_string();
+    assert!(error.contains("proxy.trusted"), "{error}");
+    let error = load_text(&with_proxy(r#"["10.0.0.1/8"]"#, "x-forwarded-for"))
+        .expect_err("host bits are rejected")
+        .to_string();
+    assert!(error.contains("proxy.trusted"), "{error}");
+    assert!(error.contains("10.0.0.0/8"), "{error}");
+}
+
+#[test]
+fn unknown_client_ip_header_is_rejected() {
+    let error = load_text(&with_proxy("[]", "x-real-ip"))
+        .expect_err("x-real-ip is rejected")
+        .to_string();
+    assert!(error.contains("client_ip_header"), "{error}");
+}
+
+#[test]
+fn proxy_trusted_comes_from_the_environment() {
+    Jail::expect_with(|jail| {
+        jail.create_file("komainu.toml", EXAMPLE)?;
+        jail.set_env("KOMAINU_PROXY__TRUSTED", r#"["10.0.0.0/8"]"#);
+        let config = load_validated(jail).expect("valid");
+        assert_eq!(config.proxy.trusted, ["10.0.0.0/8"]);
+        Ok(())
+    });
+}
+
+#[test]
+fn trusting_every_address_is_allowed() {
+    load_text(&with_proxy(r#"["0.0.0.0/0"]"#, "x-forwarded-for")).expect("only a warning");
+}
+
+#[test]
+fn client_cert_is_off_by_default_and_needs_a_bounded_proxy_list() {
+    let file = EXAMPLE
+        .lines()
+        .filter(|l| !l.starts_with("client_cert ="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let config = load_text(&file).expect("valid");
+    assert!(!config.proxy.client_cert);
+    let with_cert = |trusted: &str| {
+        with_proxy(trusted, "x-forwarded-for").replace("client_cert = false", "client_cert = true")
+    };
+    let config = load_text(&with_cert(r#"["10.0.0.0/8"]"#)).expect("valid");
+    assert!(config.proxy.client_cert);
+    for trusted in ["[]", r#"["0.0.0.0/0"]"#] {
+        let error = load_text(&with_cert(trusted))
+            .expect_err("rejected")
+            .to_string();
+        assert!(error.contains("proxy.client_cert"), "{trusted}: {error}");
+    }
+}
+
+/// The example with `client_cert` set to `cert` and `mtls_base_url` set to `url`.
+fn with_mtls_base_url(cert: bool, url: &str) -> String {
+    with_proxy(r#"["10.0.0.0/8"]"#, "x-forwarded-for").replace(
+        "client_cert = false",
+        &format!("client_cert = {cert}\nmtls_base_url = \"{url}\""),
+    )
+}
+
+#[test]
+fn mtls_base_url_is_empty_by_default_and_normalized() {
+    let config = load_text(EXAMPLE).expect("valid");
+    assert_eq!(config.proxy.mtls_base_url, "");
+    let config =
+        load_text(&with_mtls_base_url(true, "https://mtls.auth.example.com/")).expect("valid");
+    assert_eq!(config.proxy.mtls_base_url, "https://mtls.auth.example.com");
+    // An empty value is "none", also with `client_cert` off.
+    let config = load_text(&with_mtls_base_url(false, "")).expect("valid");
+    assert_eq!(config.proxy.mtls_base_url, "");
+}
+
+#[test]
+fn mtls_base_url_errors_name_the_key() {
+    let error = load_text(&with_mtls_base_url(false, "https://mtls.auth.example.com"))
+        .expect_err("needs client_cert")
+        .to_string();
+    assert!(
+        error.contains("proxy.mtls_base_url requires proxy.client_cert"),
+        "{error}"
+    );
+    for (url, reason) in [
+        ("mtls", "proxy.mtls_base_url is not an absolute URL: "),
+        (
+            "http://mtls.example.com",
+            "proxy.mtls_base_url must use https",
+        ),
+        (
+            "ftp://mtls.example.com",
+            "proxy.mtls_base_url has an unsupported scheme: ftp",
+        ),
+        (
+            "https://mtls.example.com?a=1",
+            "proxy.mtls_base_url must not have a query or a fragment",
+        ),
+        (
+            "https://auth.example.com/",
+            "proxy.mtls_base_url must differ from public_base_url",
+        ),
+    ] {
+        let error = load_text(&with_mtls_base_url(true, url))
+            .expect_err(url)
+            .to_string();
+        assert!(error.contains(reason), "{url}: {error}");
+    }
+}

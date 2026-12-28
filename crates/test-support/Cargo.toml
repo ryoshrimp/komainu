@@ -1,0 +1,17 @@
+[package]
+name = "komainu-test-support"
+description = "Shared PostgreSQL for komainu's database tests (not published)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+sqlx.workspace = true
+testcontainers.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+uuid = { workspace = true, features = ["v4"] }
+
+[lints]
+workspace = true

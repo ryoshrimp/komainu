@@ -1,15 +1,15 @@
 # conformance の設計
 
-- 最終更新: 2026-12-08
-- 関連仕様: [OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)、[OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html)、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) 5.3.2.2 Note 3、ISO/IEC 18013-5（Table 20、Table B.10、Annex B）、[draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21) §5.2、OpenID Foundation conformance suite（`oid4vci-1_0-issuer-haip-test-plan`）
-- 関連 crate: `komainu-server`（テストの対象）。`crates/` のコードは持たない。環境は `conformance/vci/` にある
+- 最終更新: 2026-12-20
+- 関連仕様: [OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)、[OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html)、[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) 5.3.2.2 Note 3、[FAPI 2.0 Message Signing](https://openid.net/specs/fapi-message-signing-2_0-final.html)、ISO/IEC 18013-5（Table 20、Table B.10、Annex B）、[draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-status-list-21) §5.2、OpenID Foundation conformance suite（`oid4vci-1_0-issuer-haip-test-plan`、`fapi2-security-profile-final-test-plan`、`fapi2-message-signing-final-test-plan`）
+- 関連 crate: `komainu-server`（テストの対象）。`crates/` のコードは持たない。環境は `conformance/vci/` と `conformance/fapi2/`、共通の部品は `conformance/common/` にある
 - 関連する設計書: [credential-issuer のサーバーへの組み込み](../credential-issuer/server.md)、[credential-issuer の発行時刻](../credential-issuer/issuance-time.md)、[credential-issuer の暗号化](../credential-issuer/encryption.md)、[clients の Wallet Attestation](../clients/wallet-attestation.md)、[core の PAR](../core/par.md)、[core §4.4 同意](../core/README.md#44-同意)、[credential-formats の Token Status List](../credential-formats/status-list.md)、[credential-formats の発行者の鍵と証明書](../credential-formats/issuer-keys.md)、チェックリスト [HAIP](../../security/haip.md)
 
 ## 1. 概要
 
-`conformance` は、komainu-server を OpenID Foundation の適合テストスイート（以下スイート）に向けて走らせる環境の設計を扱う。スイートがウォレット役になり、komainu-server が Credential Issuer と認可サーバーを兼ねる。HAIP の発行者プラン（`oid4vci-1_0-issuer-haip-test-plan`）を、SD-JWT VC と mdoc の 2 形式、wallet_initiated と issuer_initiated の 2 つの流れの 4 プランで、手元と GitHub Actions で走らせる。
+`conformance` は、komainu-server を OpenID Foundation の適合テストスイート（以下スイート）に向けて走らせる環境の設計を扱う。スイートがウォレット役になり、komainu-server が Credential Issuer と認可サーバーを兼ねる。環境は 2 つある。OpenID4VCI の環境（`conformance/vci/`）は、HAIP の発行者プラン（`oid4vci-1_0-issuer-haip-test-plan`）を、SD-JWT VC と mdoc の 2 形式、wallet_initiated と issuer_initiated の 2 つの流れの 4 プランで走らせる。FAPI 2.0 の環境（`conformance/fapi2/`）は、スイートが FAPI クライアント役になり、`komainu-resource-server` の example をリソースサーバーにして、FAPI 2.0 Security Profile のプラン（`fapi2-security-profile-final-test-plan`）を認証方式と送信者制約の 4 つの組み合わせで、Message Signing のプラン（`fapi2-message-signing-final-test-plan`）を 1 つ、合わせて 5 つ走らせる（→ [FAPI 2.0 の環境](fapi2.md)）。どちらも手元と GitHub Actions で走らせる。
 
-コードは `crates/` にはなく、`conformance/vci/`（docker compose、設定、テスト用 PKI、実行スクリプト）、`.github/workflows/conformance-vci.yml`、英語の手順書 `docs/conformance/oid4vci.md` にある。手順（走らせ方、結果の見方、公開スイートでの手作業、既知の失敗）はこの 2 つの英語の文書が正で、この設計書は写さない（→ [手順書](../../conformance/oid4vci.md)、[conformance/vci/README.md](../../../conformance/vci/README.md)）。この設計書には、環境をそう作った理由と、結果をどう扱うかの判断を書く。
+コードは `crates/` にはなく、`conformance/vci/`（docker compose、設定、テスト用 PKI、実行スクリプト）、`.github/workflows/conformance-vci.yml`、英語の手順書 `docs/conformance/oid4vci.md` にある。FAPI 2.0 の環境は `conformance/fapi2/`、`.github/workflows/conformance-fapi2.yml`、英語の手順書 `docs/conformance/fapi2.md` にあり、2 つの環境が使う共通の部品（スイートの版の固定、runtime イメージ、`render.py`、`jwk.py`、`conditions.py`）は `conformance/common/` にある。手順（走らせ方、結果の見方、公開スイートでの手作業、既知の失敗）は英語の手順書が正で、この設計書は写さない（→ [vci の手順書](../../conformance/oid4vci.md)、[conformance/vci/README.md](../../../conformance/vci/README.md)、[fapi2 の手順書](../../conformance/fapi2.md)、[conformance/fapi2/README.md](../../../conformance/fapi2/README.md)）。この設計書には、環境をそう作った理由と、結果をどう扱うかの判断を書く。
 
 利用者は komainu のメンテナーである。回帰を見つけるために定期的に走らせ、テスト環境が原因の失敗と想定どおりのスキップを除いて、残る失敗が komainu の問題だけになるようにする。
 
@@ -23,19 +23,23 @@
 - 想定する失敗・警告とスキップを 2 つの JSON ファイルで `run-test-plan.py` に渡し、想定外の結果だけを失敗にする
 - ブラウザ操作で通らない 5 モジュールのブラウザ設定を、モジュールごとに差し替える
 - 手動と週 1 回の定期実行のワークフロー。必須チェックには入れない
+- FAPI 2.0 の環境（`conformance/fapi2/`）と、その決定（→ [fapi2.md](fapi2.md)）。スイートの版などの共通部品は `conformance/common/` に置き、vci と共有する
 
 ### やらないこと
 
 - 非 HAIP の発行者プラン（`oid4vci-1_0-issuer-test-plan`、alpha）の実行（#241）
-- OpenID Foundation への認定の申請（#242）。手元の実行のブラウザ操作は認定には使えず、公開スイートで手作業の手順が要る（→ [4.5](#45-ブラウザ操作で通らない-5-モジュール)）
+- OpenID Foundation への認定の申請。HAIP の発行者プランは #242、FAPI 2.0 は未定である（#318）。手元の実行のブラウザ操作は認定には使えず、公開スイートで手作業の手順が要る（→ [4.5](#45-ブラウザ操作で通らない-5-モジュール)）
 - komainu 自身が CRL を作ったり配ったりすること。CRL の署名者は発行用 CA（IACA 相当）で、komainu はその秘密鍵を持たない
 - 失効した Document Signer 証明書を CRL に載せる否定系のテスト。発行用 CA の葉は失効を載せないので、CRL は常に空である
 - TLS 用とウォレット用の CA の CRL 配布点の配信。スイートはこれらの CRL を取りに行かない。配布点は `http://example.com/komainu-conformance.crl` のままにしている
 - 適合テストのための komainu 本体の設定や振る舞いの変更。発行時刻の決め方（→ [credential-issuer の発行時刻](../credential-issuer/issuance-time.md#サーバーの設定)）
 - サーバーの CLI での Pre-Authorized Code の Offer の作成（HAIP が authorization_code に固定しているため。→ [credential-issuer のサーバーで対応しないもの](../credential-issuer/server.md#サーバーで対応しないもの)）。Credential 構成のデータベース管理（同じ節）
 - HAIP の準拠表（→ チェックリスト [HAIP](../../security/haip.md)）
+- FAPI 2.0 の環境で走らせないバリアントと、その理由（→ [fapi2.md](fapi2.md#やらないこと)）
 
 ## 3. 構成
+
+この節と §4 の記述は、断りがなければ vci の環境のものである。FAPI 2.0 の環境は、スイートが FAPI クライアント役になり、compose に `resource` サービス（example `fapi_resource_server`）を足し、Caddy が `/resource*` をそのサービスに、それ以外を komainu に振り分ける（→ [fapi2.md](fapi2.md)）。
 
 ```mermaid
 graph LR
@@ -55,7 +59,7 @@ graph LR
 
 スイートは `localhost.emobix.co.uk`、komainu は `komainu.test`（`public_base_url`）の名前で、どちらも compose のネットワークの中だけで引ける。ホストにポートを公開しないのは、ホストの 8443 を他のプロセスが使っていても動くようにするため。
 
-`conformance/vci/` に、入口の `run.sh`、compose と Caddy の構成、適合テスト用の komainu の設定、テストユーザーのクレーム、スイートの設定 JSON のひな形（共通のブラウザ設定とモジュールごとの `override`）、補助スクリプトとテスト用 PKI の `lib/`、想定する結果の 2 つの JSON、スイートのバージョンを固定する `versions.env` がある。ファイルごとの役割と使い方は [conformance/vci/README.md](../../../conformance/vci/README.md) と[手順書](../../conformance/oid4vci.md)が正である。
+`conformance/vci/` に、入口の `run.sh`、compose と Caddy の構成、適合テスト用の komainu の設定、テストユーザーのクレーム、スイートの設定 JSON のひな形（共通のブラウザ設定とモジュールごとの `override`）、補助スクリプトとテスト用 PKI の `lib/`、想定する結果の 2 つの JSON がある。スイートのバージョンを固定する `versions.env`、runtime イメージの `Dockerfile.runtime`、`render.py`、`jwk.py`、`conditions.py` は `conformance/common/` にある。ファイルごとの役割と使い方は [conformance/vci/README.md](../../../conformance/vci/README.md) と[手順書](../../conformance/oid4vci.md)が正である。
 
 実行の順は次のとおりである。
 
@@ -184,6 +188,20 @@ graph LR
 - 却下した案: 共通の設定に「エラーページを取り込む」任意のタスクを足す。
 - 出どころ: #197、PR #207
 
+### 共通部品を `conformance/common/` に切り出す
+
+- 決めたこと: スイートの版（`versions.env`）、runtime イメージ（`Dockerfile.runtime`）、`render.py`、`jwk.py`、`conditions.py` を `conformance/common/` に移し、vci と fapi2 の両方が参照する。
+- 理由: スイートの版を 1 か所で固定できる。スクリプトが二重にならない。
+- 却下した案: fapi2 に複製する（版とスクリプトが二重になる）。fapi2 から `conformance/vci/` を直接参照する（fapi2 が vci に依存する）。
+- 出どころ: #40
+
+### リソースサーバーは Introspection の example
+
+- 決めたこと: FAPI 2.0 の環境のリソースサーバーは、`komainu-resource-server` の example `fapi_resource_server`（`IntrospectionVerifier`。DPoP 必須。`RS_TRUSTED_PROXIES` があれば DPoP か証明書）にする。
+- 理由: 毎回 komainu に問い合わせるので、認可コードの再利用による取り消しが次の要求に反映される。本体を変えずに済む（→ [fapi2.md](fapi2.md)）。
+- 却下した案: `JwtVerifier`（取り消しが `exp` まで反映されず、モジュールが `WARNING` になる）。komainu 本体に検証用のエンドポイントを足す（範囲が広い）。
+- 出どころ: #40
+
 ### komainu 自身は CRL を作らない
 
 - 決めたこと: テスト環境が CRL を作って配り、komainu は CRL を扱わない。
@@ -197,3 +215,10 @@ graph LR
 | 署名付き Credential Issuer Metadata（`signed_metadata`）に対応し、想定するスキップ（`oid4vci-1_0-issuer-metadata-test-signed`）をなくす | #203 |
 | 非 HAIP の発行者プラン（`oid4vci-1_0-issuer-test-plan`、alpha）を走らせるかを決める | #241 |
 | 公開スイートで HAIP 発行者プランの認定を受けるかを決める | #242 |
+| 公開スイートで FAPI 2.0 の認定を受けるかを決める（[fapi2.md](fapi2.md#やらないこと)） | #318 |
+| 適合テストで `authorization_request_type=rar` のバリアントを走らせるかを決める（[fapi2.md](fapi2.md#やらないこと)） | #319 |
+| OAuth 2.0 Grant Management に対応するかを決め、`grant_management=enabled` を走らせるかを決める（[fapi2.md](fapi2.md#やらないこと)） | #320 |
+| 適合テストで `fapi_client_credentials_grant` のバリアントを走らせるかを決める（[fapi2.md](fapi2.md#やらないこと)） | #321 |
+| 適合テストで中間 CA と `Client-Cert-Chain` を使う構成を確かめるかを決める（[fapi2.md](fapi2.md#やらないこと)） | #322 |
+| FAPI 2.0 の PS256 と EdDSA の署名に対応するかを決める。対応すると、PS256 のときだけ走る 2 つのモジュールが走る（[fapi2.md](fapi2.md#やらないこと)） | #302 |
+| 適合テストの環境で example `fapi_resource_server` の HTTP メッセージ署名を有効にし、スイートで確かめるかを決める（[fapi2.md](fapi2.md#やらないこと)） | #315 |

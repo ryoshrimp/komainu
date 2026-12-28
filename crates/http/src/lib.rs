@@ -8,6 +8,7 @@ mod authorize;
 mod bearer;
 mod challenge;
 mod client_auth;
+mod client_cert;
 mod consent;
 mod cookies;
 mod cors;
@@ -22,6 +23,7 @@ mod metrics;
 mod middleware;
 mod oauth_error;
 mod par;
+mod proxy;
 mod registration;
 mod revoke;
 mod screens;
@@ -35,8 +37,12 @@ use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
 
 pub use bearer::TokenServiceVerifier;
+pub use client_cert::strip_client_certificate_headers;
 pub use csp::{ContentSecurityPolicy, CspError};
-pub use metadata::{AuthorizationServerMetadata, MetadataConfig, MetadataConfigError};
+pub use metadata::{
+    AuthorizationServerMetadata, MetadataConfig, MetadataConfigError, MtlsEndpointAliases,
+};
+pub use proxy::{ClientIpHeader, TrustedProxies, TrustedProxiesError};
 pub use screens::{
     ConsentScreen, DefaultScreens, ErrorKind, ErrorRedirectScreen, ErrorScreen, FormTarget,
     LoggedOutScreen, LoginErrorKind, LoginScreen, RenderError, ScreenRenderer, ScreenRequest,
@@ -52,6 +58,8 @@ pub use url::Url;
 pub fn router(state: AppState) -> Router {
     let max_body_bytes = state.config.max_body_bytes();
     let config = state.config.clone();
+    let client_ip_config = config.clone();
+    let client_certificate_config = config.clone();
     // The form endpoints share the small body limit. Registration takes JSON of up to 64 KiB
     // and reads its own body, so that it can answer 413 with the RFC 7591 error body.
     let forms = Router::new()
@@ -98,5 +106,13 @@ pub fn router(state: AppState) -> Router {
                 .make_span_with(middleware::make_span)
                 .on_response(middleware::on_response),
         )
+        .layer(axum::middleware::from_fn_with_state(
+            client_certificate_config,
+            middleware::client_certificate,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            client_ip_config,
+            middleware::client_ip,
+        ))
         .layer(axum::middleware::from_fn(middleware::request_id))
 }

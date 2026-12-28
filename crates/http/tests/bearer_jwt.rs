@@ -103,9 +103,9 @@ async fn komainu_jwt_is_accepted_and_revocation_does_not_reach_it() {
 
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
-    input.access_token_format = AccessTokenFormat::Jwt;
-    input.access_token_audiences = vec![ResourceUri::try_new(RESOURCE).unwrap()];
-    input.access_token_signing_alg = SigningAlgorithm::Rs256;
+    input.access_token.format = AccessTokenFormat::Jwt;
+    input.access_token.audiences = vec![ResourceUri::try_new(RESOURCE).unwrap()];
+    input.access_token.signing_alg = SigningAlgorithm::Rs256;
     let client = h.register(input).await;
     let auth = format!(
         "Basic {}",

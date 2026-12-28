@@ -27,6 +27,7 @@ async fn concurrent_rotate_due_creates_each_key_once() {
     let ctx = RequestContext {
         request_id: "req-1".to_owned(),
         client_ip: None,
+        client_certificate: None,
     };
     let (ra, rb) = tokio::join!(a.rotate_due(&ctx), b.rotate_due(&ctx));
     let created = ra.unwrap().created.len() + rb.unwrap().created.len();
@@ -67,6 +68,7 @@ async fn concurrent_rotate_now_keeps_the_schedule_valid() {
     let ctx = RequestContext {
         request_id: "req-1".to_owned(),
         client_ip: None,
+        client_certificate: None,
     };
     a.rotate_due(&ctx).await.unwrap();
 

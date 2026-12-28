@@ -12,8 +12,9 @@ use komainu_application::{
     ScopeDefinition, TokenRequest, TokenResponse, TokenService,
 };
 use komainu_domain::{
-    AccessTokenFormat, AuthorizationRequestId, Client, ClientId, ClientName, ClientType,
-    DynamicRegistration, GrantType, NewClient, NewPassword, OpaqueToken, RedirectUri,
+    AccessTokenFormat, AccessTokenSettings, AccessTokenUpdate, AuthorizationRequestId,
+    AuthorizationSettings, Client, ClientId, ClientName, ClientType, DynamicRegistration,
+    GrantType, IntrospectionSettings, NewClient, NewPassword, OpaqueToken, RedirectUri,
     RegistrationMetadata, ScopeSet, ScopeToken, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
     Username,
 };
@@ -41,6 +42,7 @@ pub fn ctx() -> RequestContext {
     RequestContext {
         request_id: "req-1".to_owned(),
         client_ip: None,
+        client_certificate: None,
     }
 }
 
@@ -108,15 +110,27 @@ pub fn confidential(grant_types: &[GrantType]) -> RegisterClient {
         keys: None,
         allowed_origins: Vec::new(),
         frame_ancestors: Vec::new(),
-        access_token_format: AccessTokenFormat::Opaque,
-        access_token_audiences: Vec::new(),
-        access_token_signing_alg: SigningAlgorithm::Rs256,
-        introspection_allowed: false,
-        introspection_signed_response_alg: SigningAlgorithm::Rs256,
-        introspection_encryption: None,
-        introspection_resources: Vec::new(),
-        dpop_bound_access_tokens: false,
-        require_pushed_authorization_requests: false,
+        tls_client_auth_subject: None,
+        security_profile: None,
+        access_token: AccessTokenSettings {
+            tls_client_certificate_bound: false,
+            format: AccessTokenFormat::Opaque,
+            audiences: Vec::new(),
+            signing_alg: SigningAlgorithm::Rs256,
+            dpop_bound: false,
+        },
+        introspection: IntrospectionSettings {
+            allowed: false,
+            signed_response_alg: SigningAlgorithm::Rs256,
+            encryption: None,
+            resources: Vec::new(),
+        },
+        authorization: AuthorizationSettings {
+            require_pushed_requests: false,
+            require_signed_request_object: false,
+            response_modes: None,
+            signed_response_alg: SigningAlgorithm::Es256,
+        },
     }
 }
 
@@ -206,16 +220,28 @@ fn insert_dynamic(
             keys: None,
             allowed_origins: Vec::new(),
             frame_ancestors: Vec::new(),
-            access_token_format: template.access_token_format,
-            access_token_audiences: Vec::new(),
             authorization_details_types: Vec::new(),
-            access_token_signing_alg: template.access_token_signing_alg,
-            introspection_allowed: false,
-            introspection_signed_response_alg: template.introspection_signed_response_alg,
-            introspection_encryption: None,
-            introspection_resources: Vec::new(),
-            dpop_bound_access_tokens: false,
-            require_pushed_authorization_requests: false,
+            tls_client_auth_subject: None,
+            security_profile: None,
+            access_token: AccessTokenSettings {
+                tls_client_certificate_bound: false,
+                format: template.access_token.format,
+                audiences: Vec::new(),
+                signing_alg: template.access_token.signing_alg,
+                dpop_bound: false,
+            },
+            introspection: IntrospectionSettings {
+                allowed: false,
+                signed_response_alg: template.introspection.signed_response_alg,
+                encryption: None,
+                resources: Vec::new(),
+            },
+            authorization: AuthorizationSettings {
+                require_pushed_requests: false,
+                require_signed_request_object: false,
+                response_modes: None,
+                signed_response_alg: SigningAlgorithm::Es256,
+            },
         },
         secret,
         DynamicRegistration {
@@ -492,6 +518,34 @@ pub fn register_private_key_jwt(fx: &Fixture, keys: ClientKeys) -> ClientId {
         .id
 }
 
+/// Registers a FAPI 2.0 client (`security_profile = "fapi2"`) that authenticates with `key`.
+pub fn register_fapi2(fx: &Fixture, key: &SigningKey) -> ClientId {
+    register_fapi2_with(fx, &[key])
+}
+
+/// Like [`register_fapi2`], with every key of `keys` registered.
+pub fn register_fapi2_with(fx: &Fixture, keys: &[&SigningKey]) -> ClientId {
+    block_on(fx.admin.register_client(&ctx(), fapi2_input(keys)))
+        .unwrap()
+        .client
+        .id
+}
+
+/// The registration of a FAPI 2.0 `private_key_jwt` client with every key of `keys`.
+pub fn fapi2_input(keys: &[&SigningKey]) -> RegisterClient {
+    let mut v = private_key_jwt(jwks_keys(keys));
+    v.access_token.dpop_bound = true;
+    v.access_token.signing_alg = SigningAlgorithm::Es256;
+    v.introspection.signed_response_alg = SigningAlgorithm::Es256;
+    v.authorization.require_pushed_requests = true;
+    v.authorization.require_signed_request_object = false;
+    v.authorization.response_modes = None;
+    v.authorization.signed_response_alg = SigningAlgorithm::Es256;
+    v.tls_client_auth_subject = None;
+    v.security_profile = Some(komainu_domain::SecurityProfile::Fapi2);
+    v
+}
+
 /// A client assertion for `client` that expires `lifetime` from now.
 pub fn assertion(fx: &Fixture, key: &SigningKey, client: &ClientId, jti: &str) -> String {
     assertion_with(
@@ -556,8 +610,13 @@ pub fn failure_reasons(fx: &Fixture) -> Vec<String> {
 
 /// An env whose signing keys (ES256 and RS256) are already created.
 pub fn rotated_signing_env(config: ApplicationConfig) -> TestEnv {
+    signing_env(config, &[SigningAlgorithm::Es256, SigningAlgorithm::Rs256])
+}
+
+/// An env with signing enabled for `algorithms`, whose keys are already created.
+pub fn signing_env(config: ApplicationConfig, algorithms: &[SigningAlgorithm]) -> TestEnv {
     let signing = komainu_application::SigningConfig::new(
-        vec![SigningAlgorithm::Es256, SigningAlgorithm::Rs256],
+        algorithms.to_vec(),
         komainu_domain::SigningPolicy::default(),
     )
     .unwrap();
@@ -651,6 +710,24 @@ impl DpopKey {
     }
 }
 
+/// A new RS256 key (2048 bits).
+pub fn rsa_key() -> SigningKey {
+    SigningKey::generate_rsa(komainu_jose::RsaKeySize::Bits2048).unwrap()
+}
+
+/// A DPoP proof signed with the RS256 `key` (its public key embedded as `jwk`).
+pub fn rs256_dpop_proof(key: &SigningKey, htm: &str, htu: &str, jti: &str, iat: i64) -> String {
+    let claims = serde_json::json!({"jti": jti, "htm": htm, "htu": htu, "iat": iat});
+    komainu_jose::jws::sign(
+        claims.to_string().as_bytes(),
+        key,
+        &komainu_jose::jws::SignOptions::new()
+            .typ("dpop+jwt")
+            .embed_jwk(),
+    )
+    .unwrap()
+}
+
 /// The request with a proof attached.
 pub fn with_dpop(mut request: TokenRequest, proof: String) -> TokenRequest {
     request.dpop_proof = Some(proof);
@@ -663,7 +740,10 @@ pub fn require_dpop(fx: &Fixture, client: &ClientId) {
         &ctx(),
         client,
         komainu_domain::ClientUpdate {
-            dpop_bound_access_tokens: Some(true),
+            access_token: AccessTokenUpdate {
+                dpop_bound: Some(true),
+                ..Default::default()
+            },
             ..Default::default()
         },
     ))
@@ -753,4 +833,29 @@ pub fn public_client_flow(mut cfg: ApplicationConfig, scope: &str) -> (Fixture, 
     create_user(&fx, "alice");
     let code = obtain_code(&fx, &id, "alice", &[("scope", scope)]);
     (fx, id.as_inner().to_string(), code)
+}
+
+/// A JWK Set of one ES256 key whose `x5c` holds a self-signed certificate of that key.
+pub fn jwks_with_x5c() -> String {
+    use base64::Engine;
+    use komainu_jose::x509::test_util::{ClientCertOptions, self_signed_client};
+    let key = key_with_kid("k1");
+    let cert = self_signed_client(
+        &key,
+        &ClientCertOptions::new("CN=client-1"),
+        time::OffsetDateTime::now_utc(),
+    );
+    let mut set: serde_json::Value = serde_json::from_str(&jwks_json(&[&key])).unwrap();
+    set["keys"][0]["x5c"] =
+        serde_json::json!([base64::engine::general_purpose::STANDARD.encode(cert)]);
+    set.to_string()
+}
+
+/// A configuration that can use both mutual TLS methods.
+pub fn mtls_config() -> ApplicationConfig {
+    use komainu_jose::x509::test_util::{TestCa, TestCurve};
+    let ca = TestCa::iaca(TestCurve::P256, time::OffsetDateTime::now_utc());
+    config()
+        .with_client_certificates(true)
+        .with_tls_client_auth_trust_anchors(Some(ca.trust_anchors()))
 }

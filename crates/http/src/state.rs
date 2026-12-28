@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use komainu_application::{
     AttestationChallenges, AuthorizationService, CachedJwtSigner, CredentialNames,
-    PushedAuthorizationService, RegistrationMode, RegistrationService, SigningKeyService,
-    TokenService,
+    PushedAuthorizationService, RegistrationMode, RegistrationService, ResponseMode,
+    SigningKeyService, TokenService,
 };
 
 use crate::csp::ContentSecurityPolicy;
 use crate::metadata::{AuthorizationServerMetadata, MetadataConfig};
+use crate::proxy::TrustedProxies;
 use crate::screens::{DefaultScreens, ScreenRenderer};
 
 /// Settings of the HTTP layer.
@@ -19,10 +20,12 @@ use crate::screens::{DefaultScreens, ScreenRenderer};
 pub struct HttpConfig {
     // All fields are private so that the validated `public_base_url` cannot be replaced.
     public_base_url: String,
+    mtls_base_url: Option<String>,
     cookie_secure: bool,
     max_body_bytes: usize,
     csrf_cookie_ttl: time::Duration,
     content_security_policy: ContentSecurityPolicy,
+    trusted_proxies: TrustedProxies,
 }
 
 impl HttpConfig {
@@ -31,7 +34,8 @@ impl HttpConfig {
     /// removed. Paths are built by plain concatenation: `format!("{public_base_url}/login")`.
     ///
     /// Defaults: `cookie_secure` is `true`, `max_body_bytes` is 16384, `csrf_cookie_ttl` is
-    /// 600 seconds and the policy is [`ContentSecurityPolicy::strict`].
+    /// 600 seconds, the policy is [`ContentSecurityPolicy::strict`] and no reverse proxy is
+    /// trusted.
     ///
     /// # Errors
     ///
@@ -68,10 +72,12 @@ impl HttpConfig {
         }
         Ok(Self {
             public_base_url: public_base_url.trim_end_matches('/').to_owned(),
+            mtls_base_url: None,
             cookie_secure: !allow_http,
             max_body_bytes: 16 * 1024,
             csrf_cookie_ttl: time::Duration::seconds(600),
             content_security_policy: ContentSecurityPolicy::strict(),
+            trusted_proxies: TrustedProxies::default(),
         })
     }
 
@@ -108,6 +114,56 @@ impl HttpConfig {
         self
     }
 
+    /// Sets the reverse proxies whose forwarding header gives the client address of the audit
+    /// log. The default trusts no proxy and uses the peer address.
+    #[must_use]
+    pub fn with_trusted_proxies(mut self, value: TrustedProxies) -> Self {
+        self.trusted_proxies = value;
+        self
+    }
+
+    /// Sets the base URL that clients use for mutual TLS (RFC 8705 §5), for the
+    /// `mtls_endpoint_aliases` of the metadata. The rules are those of `public_base_url`
+    /// (see [`HttpConfig::new`]); `http` is accepted only when `public_base_url` is `http`. It
+    /// must differ from `public_base_url`. A trailing '/' is removed.
+    ///
+    /// It takes effect only while client certificates are enabled
+    /// (`TrustedProxies::with_client_certificates`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HttpConfigError::InvalidMtlsBaseUrl`] when the URL breaks one of the rules above.
+    pub fn with_mtls_base_url(mut self, url: &str) -> Result<Self, HttpConfigError> {
+        let invalid = |reason: String| HttpConfigError::InvalidMtlsBaseUrl(reason);
+        let parsed =
+            url::Url::parse(url).map_err(|e| invalid(format!("is not an absolute URL: {e}")))?;
+        // Parsed by `build`, so it is valid.
+        let public = url::Url::parse(&self.public_base_url).expect("public_base_url is valid");
+        if parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err(invalid("must not have a query or a fragment".to_owned()));
+        }
+        match parsed.scheme() {
+            "https" => {}
+            "http" if public.scheme() == "http" => {}
+            "http" => return Err(invalid("must use https".to_owned())),
+            other => return Err(invalid(format!("has an unsupported scheme: {other}"))),
+        }
+        if !parsed.has_host() {
+            return Err(invalid("must have a host".to_owned()));
+        }
+        let url = url.trim_end_matches('/');
+        if public.as_str().trim_end_matches('/') == parsed.as_str().trim_end_matches('/') {
+            return Err(invalid("must differ from public_base_url".to_owned()));
+        }
+        self.mtls_base_url = Some(url.to_owned());
+        Ok(self)
+    }
+
+    /// The base URL for mutual TLS without a trailing '/', if one is set.
+    pub fn mtls_base_url(&self) -> Option<&str> {
+        self.mtls_base_url.as_deref()
+    }
+
     /// The external base URL without a trailing '/'.
     pub fn public_base_url(&self) -> &str {
         &self.public_base_url
@@ -132,9 +188,15 @@ impl HttpConfig {
     pub fn content_security_policy(&self) -> &ContentSecurityPolicy {
         &self.content_security_policy
     }
+
+    /// The trusted reverse proxies.
+    pub fn trusted_proxies(&self) -> &TrustedProxies {
+        &self.trusted_proxies
+    }
 }
 
-/// Why a `public_base_url` was rejected by [`HttpConfig::new`] or [`HttpConfig::new_insecure`].
+/// Why a `public_base_url` was rejected by [`HttpConfig::new`] or [`HttpConfig::new_insecure`],
+/// or an `mtls_base_url` by [`HttpConfig::with_mtls_base_url`].
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum HttpConfigError {
@@ -153,6 +215,9 @@ pub enum HttpConfigError {
     /// The URL has no host.
     #[error("public_base_url must have a host")]
     MissingHost,
+    /// [`HttpConfig::with_mtls_base_url`]: the reason, such as "must use https".
+    #[error("mtls_base_url {0}")]
+    InvalidMtlsBaseUrl(String),
 }
 
 /// Why [`AppState::new`] failed.
@@ -240,7 +305,8 @@ impl AppState {
 
     /// Passes the signing key service. `GET /jwks` then serves its keys and the metadata gets
     /// a `jwks_uri` (`{public_base_url}/jwks`), `introspection_signing_alg_values_supported` and the
-    /// two `introspection_encryption_*_values_supported` members;
+    /// two `introspection_encryption_*_values_supported` members, `query.jwt` and `jwt` in
+    /// `response_modes_supported` and `authorization_signing_alg_values_supported` (JARM);
     /// the metadata is derived again.
     #[must_use]
     pub fn with_signing_keys(mut self, service: Arc<SigningKeyService>) -> Self {
@@ -252,6 +318,13 @@ impl AppState {
             .iter()
             .map(|algorithm| algorithm.as_str())
             .collect();
+        metadata.authorization_signing_alg_values_supported =
+            metadata.introspection_signing_alg_values_supported.clone();
+        for mode in [ResponseMode::QueryJwt, ResponseMode::Jwt] {
+            if !metadata.response_modes_supported.contains(&mode.as_str()) {
+                metadata.response_modes_supported.push(mode.as_str());
+            }
+        }
         metadata.introspection_encryption_alg_values_supported = vec![
             "ECDH-ES",
             "ECDH-ES+A128KW",

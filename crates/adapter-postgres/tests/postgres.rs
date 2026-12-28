@@ -177,6 +177,304 @@ async fn corrupted_enum_value_is_other() {
     ));
 }
 
+#[tokio::test]
+async fn security_profile_is_stored_read_back_and_null_is_none() {
+    let db = start().await;
+    seed_client(&db, "plain").await;
+    let mut fapi2 = client_record("fapi2");
+    fapi2.security_profile = Some(SecurityProfile::Fapi2);
+    let mut uow = db.factory.begin().await.unwrap();
+    uow.clients()
+        .insert(&Client::from_record(fapi2))
+        .await
+        .unwrap();
+    uow.commit().await.unwrap();
+
+    let mut uow = db.factory.begin().await.unwrap();
+    let read = |c: Option<Client>| c.unwrap().security_profile();
+    assert_eq!(
+        read(uow.clients().find(&cid("fapi2")).await.unwrap()),
+        Some(SecurityProfile::Fapi2)
+    );
+    assert_eq!(read(uow.clients().find(&cid("plain")).await.unwrap()), None);
+    let (null,): (bool,) =
+        sqlx::query_as("SELECT security_profile IS NULL FROM clients WHERE id = 'plain'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert!(null);
+
+    // The profile is rewritten by an update, and the column accepts nothing else.
+    let mut client = uow.clients().find(&cid("fapi2")).await.unwrap().unwrap();
+    client
+        .update(
+            ClientUpdate {
+                security_profile: Some(None),
+                ..Default::default()
+            },
+            time::OffsetDateTime::now_utc(),
+        )
+        .unwrap();
+    uow.clients().update(&client).await.unwrap();
+    assert_eq!(read(uow.clients().find(&cid("fapi2")).await.unwrap()), None);
+    assert!(
+        sqlx::query("UPDATE clients SET security_profile = 'fapi3'")
+            .execute(&db.pool)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn require_signed_request_object_is_stored_and_defaults_to_false() {
+    let db = start().await;
+    seed_client(&db, "plain").await;
+    let mut on = client_record("on");
+    on.authorization.require_signed_request_object = true;
+    let mut uow = db.factory.begin().await.unwrap();
+    uow.clients()
+        .insert(&Client::from_record(on))
+        .await
+        .unwrap();
+    uow.commit().await.unwrap();
+
+    let mut uow = db.factory.begin().await.unwrap();
+    let read = |c: Option<Client>| c.unwrap().require_signed_request_object();
+    assert!(read(uow.clients().find(&cid("on")).await.unwrap()));
+    assert!(!read(uow.clients().find(&cid("plain")).await.unwrap()));
+
+    let mut client = uow.clients().find(&cid("on")).await.unwrap().unwrap();
+    client
+        .update(
+            ClientUpdate {
+                authorization: AuthorizationUpdate {
+                    require_signed_request_object: Some(false),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            time::OffsetDateTime::now_utc(),
+        )
+        .unwrap();
+    uow.clients().update(&client).await.unwrap();
+    assert!(!read(uow.clients().find(&cid("on")).await.unwrap()));
+}
+
+#[tokio::test]
+async fn response_modes_and_authorization_signed_response_alg_round_trip() {
+    use komainu_domain::ResponseMode::{Jwt, Query};
+    let db = start().await;
+    seed_client(&db, "plain").await;
+    let mut signed = client_record("signed");
+    signed.authorization.response_modes = Some(vec![Query, Jwt]);
+    signed.authorization.signed_response_alg = SigningAlgorithm::Rs256;
+    let mut uow = db.factory.begin().await.unwrap();
+    uow.clients()
+        .insert(&Client::from_record(signed))
+        .await
+        .unwrap();
+    uow.commit().await.unwrap();
+
+    let mut uow = db.factory.begin().await.unwrap();
+    let signed = uow.clients().find(&cid("signed")).await.unwrap().unwrap();
+    assert_eq!(signed.response_modes(), Some(&[Query, Jwt][..]));
+    assert_eq!(
+        signed.authorization_signed_response_alg(),
+        SigningAlgorithm::Rs256
+    );
+    let plain = uow.clients().find(&cid("plain")).await.unwrap().unwrap();
+    assert_eq!(plain.response_modes(), None);
+    assert_eq!(
+        plain.authorization_signed_response_alg(),
+        SigningAlgorithm::Es256
+    );
+
+    // An update rewrites both, and the columns accept nothing else.
+    let mut client = signed;
+    client
+        .update(
+            ClientUpdate {
+                authorization: AuthorizationUpdate {
+                    response_modes: Some(None),
+                    signed_response_alg: Some(SigningAlgorithm::Es256),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            time::OffsetDateTime::now_utc(),
+        )
+        .unwrap();
+    uow.clients().update(&client).await.unwrap();
+    let client = uow.clients().find(&cid("signed")).await.unwrap().unwrap();
+    assert_eq!(client.response_modes(), None);
+    assert_eq!(
+        client.authorization_signed_response_alg(),
+        SigningAlgorithm::Es256
+    );
+    for bad in [
+        "UPDATE clients SET response_modes = '{fragment}'",
+        "UPDATE clients SET authorization_signed_response_alg = 'none'",
+    ] {
+        assert!(sqlx::query(bad).execute(&db.pool).await.is_err(), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_bound_to_a_key_and_a_certificate_is_refused() {
+    let db = start().await;
+    seed_client(&db, "c1").await;
+    let jkt = Jkt::parse("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs").unwrap();
+    let x5t = X5tS256::of_der(b"certificate");
+    let mut uow = db.factory.begin().await.unwrap();
+    uow.grants()
+        .insert(&Grant::from_record(grant_record(1, "c1")))
+        .await
+        .unwrap();
+    uow.commit().await.unwrap();
+
+    let access = |n: u8, dpop_jkt: Option<Jkt>, x5t_s256: Option<X5tS256>| {
+        AccessToken::from_record(AccessTokenRecord {
+            dpop_jkt,
+            x5t_s256,
+            id: hash(n),
+            grant_id: gid(1),
+            client_id: cid("c1"),
+            subject: None,
+            scope: scope("read"),
+            audiences: Vec::new(),
+            authorization_details: AuthorizationDetails::none(),
+            issued_at: t(0),
+            expires_at: t(3600),
+            jti: None,
+        })
+    };
+    let refresh = |n: u8, dpop_jkt: Option<Jkt>, x5t_s256: Option<X5tS256>| {
+        RefreshToken::from_record(RefreshTokenRecord {
+            dpop_jkt,
+            x5t_s256,
+            instance_jkt: None,
+            id: hash(n),
+            grant_id: gid(1),
+            client_id: cid("c1"),
+            status: RefreshTokenStatus::Active,
+            issued_at: t(0),
+            expires_at: t(7200),
+        })
+    };
+    // One binding is stored.
+    let mut uow = db.factory.begin().await.unwrap();
+    uow.access_tokens()
+        .insert(&access(1, Some(jkt.clone()), None))
+        .await
+        .unwrap();
+    uow.access_tokens()
+        .insert(&access(2, None, Some(x5t.clone())))
+        .await
+        .unwrap();
+    uow.refresh_tokens()
+        .insert(&refresh(3, None, Some(x5t.clone())))
+        .await
+        .unwrap();
+    uow.commit().await.unwrap();
+
+    // Both are not: the CHECK fails in each table.
+    let mut uow = db.factory.begin().await.unwrap();
+    assert!(
+        uow.access_tokens()
+            .insert(&access(4, Some(jkt.clone()), Some(x5t.clone())))
+            .await
+            .is_err()
+    );
+    drop(uow);
+    let mut uow = db.factory.begin().await.unwrap();
+    assert!(
+        uow.refresh_tokens()
+            .insert(&refresh(5, Some(jkt), Some(x5t)))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn tls_client_auth_subject_is_stored_and_defaults_to_none() {
+    let db = start().await;
+    seed_client(&db, "plain").await;
+    let subjects = [
+        ("tls_client_auth_subject_dn", "CN=app,O=Example"),
+        ("tls_client_auth_san_dns", "app.example.com"),
+        ("tls_client_auth_san_uri", "spiffe://example.org/app"),
+        ("tls_client_auth_san_ip", "2001:db8::1"),
+        ("tls_client_auth_san_email", "app@example.com"),
+    ];
+    let mut uow = db.factory.begin().await.unwrap();
+    for (i, (member, value)) in subjects.iter().enumerate() {
+        let mut record = client_record(&format!("mtls{i}"));
+        record.auth_method = TokenEndpointAuthMethod::TlsClientAuth;
+        record.secret_hash = None;
+        record.tls_client_auth_subject = Some(TlsClientAuthSubject::new(member, value).unwrap());
+        uow.clients()
+            .insert(&Client::from_record(record))
+            .await
+            .unwrap();
+    }
+    uow.commit().await.unwrap();
+
+    let mut uow = db.factory.begin().await.unwrap();
+    for (i, (member, value)) in subjects.iter().enumerate() {
+        let client = uow
+            .clients()
+            .find(&cid(&format!("mtls{i}")))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            client.tls_client_auth_subject(),
+            Some(&TlsClientAuthSubject::new(member, value).unwrap())
+        );
+    }
+    let plain = uow.clients().find(&cid("plain")).await.unwrap().unwrap();
+    assert_eq!(plain.tls_client_auth_subject(), None);
+
+    // Update: switching to private_key_jwt drops the subject.
+    let mut client = uow.clients().find(&cid("mtls0")).await.unwrap().unwrap();
+    client
+        .update(
+            ClientUpdate {
+                auth_method: Some(TokenEndpointAuthMethod::PrivateKeyJwt),
+                keys: Some(ClientKeys::Jwks(
+                    JwksDocument::try_new("{\"keys\":[]}".to_owned()).unwrap(),
+                )),
+                ..Default::default()
+            },
+            time::OffsetDateTime::now_utc(),
+        )
+        .unwrap();
+    uow.clients().update(&client).await.unwrap();
+    let read = uow.clients().find(&cid("mtls0")).await.unwrap().unwrap();
+    assert_eq!(read.tls_client_auth_subject(), None);
+    uow.commit().await.unwrap();
+
+    // The pair CHECK: a kind without a value.
+    assert!(
+        sqlx::query(
+            "UPDATE clients SET tls_client_auth_subject_kind = 'san_dns' WHERE id = 'plain'"
+        )
+        .execute(&db.pool)
+        .await
+        .is_err()
+    );
+    // The kind CHECK: an unknown kind with a value.
+    assert!(
+        sqlx::query(
+            "UPDATE clients SET tls_client_auth_subject_kind = 'bogus', \
+             tls_client_auth_subject_value = 'x' WHERE id = 'plain'"
+        )
+        .execute(&db.pool)
+        .await
+        .is_err()
+    );
+}
+
 fn service(db: &TestDb) -> komainu_application::TokenService {
     service_with(db, ApplicationConfig::new("https://as.example.com"))
 }
@@ -275,6 +573,7 @@ fn ctx() -> RequestContext {
     RequestContext {
         request_id: "r".to_owned(),
         client_ip: None,
+        client_certificate: None,
     }
 }
 
@@ -404,15 +703,27 @@ async fn tokens_are_stored_hashed_only() {
                 keys: None,
                 allowed_origins: Vec::new(),
                 frame_ancestors: Vec::new(),
-                access_token_format: AccessTokenFormat::Opaque,
-                access_token_audiences: Vec::new(),
-                access_token_signing_alg: SigningAlgorithm::Rs256,
-                introspection_allowed: false,
-                introspection_signed_response_alg: SigningAlgorithm::Rs256,
-                introspection_encryption: None,
-                introspection_resources: Vec::new(),
-                dpop_bound_access_tokens: false,
-                require_pushed_authorization_requests: false,
+                tls_client_auth_subject: None,
+                security_profile: None,
+                access_token: AccessTokenSettings {
+                    tls_client_certificate_bound: false,
+                    format: AccessTokenFormat::Opaque,
+                    audiences: Vec::new(),
+                    signing_alg: SigningAlgorithm::Rs256,
+                    dpop_bound: false,
+                },
+                introspection: IntrospectionSettings {
+                    allowed: false,
+                    signed_response_alg: SigningAlgorithm::Rs256,
+                    encryption: None,
+                    resources: Vec::new(),
+                },
+                authorization: AuthorizationSettings {
+                    require_pushed_requests: false,
+                    require_signed_request_object: false,
+                    response_modes: None,
+                    signed_response_alg: SigningAlgorithm::Es256,
+                },
             },
         )
         .await

@@ -13,6 +13,7 @@ pub mod authorization;
 mod authorization_details;
 pub mod capabilities;
 pub mod client_attestation;
+mod client_certificate;
 pub mod client_metadata;
 pub mod config;
 pub mod context;
@@ -55,6 +56,7 @@ pub use client_attestation::{
     CLIENT_ATTESTATION_POP_HEADER, ChallengeConfigError, ChallengeSecret, InvalidChallengeSecret,
     WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
 };
+pub use client_certificate::ClientCertificate;
 pub use config::{
     ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, DpopNonceConfig,
     DpopNonceSecret, DpopPolicy, DpopPolicyError, HostPattern, InvalidNonceSecret,

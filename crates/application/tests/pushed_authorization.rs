@@ -8,8 +8,8 @@ use komainu_application::{
     NonRedirectableError, UnitOfWorkFactory,
 };
 use komainu_domain::{
-    Client, ClientId, NewPushedAuthorizationRequest, OpaqueToken, PushedAuthorizationRequest,
-    ResourceUri, Secret,
+    AuthorizationSettings, Client, ClientId, ClientRecord, NewPushedAuthorizationRequest,
+    OpaqueToken, PushedAuthorizationRequest, ResourceUri, Secret,
 };
 use time::Duration;
 
@@ -108,7 +108,7 @@ fn assert_invalid_request_uri<T: std::fmt::Debug>(result: Result<T, AuthorizeErr
 fn stored_values_make_the_consent_screen_and_the_code() {
     let fx = Fixture::new();
     let mut input = confidential(&ALL_GRANTS);
-    input.access_token_audiences = vec![
+    input.access_token.audiences = vec![
         ResourceUri::try_new("https://a.example").unwrap(),
         ResourceUri::try_new("https://b.example").unwrap(),
     ];
@@ -466,6 +466,46 @@ fn request_uri_needs_a_single_client_id() {
 }
 
 fn require_flag(fx: &Fixture, client: &ClientId) {
+    set_flags(fx, client, |record| {
+        record.authorization.require_pushed_requests = true;
+    });
+}
+
+/// Gives a dynamic client keys and the attribute, as a client that may have the attribute
+/// would have them.
+fn make_signed_required(fx: &Fixture, client: &ClientId) {
+    let key = key_with_kid("k1");
+    set_flags(fx, client, |record| {
+        record.auth_method = komainu_domain::TokenEndpointAuthMethod::PrivateKeyJwt;
+        record.secret_hash = None;
+        record.keys = Some(jwks_keys(&[&key]));
+        record.authorization.require_signed_request_object = true;
+    });
+}
+
+/// A private_key_jwt client with the attribute (and `require_pushed_authorization_requests`
+/// when `par` is set), and a user `alice`.
+fn signed_required_setup(par: bool) -> (Fixture, ClientId) {
+    let (fx, _fetcher) = assertion_fixture();
+    let key = key_with_kid("k1");
+    let input = komainu_application::RegisterClient {
+        authorization: AuthorizationSettings {
+            require_signed_request_object: true,
+            response_modes: None,
+            signed_response_alg: komainu_domain::SigningAlgorithm::Es256,
+            require_pushed_requests: par,
+        },
+        ..private_key_jwt(jwks_keys(&[&key]))
+    };
+    let id = block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client
+        .id;
+    create_user(&fx, "alice");
+    (fx, id)
+}
+
+fn set_flags(fx: &Fixture, client: &ClientId, change: impl FnOnce(&mut ClientRecord)) {
     block_on(async {
         let mut uow = fx.env.store.begin().await.unwrap();
         let mut record = uow
@@ -475,7 +515,7 @@ fn require_flag(fx: &Fixture, client: &ClientId) {
             .unwrap()
             .unwrap()
             .to_record();
-        record.require_pushed_authorization_requests = true;
+        change(&mut record);
         uow.clients()
             .update(&Client::from_record(record))
             .await
@@ -560,6 +600,122 @@ fn server_setting_requires_a_request_uri() {
             .outcome,
         AuthorizeOutcome::ConsentRequired { .. }
     ));
+}
+
+/// Any `request` value: `/authorize` refuses it before reading it.
+const REQUEST_JWT: &str = "eyJhbGciOiJFUzI1NiJ9.e30.c2ln";
+const SIGNED_REQUIRED: &str = "signed+request+object+is+required";
+const REQUEST_REFUSED: &str =
+    "request+objects+are+only+accepted+at+the+pushed+authorization+request+endpoint";
+
+fn assert_error(location: &str, error: &str, description: &str) {
+    assert_eq!(query_param(location, "error").as_deref(), Some(error));
+    assert_eq!(
+        query_param(location, "error_description").as_deref(),
+        Some(description)
+    );
+}
+
+#[test]
+fn request_at_authorize_is_not_supported() {
+    let (fx, client) = setup();
+    let session = session_for(&fx, &client.id);
+    let location = redirected(
+        &fx,
+        params(&client.id, &[("request", REQUEST_JWT)]),
+        &session,
+    );
+    assert_error(&location, "request_not_supported", REQUEST_REFUSED);
+    // The same request without `request` goes on.
+    let result = start_with(&fx, params(&client.id, &[]), Some(&session)).unwrap();
+    assert!(matches!(
+        result.outcome,
+        AuthorizeOutcome::ConsentRequired { .. }
+    ));
+}
+
+#[test]
+fn request_beside_a_request_uri_is_ignored() {
+    let (fx, client) = setup();
+    let session = session_for(&fx, &client.id);
+    let uri = push(&fx, &client.id, &[]);
+    let result = start_with(
+        &fx,
+        by_uri(&client.id, &uri, &[("request", REQUEST_JWT)]),
+        Some(&session),
+    )
+    .unwrap();
+    assert!(matches!(
+        result.outcome,
+        AuthorizeOutcome::ConsentRequired { .. }
+    ));
+}
+
+#[test]
+fn client_attribute_requires_a_signed_request_object() {
+    let (fx, id) = signed_required_setup(false);
+    let session = session_for(&fx, &id);
+    let location = redirected(&fx, params(&id, &[]), &session);
+    assert_error(&location, "invalid_request", SIGNED_REQUIRED);
+    // `request` is refused first.
+    let location = redirected(&fx, params(&id, &[("request", REQUEST_JWT)]), &session);
+    assert_error(&location, "request_not_supported", REQUEST_REFUSED);
+}
+
+#[test]
+fn server_setting_requires_a_signed_request_object() {
+    let fx = Fixture::with_config(config().with_require_signed_request_object(true));
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    let session = session_for(&fx, &client.id);
+    let location = redirected(&fx, params(&client.id, &[]), &session);
+    assert_error(&location, "invalid_request", SIGNED_REQUIRED);
+}
+
+#[test]
+fn par_required_comes_before_signed_required() {
+    let (fx, id) = signed_required_setup(true);
+    let session = session_for(&fx, &id);
+    assert_par_required(&redirected(&fx, params(&id, &[]), &session));
+}
+
+#[test]
+fn dynamic_client_is_held_for_the_signed_request_errors() {
+    let fx = Fixture::with_config(config().with_allow_public_clients(true));
+    let admin_client = register(&fx, confidential(&ALL_GRANTS));
+    create_user(&fx, "alice");
+    let session = session_for(&fx, &admin_client.id);
+    let dynamic = insert_dynamic_client(&fx, "dyn", REDIRECT);
+    make_signed_required(&fx, &dynamic);
+    let location = held_location_of(&fx, params(&dynamic, &[]), &session, "invalid_request");
+    assert_error(&location, "invalid_request", SIGNED_REQUIRED);
+    let with_request = params(&dynamic, &[("request", REQUEST_JWT)]);
+    let location = held_location_of(&fx, with_request, &session, "request_not_supported");
+    assert_error(&location, "request_not_supported", REQUEST_REFUSED);
+}
+
+/// The confirmation a dynamic client's error waits for, then the redirect it ends in.
+fn held_location_of(
+    fx: &Fixture,
+    params: AuthorizeParams,
+    session: &OpaqueToken,
+    error: &str,
+) -> String {
+    let result = start_with(fx, params, Some(session)).unwrap();
+    let AuthorizeOutcome::ErrorRedirectConfirmation { request_id, prompt } = result.outcome else {
+        panic!("expected a confirmation, got {:?}", result.outcome);
+    };
+    assert_eq!(prompt.error, error);
+    let csrf = result.csrf_token.unwrap();
+    match block_on(
+        fx.authz
+            .confirm_error_redirect(&ctx(), request_id, &csrf, Some(session)),
+    )
+    .unwrap()
+    {
+        AuthorizeOutcome::Redirect { location } => location,
+        other => panic!("expected a redirect, got {other:?}"),
+    }
 }
 
 /// Starts without `request_uri` as a dynamic client; returns the redirect the user confirms.
@@ -823,6 +979,31 @@ mod par {
     }
 
     #[test]
+    fn a_fapi_client_assertion_for_par_needs_the_issuer_as_aud() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let id = register_fapi2(&fx, &key);
+        let cid = id.as_inner();
+        for (jti, aud) in [
+            ("p1", format!("{ISSUER}/par")),
+            ("p2", format!("{ISSUER}/token")),
+        ] {
+            let jwt = assertion_with(&fx, &key, cid, cid, jti, &aud, 60);
+            let result = push_with_auth(&fx, assertion_auth(Some(&id), jwt), body(&id, &[]));
+            assert!(
+                matches!(result, Err(PushedAuthorizationError::InvalidClient { .. })),
+                "{aud}: {result:?}"
+            );
+        }
+        let jwt = assertion_with(&fx, &key, cid, cid, "p3", ISSUER, 60);
+        let result = push_with_auth(&fx, assertion_auth(Some(&id), jwt), body(&id, &[]));
+        assert!(
+            !matches!(result, Err(PushedAuthorizationError::InvalidClient { .. })),
+            "{result:?}"
+        );
+    }
+
+    #[test]
     fn a_confirmation_pending_dynamic_client_can_push_and_gets_an_immediate_error() {
         let fx = Fixture::with_config(
             config()
@@ -938,14 +1119,20 @@ mod par {
     #[test]
     fn request_uri_and_request_in_the_body_are_rejected() {
         let (fx, client) = setup();
-        for extra in [("request_uri", "urn:x"), ("request", "eyJ")] {
-            let (code, _) = rejected(push_with_auth(
-                &fx,
-                client.basic(),
-                body(&client.id, &[extra]),
-            ));
-            assert_eq!(code, AuthorizeErrorCode::InvalidRequest, "{extra:?}");
-        }
+        let (code, _) = rejected(push_with_auth(
+            &fx,
+            client.basic(),
+            body(&client.id, &[("request_uri", "urn:x")]),
+        ));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
+        // `request` is verified as a request object: `eyJ` is not one.
+        let (code, description) = rejected(push_with_auth(
+            &fx,
+            client.basic(),
+            body(&client.id, &[("request", "eyJ")]),
+        ));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequestObject);
+        assert_eq!(description, "request object is malformed");
         assert_eq!(pushed_rows(&fx), 0);
     }
 
@@ -1063,6 +1250,45 @@ mod par {
         push_with_auth(&fx, client.basic(), body(&client.id, &[])).unwrap();
         assert_eq!(stored_dpop_jkt(&fx), None);
         assert_eq!(audited_jkt(&fx), None);
+    }
+
+    #[test]
+    fn a_proof_for_the_mtls_alias_of_par_is_accepted_only_when_aliases_are_on() {
+        const MTLS: &str = "https://mtls.as.example.com";
+        let alias = |fx: &Fixture, key: &DpopKey, path: &str, jti: &str| {
+            key.proof_for("POST", &format!("{MTLS}/{path}"), jti, now(fx), None)
+        };
+        let key = DpopKey::new();
+        // Aliases on: `/par` at `/par`; the alias of `/token` is not accepted.
+        let fx = Fixture::with_config(
+            config()
+                .with_client_certificates(true)
+                .with_mtls_base_url(Some(MTLS.to_owned())),
+        );
+        let client = register(&fx, confidential(&ALL_GRANTS));
+        let wrong = alias(&fx, &key, "token", "j0");
+        assert!(matches!(
+            push_dpop(&fx, client.basic(), body(&client.id, &[]), &wrong),
+            Err(PushedAuthorizationError::InvalidDpopProof)
+        ));
+        let proof = alias(&fx, &key, "par", "j1");
+        push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof).unwrap();
+        assert_eq!(stored_dpop_jkt(&fx).as_deref(), Some(key.jkt.as_str()));
+        // The `jti` is recorded once: a replay is refused.
+        assert!(matches!(
+            push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof),
+            Err(PushedAuthorizationError::InvalidDpopProof)
+        ));
+        // Aliases off (no URL, or certificates off): refused.
+        for config in [config(), config().with_mtls_base_url(Some(MTLS.to_owned()))] {
+            let fx = Fixture::with_config(config);
+            let client = register(&fx, confidential(&ALL_GRANTS));
+            let proof = alias(&fx, &key, "par", "j1");
+            assert!(matches!(
+                push_dpop(&fx, client.basic(), body(&client.id, &[]), &proof),
+                Err(PushedAuthorizationError::InvalidDpopProof)
+            ));
+        }
     }
 
     #[test]
@@ -1254,5 +1480,871 @@ mod par {
         );
         let response = exchange(&fx, client.basic(), right).unwrap();
         assert_eq!(response.token_type, "DPoP");
+    }
+    // ---- FAPI clients (fapi2-mode design 5.5, 5.6) ----
+
+    fn push_fapi2(
+        fx: &Fixture,
+        key: &komainu_jose::SigningKey,
+        id: &ClientId,
+        jti: &str,
+        proof: Option<&str>,
+    ) -> Result<PushedAuthorizationResponse, PushedAuthorizationError> {
+        let auth = assertion_auth(Some(id), assertion(fx, key, id, jti));
+        block_on(service(fx).push(&ctx(), auth, body(id, &[]), proof))
+    }
+
+    #[test]
+    fn expires_in_of_a_fapi_client_is_at_most_599() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::with_config(
+            config().with_pushed_authorization_request_ttl(Duration::seconds(600)),
+        );
+        let fapi = register_fapi2(&fx, &key);
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let response = push_fapi2(&fx, &key, &fapi, "a1", None).unwrap();
+        assert_eq!(response.expires_in, 599);
+        let response = push_with_auth(&fx, plain.basic(), body(&plain.id, &[])).unwrap();
+        assert_eq!(response.expires_in, 600);
+        // The stored request lives as long as `expires_in` says.
+        let state = fx.env.store.state();
+        let mut retain: Vec<_> = state
+            .pushed_authorization_requests
+            .values()
+            .map(|r| r.retain_until)
+            .collect();
+        retain.sort();
+        let base = fx.env.clock.now() + config().authorization_request_ttl;
+        assert_eq!(
+            retain,
+            vec![base + Duration::seconds(599), base + Duration::seconds(600)]
+        );
+    }
+
+    #[test]
+    fn a_short_ttl_is_kept_for_a_fapi_client() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let fapi = register_fapi2(&fx, &key);
+        let response = push_fapi2(&fx, &key, &fapi, "a1", None).unwrap();
+        assert_eq!(response.expires_in, 60);
+    }
+
+    #[test]
+    fn the_proof_iat_of_a_fapi_client_is_held_to_60_seconds() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let policy = komainu_application::DpopPolicy::new()
+            .with_iat_leeway(std::time::Duration::from_secs(120))
+            .unwrap();
+        let fx = Fixture::with_config(config().with_dpop(policy));
+        let fapi = register_fapi2(&fx, &key);
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let dpop = DpopKey::new();
+        let proof = |jti: &str, offset: i64| {
+            dpop.proof_for(
+                "POST",
+                &format!("{ISSUER}/par"),
+                jti,
+                now(&fx) + offset,
+                None,
+            )
+        };
+        let result = push_fapi2(&fx, &key, &fapi, "a1", Some(&proof("p1", 90)));
+        assert!(
+            matches!(result, Err(PushedAuthorizationError::InvalidDpopProof)),
+            "{result:?}"
+        );
+        push_fapi2(&fx, &key, &fapi, "a2", Some(&proof("p2", 60))).unwrap();
+        push_dpop(&fx, plain.basic(), body(&plain.id, &[]), &proof("p3", 90)).unwrap();
+    }
+
+    #[test]
+    fn an_rs256_proof_is_refused_at_par_for_a_fapi_client_only() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let fapi = register_fapi2(&fx, &key);
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let rsa = rsa_key();
+        let proof =
+            |jti: &str| rs256_dpop_proof(&rsa, "POST", &format!("{ISSUER}/par"), jti, now(&fx));
+        let result = push_fapi2(&fx, &key, &fapi, "a1", Some(&proof("p1")));
+        assert!(
+            matches!(result, Err(PushedAuthorizationError::InvalidDpopProof)),
+            "{result:?}"
+        );
+        assert!(failure_reasons(&fx).is_empty());
+        push_dpop(&fx, plain.basic(), body(&plain.id, &[]), &proof("p2")).unwrap();
+    }
+
+    #[test]
+    fn a_fapi_client_must_send_redirect_uri_to_par() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let fapi = register_fapi2(&fx, &key);
+        let auth = assertion_auth(Some(&fapi), assertion(&fx, &key, &fapi, "a1"));
+        let mut without = body(&fapi, &[]);
+        without.redirect_uri = None;
+        let (code, description) =
+            rejected(block_on(service(&fx).push(&ctx(), auth, without, None)));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
+        assert_eq!(description, "redirect_uri is required for this client");
+        assert_eq!(pushed_rows(&fx), 0);
+    }
+
+    #[test]
+    fn a_client_without_attributes_may_omit_redirect_uri_with_one_registration() {
+        let fx = Fixture::new();
+        let plain = register(&fx, confidential(&ALL_GRANTS));
+        let mut without = body(&plain.id, &[]);
+        without.redirect_uri = None;
+        push_with_auth(&fx, plain.basic(), without).unwrap();
+    }
+
+    #[test]
+    fn a_private_key_jwt_client_without_attributes_may_omit_redirect_uri() {
+        let key = komainu_jose::SigningKey::generate_es256().unwrap();
+        let fx = Fixture::new();
+        let id = register_private_key_jwt(&fx, jwks_keys(&[&key]));
+        let auth = assertion_auth(Some(&id), assertion(&fx, &key, &id, "a1"));
+        let mut without = body(&id, &[]);
+        without.redirect_uri = None;
+        push_with_auth(&fx, auth, without).unwrap();
+    }
+
+    // ---- request objects (RFC 9101) ----
+
+    use komainu_domain::ClientKeys;
+    use komainu_jose::jws::SignOptions;
+    use komainu_jose::jwt::{self, Audience, Claims, RegisteredClaims};
+    use komainu_jose::{Kid, SigningKey};
+    use serde_json::{Map, Value};
+
+    const OBJECT_TYP: &str = "oauth-authz-req+jwt";
+
+    /// A request object under construction: every field satisfies the rules until a test
+    /// changes one.
+    struct Object {
+        registered: RegisteredClaims,
+        custom: Map<String, Value>,
+        typ: Option<&'static str>,
+    }
+
+    fn object(fx: &Fixture, id: &ClientId) -> Object {
+        let now = fx.env.clock.now();
+        let Value::Object(custom) = json!({
+            "client_id": id.as_inner(),
+            "response_type": "code",
+            "redirect_uri": REDIRECT,
+            "scope": "write",
+            "state": "xyz",
+            "code_challenge": CODE_CHALLENGE,
+            "code_challenge_method": "S256",
+        }) else {
+            unreachable!()
+        };
+        Object {
+            registered: RegisteredClaims {
+                iss: Some(id.as_inner().to_owned()),
+                aud: Some(Audience::One(ISSUER.to_owned())),
+                nbf: Some(now),
+                exp: Some(now + Duration::seconds(300)),
+                ..RegisteredClaims::default()
+            },
+            custom,
+            typ: Some(OBJECT_TYP),
+        }
+    }
+
+    fn sign_object(object: &Object, key: &SigningKey) -> String {
+        let mut options = SignOptions::new();
+        if let Some(typ) = object.typ {
+            options = options.typ(typ);
+        }
+        jwt::encode(
+            &Claims {
+                registered: object.registered.clone(),
+                custom: object.custom.clone(),
+            },
+            key,
+            &options,
+        )
+        .unwrap()
+    }
+
+    fn jwks_client(fx: &Fixture, key: &SigningKey) -> ClientId {
+        let input = {
+            let mut v = private_key_jwt(jwks_keys(&[key]));
+            v.access_token.audiences = vec![
+                ResourceUri::try_new("https://a.example").unwrap(),
+                ResourceUri::try_new("https://b.example").unwrap(),
+            ];
+            v
+        };
+        block_on(fx.admin.register_client(&ctx(), input))
+            .unwrap()
+            .client
+            .id
+    }
+
+    /// Pushes `request` with a fresh client assertion (`jti` must be unique per client).
+    fn push_object(
+        fx: &Fixture,
+        id: &ClientId,
+        auth_key: &SigningKey,
+        jti: &str,
+        request: &str,
+        extra: &[(&str, &str)],
+    ) -> Result<PushedAuthorizationResponse, PushedAuthorizationError> {
+        let auth = assertion_auth(Some(id), assertion(fx, auth_key, id, jti));
+        let mut pairs = vec![("request", request)];
+        pairs.extend_from_slice(extra);
+        let mut input = AuthorizeParams::from_pairs(
+            pairs.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())),
+        );
+        input.client_id = None;
+        block_on(service(fx).push(&ctx(), auth, input, None))
+    }
+
+    fn stored_parameters(fx: &Fixture) -> Vec<(String, String)> {
+        let state = fx.env.store.state();
+        state
+            .pushed_authorization_requests
+            .values()
+            .next()
+            .unwrap()
+            .parameters
+            .clone()
+    }
+
+    #[test]
+    fn a_signed_request_object_alone_is_pushed_and_used_by_authorize() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        create_user(&fx, "alice");
+        let mut object = object(&fx, &id);
+        object
+            .custom
+            .insert("resource".into(), json!(["https://b.example"]));
+        let response = push_object(&fx, &id, &key, "a1", &sign_object(&object, &key), &[]).unwrap();
+        assert_eq!(pushed_rows(&fx), 1);
+        let events = fx.env.store.audit_events();
+        let event = events
+            .iter()
+            .find(|e| e.kind == AuditKind::AuthorizationRequestPushed)
+            .unwrap();
+        assert_eq!(
+            event.details.get("request_object").map(String::as_str),
+            Some("signed")
+        );
+
+        // `/authorize` runs on the claims: the session, the consent and the code.
+        let started = start(&fx, by_uri(&id, &response.request_uri, &[])).unwrap();
+        let rid = request_id(&started.outcome);
+        let csrf = started.csrf_token.unwrap();
+        let session = block_on(
+            fx.authz
+                .login(&ctx(), rid, &csrf, credentials("alice", PASSWORD)),
+        )
+        .unwrap()
+        .session_token;
+        let location = block_on(fx.authz.decide(&ctx(), rid, &csrf, Some(&session), true)).unwrap();
+        assert!(location.starts_with(REDIRECT), "{location}");
+        let code = query_param(&location, "code").unwrap();
+        let token = exchange(
+            &fx,
+            assertion_auth(Some(&id), assertion(&fx, &key, &id, "a2")),
+            unissued_code_request(&code),
+        )
+        .unwrap();
+        assert_eq!(token.scope, scopes("write"));
+        assert_eq!(
+            token.audiences,
+            [ResourceUri::try_new("https://b.example").unwrap()]
+        );
+    }
+
+    #[test]
+    fn a_request_uri_pushed_with_request_passes_when_the_attribute_is_set() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let input = {
+            let mut v = private_key_jwt(jwks_keys(&[&key]));
+            v.authorization.require_signed_request_object = true;
+            v.authorization.response_modes = None;
+            v.authorization.signed_response_alg = komainu_domain::SigningAlgorithm::Es256;
+            v
+        };
+        let id = block_on(fx.admin.register_client(&ctx(), input))
+            .unwrap()
+            .client
+            .id;
+        create_user(&fx, "alice");
+        let response = push_object(
+            &fx,
+            &id,
+            &key,
+            "a1",
+            &sign_object(&object(&fx, &id), &key),
+            &[],
+        )
+        .unwrap();
+        let started = start(&fx, by_uri(&id, &response.request_uri, &[])).unwrap();
+        assert!(matches!(
+            started.outcome,
+            AuthorizeOutcome::LoginRequired { .. }
+        ));
+    }
+
+    #[test]
+    fn the_dpop_jkt_claim_binds_the_issued_code() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        create_user(&fx, "alice");
+        let dpop = DpopKey::new();
+        let mut object = object(&fx, &id);
+        object.custom.insert("dpop_jkt".into(), json!(dpop.jkt));
+        object
+            .custom
+            .insert("resource".into(), json!("https://b.example"));
+        let response = push_object(&fx, &id, &key, "a1", &sign_object(&object, &key), &[]).unwrap();
+        let started = start(&fx, by_uri(&id, &response.request_uri, &[])).unwrap();
+        let rid = request_id(&started.outcome);
+        let csrf = started.csrf_token.unwrap();
+        let session = block_on(
+            fx.authz
+                .login(&ctx(), rid, &csrf, credentials("alice", PASSWORD)),
+        )
+        .unwrap()
+        .session_token;
+        let location = block_on(fx.authz.decide(&ctx(), rid, &csrf, Some(&session), true)).unwrap();
+        let code = query_param(&location, "code").unwrap();
+        let at = now(&fx);
+        let other = DpopKey::new();
+        // No proof, and a proof of another key, are refused.
+        let no_proof = exchange(
+            &fx,
+            assertion_auth(Some(&id), assertion(&fx, &key, &id, "x1")),
+            unissued_code_request(&code),
+        );
+        assert!(
+            matches!(no_proof, Err(komainu_application::TokenError::InvalidGrant)),
+            "{no_proof:?}"
+        );
+        let wrong = exchange(
+            &fx,
+            assertion_auth(Some(&id), assertion(&fx, &key, &id, "x2")),
+            with_dpop(unissued_code_request(&code), other.proof("d1", at, None)),
+        );
+        assert!(
+            matches!(wrong, Err(komainu_application::TokenError::InvalidGrant)),
+            "{wrong:?}"
+        );
+        // The key of the claim is accepted.
+        let issued = exchange(
+            &fx,
+            assertion_auth(Some(&id), assertion(&fx, &key, &id, "x3")),
+            with_dpop(unissued_code_request(&code), dpop.proof("d2", at, None)),
+        )
+        .unwrap();
+        assert_eq!(issued.scope, scopes("write"));
+    }
+
+    #[test]
+    fn the_claims_replace_every_body_parameter() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        let mut object = object(&fx, &id);
+        let dpop = DpopKey::new();
+        object.custom.insert("dpop_jkt".into(), json!(dpop.jkt));
+        let other = DpopKey::new();
+        let proof = dpop.proof_for("POST", &format!("{ISSUER}/par"), "p1", now(&fx), None);
+        let auth = assertion_auth(Some(&id), assertion(&fx, &key, &id, "a1"));
+        let mut input = AuthorizeParams::from_pairs(
+            [
+                ("request", sign_object(&object, &key)),
+                ("scope", "read".to_owned()),
+                ("dpop_jkt", other.jkt.clone()),
+            ]
+            .map(|(k, v)| (k.to_owned(), v)),
+        );
+        input.client_id = None;
+        block_on(service(&fx).push(&ctx(), auth, input, Some(&proof))).unwrap();
+        let stored = stored_parameters(&fx);
+        let get = |name: &str| {
+            stored
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(get("scope"), Some("write"));
+        // The key of the proof, not the body's `dpop_jkt`, and no `invalid_dpop_proof`.
+        assert_eq!(get("dpop_jkt"), Some(dpop.jkt.as_str()));
+    }
+
+    #[test]
+    fn typ_and_audience_forms_are_accepted() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        for (i, typ) in [
+            None,
+            Some("oauth-authz-req+jwt"),
+            Some("application/oauth-authz-req+jwt"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut object = object(&fx, &id);
+            object.typ = typ;
+            let jti = format!("t{i}");
+            push_object(&fx, &id, &key, &jti, &sign_object(&object, &key), &[]).unwrap();
+        }
+        let mut object = object(&fx, &id);
+        object.registered.aud = Some(Audience::Many(vec![
+            ISSUER.to_owned(),
+            "https://other.example".to_owned(),
+        ]));
+        push_object(&fx, &id, &key, "aud", &sign_object(&object, &key), &[]).unwrap();
+        assert_eq!(pushed_rows(&fx), 4);
+    }
+
+    #[test]
+    fn each_failed_row_is_invalid_request_object_and_stores_nothing() {
+        use base64::Engine;
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        let now = fx.env.clock.now();
+        let secs = Duration::seconds;
+        type Change = Box<dyn Fn(&mut Object)>;
+        let cases: Vec<(&str, Change, &str)> = vec![
+            (
+                "typ",
+                Box::new(|o| o.typ = Some("JWT")),
+                "request object typ is not allowed",
+            ),
+            (
+                "iss missing",
+                Box::new(|o| o.registered.iss = None),
+                "request object iss must be the client_id",
+            ),
+            (
+                "iss other",
+                Box::new(|o| o.registered.iss = Some("other".into())),
+                "request object iss must be the client_id",
+            ),
+            (
+                "aud missing",
+                Box::new(|o| o.registered.aud = None),
+                "request object aud must be the issuer",
+            ),
+            (
+                "aud other",
+                Box::new(|o| o.registered.aud = Some(Audience::One("https://x".into()))),
+                "request object aud must be the issuer",
+            ),
+            (
+                "exp missing",
+                Box::new(|o| o.registered.exp = None),
+                "request object is expired",
+            ),
+            (
+                "expired",
+                Box::new(move |o| o.registered.exp = Some(now - secs(60))),
+                "request object is expired",
+            ),
+            (
+                "nbf in the future",
+                Box::new(move |o| o.registered.nbf = Some(now + secs(61))),
+                "request object is not yet valid",
+            ),
+            (
+                "iat in the future",
+                Box::new(move |o| o.registered.iat = Some(now + secs(61))),
+                "request object is not yet valid",
+            ),
+            (
+                "nbf missing",
+                Box::new(|o| o.registered.nbf = None),
+                "request object nbf is missing",
+            ),
+            (
+                "nbf too old",
+                Box::new(move |o| {
+                    o.registered.nbf = Some(now - secs(3601));
+                    o.registered.exp = Some(now);
+                }),
+                "request object nbf is too old",
+            ),
+            (
+                "lifetime",
+                Box::new(move |o| o.registered.exp = Some(now + secs(3601))),
+                "request object lifetime is too long",
+            ),
+            (
+                "client_id missing",
+                Box::new(|o| {
+                    o.custom.remove("client_id");
+                }),
+                "request object client_id does not match the client",
+            ),
+            (
+                "client_id other",
+                Box::new(|o| {
+                    o.custom.insert("client_id".into(), json!("other"));
+                }),
+                "request object client_id does not match the client",
+            ),
+            (
+                "request claim",
+                Box::new(|o| {
+                    o.custom.insert("request".into(), json!("x"));
+                }),
+                "request object must not contain request or request_uri",
+            ),
+            (
+                "request_uri claim",
+                Box::new(|o| {
+                    o.custom.insert("request_uri".into(), json!("x"));
+                }),
+                "request object must not contain request or request_uri",
+            ),
+            (
+                "claim type",
+                Box::new(|o| {
+                    o.custom.insert("scope".into(), json!(["a"]));
+                }),
+                "request object claim has the wrong type",
+            ),
+            (
+                "response_mode type",
+                Box::new(|o| {
+                    o.custom.insert("response_mode".into(), json!(1));
+                }),
+                "request object claim has the wrong type",
+            ),
+        ];
+        for (i, (name, change, description)) in cases.iter().enumerate() {
+            let mut object = object(&fx, &id);
+            change(&mut object);
+            let jti = format!("r{i}");
+            let result = push_object(&fx, &id, &key, &jti, &sign_object(&object, &key), &[]);
+            let (code, got) = rejected(result);
+            assert_eq!(code, AuthorizeErrorCode::InvalidRequestObject, "{name}");
+            assert_eq!(&got, description, "{name}");
+        }
+        // The shape, the signature and `alg`.
+        let enc = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
+        let none = format!("{}.{}.c2ln", enc(r#"{"alg":"none"}"#), enc("{}"));
+        let other = key_with_kid("k1");
+        let wrong_signature = sign_object(&object(&fx, &id), &other);
+        let unknown_kid = sign_object(&object(&fx, &id), &key_with_kid("k2"));
+        let shapes = [
+            (
+                "jwe",
+                "a.b.c.d.e".to_owned(),
+                "encrypted request objects are not supported",
+            ),
+            (
+                "garbage",
+                "garbage".to_owned(),
+                "request object is malformed",
+            ),
+            ("none", none, "request object alg is not allowed"),
+            (
+                "signature",
+                wrong_signature,
+                "request object signature is invalid",
+            ),
+            ("kid", unknown_kid, "request object signature is invalid"),
+        ];
+        for (i, (name, token, description)) in shapes.iter().enumerate() {
+            let jti = format!("s{i}");
+            let (code, got) = rejected(push_object(&fx, &id, &key, &jti, token, &[]));
+            assert_eq!(code, AuthorizeErrorCode::InvalidRequestObject, "{name}");
+            assert_eq!(&got, description, "{name}");
+        }
+        assert_eq!(pushed_rows(&fx), 0);
+        assert_eq!(pushed_audits(&fx), 0);
+    }
+
+    #[test]
+    fn response_mode_is_pushed_and_used_by_authorize() {
+        let fx = Fixture::with_env(signing_env(
+            config(),
+            &[komainu_domain::SigningAlgorithm::Es256],
+        ));
+        let mut input = confidential(&ALL_GRANTS);
+        input.skip_consent = true;
+        let client = register(&fx, input);
+        create_user(&fx, "alice");
+        let response = push_with_auth(
+            &fx,
+            client.basic(),
+            body(&client.id, &[("response_mode", "jwt")]),
+        )
+        .unwrap();
+        let started = start(&fx, by_uri(&client.id, &response.request_uri, &[])).unwrap();
+        let rid = request_id(&started.outcome);
+        let session = block_on(fx.authz.login(
+            &ctx(),
+            rid,
+            &started.csrf_token.unwrap(),
+            credentials("alice", PASSWORD),
+        ))
+        .unwrap()
+        .session_token;
+        let outcome = block_on(fx.authz.resume(&ctx(), rid, Some(&session))).unwrap();
+        let AuthorizeOutcome::Redirect { location } = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert!(
+            location.starts_with(&format!("{REDIRECT}?response=")) && !location.contains('&'),
+            "{location}"
+        );
+    }
+
+    #[test]
+    fn an_unsupported_response_mode_is_refused_at_par() {
+        let (fx, client) = setup();
+        let (code, description) = rejected(push_with_auth(
+            &fx,
+            client.basic(),
+            body(&client.id, &[("response_mode", "fragment")]),
+        ));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
+        assert_eq!(description, "response_mode is not supported");
+        assert_eq!(pushed_rows(&fx), 0);
+    }
+
+    #[test]
+    fn the_response_mode_claim_of_a_request_object_is_checked() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        for (i, (mode, description)) in [
+            ("fragment", "response_mode is not supported"),
+            ("jwt", "response_mode jwt is not available"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut object = object(&fx, &id);
+            object.custom.insert("response_mode".into(), json!(mode));
+            let jti = format!("m{i}");
+            let result = push_object(&fx, &id, &key, &jti, &sign_object(&object, &key), &[]);
+            let (code, got) = rejected(result);
+            assert_eq!(code, AuthorizeErrorCode::InvalidRequest, "{mode}");
+            assert_eq!(got, description, "{mode}");
+        }
+    }
+
+    #[test]
+    fn the_time_boundaries_are_inclusive() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        let now = fx.env.clock.now();
+        let cases: [(i64, i64); 3] = [(-3600, 0), (60, 360), (0, 3600)];
+        for (i, (nbf, exp)) in cases.into_iter().enumerate() {
+            let mut object = object(&fx, &id);
+            object.registered.nbf = Some(now + Duration::seconds(nbf));
+            object.registered.exp = Some(now + Duration::seconds(exp));
+            let jti = format!("b{i}");
+            push_object(&fx, &id, &key, &jti, &sign_object(&object, &key), &[]).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_client_without_keys_cannot_use_request_objects() {
+        let (fx, _fetcher) = assertion_fixture();
+        let client = register(&fx, confidential(&ALL_GRANTS));
+        let key = key_with_kid("k1");
+        let token = sign_object(&object(&fx, &client.id), &key);
+        let (code, description) = rejected(push_with_auth(
+            &fx,
+            client.basic(),
+            body(&client.id, &[("request", &token)]),
+        ));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequestObject);
+        assert_eq!(
+            description,
+            "the client has no usable keys for request objects"
+        );
+        assert_eq!(pushed_rows(&fx), 0);
+    }
+
+    #[test]
+    fn a_failed_refetch_of_the_jwks_uri_means_no_usable_keys() {
+        let (fx, fetcher) = assertion_fixture();
+        let old = key_with_kid("old");
+        let new = key_with_kid("new");
+        let uri = jwks_uri();
+        fetcher.set(&uri, Ok(jwks_json(&[&old])));
+        let id = block_on(
+            fx.admin
+                .register_client(&ctx(), private_key_jwt(ClientKeys::JwksUri(uri.clone()))),
+        )
+        .unwrap()
+        .client
+        .id;
+        // Fills the cache; the unknown `kid` later makes the server refetch, which fails.
+        push_object(
+            &fx,
+            &id,
+            &old,
+            "a1",
+            &sign_object(&object(&fx, &id), &old),
+            &[],
+        )
+        .unwrap();
+        fx.env.clock.advance(Duration::seconds(61));
+        fetcher.set(&uri, Err(komainu_application::JwksFetchError::Timeout));
+        let token = sign_object(&object(&fx, &id), &new);
+        let (code, description) = rejected(push_object(&fx, &id, &old, "a2", &token, &[]));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequestObject);
+        assert_eq!(
+            description,
+            "the client has no usable keys for request objects"
+        );
+        assert_eq!(fetcher.calls(&uri), 2);
+        assert_eq!(pushed_rows(&fx), 1);
+    }
+
+    #[test]
+    fn fapi2_clients_take_es256_only_and_no_key_is_fetched() {
+        let (fx, fetcher) = assertion_fixture();
+        let rsa = komainu_jose::SigningKey::generate_rsa(komainu_jose::RsaKeySize::Bits2048)
+            .unwrap()
+            .with_kid(Kid::try_new("rsa".to_owned()).unwrap());
+        let es = key_with_kid("es");
+        // RS256 is fine for a client without a profile.
+        let plain = block_on(
+            fx.admin
+                .register_client(&ctx(), private_key_jwt(jwks_keys(&[&es, &rsa]))),
+        )
+        .unwrap()
+        .client
+        .id;
+        let token = sign_object(&object(&fx, &plain), &rsa);
+        push_object(&fx, &plain, &es, "p1", &token, &[]).unwrap();
+
+        // A `fapi2` client with a `jwks_uri`: refused by `alg` before any fetch.
+        let uri = jwks_uri();
+        fetcher.set(&uri, Ok(jwks_json(&[&es])));
+        let input = {
+            let mut v = private_key_jwt(ClientKeys::JwksUri(uri.clone()));
+            v.access_token.dpop_bound = true;
+            v.access_token.signing_alg = komainu_domain::SigningAlgorithm::Es256;
+            v.introspection.signed_response_alg = komainu_domain::SigningAlgorithm::Es256;
+            v.authorization.require_pushed_requests = true;
+            v.security_profile = Some(komainu_domain::SecurityProfile::Fapi2);
+            v
+        };
+        let fapi = block_on(fx.admin.register_client(&ctx(), input))
+            .unwrap()
+            .client
+            .id;
+        let token = sign_object(&object(&fx, &fapi), &rsa);
+        let before = fetcher.calls(&uri);
+        let auth = assertion_auth(Some(&fapi), assertion(&fx, &es, &fapi, "f1"));
+        let mut input = AuthorizeParams::from_pairs([("request".to_owned(), token)]);
+        input.client_id = None;
+        // The client assertion itself reads the keys once.
+        let result = block_on(service(&fx).push(&ctx(), auth, input, None));
+        let (code, description) = rejected(result);
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequestObject);
+        assert_eq!(description, "request object alg is not allowed");
+        assert_eq!(fetcher.calls(&uri), before + 1);
+    }
+
+    #[test]
+    fn a_repeated_request_parameter_is_invalid_request() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        let token = sign_object(&object(&fx, &id), &key);
+        let auth = assertion_auth(Some(&id), assertion(&fx, &key, &id, "a1"));
+        let mut input = AuthorizeParams::from_pairs([
+            ("request".to_owned(), token.clone()),
+            ("request".to_owned(), token),
+        ]);
+        input.client_id = None;
+        let (code, description) = rejected(block_on(service(&fx).push(&ctx(), auth, input, None)));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
+        assert_eq!(description, "a parameter appears more than once");
+    }
+
+    #[test]
+    fn a_signed_request_object_can_be_required() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        // The client's own attribute.
+        let input = {
+            let mut v = private_key_jwt(jwks_keys(&[&key]));
+            v.authorization.require_signed_request_object = true;
+            v.authorization.response_modes = None;
+            v.authorization.signed_response_alg = komainu_domain::SigningAlgorithm::Es256;
+            v
+        };
+        let required = block_on(fx.admin.register_client(&ctx(), input))
+            .unwrap()
+            .client
+            .id;
+        let auth = assertion_auth(Some(&required), assertion(&fx, &key, &required, "a1"));
+        let (code, description) = rejected(push_with_auth(&fx, auth, body(&required, &[])));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
+        assert_eq!(description, "signed request object is required");
+        // The server setting, for a client without the attribute.
+        let mut config = config();
+        config.issuer = ISSUER.to_owned();
+        let fx = Fixture::with_config(config.with_require_signed_request_object(true));
+        let client = register(&fx, confidential(&ALL_GRANTS));
+        let (code, description) =
+            rejected(push_with_auth(&fx, client.basic(), body(&client.id, &[])));
+        assert_eq!(code, AuthorizeErrorCode::InvalidRequest);
+        assert_eq!(description, "signed request object is required");
+        assert_eq!(pushed_rows(&fx), 0);
+    }
+
+    #[test]
+    fn an_unknown_kid_of_a_jwks_uri_client_is_refetched_once() {
+        let (fx, fetcher) = assertion_fixture();
+        let old = key_with_kid("old");
+        let new = key_with_kid("new");
+        let uri = jwks_uri();
+        fetcher.set(&uri, Ok(jwks_json(&[&old])));
+        let id = block_on(
+            fx.admin
+                .register_client(&ctx(), private_key_jwt(ClientKeys::JwksUri(uri.clone()))),
+        )
+        .unwrap()
+        .client
+        .id;
+        // Fills the cache.
+        push_object(
+            &fx,
+            &id,
+            &old,
+            "a1",
+            &sign_object(&object(&fx, &id), &old),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(fetcher.calls(&uri), 1);
+        fetcher.set(&uri, Ok(jwks_json(&[&old, &new])));
+        let token = sign_object(&object(&fx, &id), &new);
+        // Too soon to refetch: the key is unknown.
+        let (_, description) = rejected(push_object(&fx, &id, &old, "a2", &token, &[]));
+        assert_eq!(description, "request object signature is invalid");
+        assert_eq!(fetcher.calls(&uri), 1);
+        // After the minimum interval (and inside the cache's lifetime) it is fetched once.
+        fx.env.clock.advance(Duration::seconds(61));
+        let token = sign_object(&object(&fx, &id), &new);
+        push_object(&fx, &id, &old, "a3", &token, &[]).unwrap();
+        assert_eq!(fetcher.calls(&uri), 2);
     }
 }

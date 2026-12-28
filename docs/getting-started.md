@@ -409,6 +409,21 @@ proof without a valid nonce with `use_dpop_nonce` and a `DPoP-Nonce` header; `/p
 A Wallet sends the proof to the Credential Endpoint too; see
 [Issuing Credentials](credential-issuance.md#7-issue-a-credential).
 
+## FAPI 2.0 (optional)
+
+A client with `security_profile = "fapi2"` gets the constraints of the
+[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) in one
+step. It needs a JWK Set for `private_key_jwt`, and the [signing keys](#7-enable-signing-keys-optional) for JWT
+access tokens and signed responses:
+
+```sh
+komainu client create --name bank-app --security-profile fapi2 --jwks-file client-jwks.json \
+  --redirect-uri https://app.example.com/callback --grant-type authorization_code --scope "read write"
+```
+
+[FAPI 2.0 with komainu](fapi2.md) goes on to tokens, mutual TLS and signed messages, and lists what
+the profile sets and refuses. The [checklist](security/fapi2-security-profile.md) shows what komainu meets.
+
 ## Wallet Attestation (optional)
 
 A wallet (an OpenID4VCI client) can authenticate with a Client Attestation that its wallet provider
@@ -500,18 +515,19 @@ see before `exp`.
 A resource server that wants to know the answer comes from komainu, and is meant for it, can ask
 for a JWT ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)):
 
-1. Make sure signing is on (`[signing]`, see [Enable signing keys](#7-enable-signing-keys-optional))
-   and komainu can sign with the client's algorithm. The client's
-   `introspection_signed_response_alg` is `RS256` unless you say otherwise, and the default
-   `[signing].algorithms` is only `["ES256"]`. Either add `"RS256"` to `[signing].algorithms`, or
-   register the resource server with another algorithm:
+1. Make sure signing is on (`[signing]`, see [Enable signing keys](#7-enable-signing-keys-optional)).
+   The client's `introspection_signed_response_alg` is `ES256` unless you say otherwise, which the
+   default `[signing].algorithms = ["ES256"]` can sign. To sign with RS256, add `"RS256"` to
+   `[signing].algorithms` first, then register the resource server with
+   `--introspection-signed-response-alg RS256` (or change it later with
+   `komainu client update CLIENT_ID --introspection-signed-response-alg RS256`). While signing is
+   on, `client create` and `client update` refuse an introspection client whose algorithm is not
+   in `[signing].algorithms` (exit code 2).
 
    ```sh
    komainu client create --name api --grant-type client_credentials --introspection-allowed \
-     --introspection-resource https://api.example --introspection-signed-response-alg ES256
+     --introspection-resource https://api.example
    ```
-
-   `komainu client update CLIENT_ID --introspection-signed-response-alg RS256` changes it later.
 
 2. Add `Accept: application/token-introspection+jwt`:
 
@@ -530,10 +546,34 @@ for a JWT ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701)):
    recent. The JWT has no `exp`, so a verifier made for JWT access tokens, which requires `exp`,
    cannot be used as it is.
 
+   The `IntrospectionVerifier` of the crate `komainu-resource-server` does these checks for you.
+   Turn on the feature `introspection-jwt` and set `signed_response`; allow only the algorithm of
+   your client's `introspection_signed_response_alg` (`Algorithm::Es256` for a FAPI 2.0 client):
+
+   ```rust
+   use komainu_resource_server::introspection::{
+       Algorithm, ClientCredentials, IntrospectionEndpoint, IntrospectionVerifier, KeySource,
+       SignedResponse,
+   };
+
+   let issuer = "https://auth.example";
+   let verifier = IntrospectionVerifier::builder(
+       IntrospectionEndpoint::Discover { issuer: issuer.to_owned() },
+       ClientCredentials::new("your-client-id", "your-client-secret"),
+   )
+   .signed_response(SignedResponse::new(issuer, KeySource::Discover, [Algorithm::Es256]))
+   .build()?;
+   ```
+
+   It asks only for the JWT form and refuses a JSON answer. The signature shows that komainu
+   issued the answer and that nobody changed it; it does not name the token, so keep using TLS.
+   Without `signed_response` the verifier asks for JSON, as before.
+
 4. If komainu cannot sign, the answer is `500 server_error` (JSON), and the cause is in the log:
    `[signing]` is off, the client's algorithm is not in `[signing].algorithms`, there is no active
-   key for it, or signing failed. With the default `[signing].algorithms = ["ES256"]` and the
-   default client algorithm `RS256` every request for a JWT gets this `500`, so do step 1 first.
+   key for it, or signing failed. A client registered before this check, or one whose algorithm
+   was later removed from `[signing].algorithms`, still gets this `500`; `komainu serve` logs a
+   warning for each such client at start-up.
    The answer is encrypted only for a client with an encryption setting (next section). See the
    [RFC 9701 checklist](security/rfc9701.md).
 
@@ -550,7 +590,7 @@ only for this purpose:
 
 ```sh
 komainu client create --name api --grant-type client_credentials --introspection-allowed \
-  --introspection-resource https://api.example --introspection-signed-response-alg ES256 \
+  --introspection-resource https://api.example \
   --jwks-file api-jwks.json \
   --introspection-encrypted-response-alg ECDH-ES --introspection-encrypted-response-enc A256GCM
 komainu client update CLIENT_ID --introspection-encrypted-response-alg ECDH-ES+A256KW \
@@ -567,7 +607,8 @@ plain JSON is answered with plain JSON. If komainu cannot encrypt, the answer is
 and the cause is in the log. Error responses are not encrypted. The authorization server metadata
 lists `introspection_encryption_alg_values_supported` and
 `introspection_encryption_enc_values_supported`. `IntrospectionVerifier` does not ask for an
-encrypted answer.
+encrypted answer and does not decrypt one: it refuses a JWE answer, so do not give its client an
+encryption setting.
 
 ## Native apps
 
@@ -668,11 +709,13 @@ see the [checklist](security/rfc10017.md)).
 - `oauth.disabled_grant_types` and `oauth.disabled_auth_methods` (arrays, empty by default) turn off
   grants and client authentication methods. Grants: `client_credentials`, `refresh_token`,
   `urn:ietf:params:oauth:grant-type:jwt-bearer` (`authorization_code` cannot be disabled). Methods:
-  `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `none`. For example,
+  `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `tls_client_auth`,
+  `self_signed_tls_client_auth`, `none`. For example,
   `disabled_grant_types = ["client_credentials"]` removes that grant from the metadata and from
   `/token`. `komainu client create` and update refuse (exit code 2) a client that uses a disabled
   grant or method. If no authentication method is left (for example, `client_secret_basic`,
-  `client_secret_post` and `private_key_jwt` are all disabled and public clients are not allowed),
+  `client_secret_post` and `private_key_jwt` are all disabled and public clients are not allowed, and
+  `proxy.client_cert` is off, so the two mutual TLS methods are unavailable),
   every command except `komainu key generate-encryption-key` then fails with a configuration error
   (exit code 2).
 - `GET /metrics` on the ops listener serves Prometheus metrics.
@@ -680,6 +723,51 @@ see the [checklist](security/rfc10017.md)).
   admin operations) are rows of the `audit_events` table. They never contain secrets.
 - `SIGTERM` stops accepting connections and waits up to `server.shutdown_timeout_secs` for requests in
   flight.
+- `[proxy]` records in the audit `client_ip` the client address seen by your outermost trusted
+  proxy, instead of the proxy's address. `trusted`
+  lists the addresses or CIDRs of your proxies (empty by default: the peer address is logged), and
+  `client_ip_header` is `x-forwarded-for` (default) or `forwarded`. In an environment variable,
+  `trusted` is an array: `KOMAINU_PROXY__TRUSTED='["10.0.0.0/8"]'`. When the peer is trusted,
+  komainu reads the header from the right and takes the first address that is not trusted. So each
+  trusted proxy must append its immediate peer address to the right of the header; it may keep or
+  replace the value that came from outside. With nginx, `proxy_set_header X-Forwarded-For
+  $proxy_add_x_forwarded_for;` does this, and so does the default of Caddy's `reverse_proxy`; both
+  are examples for `x-forwarded-for`. If you choose `forwarded`, configure the proxy to add
+  `Forwarded: for=`, which neither does by default; otherwise the proxy's address is logged.
+- `proxy.client_cert = true` (needs `proxy.trusted`; a `/0` range is refused) makes komainu read the
+  client certificate that a trusted proxy forwards in the two headers of RFC 9440, `Client-Cert`
+  (the leaf) and `Client-Cert-Chain` (the intermediate CAs, optional). It turns on mutual TLS client
+  authentication (RFC 8705): `self_signed_tls_client_auth` with it, and `tls_client_auth` also with
+  `oauth.tls_client_auth_trust_anchors`, the path of a PEM file of the CA certificates that issue
+  your clients' certificates. The proxy must ask for a certificate but not verify it (Caddy
+  `client_auth { mode request }`, nginx `ssl_verify_client optional_no_ca`), because komainu checks
+  the chain, and it must delete or overwrite any `Client-Cert` and `Client-Cert-Chain` that comes
+  from the outside. With Caddy: `header_up Client-Cert ":{http.request.tls.client.certificate_der_base64}:"`.
+  Register a client with `komainu client create --auth-method tls_client_auth
+  --tls-client-auth-san-dns client.example.com` (one of `--tls-client-auth-subject-dn`,
+  `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and
+  `--tls-client-auth-san-email`), or with `--auth-method self_signed_tls_client_auth` and a
+  `--jwks-file` or `--jwks-uri` whose keys have an `x5c` certificate. See
+  [docs/security/rfc8705.md](security/rfc8705.md). A walk-through with Caddy is in
+  [FAPI 2.0 with komainu](fapi2.md#5-set-up-the-proxy-for-mutual-tls).
+- Certificate-bound access tokens (RFC 8705 §3): the access token gets `cnf` with `x5t#S256`, the
+  SHA-256 of the client certificate, and `token_type` stays `Bearer`. A client with
+  `tls_client_auth` or `self_signed_tls_client_auth` gets them without further setup. Any other
+  client gets them with `--tls-client-certificate-bound-access-tokens true` (also in `client
+  update`; needs `proxy.client_cert`): it must then send a certificate or a DPoP proof, or `/token`
+  answers `400 invalid_request`. A DPoP proof wins when a request has both. The refresh token of a
+  public client is bound to the certificate too, so a client that changes its certificate
+  authorizes again. The resource server checks the binding: `komainu-resource-server` with feature
+  `mtls` and `BearerConfig::with_mtls` compares the `Client-Cert` of a trusted proxy with `cnf`. The
+  proxy in front of the resource server must delete or overwrite any `Client-Cert` and
+  `Client-Cert-Chain` that comes from the outside, and the service must run with
+  `into_make_service_with_connect_info`. See the
+  [README of komainu-resource-server](../crates/resource-server/README.md#certificate-bound-tokens).
+- `proxy.mtls_base_url` (optional) is the base URL of a host where the proxy asks for a client
+  certificate, such as `https://mtls.auth.example.com`. The metadata then lists it in
+  `mtls_endpoint_aliases` (RFC 8705 §5). Use it when the host of `/authorize` should not ask for a
+  certificate: a browser may show a certificate picker there. It needs `proxy.client_cert` and must
+  differ from `server.public_base_url`.
 - In production, set `server.public_base_url` to an `https` URL, keep `session.cookie_secure = true`,
   and terminate TLS in a reverse proxy.
 

@@ -81,7 +81,7 @@ async fn start(h: &Harness, client: &Registered) -> (String, String) {
     let (_, challenge) = komainu_testkit::pkce::fresh_pair();
     let uri = authorize_uri(&client.id(), "").replace(CODE_CHALLENGE, &challenge);
     let reply = h.send(get(&uri, "")).await;
-    assert_eq!(reply.status, StatusCode::FOUND);
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
     let request_id = query_param(reply.location(), "request_id").unwrap();
     let csrf = reply.cookie_value("komainu_csrf").unwrap();
     (request_id, csrf)

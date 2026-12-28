@@ -3,8 +3,9 @@
 /// The `cnf` claim of a token (RFC 7800): the key or certificate the token is bound to.
 ///
 /// A token with a confirmation is sender-constrained. [`BearerLayer`](crate::BearerLayer) does
-/// not accept it as a Bearer token. A [`TokenVerifier`](crate::TokenVerifier) of your own can
-/// set it with [`VerifiedToken::with_confirmation`](crate::VerifiedToken::with_confirmation).
+/// not accept it as a Bearer token, except a [`X5tS256`](Self::X5tS256) token when
+/// `BearerConfig::with_mtls` (feature `mtls`) is set and the certificate matches. A
+/// [`TokenVerifier`](crate::TokenVerifier) of your own can set it with [`VerifiedToken::with_confirmation`](crate::VerifiedToken::with_confirmation).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Confirmation {

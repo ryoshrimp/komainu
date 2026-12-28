@@ -9,6 +9,7 @@ PKI_VERSION=3
 # CRL distribution point of the issuer CA and its leaves. Keep in step with conformance/vci/Caddyfile.
 ISSUER_CRL_URL=http://komainu.test/crl/iaca.crl
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COMMON_LIB="$LIB_DIR/../../common/lib"
 # The issuer CA and its leaves start this long before the run: komainu does not date an issuance before the
 # notBefore of the signing certificate, and a fresh notBefore would shrink the 24 hour window of the issuance time.
 BACKDATE_SECONDS=172800
@@ -121,17 +122,17 @@ CNF
   _ca "$PKI/wallet" "/C=DE/O=komainu conformance/CN=wallet trust anchor" http://example.com/komainu-conformance.crl
   _wallet_leaf attester "/C=DE/O=komainu conformance/CN=client attester"
   _wallet_leaf key-attestation "/C=DE/O=komainu conformance/CN=key attestation"
-  python3 -I "$LIB_DIR/jwk.py" "$PKI/wallet/attester.key" ct_client_attester_key "$PKI/wallet/attester.crt" > "$PKI/wallet/attester.jwk"
-  python3 -I "$LIB_DIR/jwk.py" "$PKI/wallet/key-attestation.key" ct_key_attestation_key "$PKI/wallet/key-attestation.crt" > "$PKI/wallet/key-attestation.jwk"
+  python3 -I "$COMMON_LIB/jwk.py" "$PKI/wallet/attester.key" ct_client_attester_key "$PKI/wallet/attester.crt" > "$PKI/wallet/attester.jwk"
+  python3 -I "$COMMON_LIB/jwk.py" "$PKI/wallet/key-attestation.key" ct_key_attestation_key "$PKI/wallet/key-attestation.crt" > "$PKI/wallet/key-attestation.jwk"
 
   # Wallet instance keys of the two suite clients (they sign the proofs and the DPoP proofs).
   _ec_key "$PKI/suite/client1.key"
   _ec_key "$PKI/suite/client2.key"
-  python3 -I "$LIB_DIR/jwk.py" "$PKI/suite/client1.key" komainu-conformance-client-1 > "$PKI/suite/client1.jwk"
-  python3 -I "$LIB_DIR/jwk.py" "$PKI/suite/client2.key" komainu-conformance-client-2 > "$PKI/suite/client2.jwk"
+  python3 -I "$COMMON_LIB/jwk.py" "$PKI/suite/client1.key" komainu-conformance-client-1 > "$PKI/suite/client1.jwk"
+  python3 -I "$COMMON_LIB/jwk.py" "$PKI/suite/client2.key" komainu-conformance-client-2 > "$PKI/suite/client2.jwk"
   # Credential Request encryption keys (a JWK Set; the Credential Response is encrypted to the wallet's key).
   _ec_key "$PKI/issuer/request-encryption.key"
-  printf '{"keys":[%s]}\n' "$(JWK_ALG=ECDH-ES JWK_USE=enc python3 -I "$LIB_DIR/jwk.py" "$PKI/issuer/request-encryption.key" komainu-conformance-request-encryption)" \
+  printf '{"keys":[%s]}\n' "$(JWK_ALG=ECDH-ES JWK_USE=enc python3 -I "$COMMON_LIB/jwk.py" "$PKI/issuer/request-encryption.key" komainu-conformance-request-encryption)" \
     > "$PKI/issuer/request-encryption.jwks"
   echo "$PKI_VERSION" > "$PKI/.done"
 }

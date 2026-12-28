@@ -160,6 +160,7 @@ async fn credential_data_needs_the_section_and_a_known_configuration() {
 // ---------------------------------------------------------------------------------------------
 
 mod e2e {
+    use crate::common::field;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
@@ -201,13 +202,6 @@ mod e2e {
         unbound_client: (String, String),
         /// The DPoP nonce the server asked for last (`[dpop] nonce_secret`).
         dpop_nonce: std::sync::Mutex<Option<String>>,
-    }
-
-    fn field(out: &str, name: &str) -> String {
-        out.lines()
-            .find_map(|l| l.strip_prefix(&format!("{name}: ")))
-            .unwrap_or_else(|| panic!("no {name} in {out}"))
-            .to_owned()
     }
 
     fn cli(config: &Path, args: &[&str], stdin: Option<&str>) -> String {

@@ -30,7 +30,7 @@ time = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-testcontainers-modules.workspace = true
+komainu-test-support.workspace = true
 komainu-vci = { workspace = true, features = ["test-util"] }
 komainu-status-list = { workspace = true, features = ["test-util"] }
 

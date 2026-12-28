@@ -83,6 +83,7 @@ async fn without_signing_keys_it_is_404_and_the_metadata_has_no_jwks_uri() {
         "introspection_signing_alg_values_supported",
         "introspection_encryption_alg_values_supported",
         "introspection_encryption_enc_values_supported",
+        "authorization_signing_alg_values_supported",
     ] {
         assert!(json(&metadata.body).get(member).is_none(), "{member}");
     }
@@ -115,6 +116,26 @@ async fn metadata_lists_introspection_signing_algs_in_config_order() {
         .await;
     assert_eq!(
         json(&reply.body)["introspection_signing_alg_values_supported"],
+        serde_json::json!(["ES256", "RS256"])
+    );
+}
+
+#[tokio::test]
+async fn metadata_lists_jarm_values_with_signing_keys() {
+    let harness = signing_harness_with(signing_env_with(vec![
+        SigningAlgorithm::Es256,
+        SigningAlgorithm::Rs256,
+    ]));
+    let reply = harness
+        .send(get("/.well-known/oauth-authorization-server", ""))
+        .await;
+    let metadata = json(&reply.body);
+    assert_eq!(
+        metadata["response_modes_supported"],
+        serde_json::json!(["query", "query.jwt", "jwt"])
+    );
+    assert_eq!(
+        metadata["authorization_signing_alg_values_supported"],
         serde_json::json!(["ES256", "RS256"])
     );
 }

@@ -20,3 +20,24 @@ pub const ASSERTION_MAX_LEN: usize = 8192;
 pub const JWKS_CACHE_TTL: time::Duration = time::Duration::seconds(3600);
 /// The shortest interval between fetches of the same `jwks_uri`.
 pub const JWKS_MIN_REFETCH_INTERVAL: time::Duration = time::Duration::seconds(60);
+
+/// The only JWS `alg` a `fapi2` client may use (design §4.2): the JOSE form of
+/// `SecurityProfile::FAPI2_SIGNING_ALG`.
+pub(crate) fn fapi2_jws_alg() -> komainu_jose::Algorithm {
+    match komainu_domain::SecurityProfile::FAPI2_SIGNING_ALG {
+        komainu_domain::SigningAlgorithm::Es256 => komainu_jose::Algorithm::Es256,
+        komainu_domain::SigningAlgorithm::Rs256 => komainu_jose::Algorithm::Rs256,
+    }
+}
+
+/// Reads the `alg` of `assertion` before any key is fetched and refuses all but
+/// [`fapi2_jws_alg`]. An unreadable header is `malformed`.
+pub(crate) fn check_fapi2_assertion_alg(assertion: &str) -> Result<(), verify::AssertionError> {
+    let header = komainu_jose::jws::peek_header(assertion, ASSERTION_MAX_LEN)
+        .map_err(|_| verify::AssertionError::Malformed)?;
+    if header.algorithm() == fapi2_jws_alg() {
+        Ok(())
+    } else {
+        Err(verify::AssertionError::AlgorithmNotAllowed)
+    }
+}

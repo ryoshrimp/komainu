@@ -55,6 +55,26 @@ const vcPairMeta = [
     ],
   },
 ];
+const fapiPairMeta = [
+  {
+    kanji: '阿',
+    rows: [
+      { number: 'RFC 9126', id: 'rfc9126' },
+      { number: 'RFC 7523 · 8705', id: 'rfc8705' },
+      { number: 'RFC 9449 · 8705', id: 'rfc9449' },
+      { number: 'RFC 9101 · JARM', id: 'fapi2-message-signing' },
+    ],
+  },
+  {
+    kanji: '吽',
+    rows: [
+      { number: 'RFC 9449', id: 'rfc9449' },
+      { number: 'RFC 8705', id: 'rfc8705' },
+      { number: 'RFC 9701', id: 'rfc9701' },
+      { number: 'RFC 9421', id: 'rfc9421' },
+    ],
+  },
+];
 const withText = (meta: typeof pairMeta, texts: typeof t.pair) =>
   meta.map((side, i) => ({
     kanji: side.kanji,
@@ -62,10 +82,11 @@ const withText = (meta: typeof pairMeta, texts: typeof t.pair) =>
     sub: texts[i]!.sub,
     rows: side.rows.map((row, j) => ({ ...row, text: texts[i]!.rows[j]! })),
   }));
-// #mcp と #credentials は同じ描き方。
+// #mcp、#credentials、#fapi は同じ描き方。
 const pairSections = [
   { id: 'mcp', eyebrow: t.mcpEyebrow, heading: t.bothSides, text: t.bothSidesText, pair: withText(pairMeta, t.pair) },
   { id: 'credentials', eyebrow: t.vcEyebrow, heading: t.vcHeading, text: t.vcText, pair: withText(vcPairMeta, t.vcPair) },
+  { id: 'fapi', eyebrow: t.fapiEyebrow, heading: t.fapiHeading, text: t.fapiText, pair: withText(fapiPairMeta, t.fapiPair) },
 ];
 
 const kanjiNums = ['壱', '弐', '参', '肆', '伍', '陸'];

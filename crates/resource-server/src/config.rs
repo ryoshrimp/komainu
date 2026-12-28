@@ -12,6 +12,8 @@ pub struct BearerConfig {
     metadata: Option<ProtectedResourceMetadata>,
     #[cfg(feature = "dpop")]
     dpop: Option<crate::DpopConfig>,
+    #[cfg(feature = "mtls")]
+    mtls: Option<crate::MtlsConfig>,
 }
 
 /// An invalid [`BearerConfig`] value.
@@ -47,6 +49,8 @@ impl BearerConfig {
             metadata: None,
             #[cfg(feature = "dpop")]
             dpop: None,
+            #[cfg(feature = "mtls")]
+            mtls: None,
         })
     }
 
@@ -115,6 +119,40 @@ impl BearerConfig {
         self.dpop.as_ref()
     }
 
+    /// Accepts access tokens that are bound to a client certificate (RFC 8705 §3), as `mtls`
+    /// says.
+    ///
+    /// A Bearer token with `cnf.x5t#S256` passes only when the `Client-Cert` header of a trusted
+    /// proxy (RFC 9440) holds the certificate with that thumbprint. A different, missing or
+    /// malformed certificate, a repeated header, and a request that does not come from a trusted
+    /// proxy are all `401 invalid_token`. The layer removes `Client-Cert` and
+    /// `Client-Cert-Chain` from requests that do not come from a trusted proxy, so the inner
+    /// service never sees a forged header. See [`MtlsConfig`](crate::MtlsConfig) for what the
+    /// proxy and the service must do.
+    ///
+    /// The metadata gets `tls_client_certificate_bound_access_tokens`, whether
+    /// [`with_metadata`](Self::with_metadata) is called before or after. A second call replaces
+    /// the first. Without this call a token with `cnf` is rejected as a Bearer token.
+    ///
+    /// `DpopMode::Required` rejects every Bearer credential, a certificate-bound token too. To
+    /// accept both kinds of tokens, use `DpopMode::Allowed` and `MtlsMode::Required`: a
+    /// DPoP-bound token passes with a proof, a certificate-bound token passes as Bearer, and a
+    /// Bearer token without `cnf` is refused.
+    #[cfg(feature = "mtls")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mtls")))]
+    pub fn with_mtls(mut self, mtls: crate::MtlsConfig) -> Self {
+        self.mtls = Some(mtls);
+        self.sync_challenge();
+        self
+    }
+
+    /// The settings set with [`with_mtls`](Self::with_mtls), if any.
+    #[cfg(feature = "mtls")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mtls")))]
+    pub fn mtls(&self) -> Option<&crate::MtlsConfig> {
+        self.mtls.as_ref()
+    }
+
     /// The metadata set with [`with_metadata`](Self::with_metadata), if any.
     pub fn metadata(&self) -> Option<&ProtectedResourceMetadata> {
         self.metadata.as_ref()
@@ -155,6 +193,13 @@ impl BearerConfig {
             self.challenge.dpop = mode;
             if let Some(m) = &mut self.metadata {
                 m.set_dpop(mode);
+            }
+        }
+        #[cfg(feature = "mtls")]
+        {
+            let on = self.mtls.is_some();
+            if let Some(m) = &mut self.metadata {
+                m.set_mtls(on);
             }
         }
     }

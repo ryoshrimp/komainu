@@ -44,9 +44,9 @@ async fn issue_verify_with_jwks_and_revoke() {
 
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
-    input.access_token_format = AccessTokenFormat::Jwt;
-    input.access_token_audiences = vec![ResourceUri::try_new(AUD).unwrap()];
-    input.access_token_signing_alg = SigningAlgorithm::Rs256;
+    input.access_token.format = AccessTokenFormat::Jwt;
+    input.access_token.audiences = vec![ResourceUri::try_new(AUD).unwrap()];
+    input.access_token.signing_alg = SigningAlgorithm::Rs256;
     let client = h.register(input).await;
     let auth = format!(
         "Basic {}",
@@ -117,11 +117,11 @@ async fn a_token_of_the_issue_limit_fits_the_form_of_introspect_and_revoke() {
 
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
-    input.access_token_format = AccessTokenFormat::Jwt;
-    input.access_token_audiences = vec![ResourceUri::try_new(AUD).unwrap()];
-    input.access_token_signing_alg = SigningAlgorithm::Rs256;
-    input.introspection_allowed = true;
-    input.introspection_resources = vec![ResourceUri::try_new(AUD).unwrap()];
+    input.access_token.format = AccessTokenFormat::Jwt;
+    input.access_token.audiences = vec![ResourceUri::try_new(AUD).unwrap()];
+    input.access_token.signing_alg = SigningAlgorithm::Rs256;
+    input.introspection.allowed = true;
+    input.introspection.resources = vec![ResourceUri::try_new(AUD).unwrap()];
     input.allowed_scopes = komainu_domain::ScopeSet::parse(
         &base
             .iter()
@@ -199,8 +199,8 @@ async fn a_15360_byte_token_parameter_is_not_a_413() {
     let h = Harness::new();
     let mut input = confidential(&[GrantType::ClientCredentials]);
     input.redirect_uris.clear();
-    input.introspection_allowed = true;
-    input.introspection_resources = vec![ResourceUri::try_new(AUD).unwrap()];
+    input.introspection.allowed = true;
+    input.introspection.resources = vec![ResourceUri::try_new(AUD).unwrap()];
     let client = h.register(input).await;
     let auth = format!(
         "Basic {}",

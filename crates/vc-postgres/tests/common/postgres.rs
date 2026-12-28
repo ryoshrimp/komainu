@@ -1,27 +1,19 @@
-//! A Postgres container.
+//! An empty database on the shared PostgreSQL.
 
+use komainu_test_support::TestDatabase;
 use sqlx::PgPool;
-use testcontainers_modules::postgres::Postgres;
-use testcontainers_modules::testcontainers::runners::AsyncRunner;
-use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
 
 pub struct TestDb {
     pub pool: PgPool,
-    _container: ContainerAsync<Postgres>,
+    _database: TestDatabase,
 }
 
-/// Starts `postgres:16-alpine` without running migrations.
+/// Creates an empty database without running migrations.
 pub async fn start() -> TestDb {
-    let container = Postgres::default()
-        .with_tag("16-alpine")
-        .start()
-        .await
-        .expect("start postgres container");
-    let port = container.get_host_port_ipv4(5432).await.expect("port");
-    let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
-    let pool = PgPool::connect(&url).await.expect("connect");
+    let database = komainu_test_support::database().await;
+    let pool = PgPool::connect(database.url()).await.expect("connect");
     TestDb {
         pool,
-        _container: container,
+        _database: database,
     }
 }

@@ -7,7 +7,9 @@ use std::path::Path;
 use figment::Figment;
 use figment::providers::{Env, Format, Toml};
 use komainu::domain::Secret;
-use komainu::http::{ContentSecurityPolicy, HttpConfig, HttpConfigError};
+use komainu::http::{
+    ClientIpHeader, ContentSecurityPolicy, HttpConfig, HttpConfigError, TrustedProxies,
+};
 use serde::Deserialize;
 
 mod clients;
@@ -32,7 +34,7 @@ pub use credential_issuer::{
 pub use metadata::{AuthorizationDetailsTypeConfig, MetadataSection, ScopeConfig, metadata_config};
 pub use oauth::{
     CredentialKeysSection, DpopSection, OauthConfig, SigningSection, WalletAttestationSection,
-    dpop_policy, wallet_attestation_config,
+    dpop_policy, tls_client_auth_trust_anchors, wallet_attestation_config,
 };
 
 /// Defaults of every item that has one. `server.public_base_url` and `database.url` have
@@ -45,6 +47,12 @@ shutdown_timeout_secs = 30
 
 [ops]
 listen = "127.0.0.1:9090"
+
+[proxy]
+trusted = []
+client_ip_header = "x-forwarded-for"
+client_cert = false
+mtls_base_url = ""
 
 [database]
 max_connections = 10
@@ -61,9 +69,11 @@ refresh_token_ttl_secs = 2592000
 authorization_request_ttl_secs = 600
 pushed_authorization_request_ttl_secs = 60
 require_pushed_authorization_requests = false
+require_signed_request_object = false
 require_state = false
 disabled_grant_types = []
 disabled_auth_methods = []
+tls_client_auth_trust_anchors = ""
 
 [signing]
 # Empty disables signing. Generate with `komainu key generate-encryption-key`.
@@ -149,6 +159,7 @@ fn invalid(message: impl Into<String>) -> ConfigError {
 pub struct Config {
     pub server: ServerConfig,
     pub ops: OpsConfig,
+    pub proxy: ProxyConfig,
     pub database: DatabaseConfig,
     pub session: SessionConfig,
     pub oauth: OauthConfig,
@@ -186,6 +197,39 @@ pub struct ServerConfig {
 #[derive(Debug, Deserialize)]
 pub struct OpsConfig {
     pub listen: SocketAddr,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProxyConfig {
+    pub trusted: Vec<String>,
+    pub client_ip_header: ClientIpHeaderSetting,
+    /// Read RFC 9440 `Client-Cert` and `Client-Cert-Chain` from the trusted proxies.
+    pub client_cert: bool,
+    /// The base URL clients use for mutual TLS (RFC 8705 §5); empty: none.
+    pub mtls_base_url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClientIpHeaderSetting {
+    XForwardedFor,
+    Forwarded,
+}
+
+impl From<ClientIpHeaderSetting> for ClientIpHeader {
+    fn from(setting: ClientIpHeaderSetting) -> Self {
+        match setting {
+            ClientIpHeaderSetting::XForwardedFor => Self::XForwardedFor,
+            ClientIpHeaderSetting::Forwarded => Self::Forwarded,
+        }
+    }
+}
+
+/// The `TrustedProxies` of `komainu-http`. Errors are prefixed with `proxy.trusted: `.
+pub fn trusted_proxies(proxy: &ProxyConfig) -> Result<TrustedProxies, ConfigError> {
+    TrustedProxies::new(&proxy.trusted, proxy.client_ip_header.into())
+        .map(|proxies| proxies.with_client_certificates(proxy.client_cert))
+        .map_err(|e| invalid(format!("proxy.trusted: {e}")))
 }
 
 #[derive(Debug, Deserialize)]
@@ -267,7 +311,7 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
     } else {
         HttpConfig::new(&server.public_base_url)
     };
-    if let Err(error) = checked {
+    if let Err(error) = &checked {
         return Err(match error {
             HttpConfigError::NotAbsolute(e) => invalid(format!(
                 "server.public_base_url is not an absolute URL: {e}"
@@ -289,6 +333,17 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
     }
     let trimmed_len = server.public_base_url.trim_end_matches('/').len();
     server.public_base_url.truncate(trimmed_len);
+    if !config.proxy.mtls_base_url.is_empty() {
+        if !config.proxy.client_cert {
+            return Err(invalid("proxy.mtls_base_url requires proxy.client_cert"));
+        }
+        checked
+            .expect("checked above")
+            .with_mtls_base_url(&config.proxy.mtls_base_url)
+            .map_err(|e| invalid(format!("proxy.{e}")))?;
+        let trimmed_len = config.proxy.mtls_base_url.trim_end_matches('/').len();
+        config.proxy.mtls_base_url.truncate(trimmed_len);
+    }
     if let Some(policy) = &server.content_security_policy
         && let Err(error) = ContentSecurityPolicy::custom(policy)
     {
@@ -398,6 +453,26 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
         return Err(invalid("server.listen and ops.listen must differ"));
     }
 
+    let proxies = trusted_proxies(&config.proxy)?;
+    if config.proxy.client_cert && config.proxy.trusted.is_empty() {
+        return Err(invalid("proxy.client_cert requires proxy.trusted"));
+    }
+    if config.proxy.client_cert && proxies.trusts_every_address() {
+        return Err(invalid(
+            "proxy.client_cert cannot be used with a /0 range in proxy.trusted",
+        ));
+    }
+    if proxies.trusts_every_address() {
+        tracing::warn!(
+            "proxy.trusted contains a /0 range; any peer of that address family can set the client address"
+        );
+    }
+
+    if tls_client_auth_trust_anchors(&config.oauth)?.is_some() && !config.proxy.client_cert {
+        tracing::warn!(
+            "oauth.tls_client_auth_trust_anchors is set but proxy.client_cert is false; tls_client_auth is unavailable"
+        );
+    }
     oauth::validate_extension_points(&config.oauth)?;
     oauth::validate_signing(&config.signing)?;
     dpop_policy(&config.dpop)?;

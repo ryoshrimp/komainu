@@ -12,7 +12,7 @@ categories = ["authentication", "web-programming::http-server"]
 [dependencies]
 komainu-application.workspace = true
 komainu-domain.workspace = true
-komainu-resource-server.workspace = true
+komainu-resource-server = { workspace = true, features = ["mtls"] }
 axum.workspace = true
 tower.workspace = true
 tower-http.workspace = true
@@ -31,8 +31,8 @@ thiserror.workspace = true
 
 [dev-dependencies]
 komainu-testkit.workspace = true
-komainu-jose.workspace = true
-komainu-resource-server = { workspace = true, features = ["jwt", "introspection"] }
+komainu-jose = { workspace = true, features = ["test-util"] }
+komainu-resource-server = { workspace = true, features = ["jwt", "introspection", "introspection-jwt", "dpop", "mtls"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 http-body-util.workspace = true
 p256.workspace = true

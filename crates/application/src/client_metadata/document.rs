@@ -3,14 +3,17 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, AuthorizationDetailType, Client, ClientId, ClientKeys, ClientType,
-    GrantType, JwksDocument, JwksUri, NewClient, RedirectUri, RegistrationMetadata, ScopeSet,
-    ScopeToken, SigningAlgorithm, TokenEndpointAuthMethod,
+    AccessTokenFormat, AccessTokenSettings, AuthorizationDetailType, AuthorizationSettings, Client,
+    ClientId, ClientKeys, ClientType, GrantType, IntrospectionSettings, JwksDocument, JwksUri,
+    NewClient, RedirectUri, RegistrationMetadata, ResponseMode, ScopeSet, ScopeToken,
+    SecurityProfile, SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::{Map, Value};
 
 use super::TerminalReason;
-use crate::admin::checks::check_jwks;
+use crate::admin::checks::{
+    check_authorization_response_signing, check_jwks, check_profile_signing,
+};
 use crate::config::{ApplicationConfig, ClientMetadataDocumentPolicy};
 use crate::registration::display_metadata;
 
@@ -84,6 +87,14 @@ pub(crate) fn interpret(
         return Err(TerminalReason::InvalidDocument);
     }
 
+    // 3b. The security profile.
+    let security_profile = string(&members, "security_profile")?
+        .map(|s| s.parse::<SecurityProfile>())
+        .transpose()
+        .map_err(invalid)?;
+    let fapi2 = security_profile.is_some();
+    check_profile_signing(config, security_profile, policy.access_token_format).map_err(invalid)?;
+
     // 4. Keys.
     let jwks = members.get("jwks");
     let jwks_uri = string(&members, "jwks_uri")?;
@@ -110,7 +121,7 @@ pub(crate) fn interpret(
     };
 
     // 5. Authentication method.
-    let auth_method = select_auth_method(&members, config.allow_public_clients)?;
+    let auth_method = select_auth_method(&members, config.allow_public_clients, fapi2)?;
     let keys = match auth_method {
         TokenEndpointAuthMethod::PrivateKeyJwt => {
             Some(keys.ok_or(TerminalReason::InvalidDocument)?)
@@ -206,7 +217,50 @@ pub(crate) fn interpret(
     .map_err(invalid)?;
 
     let require_pushed_authorization_requests =
-        boolean(&members, "require_pushed_authorization_requests")?.unwrap_or(false);
+        boolean(&members, "require_pushed_authorization_requests")?
+            .unwrap_or(fapi2 && SecurityProfile::FAPI2_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS);
+
+    let require_signed_request_object =
+        boolean(&members, "require_signed_request_object")?.unwrap_or(false);
+
+    let response_modes = string_array(&members, "response_modes")?
+        .map(|modes| {
+            modes
+                .iter()
+                .map(|m| m.parse::<ResponseMode>())
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()
+        .map_err(invalid)?;
+    let authorization_signed_response_alg = string(&members, "authorization_signed_response_alg")?
+        .map(|s| s.parse::<SigningAlgorithm>())
+        .transpose()
+        .map_err(invalid)?
+        .unwrap_or(if fapi2 {
+            SecurityProfile::FAPI2_SIGNING_ALG
+        } else {
+            SigningAlgorithm::Rs256
+        });
+    check_authorization_response_signing(
+        config,
+        response_modes.as_deref(),
+        authorization_signed_response_alg,
+    )
+    .map_err(invalid)?;
+
+    // The document is shared by several authorization servers, so a server without client
+    // certificates ignores the member instead of refusing the document.
+    let dpop = boolean(&members, "dpop_bound_access_tokens")?;
+    let certificate = if config.client_certificates {
+        boolean(&members, "tls_client_certificate_bound_access_tokens")?
+    } else {
+        None
+    };
+    let (dpop_bound_access_tokens, tls_client_certificate_bound_access_tokens) = if fapi2 {
+        SecurityProfile::fapi2_sender_constraint(&auth_method, dpop, certificate)
+    } else {
+        (dpop.unwrap_or(false), certificate.unwrap_or(false))
+    };
 
     // 12. Everything the document cannot say is fixed.
     let new = NewClient {
@@ -222,19 +276,39 @@ pub(crate) fn interpret(
         keys,
         allowed_origins: Vec::new(),
         frame_ancestors: Vec::new(),
-        access_token_format: policy.access_token_format,
-        access_token_audiences: policy.access_token_audiences.clone(),
         authorization_details_types: detail_types,
-        access_token_signing_alg: match policy.access_token_format {
-            AccessTokenFormat::Jwt => policy.access_token_signing_alg,
-            AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
+        security_profile,
+        tls_client_auth_subject: None,
+        access_token: AccessTokenSettings {
+            format: policy.access_token_format,
+            audiences: policy.access_token_audiences.clone(),
+            signing_alg: if fapi2 {
+                SecurityProfile::FAPI2_SIGNING_ALG
+            } else {
+                match policy.access_token_format {
+                    AccessTokenFormat::Jwt => policy.access_token_signing_alg,
+                    AccessTokenFormat::Opaque => SigningAlgorithm::Rs256,
+                }
+            },
+            dpop_bound: dpop_bound_access_tokens,
+            tls_client_certificate_bound: tls_client_certificate_bound_access_tokens,
         },
-        introspection_allowed: false,
-        introspection_signed_response_alg: SigningAlgorithm::Rs256,
-        introspection_encryption: None,
-        introspection_resources: Vec::new(),
-        dpop_bound_access_tokens: boolean(&members, "dpop_bound_access_tokens")?.unwrap_or(false),
-        require_pushed_authorization_requests,
+        introspection: IntrospectionSettings {
+            allowed: false,
+            signed_response_alg: if fapi2 {
+                SecurityProfile::FAPI2_SIGNING_ALG
+            } else {
+                SigningAlgorithm::Rs256
+            },
+            encryption: None,
+            resources: Vec::new(),
+        },
+        authorization: AuthorizationSettings {
+            require_pushed_requests: require_pushed_authorization_requests,
+            require_signed_request_object,
+            response_modes,
+            signed_response_alg: authorization_signed_response_alg,
+        },
     };
     Ok((new, metadata))
 }
@@ -243,6 +317,7 @@ pub(crate) fn interpret(
 fn select_auth_method(
     members: &Members,
     allow_public_clients: bool,
+    fapi2: bool,
 ) -> Result<TokenEndpointAuthMethod, TerminalReason> {
     let singular = string(members, "token_endpoint_auth_method")?;
     let candidates = match string_array(members, "token_endpoint_auth_methods_supported")? {
@@ -254,10 +329,11 @@ fn select_auth_method(
             }
             list
         }
+        // No method at all means `none`, which a `fapi2` client cannot use.
         None => vec![singular.unwrap_or_else(|| "none".to_owned())],
     };
     let mut supported = vec![TokenEndpointAuthMethod::PrivateKeyJwt];
-    if allow_public_clients {
+    if allow_public_clients && !fapi2 {
         supported.push(TokenEndpointAuthMethod::None);
     }
     supported

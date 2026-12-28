@@ -1,9 +1,9 @@
 # credential-issuer の設計
 
-- 最終更新: 2026-12-08
+- 最終更新: 2026-12-20
 - 関連仕様: [OpenID for Verifiable Credential Issuance 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)（OID4VCI。付録 D の Key Attestation、§10 の暗号化、§15.4.1 を含む）、[OpenID4VC HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html)、[RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)（JWE）、[RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)（RAR）、[RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)（Bearer）、[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)（DPoP）、[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（メタデータの URL）、[draft-ietf-oauth-status-list-21](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list/21/)
 - 関連 crate: `komainu-vci`、`komainu-vc-http`、`komainu-vc-postgres`、`komainu-resource-server`、`komainu-application`（`CredentialDatasets`、`PreAuthorizationService`、発行者鍵ストア）、`komainu-domain`、`komainu-http`、`komainu-status-list`、`komainu-jose`（`jwe`）、`komainu-adapter-reqwest`、`komainu-server`、`komainu`（facade）
-- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[credential-formats（Credential の形式と Status List）](../credential-formats/README.md)、[core（`authorization_details`）](../core/rar.md)、[tokens（`authorization_details` のトークンへの反映）](../tokens/README.md#410-authorization_detailsrfc-9396)、[resource-server（Bearer と DPoP）](../resource-server/README.md)、[keys（拡張点）](../keys/README.md#拡張の契約)、[keys §4.21 JWE](../keys/README.md#421-jwe-の暗号化と復号)、[clients（Wallet Attestation）](../clients/wallet-attestation.md)、[library（crate の境界）](../library/README.md)
+- 関連する設計書: [ロードマップと領域の一覧](../README.md)、[credential-formats（Credential の形式と Status List）](../credential-formats/README.md)、[core（`authorization_details`）](../core/rar.md)、[tokens（`authorization_details` のトークンへの反映）](../tokens/README.md#410-authorization_detailsrfc-9396)、[resource-server（Bearer と DPoP）](../resource-server/README.md)、[keys（拡張点）](../keys/README.md#拡張の契約)、[keys §4.21 JWE](../keys/README.md#421-jwe-の暗号化と復号)、[clients（Wallet Attestation）](../clients/wallet-attestation.md)、[library（crate の境界）](../library/README.md)、[site](../site/README.md)
 
 ## 1. 概要
 
@@ -27,6 +27,7 @@ Credential Issuer は OAuth の保護されたリソースにあたる。アク�
 - Credential Request・Response の暗号化と圧縮、メタデータの暗号化のメンバー、復号鍵の供給、発行者鍵ストアの `request-encryption`（[encryption.md](encryption.md)）
 - `komainu-server` への組み込み。`[credential_issuer]` の検査と配線、クレームの保存、CLI（`credential-data`、`credential-offer`、`credential-status`）、Combined Issuance（[server.md](server.md)）
 - `komainu-vci` の HTTP を使わない入口、`komainu-vc-http`、`komainu-vc-postgres` の役割分担と store の適合性テスト（[crates.md](crates.md)）。crate の構成、依存、公開の順序は [library §5 VC にもアダプター crate を作る](../library/README.md#vc-にもアダプター-crate-を作る)
+- Credential 発行の手引き（`docs/credential-issuance.md`）の範囲、AS 一般の記述との分担、example `wallet_proofs`（[guide.md](guide.md)）
 - 保護リソース側の入口。`VerifiedToken` の `authorization_details`、`Authenticated::insufficient_scope`（→ [resource-server](../resource-server/README.md)）
 
 ### やらないこと
@@ -92,6 +93,7 @@ graph LR
 - [暗号化](encryption.md#振る舞いの決定): 設定とメタデータ、要求の受け取りと検査、応答と Deferred、サーバーの設定、発行者鍵ストアの `request-encryption`。
 - [サーバーへの組み込み](server.md#振る舞いの決定): 有効化と配線、設定の検査、クレームの保存と `credential-data`、Offer の CLI と `issuer_state`、Token Status List の CLI、Combined Issuance。
 - [VC の crate の役割分担](crates.md#振る舞いの決定): HTTP を使わない入口（`EndpointResponse`）、`komainu-vc-http`、`komainu-vc-postgres`、store の適合性テスト。
+- [手引きと example](guide.md#振る舞いの決定): 手引きの範囲と確かめ方、手引きの「やらないこと」、AS 一般の記述との分担、手引きを保守するときに守ること、example `wallet_proofs` の挙動。
 - 同じ `scope` を持つ構成の Credential Type: [メタデータ](metadata.md#credential-の構成)。
 
 ## 5. 設計判断の記録
@@ -107,6 +109,7 @@ graph LR
 - [暗号化](encryption.md#設計判断の記録): 復号鍵の供給元、非同期の `document`、エラー応答、Deferred の指定、圧縮、鍵ストアの用途。
 - [サーバーへの組み込み](server.md#設計判断の記録): Combined Issuance を機能にしない、DPoP を必須に固定、構成の ID を識別子にする、クレームの保存、`issuer_state`、`status-list` の鍵、キャッシュ時間。
 - [VC の crate の役割分担](crates.md#設計判断の記録): 型の写し替え、`Clock`、`ServiceUnavailable`、マイグレーションの履歴、適合性テスト。
+- [手引きと example](guide.md#設計判断の記録): ウォレット側の JWT を example で作る、public クライアントの最小構成、SD-JWT VC を先に mDL を後に、AS 一般の節の分担、手順を動かして確かめる。
 - [メタデータ](metadata.md#1-つの-scope-を-1-つの-credential-type-に限る): 1 つの `scope` を 1 つの Credential Type に限る。
 
 ## 6. 未対応と今後
@@ -126,3 +129,6 @@ graph LR
 | ユーザーを削除したときに、保存したクレーム（`credential-data`）の行を消すかを決める | #237 |
 | 構成の `claims` の `path` で、配列の添字と `null` を扱うかを決める | #238 |
 | サーバーの `request_encryption` が、JWK Set のファイルの代わりに発行者鍵ストアの `request-encryption` の鍵を使えるようにするかを決める | #240 |
+| Credential 発行の手引き（`docs/credential-issuance.md`）に書いたコマンドを、CI で動かして確かめるかを決める | #324 |
+| 手引きの暗号化の章で、暗号化した Credential Request の作成と応答の復号を、`wallet_proofs` で試せるようにするかを決める | #325 |
+| Credential 発行の手引きの日本語訳を持つかを決める（`docs/` と `README.md` の日本語訳の一部） | #246 |

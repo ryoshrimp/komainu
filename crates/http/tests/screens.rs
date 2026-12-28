@@ -431,7 +431,7 @@ async fn loopback_redirect_reaches_login_and_consent() {
         "/authorize?response_type=code&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A3000%2Fcb&scope=read&state=xyz&code_challenge={CODE_CHALLENGE}&code_challenge_method=S256"
     );
     let reply = h.send(get(&uri, "")).await;
-    assert_eq!(reply.status.as_u16(), 302, "{}", reply.body);
+    assert_eq!(reply.status.as_u16(), 303, "{}", reply.body);
     let request_id = query_param(reply.location(), "request_id").unwrap();
     let csrf = reply.cookie_value("komainu_csrf").unwrap();
     let csrf_cookie = format!("komainu_csrf={csrf}");

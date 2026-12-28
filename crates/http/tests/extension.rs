@@ -103,8 +103,8 @@ async fn client(h: &Harness) -> Registered {
     let mut input = confidential(&[URN.parse().unwrap(), GrantType::ClientCredentials]);
     input.redirect_uris.clear();
     input.auth_method = "attest_jwt".parse().unwrap();
-    input.introspection_allowed = true;
-    input.introspection_resources =
+    input.introspection.allowed = true;
+    input.introspection.resources =
         vec![komainu_domain::ResourceUri::try_new("https://api.example.com").unwrap()];
     h.register(input).await
 }

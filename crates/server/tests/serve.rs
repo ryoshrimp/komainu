@@ -28,12 +28,7 @@ async fn serve_health_metrics_and_sigterm() {
         ],
         None,
     ));
-    let field = |name: &str| {
-        out.lines()
-            .find_map(|l| l.strip_prefix(&format!("{name}: ")))
-            .expect("field")
-            .to_owned()
-    };
+    let field = |name: &str| common::field(&out, name);
 
     let mut child = common::ServeProcess::spawn(&config, listeners);
 

@@ -39,6 +39,25 @@ const ja: Record<string, string> = {
   '5. Try it locally': '5. ローカルで試す',
   '6. Known gaps': '6. 未対応の項目',
 
+  // docs/fapi2.md（「1. Overview」と「2. Before you start」は docs/mcp.md と docs/credential-issuance.md のものを共用）
+  '3. Register a FAPI client': '3. FAPI クライアントを登録する',
+  'Register the resource server': 'リソースサーバーを登録する',
+  '4. Get a token': '4. トークンを取得する',
+  '5. Set up the proxy for mutual TLS': '5. mTLS 用のプロキシを用意する',
+  '6. Authenticate with a certificate': '6. 証明書で認証する',
+  'With a certificate from a CA': 'CA が発行した証明書を使う',
+  'With a self-signed certificate': '自己署名証明書を使う',
+  '7. Certificate-bound access tokens': '7. 証明書に結び付いたアクセストークン',
+  '8. Sign the authorization request': '8. 認可リクエストに署名する',
+  '9. Sign the authorization response': '9. 認可レスポンスに署名する',
+  '10. Sign the introspection response': '10. イントロスペクションのレスポンスに署名する',
+  '11. Protect an API': '11. API を保護する',
+  'DPoP-bound tokens': 'DPoP に結び付いたトークン',
+  'Certificate-bound tokens': '証明書に結び付いたトークン',
+  'In your own service': '自前のサービスで',
+  '12. Sign HTTP messages': '12. HTTP メッセージに署名する',
+  '13. Conformance tests': '13. 適合テスト',
+
   // docs/security/*.md に共通
   Notes: '補足',
   'Using it': '使い方',
@@ -51,6 +70,23 @@ const ja: Record<string, string> = {
   'Pinned drafts': '固定された draft の版',
   'Combined Issuance': 'Combined Issuance',
   'FAPI 2.0': 'FAPI 2.0',
+
+  // docs/security/rfc9701.md
+  'FAPI 2.0 Message Signing': 'FAPI 2.0 Message Signing',
+
+  // docs/security/fapi2-message-signing.md
+  'Requiring signed messages': '署名を必須にする',
+  'Conformance suite': '適合テスト',
+
+  // docs/security/fapi2-security-profile.md
+  'Per-client profile': 'クライアント単位のプロファイル',
+  'Mutual TLS': 'mTLS（相互 TLS）',
+
+  // docs/security/rfc8705.md
+  'Receiving the certificate': '証明書の受け取り',
+  'Certificate checks': '証明書の検査',
+  'Certificate-bound access tokens': '証明書に結び付いたアクセストークン',
+  HAIP: 'HAIP',
 
   // docs/security/mcp-authorization.md
   'Authorization server': '認可サーバー',
@@ -89,8 +125,9 @@ const ja: Record<string, string> = {
   // docs/security/status-list.md
   'Compressing the response (§8.2)': 'レスポンスの圧縮（§8.2）',
 
-  // docs/security/rfc9126.md、rfc9396.md、rfc9449.md
+  // docs/security/jarm.md、rfc9101.md、rfc9126.md、rfc9396.md、rfc9449.md
   'Where komainu is stricter than the RFC': 'komainu が RFC より厳密な点',
+  'Where komainu is stricter than the specification': 'komainu が仕様より厳密な点',
   'Single use': '1 回限りの使用',
   'Requiring PAR': 'PAR を必須にする',
   'Numbers and key order': '数値とキーの順序',
@@ -103,10 +140,17 @@ const ja: Record<string, string> = {
   'Not read: §3.3 and §3.4': '読まない項目: §3.3 と §3.4',
   'Audience (§4)': 'audience（§4）',
   'A token with cnf is not a Bearer token': 'cnf を持つトークンは Bearer トークンではない',
+  'A certificate-bound token with with_mtls': 'with_mtls による証明書に結び付いたトークン',
   'Issuing cnf': 'cnf の発行',
   'The form of the URI (§3)': 'URI の形（§3）',
   'SHA-256 (§5)': 'SHA-256（§5）',
   'Several public keys per private key (§7.1)': '1 つの秘密鍵に複数の公開鍵（§7.1）',
+
+  // docs/security/rfc9421.md
+  'FAPI 2.0 Http Signatures': 'FAPI 2.0 Http Signatures',
+  'Key resolution': '鍵の解決',
+  Replay: 'リプレイ',
+  'Publishing the response key': 'レスポンスの署名鍵の公開',
 };
 
 /** docs の見出しを `lang` で表示する文言にする。英語はそのまま返す。 */

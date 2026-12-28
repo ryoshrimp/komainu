@@ -10,7 +10,8 @@ use komainu_application::{
 };
 use komainu_domain::{
     AccessTokenFormat, AuthorizationDetailType, ClientId, ClientKeys, ClientOrigin, ClientStatus,
-    GrantStatus, OpaqueToken, ResourceUri, Secret, SigningAlgorithm, TokenEndpointAuthMethod,
+    GrantStatus, IntrospectionUpdate, OpaqueToken, ResourceUri, Secret, SecurityProfile,
+    SigningAlgorithm, TokenEndpointAuthMethod,
 };
 use serde_json::{Value, json};
 
@@ -591,6 +592,130 @@ fn delete_revokes_grants_and_the_token() {
     ));
 }
 
+// ---- security_profile (FAPI mode; fapi2-mode design §5.3) -------------------------------
+
+fn fapi2_jwks() -> Value {
+    serde_json::from_str(&jwks_json(&[&key_with_kid("k1")])).unwrap()
+}
+
+fn fapi2_request(extra: Value) -> Value {
+    let mut v = json!({
+        "redirect_uris": [REDIRECT],
+        "security_profile": "fapi2",
+        "jwks": fapi2_jwks(),
+    });
+    v.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    v
+}
+
+#[test]
+fn fapi2_defaults_are_applied() {
+    let (fx, service) = open_fixture();
+    let info = register(&service, fapi2_request(json!({}))).unwrap();
+    assert_eq!(info.body["security_profile"], "fapi2");
+    assert_eq!(info.body["token_endpoint_auth_method"], "private_key_jwt");
+    assert_eq!(info.body["dpop_bound_access_tokens"], true);
+    assert_eq!(info.body["require_pushed_authorization_requests"], true);
+    let id = ClientId::try_new(client_id(&info)).unwrap();
+    let record = fx.env.store.state().clients[&id].clone();
+    assert_eq!(record.auth_method, TokenEndpointAuthMethod::PrivateKeyJwt);
+    assert!(record.access_token.dpop_bound);
+    assert!(record.authorization.require_pushed_requests);
+    assert_eq!(record.access_token.signing_alg, SigningAlgorithm::Es256);
+    assert_eq!(
+        record.introspection.signed_response_alg,
+        SigningAlgorithm::Es256
+    );
+    assert_eq!(record.security_profile, Some(SecurityProfile::Fapi2));
+    let rat = token(&info);
+    let read = read(&service, &client_id(&info), &rat).unwrap();
+    assert_eq!(read.body["security_profile"], "fapi2");
+    // Without the member the response does not carry it.
+    let plain = register(&service, minimal()).unwrap();
+    assert!(!plain.body.contains_key("security_profile"));
+}
+
+#[test]
+fn fapi2_violations_are_invalid_client_metadata() {
+    let (_fx, service) = open_fixture();
+    for extra in [
+        json!({ "token_endpoint_auth_method": "client_secret_basic", "jwks": null }),
+        json!({ "dpop_bound_access_tokens": false }),
+        json!({ "require_pushed_authorization_requests": false }),
+        // private_key_jwt without keys.
+        json!({ "jwks": null }),
+    ] {
+        let mut v = fapi2_request(json!({}));
+        for (k, val) in extra.as_object().unwrap() {
+            if val.is_null() {
+                v.as_object_mut().unwrap().remove(k);
+            } else {
+                v[k] = val.clone();
+            }
+        }
+        assert_metadata_error(register(&service, v));
+    }
+    for profile in [json!("fapi3"), json!("FAPI2"), json!(1)] {
+        assert_metadata_error(register(
+            &service,
+            fapi2_request(json!({ "security_profile": profile })),
+        ));
+    }
+}
+
+#[test]
+fn fapi2_cannot_be_removed_by_update() {
+    let (_fx, service) = open_fixture();
+    let info = register(&service, fapi2_request(json!({}))).unwrap();
+    let id = client_id(&info);
+    let rat = token(&info);
+    let err = update(
+        &service,
+        &id,
+        &rat,
+        json!({ "client_id": id, "redirect_uris": [REDIRECT] }),
+    )
+    .unwrap_err();
+    match err {
+        RegistrationError::Invalid { code, description } => {
+            assert_eq!(code, RegistrationErrorCode::InvalidClientMetadata);
+            assert_eq!(description, "invalid security_profile: cannot be removed");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    let mut body = fapi2_request(json!({ "client_id": id }));
+    body["client_name"] = json!("Renamed");
+    let info = update(&service, &id, &rat, body).unwrap();
+    assert_eq!(info.body["security_profile"], "fapi2");
+}
+
+#[test]
+fn fapi2_needs_es256_signing_for_jwt_access_tokens() {
+    let policy = RegistrationPolicy::new(RegistrationMode::Open)
+        .with_access_token_audiences(vec![ResourceUri::try_new("https://api.example").unwrap()])
+        .with_access_token_format(AccessTokenFormat::Jwt)
+        .with_access_token_signing_alg(SigningAlgorithm::Rs256);
+    let signing = |algs: Vec<SigningAlgorithm>| {
+        komainu_application::SigningConfig::new(algs, komainu_domain::SigningPolicy::default())
+            .unwrap()
+    };
+    let build = |algs| {
+        let env = komainu_testkit::TestEnv::new(config().with_registration(policy.clone()))
+            .with_signing(signing(algs));
+        let fx = Fixture::with_env(env);
+        let service = RegistrationService::new(fx.env.deps.clone());
+        (fx, service)
+    };
+    let (_fx, service) = build(vec![SigningAlgorithm::Rs256]);
+    assert_metadata_error(register(&service, fapi2_request(json!({}))));
+    // A client without a profile is not affected.
+    register(&service, minimal()).unwrap();
+    let (_fx, service) = build(vec![SigningAlgorithm::Rs256, SigningAlgorithm::Es256]);
+    register(&service, fapi2_request(json!({}))).unwrap();
+}
+
 mod software_statement {
     use std::collections::BTreeSet;
 
@@ -957,6 +1082,66 @@ mod software_statement {
         assert!(info.body.get("software_statement").is_none());
     }
 
+    /// An RS256 key trusted by the issuer (added next to the ES256 one).
+    fn rs256_env() -> (Env, SigningKey) {
+        let env = setup();
+        let rsa = SigningKey::generate_rsa(komainu_jose::RsaKeySize::Bits2048)
+            .unwrap()
+            .with_kid(komainu_jose::Kid::try_new("ssa-rs".to_owned()).unwrap());
+        block_on(env.fx.admin.update_issuer(
+            &ctx(),
+            &IssuerId::try_new(IDP.to_owned()).unwrap(),
+            komainu_domain::TrustedIssuerUpdate {
+                jwks: Some(JwksDocument::try_new(jwks_json(&[&env.key, &rsa])).unwrap()),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+        (env, rsa)
+    }
+
+    #[test]
+    fn fapi2_accepts_only_es256_statements() {
+        let (env, rsa) = rs256_env();
+        let claims = json!({ "security_profile": "fapi2", "jwks": super::fapi2_jwks() });
+        let rs = sign_with(&rsa, claims.clone());
+        assert_invalid(&env, &rs);
+        // An ES256 statement can carry the profile.
+        let es = sign_with(&env.key, claims);
+        let info = register(&env.service, with_statement(&es)).unwrap();
+        assert_eq!(info.body["security_profile"], "fapi2");
+        // Without the profile an RS256 statement still passes.
+        let plain = sign_with(&rsa, json!({}));
+        register(&env.service, with_statement(&plain)).unwrap();
+    }
+
+    #[test]
+    fn fapi2_update_refuses_an_rs256_statement() {
+        let (env, rsa) = rs256_env();
+        let es = sign_with(
+            &env.key,
+            json!({ "security_profile": "fapi2", "jwks": super::fapi2_jwks() }),
+        );
+        let info = register(&env.service, with_statement(&es)).unwrap();
+        let id = client_id(&info);
+        let rat = token(&info);
+        let rs = sign_with(
+            &rsa,
+            json!({ "security_profile": "fapi2", "jwks": super::fapi2_jwks() }),
+        );
+        let mut body = with_statement(&rs);
+        body["client_id"] = json!(id);
+        let err = update(&env.service, &id, &rat, body).unwrap_err();
+        assert_eq!(
+            code_of(err),
+            RegistrationErrorCode::InvalidSoftwareStatement
+        );
+        assert_eq!(
+            rejection_reasons(&env.fx),
+            vec!["software_statement_invalid"]
+        );
+    }
+
     #[test]
     fn missing_statement_is_refused_when_required() {
         let (fx, service) = fixture_with(
@@ -1165,7 +1350,7 @@ fn with_refresh() -> Value {
 fn row_format(fx: &Fixture, info: &ClientInformation) -> (AccessTokenFormat, SigningAlgorithm) {
     let id = ClientId::try_new(client_id(info)).unwrap();
     let record = fx.env.store.state().clients[&id].clone();
-    (record.access_token_format, record.access_token_signing_alg)
+    (record.access_token.format, record.access_token.signing_alg)
 }
 
 fn authentication(info: &ClientInformation) -> ClientAuthentication {
@@ -1431,6 +1616,46 @@ fn invalid_authorization_details_types_are_invalid_client_metadata() {
 }
 
 #[test]
+fn require_signed_request_object_needs_keys_and_is_a_boolean() {
+    let (fx, service) = open_fixture();
+    let jwks: Value = serde_json::from_str(&jwks_json(&[&key_with_kid("k1")])).unwrap();
+    let keyed = |value: Value| {
+        json!({
+            "grant_types": ["client_credentials"],
+            "token_endpoint_auth_method": "private_key_jwt",
+            "jwks": jwks,
+            "require_signed_request_object": value,
+        })
+    };
+    let info = register(&service, keyed(json!(true))).unwrap();
+    assert_eq!(info.body["require_signed_request_object"], json!(true));
+    let id = ClientId::try_new(client_id(&info)).unwrap();
+    assert!(
+        fx.env.store.state().clients[&id]
+            .authorization
+            .require_signed_request_object
+    );
+
+    // Always returned; an RFC 7592 update that omits it resets it.
+    let plain = register(&service, minimal()).unwrap();
+    assert_eq!(plain.body["require_signed_request_object"], json!(false));
+    let mut replacement = keyed(json!(true));
+    replacement["client_id"] = json!(client_id(&info));
+    replacement
+        .as_object_mut()
+        .unwrap()
+        .remove("require_signed_request_object");
+    let updated = update(&service, &client_id(&info), &token(&info), replacement).unwrap();
+    assert_eq!(updated.body["require_signed_request_object"], json!(false));
+
+    // No keys: invalid_client_metadata. Not a boolean: the same.
+    let mut no_keys = minimal();
+    no_keys["require_signed_request_object"] = json!(true);
+    assert_metadata_error(register(&service, no_keys));
+    assert_metadata_error(register(&service, keyed(json!("yes"))));
+}
+
+#[test]
 fn require_pushed_authorization_requests_is_a_boolean_and_always_returned() {
     let (fx, service) = open_fixture();
     let with = |value: Value| {
@@ -1440,7 +1665,9 @@ fn require_pushed_authorization_requests_is_a_boolean_and_always_returned() {
     };
     let flag = |info: &ClientInformation| {
         let id = ClientId::try_new(client_id(info)).unwrap();
-        fx.env.store.state().clients[&id].require_pushed_authorization_requests
+        fx.env.store.state().clients[&id]
+            .authorization
+            .require_pushed_requests
     };
 
     // Omitted: false, and the response says so.
@@ -1540,11 +1767,14 @@ fn encrypted_introspection_members_are_ignored() {
     );
     let id = ClientId::try_new(client_id(&info)).unwrap();
     let view = block_on(fx.admin.get_client(&ctx(), &id)).unwrap();
-    assert_eq!(view.introspection_encryption, None);
+    assert_eq!(view.introspection.encryption, None);
     // Allow introspection afterwards: the JWT response is a plain JWS.
     let update = ClientUpdate {
-        introspection_allowed: Some(true),
-        introspection_resources: Some(vec![ResourceUri::try_new("https://api.example").unwrap()]),
+        introspection: IntrospectionUpdate {
+            allowed: Some(true),
+            resources: Some(vec![ResourceUri::try_new("https://api.example").unwrap()]),
+            ..Default::default()
+        },
         ..ClientUpdate::default()
     };
     block_on(fx.admin.update_client(&ctx(), &id, update)).unwrap();
@@ -1559,4 +1789,274 @@ fn encrypted_introspection_members_are_ignored() {
     };
     let signed = block_on(fx.token.introspect_jwt(&ctx(), auth, request)).unwrap();
     assert_eq!(signed.jwt.matches('.').count(), 2, "{}", signed.jwt);
+}
+
+#[test]
+fn response_modes_and_authorization_signed_response_alg_are_registered_and_returned() {
+    let signing = komainu_application::SigningConfig::new(
+        vec![SigningAlgorithm::Es256],
+        komainu_domain::SigningPolicy::default(),
+    )
+    .unwrap();
+    let env = komainu_testkit::TestEnv::new(
+        config().with_registration(RegistrationPolicy::new(RegistrationMode::Open)),
+    )
+    .with_signing(signing);
+    let fx = Fixture::with_env(env);
+    let service = RegistrationService::new(fx.env.deps.clone());
+    let with = |extra: Value| {
+        let mut v = minimal();
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        v
+    };
+
+    let info = register(
+        &service,
+        with(json!({
+            "response_modes": ["jwt"],
+            "authorization_signed_response_alg": "ES256",
+        })),
+    )
+    .unwrap();
+    assert_eq!(info.body["response_modes"], json!(["jwt"]));
+    assert_eq!(
+        info.body["authorization_signed_response_alg"],
+        json!("ES256")
+    );
+    let id = ClientId::try_new(client_id(&info)).unwrap();
+    assert_eq!(
+        fx.env.store.state().clients[&id]
+            .authorization
+            .response_modes,
+        Some(vec![komainu_domain::ResponseMode::Jwt])
+    );
+
+    // Omitted: no response_modes, and the JARM default RS256 (ES256 for fapi2).
+    let plain = register(&service, minimal()).unwrap();
+    assert!(plain.body.get("response_modes").is_none());
+    assert_eq!(
+        plain.body["authorization_signed_response_alg"],
+        json!("RS256")
+    );
+    let fapi2 = register(&service, fapi2_request(json!({}))).unwrap();
+    assert_eq!(
+        fapi2.body["authorization_signed_response_alg"],
+        json!("ES256")
+    );
+
+    // Refused.
+    for extra in [
+        json!({ "response_modes": [], "authorization_signed_response_alg": "ES256" }),
+        json!({ "response_modes": ["fragment"] }),
+        json!({ "response_modes": "jwt" }),
+        json!({ "authorization_signed_response_alg": "none" }),
+        // RS256 is the default and is not enabled.
+        json!({ "response_modes": ["jwt"] }),
+    ] {
+        assert_metadata_error(register(&service, with(extra)));
+    }
+    // fapi2 with RS256 names the violated rule.
+    let err = register(
+        &service,
+        with(json!({ "security_profile": "fapi2", "jwks": fapi2_jwks(),
+                "authorization_signed_response_alg": "RS256" })),
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("fapi2 client must use ES256 for authorization_signed_response_alg"),
+        "{err}"
+    );
+    assert_eq!(code_of(err), RegistrationErrorCode::InvalidClientMetadata);
+
+    // Signing off: jwt is refused.
+    let (_fx, service) = open_fixture();
+    assert_metadata_error(register(
+        &service,
+        with(json!({ "response_modes": ["jwt"], "authorization_signed_response_alg": "ES256" })),
+    ));
+    register(&service, with(json!({ "response_modes": ["query"] }))).unwrap();
+}
+
+mod mtls {
+    use super::*;
+
+    fn mtls_fixture() -> (Fixture, RegistrationService) {
+        fixture_with(
+            RegistrationPolicy::new(RegistrationMode::Open),
+            mtls_config(),
+        )
+    }
+
+    fn x5c_jwks() -> Value {
+        serde_json::from_str(&jwks_with_x5c()).unwrap()
+    }
+
+    #[test]
+    fn tls_client_auth_registers_with_its_attribute() {
+        let (fx, service) = mtls_fixture();
+        let info = register(
+            &service,
+            json!({
+                "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "tls_client_auth",
+                "tls_client_auth_san_dns": "client.example.com"
+            }),
+        )
+        .unwrap();
+        assert_eq!(info.body["token_endpoint_auth_method"], "tls_client_auth");
+        assert_eq!(info.body["tls_client_auth_san_dns"], "client.example.com");
+        let id = ClientId::try_new(client_id(&info)).unwrap();
+        assert!(
+            fx.env.store.state().clients[&id]
+                .tls_client_auth_subject
+                .is_some()
+        );
+        let read = read(&service, &client_id(&info), &token(&info)).unwrap();
+        assert_eq!(read.body["tls_client_auth_san_dns"], "client.example.com");
+    }
+
+    #[test]
+    fn bad_attributes_and_keys_are_invalid_client_metadata() {
+        let (_fx, service) = mtls_fixture();
+        let tls = |extra: Value| {
+            let mut v = json!({
+                "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "tls_client_auth",
+            });
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+        for body in [
+            // Two attributes.
+            tls(
+                json!({"tls_client_auth_san_dns": "a.example", "tls_client_auth_san_uri": "https://a.example"}),
+            ),
+            // No attribute.
+            tls(json!({})),
+            // An attribute that does not match the method.
+            json!({
+                "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "private_key_jwt",
+                "jwks": x5c_jwks(),
+                "tls_client_auth_san_dns": "a.example"
+            }),
+            tls(json!({"tls_client_auth_san_ip": "x"})),
+            tls(json!({"tls_client_auth_subject_dn": "CN"})),
+            // No keys.
+            json!({"redirect_uris": [REDIRECT], "token_endpoint_auth_method": "self_signed_tls_client_auth"}),
+        ] {
+            assert_metadata_error(register(&service, body));
+        }
+    }
+
+    #[test]
+    fn fapi2_with_tls_client_auth_binds_the_certificate_by_default() {
+        let (fx, service) = mtls_fixture();
+        let info = register(
+            &service,
+            json!({
+                "redirect_uris": [REDIRECT],
+                "security_profile": "fapi2",
+                "token_endpoint_auth_method": "tls_client_auth",
+                "tls_client_auth_san_dns": "client.example.com"
+            }),
+        )
+        .unwrap();
+        assert_eq!(info.body["dpop_bound_access_tokens"], false);
+        assert_eq!(
+            info.body["tls_client_certificate_bound_access_tokens"],
+            true
+        );
+        let id = ClientId::try_new(client_id(&info)).unwrap();
+        assert!(
+            fx.env.store.state().clients[&id]
+                .access_token
+                .tls_client_certificate_bound
+        );
+        // Both false is refused.
+        assert_metadata_error(register(
+            &service,
+            json!({
+                "redirect_uris": [REDIRECT],
+                "security_profile": "fapi2",
+                "token_endpoint_auth_method": "tls_client_auth",
+                "tls_client_auth_san_dns": "client.example.com",
+                "tls_client_certificate_bound_access_tokens": false
+            }),
+        ));
+    }
+
+    #[test]
+    fn the_flag_needs_client_certificates_and_is_a_boolean() {
+        let bound = |value: Value| {
+            json!({
+                "redirect_uris": [REDIRECT],
+                "token_endpoint_auth_method": "private_key_jwt",
+                "jwks": fapi2_jwks(),
+                "tls_client_certificate_bound_access_tokens": value
+            })
+        };
+        let (_fx, service) = mtls_fixture();
+        let info = register(&service, bound(json!(true))).unwrap();
+        assert_eq!(
+            info.body["tls_client_certificate_bound_access_tokens"],
+            true
+        );
+        let rat = token(&info);
+        let id = client_id(&info);
+        assert_metadata_error(register(&service, bound(json!("true"))));
+        // An update that turns it off, and one that turns it on again.
+        let mut off = bound(json!(false));
+        off["client_id"] = json!(id);
+        let info = update(&service, &id, &rat, off).unwrap();
+        assert_eq!(
+            info.body["tls_client_certificate_bound_access_tokens"],
+            false
+        );
+
+        let (_fx, service) = open_fixture();
+        assert_metadata_error(register(&service, bound(json!(true))));
+        let info = register(&service, bound(json!(false))).unwrap();
+        assert_eq!(
+            info.body["tls_client_certificate_bound_access_tokens"],
+            false
+        );
+        let mut on = bound(json!(true));
+        on["client_id"] = json!(client_id(&info));
+        assert_metadata_error(update(&service, &client_id(&info), &token(&info), on));
+
+        // Turning it back on succeeds where client certificates are on.
+        let (_fx, service) = mtls_fixture();
+        let info = register(&service, bound(json!(false))).unwrap();
+        let mut on = bound(json!(true));
+        on["client_id"] = json!(client_id(&info));
+        let info = update(&service, &client_id(&info), &token(&info), on).unwrap();
+        assert_eq!(
+            info.body["tls_client_certificate_bound_access_tokens"],
+            true
+        );
+    }
+
+    #[test]
+    fn fapi2_accepts_self_signed_tls_client_auth() {
+        let (fx, service) = mtls_fixture();
+        let info = register(
+            &service,
+            fapi2_request(json!({
+                "token_endpoint_auth_method": "self_signed_tls_client_auth",
+                "jwks": x5c_jwks(),
+            })),
+        )
+        .unwrap();
+        let id = ClientId::try_new(client_id(&info)).unwrap();
+        assert_eq!(
+            fx.env.store.state().clients[&id].auth_method,
+            TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+        );
+    }
 }

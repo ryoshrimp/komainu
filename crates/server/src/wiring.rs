@@ -22,7 +22,7 @@ use komainu::{
 use crate::config::{
     CleanupConfig, ClientMetadataDocumentConfig, ClientMetadataDocumentParts, Config, LogConfig,
     RegistrationConfig, RegistrationParts, client_metadata_document_parts, metadata_config,
-    registration_parts,
+    registration_parts, trusted_proxies,
 };
 
 /// Request body limit of the form endpoints (server.md: fixed, not configurable).
@@ -139,6 +139,7 @@ impl Settings {
         let Config {
             server,
             ops,
+            proxy,
             database,
             session,
             oauth,
@@ -181,7 +182,14 @@ impl Settings {
         }
         .map_err(|e| anyhow::anyhow!("server.public_base_url: {e}"))?
         .with_cookie_secure(session.cookie_secure)
-        .with_max_body_bytes(MAX_BODY_BYTES);
+        .with_max_body_bytes(MAX_BODY_BYTES)
+        .with_trusted_proxies(trusted_proxies(&proxy)?);
+        let http = if proxy.mtls_base_url.is_empty() {
+            http
+        } else {
+            http.with_mtls_base_url(&proxy.mtls_base_url)
+                .map_err(|e| anyhow::anyhow!("proxy.{e}"))?
+        };
         let http = match &server.content_security_policy {
             Some(policy) => http.with_content_security_policy(
                 ContentSecurityPolicy::custom(policy)
@@ -199,8 +207,14 @@ impl Settings {
                 oauth.pushed_authorization_request_ttl_secs,
             ))
             .with_require_pushed_authorization_requests(oauth.require_pushed_authorization_requests)
+            .with_require_signed_request_object(oauth.require_signed_request_object)
             .with_login_session_ttl(secs(session.ttl_secs))
             .with_require_state(oauth.require_state)
+            .with_client_certificates(proxy.client_cert)
+            .with_mtls_base_url(http.mtls_base_url().map(str::to_owned))
+            .with_tls_client_auth_trust_anchors(crate::config::tls_client_auth_trust_anchors(
+                &oauth,
+            )?)
             .with_allow_public_clients(clients.allow_public)
             .with_allow_private_use_redirect_schemes(clients.allow_private_use_redirect_schemes)
             .with_scopes(scopes)
@@ -370,6 +384,7 @@ pub fn background_context() -> RequestContext {
     RequestContext {
         request_id: new_uuid_v7(&SystemClock, &OsSecureRandom).to_string(),
         client_ip: None,
+        client_certificate: None,
     }
 }
 
@@ -444,6 +459,59 @@ mod tests {
     }
 
     #[test]
+    fn client_certificate_settings_reach_the_application() {
+        Jail::expect_with(|jail| {
+            let pem = jail.directory().join("ca.pem");
+            let ca = komainu::jose::x509::test_util::TestCa::iaca(
+                komainu::jose::x509::test_util::TestCurve::P256,
+                time::OffsetDateTime::now_utc(),
+            );
+            std::fs::write(&pem, ca.certificate_pem()).expect("pem");
+            let file = EXAMPLE
+                .replace("trusted = []", "trusted = [\"10.0.0.0/8\"]")
+                .replace("client_cert = false", "client_cert = true")
+                .replace(
+                    "# tls_client_auth_trust_anchors = \"\"",
+                    &format!("tls_client_auth_trust_anchors = \"{}\"", pem.display()),
+                );
+            jail.create_file("komainu.toml", &file)?;
+            let mut config = config::load(None).expect("load");
+            config::validate(&mut config).expect("validate");
+            let set = Settings::from_config(config).expect("settings");
+            assert!(set.application.client_certificates);
+            assert!(set.application.tls_client_auth_trust_anchors.is_some());
+            assert!(set.http.trusted_proxies().client_certificates());
+            Ok(())
+        });
+        let default = settings("", "").expect("ok");
+        assert!(!default.application.client_certificates);
+        assert!(default.application.tls_client_auth_trust_anchors.is_none());
+    }
+
+    #[test]
+    fn mtls_base_url_reaches_the_application_and_the_http_config() {
+        Jail::expect_with(|jail| {
+            let file = EXAMPLE
+                .replace("trusted = []", "trusted = [\"10.0.0.0/8\"]")
+                .replace(
+                    "client_cert = false",
+                    "client_cert = true\nmtls_base_url = \"https://mtls.auth.example.com/\"",
+                );
+            jail.create_file("komainu.toml", &file)?;
+            let mut config = config::load(None).expect("load");
+            config::validate(&mut config).expect("validate");
+            let set = Settings::from_config(config).expect("settings");
+            let expected = Some("https://mtls.auth.example.com");
+            assert_eq!(set.http.mtls_base_url(), expected);
+            assert_eq!(set.application.mtls_base_url.as_deref(), expected);
+            Ok(())
+        });
+        let default = settings("", "").expect("ok");
+        assert_eq!(default.http.mtls_base_url(), None);
+        assert_eq!(default.application.mtls_base_url, None);
+    }
+
+    #[test]
     fn pushed_authorization_request_settings_reach_the_application() {
         let default = settings("", "").expect("ok");
         assert_eq!(
@@ -461,6 +529,14 @@ mod tests {
             time::Duration::seconds(120)
         );
         assert!(set.application.require_pushed_authorization_requests);
+    }
+
+    #[test]
+    fn require_signed_request_object_reaches_the_application() {
+        let default = settings("", "").expect("ok");
+        assert!(!default.application.require_signed_request_object);
+        let set = settings("require_signed_request_object = true", "").expect("ok");
+        assert!(set.application.require_signed_request_object);
     }
 
     #[test]

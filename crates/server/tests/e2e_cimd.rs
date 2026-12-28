@@ -149,7 +149,7 @@ async fn metadata_document_public_client_runs_the_code_flow() {
         ])
     );
     let response = http.get(authorize).send().await.unwrap();
-    assert_eq!(response.status(), 302);
+    assert_eq!(response.status(), 303);
     let login_url = location(&response);
     assert_eq!(login_url.path(), "/login");
     let request_id = query(&login_url, "request_id").unwrap();

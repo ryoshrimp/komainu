@@ -1,14 +1,9 @@
-//! JWT access tokens (RFC 9068): the signing keys taken out before the unit of work opens and
-//! the claims.
+//! JWT access tokens (RFC 9068): the claims and the sender binding.
 
-use std::sync::Arc;
-
-use komainu_domain::SigningAlgorithm;
-use komainu_jose::SigningKey;
 use serde::Serialize;
 use time::OffsetDateTime;
 
-use crate::signing::SigningKeyService;
+use crate::signing::{PreparedSigners, SignerUnavailable};
 
 /// RFC 9068 custom claims (the registered ones go in `RegisteredClaims`).
 #[derive(Serialize)]
@@ -20,7 +15,8 @@ pub(crate) struct AccessTokenClaims {
     /// RFC 9396 §9. Omitted when there is no element.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authorization_details: Option<serde_json::Value>,
-    /// RFC 9449 §6.1: `{"jkt": ...}` for a DPoP-bound token.
+    /// `{"jkt": ...}` for a DPoP-bound token (RFC 9449 §6.1), `{"x5t#S256": ...}` for a
+    /// certificate-bound one (RFC 8705 §3.1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cnf: Option<serde_json::Value>,
 }
@@ -38,44 +34,43 @@ pub(crate) fn within_issue_limit(len: usize) -> bool {
 /// The `typ` header value (RFC 9068 §2.1).
 pub(crate) const ACCESS_TOKEN_TYP: &str = "at+jwt";
 
-type SignerEntry = (SigningAlgorithm, Result<Arc<SigningKey>, String>);
-
-/// Signing keys taken out before the unit of work opens (one entry per enabled algorithm).
-pub(crate) struct AccessTokenSigners {
-    /// `None` when `Dependencies::signing_keys` is `None`.
-    entries: Option<Vec<SignerEntry>>,
+/// The message of `StoreError::Other` when `PreparedSigners::get` has no key.
+pub(crate) fn signer_message(unavailable: SignerUnavailable) -> String {
+    match unavailable {
+        SignerUnavailable::NotConfigured => "access token signing is not configured".to_owned(),
+        SignerUnavailable::NotEnabled(algorithm) => format!(
+            "access token signing algorithm is not enabled: {}",
+            algorithm.as_str()
+        ),
+        SignerUnavailable::Failed(message) => format!("access token signing failed: {message}"),
+    }
 }
 
-impl AccessTokenSigners {
-    /// For each algorithm in `SigningConfig::algorithms()`, calls `SigningKeyService::signer`.
-    /// A failure is kept as `Err(error.to_string())` and does not fail the request here.
-    pub(crate) async fn prepare(signing_keys: Option<&SigningKeyService>) -> AccessTokenSigners {
-        let Some(service) = signing_keys else {
-            return AccessTokenSigners { entries: None };
-        };
-        let mut entries = Vec::new();
-        for &algorithm in service.config().algorithms() {
-            let key = service.signer(algorithm).await.map_err(|e| e.to_string());
-            entries.push((algorithm, key));
-        }
-        AccessTokenSigners {
-            entries: Some(entries),
+/// What the tokens of a request are bound to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SenderBinding<'a> {
+    None,
+    /// The key of the DPoP proof (RFC 9449).
+    Dpop(&'a komainu_domain::Jkt),
+    /// The leaf certificate (RFC 8705 §3).
+    Certificate(&'a komainu_domain::X5tS256),
+}
+
+impl<'a> SenderBinding<'a> {
+    /// The key, for a DPoP binding.
+    pub(crate) fn dpop(self) -> Option<&'a komainu_domain::Jkt> {
+        match self {
+            Self::Dpop(jkt) => Some(jkt),
+            Self::None | Self::Certificate(_) => None,
         }
     }
 
-    /// The message goes into `StoreError::Other`.
-    pub(crate) fn get(&self, algorithm: SigningAlgorithm) -> Result<&SigningKey, String> {
-        let entries = self
-            .entries
-            .as_ref()
-            .ok_or_else(|| "access token signing is not configured".to_owned())?;
-        match entries.iter().find(|(a, _)| *a == algorithm) {
-            None => Err(format!(
-                "access token signing algorithm is not enabled: {}",
-                algorithm.as_str()
-            )),
-            Some((_, Err(message))) => Err(format!("access token signing failed: {message}")),
-            Some((_, Ok(key))) => Ok(key),
+    /// The `cnf` claim or member of a bound token.
+    pub(crate) fn confirmation(self) -> Option<serde_json::Value> {
+        match self {
+            Self::None => None,
+            Self::Dpop(jkt) => Some(serde_json::json!({ "jkt": jkt.as_str() })),
+            Self::Certificate(x5t) => Some(serde_json::json!({ "x5t#S256": x5t.as_str() })),
         }
     }
 }
@@ -86,11 +81,11 @@ pub(crate) struct IssueAt<'a> {
     /// The grant type of the request (what `token.issued` records).
     pub grant_type: &'a komainu_domain::GrantType,
     pub now: OffsetDateTime,
-    pub signers: &'a AccessTokenSigners,
-    /// The key the access token is bound to (DPoP).
-    pub access_jkt: Option<&'a komainu_domain::Jkt>,
-    /// The key the refresh token is bound to (DPoP, public clients only).
-    pub refresh_jkt: Option<&'a komainu_domain::Jkt>,
+    pub signers: &'a PreparedSigners,
+    /// What the access token is bound to.
+    pub access: SenderBinding<'a>,
+    /// What the refresh token is bound to (public clients only).
+    pub refresh: SenderBinding<'a>,
     /// The client instance key the refresh token is bound to (extension client authentication).
     pub instance_jkt: Option<&'a komainu_domain::Jkt>,
 }
@@ -103,6 +98,23 @@ mod tests {
     fn the_issue_limit_is_15360_bytes() {
         assert!(within_issue_limit(15360));
         assert!(!within_issue_limit(15361));
+    }
+
+    #[test]
+    fn unavailable_signers_are_worded_for_access_tokens() {
+        use komainu_domain::SigningAlgorithm;
+        assert_eq!(
+            signer_message(SignerUnavailable::NotConfigured),
+            "access token signing is not configured"
+        );
+        assert_eq!(
+            signer_message(SignerUnavailable::NotEnabled(SigningAlgorithm::Rs256)),
+            "access token signing algorithm is not enabled: RS256"
+        );
+        assert_eq!(
+            signer_message(SignerUnavailable::Failed("no key".to_owned())),
+            "access token signing failed: no key"
+        );
     }
 
     #[test]

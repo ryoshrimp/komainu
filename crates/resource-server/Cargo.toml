@@ -16,7 +16,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 jwt = ["dep:komainu-jose", "dep:reqwest"]
 introspection = ["dep:reqwest"]
+introspection-jwt = ["introspection", "dep:komainu-jose"]
 dpop = ["dep:komainu-jose"]
+mtls = ["dep:base64", "dep:ipnet", "dep:sfv", "dep:sha2"]
+http-signatures = ["dep:komainu-jose", "dep:reqwest", "dep:sfv", "dep:sha2"]
 
 [dependencies]
 # Required by the root (the former bearer crate)
@@ -33,15 +36,20 @@ serde_json.workspace = true
 # Per verification method
 komainu-jose = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
+sfv = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
+ipnet = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
 axum.workspace = true
 rmcp = { workspace = true, features = ["server", "macros", "transport-streamable-http-server"] }
 url.workspace = true
 p256.workspace = true
 base64.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 
 [[example]]
 name = "mcp_server"
@@ -51,11 +59,19 @@ required-features = ["introspection"]
 name = "jwt_mcp_server"
 required-features = ["jwt"]
 
+[[example]]
+name = "fapi_resource_server"
+required-features = ["introspection-jwt", "dpop", "mtls", "http-signatures"]
+
 [[test]]
 name = "layer"
 
 [[test]]
 name = "metadata"
+
+[[test]]
+name = "mtls"
+required-features = ["mtls"]
 
 [[test]]
 name = "dpop"
@@ -74,12 +90,24 @@ name = "introspection_build"
 required-features = ["introspection"]
 
 [[test]]
+name = "introspection_jwt"
+required-features = ["introspection-jwt"]
+
+[[test]]
 name = "introspection_discover"
 required-features = ["introspection"]
 
 [[test]]
 name = "introspection_verify"
 required-features = ["introspection"]
+
+[[test]]
+name = "http_signatures_keys"
+required-features = ["http-signatures"]
+
+[[test]]
+name = "http_signatures"
+required-features = ["http-signatures"]
 
 [lints]
 workspace = true

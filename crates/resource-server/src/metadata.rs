@@ -25,6 +25,11 @@ pub struct ProtectedResourceMetadata {
     resource: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     authorization_servers: Vec<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_url"
+    )]
+    jwks_uri: Option<Url>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     scopes_supported: Vec<String>,
     bearer_methods_supported: Vec<&'static str>,
@@ -51,9 +56,12 @@ pub struct ProtectedResourceMetadata {
     #[cfg(feature = "dpop")]
     #[serde(skip_serializing_if = "is_false")]
     dpop_bound_access_tokens_required: bool,
+    #[cfg(feature = "mtls")]
+    #[serde(skip_serializing_if = "is_false")]
+    tls_client_certificate_bound_access_tokens: bool,
 }
 
-#[cfg(feature = "dpop")]
+#[cfg(any(feature = "dpop", feature = "mtls"))]
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -94,6 +102,9 @@ pub enum ProtectedResourceMetadataError {
     /// A documentation, policy or terms of service URL is not `http` or `https`.
     #[error("documentation, policy and terms of service URLs must be http or https")]
     InvalidDocumentUrl,
+    /// `jwks_uri` is not acceptable.
+    #[error("jwks_uri must be an https URL (http only for loopback) without fragment or userinfo")]
+    InvalidJwksUri,
 }
 
 /// Parses `s` when it is a valid identifier URL: canonical form, `https` (or loopback `http`),
@@ -139,6 +150,7 @@ impl ProtectedResourceMetadata {
         Ok(Self {
             resource: resource.to_owned(),
             authorization_servers: Vec::new(),
+            jwks_uri: None,
             scopes_supported: Vec::new(),
             bearer_methods_supported: vec!["header"],
             resource_name: None,
@@ -149,6 +161,8 @@ impl ProtectedResourceMetadata {
             dpop_signing_alg_values_supported: Vec::new(),
             #[cfg(feature = "dpop")]
             dpop_bound_access_tokens_required: false,
+            #[cfg(feature = "mtls")]
+            tls_client_certificate_bound_access_tokens: false,
         })
     }
 
@@ -170,6 +184,29 @@ impl ProtectedResourceMetadata {
             return Err(ProtectedResourceMetadataError::DuplicateAuthorizationServer);
         }
         self.authorization_servers.push(issuer.to_owned());
+        Ok(self)
+    }
+
+    /// Sets `jwks_uri` (RFC 9728 §2): the JWK Set of the keys the resource server signs
+    /// responses with, replacing an earlier value.
+    ///
+    /// The value is kept as a parsed [`Url`], so it is normalized (`https://api.example` is
+    /// served as `https://api.example/`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProtectedResourceMetadataError::InvalidJwksUri`] unless `url` is an `https` URL
+    /// (`http` only for loopback) without a fragment or user information. A query is allowed.
+    pub fn with_jwks_uri(mut self, url: &str) -> Result<Self, ProtectedResourceMetadataError> {
+        let parsed = Url::parse(url).map_err(|_| ProtectedResourceMetadataError::InvalidJwksUri)?;
+        if !is_https_or_loopback_http(&parsed)
+            || parsed.fragment().is_some()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err(ProtectedResourceMetadataError::InvalidJwksUri);
+        }
+        self.jwks_uri = Some(parsed);
         Ok(self)
     }
 
@@ -275,6 +312,11 @@ impl ProtectedResourceMetadata {
         &self.authorization_servers
     }
 
+    /// The `jwks_uri`, if set.
+    pub fn jwks_uri(&self) -> Option<&Url> {
+        self.jwks_uri.as_ref()
+    }
+
     /// The supported scopes.
     pub fn scopes_supported(&self) -> &[String] {
         &self.scopes_supported
@@ -303,6 +345,22 @@ impl ProtectedResourceMetadata {
                 .collect()
         };
         self.dpop_bound_access_tokens_required = mode == DpopMode::Required;
+    }
+
+    /// Keeps `tls_client_certificate_bound_access_tokens` in step with
+    /// [`BearerConfig::with_mtls`](crate::BearerConfig::with_mtls).
+    #[cfg(feature = "mtls")]
+    pub(crate) fn set_mtls(&mut self, on: bool) {
+        self.tls_client_certificate_bound_access_tokens = on;
+    }
+
+    /// `tls_client_certificate_bound_access_tokens` (RFC 8705 §3.3): true when
+    /// [`BearerConfig::with_mtls`](crate::BearerConfig::with_mtls) is set, and then the
+    /// member is serialized. Otherwise it is false and left out.
+    #[cfg(feature = "mtls")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "mtls")))]
+    pub fn tls_client_certificate_bound_access_tokens(&self) -> bool {
+        self.tls_client_certificate_bound_access_tokens
     }
 
     /// `dpop_signing_alg_values_supported`: empty unless DPoP is enabled with

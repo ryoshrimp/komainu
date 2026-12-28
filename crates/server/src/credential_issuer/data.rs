@@ -514,21 +514,13 @@ mod tests {
 #[cfg(all(test, feature = "pg-tests"))]
 mod pg_tests {
     use serde_json::json;
-    use testcontainers_modules::postgres::Postgres;
-    use testcontainers_modules::testcontainers::ImageExt;
-    use testcontainers_modules::testcontainers::runners::AsyncRunner;
 
     use super::*;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn repository_round_trip() {
-        let container = Postgres::default()
-            .with_tag("16-alpine")
-            .start()
-            .await
-            .expect("start");
-        let port = container.get_host_port_ipv4(5432).await.expect("port");
-        let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+        let database = komainu_test_support::database().await;
+        let url = database.url().to_owned();
         let pool = komainu::adapter_postgres::connect(
             &komainu::adapter_postgres::PgStoreConfig::new(komainu::domain::Secret::new(url)),
         )

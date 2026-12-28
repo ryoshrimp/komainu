@@ -11,7 +11,7 @@ categories = ["authentication", "web-programming::http-server"]
 
 [features]
 default = ["http", "postgres", "std", "reqwest"]
-http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server", "komainu-resource-server/dpop"]
+http = ["dep:komainu-http", "dep:axum", "dep:komainu-resource-server", "komainu-resource-server/dpop", "komainu-resource-server/mtls"]
 postgres = ["dep:komainu-adapter-postgres", "dep:komainu-vc-postgres"]
 std = ["dep:komainu-adapter-std"]
 reqwest = ["dep:komainu-adapter-reqwest"]
@@ -23,6 +23,8 @@ vci = [
     "dep:komainu-resource-server",
     "komainu-vc-postgres?/vci",
 ]
+# Passes through `komainu-resource-server/http-signatures` (RFC 9421), so it has the same name.
+http-signatures = ["dep:komainu-resource-server", "komainu-resource-server/http-signatures"]
 mdoc = ["vci", "komainu-vci/mdoc", "dep:komainu-mdoc", "dep:komainu-cose"]
 status-list = [
     "vci",
@@ -83,6 +85,11 @@ name = "wallet_proofs"
 required-features = ["std"]
 test = true
 
+[[example]]
+name = "fapi_client"
+required-features = ["std", "http-signatures"]
+test = true
+
 [[test]]
 name = "facade_paths"
 required-features = ["http", "postgres", "std", "reqwest", "vci", "mdoc", "status-list"]
@@ -90,6 +97,10 @@ required-features = ["http", "postgres", "std", "reqwest", "vci", "mdoc", "statu
 [[test]]
 name = "vci_minimal"
 required-features = ["vci"]
+
+[[test]]
+name = "http_signatures_minimal"
+required-features = ["http-signatures"]
 
 [[test]]
 name = "credential_keys"
@@ -127,6 +138,8 @@ tower.workspace = true
 http-body-util.workspace = true
 base64.workspace = true
 serde_json.workspace = true
+axum.workspace = true
+komainu-jose = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

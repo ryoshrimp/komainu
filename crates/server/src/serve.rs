@@ -135,6 +135,44 @@ pub(crate) async fn run_serve(
     match services
         .komainu
         .admin()
+        .introspection_clients_with_disabled_alg(&background_context())
+        .await
+    {
+        Ok(clients) => {
+            for (id, alg) in clients {
+                tracing::warn!(
+                    client_id = %id.as_inner(),
+                    alg = alg.as_str(),
+                    "introspection client uses a signing algorithm that is not enabled; JWT introspection responses will fail"
+                );
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "cannot check introspection client signing algorithms")
+        }
+    }
+    match services
+        .komainu
+        .admin()
+        .clients_with_disabled_authorization_response_alg(&background_context())
+        .await
+    {
+        Ok(clients) => {
+            for (id, alg) in clients {
+                tracing::warn!(
+                    client_id = %id.as_inner(),
+                    alg = alg.as_str(),
+                    "client uses the jwt response mode with a signing algorithm that is not enabled; its jwt authorization responses will fail"
+                );
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "cannot check authorization response signing algorithms")
+        }
+    }
+    match services
+        .komainu
+        .admin()
         .introspection_clients_without_resources(&background_context())
         .await
     {
@@ -174,7 +212,9 @@ pub(crate) async fn run_serve(
         })?;
         // The body limit of these routes is set by the issuer router (`DefaultBodyLimit` of
         // 256 KiB and the `MAX_REQUEST_BYTES` of komainu-vci), not by the layers of the AS router.
-        router = router.merge(built.router);
+        router = router.merge(built.router.layer(axum::middleware::from_fn(
+            komainu::http::strip_client_certificate_headers,
+        )));
         issuance_store = built.issuance_store;
         offer_store = Some(built.offer_store);
     }

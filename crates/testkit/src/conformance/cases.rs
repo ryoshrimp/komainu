@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 46] = [
+pub(super) static CASES: [StoreCase; 47] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -82,6 +82,7 @@ pub(super) static CASES: [StoreCase; 46] = [
     case!(resource_server_roundtrip),
     case!(used_assertion_replay),
     case!(dpop_client_and_jkt_updates_roundtrip),
+    case!(certificate_bound_client_and_tokens_roundtrip),
     case!(signing_key_roundtrip_and_order),
     case!(signing_key_duplicate_kid_is_conflict),
     case!(signing_key_update_schedule_and_delete),
@@ -235,6 +236,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         csrf_token_hash: hash(2),
         issuer_state: Some(IssuerState::new("issuer-state-1").unwrap()),
         request_uri_hash: Some(hash(9)),
+        signed_response: true,
         pkce: pkce(),
         status: AuthorizationRequestStatus::Approved,
         subject: Some(subject("alice")),
@@ -245,6 +247,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
     let query_request = AuthorizationRequestRecord {
         id: AuthorizationRequestId::new(uuid::Uuid::from_u128(8)),
         request_uri_hash: None,
+        signed_response: false,
         ..request.clone()
     };
     let mut grant = grant_record(1, "c1");
@@ -279,6 +282,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         updated_at: t(0),
     };
     let access = AccessTokenRecord {
+        x5t_s256: None,
         dpop_jkt: Some(jkt()),
         id: hash(3),
         grant_id: gid(1),
@@ -292,6 +296,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         jti: Some("jti-1".to_owned()),
     };
     let refresh = RefreshTokenRecord {
+        x5t_s256: None,
         dpop_jkt: Some(jkt()),
         instance_jkt: Some(jkt()),
         id: hash(4),
@@ -581,6 +586,7 @@ async fn deferred_authorization_error_roundtrip(store: Store) -> CaseResult {
         error: "invalid_scope".to_owned(),
         error_description: "scope is not allowed".to_owned(),
         csrf_token_hash: hash(2),
+        signed_response: true,
         created_at: t(0),
         expires_at: t(600),
     };
@@ -666,6 +672,7 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
         csrf_token_hash: hash(2),
         issuer_state: None,
         request_uri_hash: None,
+        signed_response: false,
         pkce: pkce(),
         status: AuthorizationRequestStatus::Pending,
         subject: None,
@@ -702,6 +709,7 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
     let mut grant = grant_record(1, "c1");
     grant.resources = resources.clone();
     let access = AccessTokenRecord {
+        x5t_s256: None,
         dpop_jkt: None,
         id: hash(3),
         grant_id: gid(1),
@@ -821,6 +829,7 @@ async fn authorization_details_roundtrip(store: Store) -> CaseResult {
         csrf_token_hash: hash(2),
         issuer_state: None,
         request_uri_hash: None,
+        signed_response: false,
         pkce: pkce(),
         status: AuthorizationRequestStatus::Pending,
         subject: None,
@@ -847,6 +856,7 @@ async fn authorization_details_roundtrip(store: Store) -> CaseResult {
     let mut grant = grant_record(1, "c1");
     grant.authorization_details = details.clone();
     let access = AccessTokenRecord {
+        x5t_s256: None,
         dpop_jkt: None,
         id: hash(3),
         grant_id: gid(1),
@@ -1131,9 +1141,9 @@ async fn client_frame_ancestors_roundtrip(store: Store) -> CaseResult {
 async fn client_access_token_format_roundtrip(store: Store) -> CaseResult {
     let uri = |v: &str| ResourceUri::try_new(v).unwrap();
     let mut record = client_record("c1");
-    record.access_token_format = AccessTokenFormat::Jwt;
-    record.access_token_audiences = vec![uri("https://b.example"), uri("https://a.example/v1")];
-    record.access_token_signing_alg = SigningAlgorithm::Es256;
+    record.access_token.format = AccessTokenFormat::Jwt;
+    record.access_token.audiences = vec![uri("https://b.example"), uri("https://a.example/v1")];
+    record.access_token.signing_alg = SigningAlgorithm::Es256;
     {
         let mut uow = store.begin().await?;
         uow.clients()
@@ -1147,9 +1157,9 @@ async fn client_access_token_format_roundtrip(store: Store) -> CaseResult {
         Some(record.clone()),
         "clients().find after insert with access token format"
     );
-    record.access_token_format = AccessTokenFormat::Opaque;
-    record.access_token_audiences = Vec::new();
-    record.access_token_signing_alg = SigningAlgorithm::Rs256;
+    record.access_token.format = AccessTokenFormat::Opaque;
+    record.access_token.audiences = Vec::new();
+    record.access_token.signing_alg = SigningAlgorithm::Rs256;
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1163,8 +1173,8 @@ async fn client_access_token_format_roundtrip(store: Store) -> CaseResult {
 
 async fn client_introspection_allowed_roundtrip(store: Store) -> CaseResult {
     let mut record = client_record("c1");
-    record.introspection_allowed = true;
-    record.introspection_resources = vec![ResourceUri::try_new("https://api.example").unwrap()];
+    record.introspection.allowed = true;
+    record.introspection.resources = vec![ResourceUri::try_new("https://api.example").unwrap()];
     {
         let mut uow = store.begin().await?;
         uow.clients()
@@ -1178,8 +1188,8 @@ async fn client_introspection_allowed_roundtrip(store: Store) -> CaseResult {
         Some(record.clone()),
         "clients().find after insert with introspection_allowed"
     );
-    record.introspection_allowed = false;
-    record.introspection_resources = Vec::new();
+    record.introspection.allowed = false;
+    record.introspection.resources = Vec::new();
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1193,7 +1203,7 @@ async fn client_introspection_allowed_roundtrip(store: Store) -> CaseResult {
 
 async fn client_require_pushed_authorization_requests_roundtrip(store: Store) -> CaseResult {
     let mut record = client_record("c1");
-    record.require_pushed_authorization_requests = true;
+    record.authorization.require_pushed_requests = true;
     {
         let mut uow = store.begin().await?;
         uow.clients()
@@ -1207,7 +1217,7 @@ async fn client_require_pushed_authorization_requests_roundtrip(store: Store) ->
         Some(record.clone()),
         "clients().find after insert with require_pushed_authorization_requests"
     );
-    record.require_pushed_authorization_requests = false;
+    record.authorization.require_pushed_requests = false;
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1221,7 +1231,7 @@ async fn client_require_pushed_authorization_requests_roundtrip(store: Store) ->
 
 async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> CaseResult {
     let mut record = client_record("c1");
-    record.introspection_signed_response_alg = SigningAlgorithm::Es256;
+    record.introspection.signed_response_alg = SigningAlgorithm::Es256;
     {
         let mut uow = store.begin().await?;
         uow.clients()
@@ -1235,7 +1245,7 @@ async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> Cas
         Some(record.clone()),
         "clients().find after insert with introspection_signed_response_alg"
     );
-    record.introspection_signed_response_alg = SigningAlgorithm::Rs256;
+    record.introspection.signed_response_alg = SigningAlgorithm::Rs256;
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1250,7 +1260,7 @@ async fn client_introspection_signed_response_alg_roundtrip(store: Store) -> Cas
 async fn client_introspection_encryption_roundtrip(store: Store) -> CaseResult {
     let mut record = client_record("c1");
     record.keys = Some(ClientKeys::Jwks(jwks_document()));
-    record.introspection_encryption = Some(JweSettings {
+    record.introspection.encryption = Some(JweSettings {
         alg: JweAlgorithm::EcdhEsA128Kw,
         enc: JweEncryption::A256Gcm,
     });
@@ -1267,7 +1277,7 @@ async fn client_introspection_encryption_roundtrip(store: Store) -> CaseResult {
         Some(record.clone()),
         "clients().find after insert with introspection_encryption"
     );
-    record.introspection_encryption = Some(JweSettings {
+    record.introspection.encryption = Some(JweSettings {
         alg: JweAlgorithm::RsaOaep256,
         enc: JweEncryption::A128Gcm,
     });
@@ -1288,17 +1298,20 @@ async fn client_introspection_encryption_roundtrip(store: Store) -> CaseResult {
     client
         .update(
             ClientUpdate {
-                introspection_encryption: Some(None),
+                introspection: IntrospectionUpdate {
+                    encryption: Some(None),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             t(2),
         )
         .map_err(|e| CaseFailure::new(format!("Client::update failed: {e}")))?;
     uow.clients().update(&client).await?;
-    record.introspection_encryption = None;
+    record.introspection.encryption = None;
     let read = uow.clients().find(&record.id).await?.map(|c| c.to_record());
     ensure_eq!(
-        read.as_ref().map(|r| r.introspection_encryption),
+        read.as_ref().map(|r| r.introspection.encryption),
         Some(None),
         "clients().find after removing introspection_encryption"
     );
@@ -1308,8 +1321,8 @@ async fn client_introspection_encryption_roundtrip(store: Store) -> CaseResult {
 async fn client_introspection_resources_roundtrip(store: Store) -> CaseResult {
     let uri = |v: &str| ResourceUri::try_new(v).unwrap();
     let mut record = client_record("c1");
-    record.introspection_allowed = true;
-    record.introspection_resources = vec![uri("https://b.example"), uri("https://a.example/")];
+    record.introspection.allowed = true;
+    record.introspection.resources = vec![uri("https://b.example"), uri("https://a.example/")];
     {
         let mut uow = store.begin().await?;
         uow.clients()
@@ -1323,7 +1336,7 @@ async fn client_introspection_resources_roundtrip(store: Store) -> CaseResult {
         Some(record.clone()),
         "clients().find after insert with introspection_resources"
     );
-    record.introspection_resources = vec![uri("https://c.example")];
+    record.introspection.resources = vec![uri("https://c.example")];
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1332,8 +1345,8 @@ async fn client_introspection_resources_roundtrip(store: Store) -> CaseResult {
         Some(record.clone()),
         "clients().find after update of introspection_resources"
     );
-    record.introspection_allowed = false;
-    record.introspection_resources = Vec::new();
+    record.introspection.allowed = false;
+    record.introspection.resources = Vec::new();
     uow.clients()
         .update(&Client::from_record(record.clone()))
         .await?;
@@ -1364,6 +1377,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     new_grant.created_at = t(2000);
     let access = |n: u8, grant: u128, expires: i64| {
         AccessToken::from_record(AccessTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             id: hash(n),
             grant_id: gid(grant),
@@ -1397,6 +1411,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     };
     let refresh = |n: u8, expires: i64| {
         RefreshToken::from_record(RefreshTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             instance_jkt: None,
             id: hash(n),
@@ -1421,6 +1436,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             csrf_token_hash: hash(9),
             issuer_state: None,
             request_uri_hash: None,
+            signed_response: false,
             pkce: pkce(),
             status: AuthorizationRequestStatus::Pending,
             subject: None,
@@ -1438,6 +1454,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             error: "invalid_scope".to_owned(),
             error_description: "scope is not allowed".to_owned(),
             csrf_token_hash: hash(9),
+            signed_response: false,
             created_at: t(0),
             expires_at: t(expires),
         })
@@ -1848,8 +1865,8 @@ fn jkt() -> Jkt {
 
 async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
     let mut client = client_record("c1");
-    ensure_eq!(client.dpop_bound_access_tokens, false, "fixture default");
-    client.dpop_bound_access_tokens = true;
+    ensure_eq!(client.access_token.dpop_bound, false, "fixture default");
+    client.access_token.dpop_bound = true;
     let grant = grant_record(1, "c1");
     let mut request = AuthorizationRequestRecord {
         dpop_jkt: None,
@@ -1864,6 +1881,7 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
         csrf_token_hash: hash(2),
         issuer_state: None,
         request_uri_hash: None,
+        signed_response: false,
         pkce: pkce(),
         status: AuthorizationRequestStatus::Pending,
         subject: None,
@@ -1888,6 +1906,7 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
         expires_at: t(60),
     };
     let mut refresh = RefreshTokenRecord {
+        x5t_s256: None,
         dpop_jkt: None,
         instance_jkt: None,
         id: hash(4),
@@ -1922,7 +1941,7 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
         Some(client.clone()),
         "clients().find with dpop_bound_access_tokens"
     );
-    client.dpop_bound_access_tokens = false;
+    client.access_token.dpop_bound = false;
     uow.clients()
         .update(&Client::from_record(client.clone()))
         .await?;
@@ -1967,6 +1986,93 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
             .map(|r| r.to_record()),
         Some(refresh.clone()),
         "refresh_tokens().find_for_update after update of dpop_jkt and instance_jkt"
+    );
+    Ok(())
+}
+
+async fn certificate_bound_client_and_tokens_roundtrip(store: Store) -> CaseResult {
+    let mut client = client_record("c1");
+    ensure_eq!(
+        client.access_token.tls_client_certificate_bound,
+        false,
+        "fixture default"
+    );
+    client.access_token.tls_client_certificate_bound = true;
+    let x5t = X5tS256::of_der(b"certificate");
+    let access = AccessTokenRecord {
+        dpop_jkt: None,
+        x5t_s256: Some(x5t.clone()),
+        id: hash(3),
+        grant_id: gid(1),
+        client_id: cid("c1"),
+        subject: None,
+        scope: scope("read"),
+        audiences: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        issued_at: t(0),
+        expires_at: t(3600),
+        jti: None,
+    };
+    let mut refresh = RefreshTokenRecord {
+        dpop_jkt: None,
+        x5t_s256: Some(x5t.clone()),
+        instance_jkt: None,
+        id: hash(4),
+        grant_id: gid(1),
+        client_id: cid("c1"),
+        status: RefreshTokenStatus::Active,
+        issued_at: t(0),
+        expires_at: t(7200),
+    };
+    {
+        let mut uow = store.begin().await?;
+        uow.clients()
+            .insert(&Client::from_record(client.clone()))
+            .await?;
+        uow.grants()
+            .insert(&Grant::from_record(grant_record(1, "c1")))
+            .await?;
+        uow.access_tokens()
+            .insert(&AccessToken::from_record(access.clone()))
+            .await?;
+        uow.refresh_tokens()
+            .insert(&RefreshToken::from_record(refresh.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.clients().find(&client.id).await?.map(|c| c.to_record()),
+        Some(client),
+        "clients().find with tls_client_certificate_bound_access_tokens"
+    );
+    ensure_eq!(
+        uow.access_tokens()
+            .find(&access.id)
+            .await?
+            .map(|t| t.to_record()),
+        Some(access),
+        "access_tokens().find with x5t_s256"
+    );
+    ensure_eq!(
+        uow.refresh_tokens()
+            .find_for_update(&refresh.id)
+            .await?
+            .map(|t| t.to_record()),
+        Some(refresh.clone()),
+        "refresh_tokens().find_for_update with x5t_s256"
+    );
+    refresh.x5t_s256 = Some(X5tS256::of_der(b"another"));
+    uow.refresh_tokens()
+        .update(&RefreshToken::from_record(refresh.clone()))
+        .await?;
+    ensure_eq!(
+        uow.refresh_tokens()
+            .find_for_update(&refresh.id)
+            .await?
+            .map(|t| t.to_record()),
+        Some(refresh),
+        "refresh_tokens().find_for_update after update of x5t_s256"
     );
     Ok(())
 }
@@ -2829,6 +2935,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
         .await?;
     uow.access_tokens()
         .insert(&AccessToken::from_record(AccessTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             id: hash(81),
             grant_id: gid(1),
@@ -2857,6 +2964,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
                 csrf_token_hash: hash(9),
                 issuer_state: None,
                 request_uri_hash: None,
+                signed_response: false,
                 pkce: pkce(),
                 status: AuthorizationRequestStatus::Pending,
                 subject: None,
@@ -2868,6 +2976,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
         .await?;
     uow.refresh_tokens()
         .insert(&RefreshToken::from_record(RefreshTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             instance_jkt: None,
             id: hash(82),
@@ -2906,6 +3015,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
                 error: "invalid_scope".to_owned(),
                 error_description: "scope is not allowed".to_owned(),
                 csrf_token_hash: hash(9),
+                signed_response: false,
                 created_at: t(0),
                 expires_at: t(5000),
             },
@@ -3178,6 +3288,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         .await?;
     uow.access_tokens()
         .insert(&AccessToken::from_record(AccessTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             id: hash(61),
             grant_id: gid(1),
@@ -3193,6 +3304,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         .await?;
     uow.refresh_tokens()
         .insert(&RefreshToken::from_record(RefreshTokenRecord {
+            x5t_s256: None,
             dpop_jkt: None,
             instance_jkt: None,
             id: hash(62),
@@ -3236,6 +3348,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 csrf_token_hash: hash(9),
                 issuer_state: None,
                 request_uri_hash: None,
+                signed_response: false,
                 pkce: pkce(),
                 status: AuthorizationRequestStatus::Pending,
                 subject: None,
@@ -3255,6 +3368,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 error: "invalid_scope".to_owned(),
                 error_description: "scope is not allowed".to_owned(),
                 csrf_token_hash: hash(9),
+                signed_response: false,
                 created_at: t(0),
                 expires_at: t(5000),
             },
@@ -3311,6 +3425,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 csrf_token_hash: hash(9),
                 issuer_state: None,
                 request_uri_hash: None,
+                signed_response: false,
                 pkce: pkce(),
                 status: AuthorizationRequestStatus::Pending,
                 subject: None,
@@ -3330,6 +3445,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
                 error: "invalid_scope".to_owned(),
                 error_description: "scope is not allowed".to_owned(),
                 csrf_token_hash: hash(9),
+                signed_response: false,
                 created_at: t(0),
                 expires_at: t(5000),
             },

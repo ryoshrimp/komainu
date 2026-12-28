@@ -6,7 +6,8 @@ pub enum AuthorizeError {
     /// Must not redirect to the client. Show an error page.
     #[error("non-redirectable authorization error: {0}")]
     NonRedirectable(NonRedirectableError),
-    /// Redirect the user agent to `location`, which carries error/error_description/state/iss.
+    /// Redirect the user agent to `location`, which carries error/error_description/state/iss,
+    /// or a single `response` JWT (JARM).
     #[error("authorization error redirected to the client: {}", .error.as_str())]
     Redirect {
         location: String,
@@ -16,6 +17,11 @@ pub enum AuthorizeError {
     /// never redirected.
     #[error("client metadata document temporarily unavailable")]
     ClientMetadataUnavailable,
+    /// The signed authorization response (JARM) could not be produced: signing is off, the
+    /// client's algorithm is not enabled, there is no active key, or signing failed. Show an
+    /// error page (500); never redirected. Holds the cause for the log.
+    #[error("authorization response could not be signed: {0}")]
+    ResponseSigning(String),
     /// Store failure at any stage. Never redirected.
     #[error("store error: {0}")]
     Store(StoreError),
@@ -75,6 +81,10 @@ pub enum AuthorizeErrorCode {
     InvalidTarget,
     /// RFC 9396 section 5.
     InvalidAuthorizationDetails,
+    /// RFC 9101 §7: the request object is invalid (only from `/par`).
+    InvalidRequestObject,
+    /// RFC 9101 §7: `request` at the authorization endpoint.
+    RequestNotSupported,
     /// A port failed (RFC 6749 section 4.1.2.1).
     ServerError,
 }
@@ -89,6 +99,8 @@ impl AuthorizeErrorCode {
             Self::InvalidScope => "invalid_scope",
             Self::InvalidTarget => "invalid_target",
             Self::InvalidAuthorizationDetails => "invalid_authorization_details",
+            Self::InvalidRequestObject => "invalid_request_object",
+            Self::RequestNotSupported => "request_not_supported",
             Self::ServerError => "server_error",
         }
     }

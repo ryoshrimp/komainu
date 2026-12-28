@@ -39,15 +39,18 @@ pub(crate) trait ClientAuthMethod: Send + Sync {
     /// The method this handler serves.
     fn method(&self) -> TokenEndpointAuthMethod;
     /// Whether to list it, from the configuration: `none` follows
-    /// `config.allow_public_clients`; `client_secret_basic`, `client_secret_post` and
-    /// `private_key_jwt` are always available (the issuer is always set), unless
+    /// `config.allow_public_clients`; the mutual TLS methods follow `config.client_certificates`
+    /// (and, for `tls_client_auth`, the trust anchors); `client_secret_basic`,
+    /// `client_secret_post` and `private_key_jwt` are always available (the issuer is always set), unless
     /// `config.disabled_auth_methods` removes them from the registry. Whether
     /// authentication succeeds is decided in `authenticate`.
     fn is_available(&self, config: &ApplicationConfig) -> bool;
     /// Values for `*_auth_signing_alg_values_supported`.
     fn signing_algs(&self) -> &'static [Algorithm];
-    /// Called only when `presented_method(auth) == Some(self.method())`. On success returns
-    /// the request's unit of work and the client; failures are audited here.
+    /// Called only when `presented_method(auth) == Some(self.method())`; the two mutual TLS
+    /// methods, only when the client id was presented alone (`PublicId`) and the client is
+    /// registered with that method. On success returns the
+    /// request's unit of work and the client; failures are audited here.
     fn authenticate<'a>(
         &'a self,
         service: &'a TokenService,
@@ -65,12 +68,15 @@ pub(crate) struct AuthMethodRegistry {
 
 impl AuthMethodRegistry {
     /// Registers every built-in method in the order client_secret_basic,
-    /// client_secret_post, private_key_jwt, none, except `config.disabled_auth_methods`.
+    /// client_secret_post, private_key_jwt, tls_client_auth, self_signed_tls_client_auth, none,
+    /// except `config.disabled_auth_methods`.
     pub(crate) fn builtin(config: &ApplicationConfig) -> Self {
         let methods: Vec<Box<dyn ClientAuthMethod>> = vec![
             Box::new(ClientSecretBasic),
             Box::new(ClientSecretPost),
             Box::new(PrivateKeyJwt),
+            Box::new(TlsClientAuth),
+            Box::new(SelfSignedTlsClientAuth),
             Box::new(PublicNone),
         ];
         Self {
@@ -140,6 +146,8 @@ impl AuthMethodRegistry {
 struct ClientSecretBasic;
 struct ClientSecretPost;
 struct PrivateKeyJwt;
+struct TlsClientAuth;
+struct SelfSignedTlsClientAuth;
 struct PublicNone;
 
 impl ClientAuthMethod for ClientSecretBasic {
@@ -232,6 +240,72 @@ impl ClientAuthMethod for PrivateKeyJwt {
             };
             service
                 .authenticate_assertion(ctx, client_id.as_deref(), assertion, endpoint)
+                .await
+        })
+    }
+}
+
+impl ClientAuthMethod for TlsClientAuth {
+    fn method(&self) -> TokenEndpointAuthMethod {
+        TokenEndpointAuthMethod::TlsClientAuth
+    }
+    fn is_available(&self, config: &ApplicationConfig) -> bool {
+        config.tls_client_auth_available()
+    }
+    fn signing_algs(&self) -> &'static [Algorithm] {
+        &[]
+    }
+    fn authenticate<'a>(
+        &'a self,
+        service: &'a TokenService,
+        ctx: &'a RequestContext,
+        auth: &'a ClientAuthentication,
+        endpoint: Endpoint,
+    ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
+        Box::pin(async move {
+            let ClientAuthentication::PublicId { client_id } = auth else {
+                unreachable!("only called for a presented client id");
+            };
+            service
+                .authenticate_certificate(
+                    ctx,
+                    client_id,
+                    TokenEndpointAuthMethod::TlsClientAuth,
+                    endpoint,
+                )
+                .await
+        })
+    }
+}
+
+impl ClientAuthMethod for SelfSignedTlsClientAuth {
+    fn method(&self) -> TokenEndpointAuthMethod {
+        TokenEndpointAuthMethod::SelfSignedTlsClientAuth
+    }
+    fn is_available(&self, config: &ApplicationConfig) -> bool {
+        config.self_signed_tls_client_auth_available()
+    }
+    fn signing_algs(&self) -> &'static [Algorithm] {
+        &[]
+    }
+    fn authenticate<'a>(
+        &'a self,
+        service: &'a TokenService,
+        ctx: &'a RequestContext,
+        auth: &'a ClientAuthentication,
+        endpoint: Endpoint,
+    ) -> BoxFuture<'a, Result<Authenticated, TokenError>> {
+        Box::pin(async move {
+            let ClientAuthentication::PublicId { client_id } = auth else {
+                unreachable!("only called for a presented client id");
+            };
+            service
+                .authenticate_certificate(
+                    ctx,
+                    client_id,
+                    TokenEndpointAuthMethod::SelfSignedTlsClientAuth,
+                    endpoint,
+                )
                 .await
         })
     }

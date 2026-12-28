@@ -50,6 +50,7 @@ mod test_support {
                 dpop_jkt: None,
                 issuer_state: None,
                 request_uri_hash: None,
+                signed_response: false,
                 resources: vec![res("https://a.example"), res("https://b.example")],
                 authorization_details: AuthorizationDetails::none(),
                 state: None,
