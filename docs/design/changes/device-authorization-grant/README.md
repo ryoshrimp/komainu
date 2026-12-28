@@ -1,6 +1,6 @@
 # Device Authorization Grant（RFC 8628）設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-28
 - 関連: [#33](https://github.com/ryoshrimp/komainu/issues/33)、[RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)、[RFC 10027（BCP 247）](https://www.rfc-editor.org/rfc/rfc10027)、[core の設計](../../core/README.md)、[Pre-Authorized Code の設計](../../credential-issuer/offer.md)、[チェックリストの書き方](../../../security/README.md)
 
@@ -864,7 +864,7 @@ verification_uri_complete = false  # true: also return a link (for a QR code) th
 
 - `enabled = true` のサーバーで、CLI で作ったパブリッククライアント（`device_code` と `refresh_token`）が、発行から許可、トークンの取得、更新まで通る（結合テスト）。
 - `ttl_secs` が 59 と 1801 なら起動せず、項目名を含むエラーが出る。
-- `komainu cleanup` のログに 2 つの件数が出る。
+- `serve` の掃除のログに 2 つの件数が出る。
 
 ## 6. タスク計画
 
@@ -918,7 +918,7 @@ cargo clippy --workspace --all-targets --features pg-tests -- -D warnings
 - 対象: `crates/http/src/{device,screens,state,lib,metadata,metrics,cookies,form}.rs`、`crates/http/templates/device_*.html`、`crates/http/src/snapshots/device_*.html`、`crates/http/tests/{device,metadata}.rs`
 - 内容: 4.2、4.4、4.5、4.6 のメトリクス、5.5 の全部（F-1、F-3、F-8、F-10）
 - 完了条件: 5.5 の受け入れ条件のテストが通る
-- 検証: 共通 + `cargo nextest run -p komainu-http`
+- 検証: 共通 + `cargo nextest run --workspace --features pg-tests`
 
 ### T6. サーバーと facade
 

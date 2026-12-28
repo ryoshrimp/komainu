@@ -214,6 +214,50 @@ export const specGroups: SpecGroup[] = [
         guides: ['rich-authorization-requests', 'issue-a-credential'],
       },
       {
+        id: 'rfc8628',
+        numbers: ['RFC 8628'],
+        urls: [rfc(8628)],
+        title: { en: 'OAuth 2.0 Device Authorization Grant', ja: 'OAuth 2.0 Device Authorization Grant' },
+        summary: {
+          en: 'Lets a TV or a command-line tool get a token: the user enters a short code on another device.',
+          ja: 'テレビやコマンドラインツールがトークンを取得できるようにします。ユーザーは別の端末で短いコードを入力します。',
+        },
+        plain: {
+          en: [
+            'A television, a printer or a command-line tool may have no browser and no comfortable way to type a password. With this grant, the device asks the authorization server for two codes, shows the short one and a web address, and keeps asking whether the user is done. The user opens the address on a phone or a computer, signs in, types the short code and allows or denies the request.',
+            'komainu has the endpoint /device_authorization, the screens at /device and the device_code grant. The flow is off by default, and only a client that an administrator registered can use it. Codes live for 10 minutes by default, wrong entries are limited, and the user is asked every time.',
+          ],
+          ja: [
+            'テレビ、プリンター、コマンドラインツールには、ブラウザーがない、またはパスワードを入力しにくいものがあります。このグラントでは、端末が認可サーバーから 2 つのコードを受け取り、短いコードと Web アドレスを表示して、ユーザーの操作が終わったかを繰り返し問い合わせます。ユーザーはスマートフォンやパソコンでそのアドレスを開き、サインインして短いコードを入力し、リクエストを許可または拒否します。',
+            'komainu は /device_authorization エンドポイント、/device の画面、device_code グラントを持ちます。このフローはデフォルトで無効で、管理者が登録したクライアントだけが使えます。コードの有効期間はデフォルトで 10 分、入力ミスの回数には上限があり、同意は毎回求めます。',
+          ],
+        },
+        related: ['rfc10027', 'rfc6749', 'rfc8414', 'rfc9700'],
+        guides: ['device-authorization'],
+      },
+      {
+        id: 'rfc10027',
+        numbers: ['RFC 10027'],
+        urls: [rfc(10027)],
+        title: { en: 'Cross-Device Flows: Security Best Current Practice', ja: 'Cross-Device Flows: Security Best Current Practice' },
+        summary: {
+          en: 'Best practices against phishing in flows that span two devices.',
+          ja: '2 台の端末にまたがるフローをフィッシングから守るためのベストプラクティスです。',
+        },
+        plain: {
+          en: [
+            'When a sign-in starts on one device and is approved on another, nothing proves that the two belong to the same person. An attacker can start the flow and persuade someone else to approve it, for example by sending them the code. This document describes these attacks and the ways to limit them, such as checking that the devices are near each other, short codes and clear screens.',
+            'komainu applies it to the Device Authorization Grant: off by default, short lifetimes, a warning on the confirmation screen and a warning when the networks differ. It cannot prove proximity, so it does not stop every attack. The operator decides which resources may be protected with this flow.',
+          ],
+          ja: [
+            'ある端末で始めたサインインを別の端末で承認する場合、2 台の端末が同じ人のものであることは何も保証されません。攻撃者がフローを開始し、コードを送りつけるなどして、ほかの人に承認させることができます。この文書は、こうした攻撃と、端末が近くにあることの確認、有効期間の短いコード、わかりやすい画面といった緩和策を説明しています。',
+            'komainu はこれを Device Authorization Grant に適用しています。デフォルトで無効にし、有効期間を短くし、確認画面に注意書きを出し、ネットワークが違うときは警告します。端末が近くにあることは証明できないため、すべての攻撃は防げません。このフローで保護してよいリソースは、運用者が判断します。',
+          ],
+        },
+        related: ['rfc8628', 'rfc9700'],
+        guides: ['device-authorization'],
+      },
+      {
         id: 'rfc9700',
         numbers: ['RFC 9700'],
         urls: [rfc(9700)],

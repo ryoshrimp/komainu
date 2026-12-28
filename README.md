@@ -27,6 +27,17 @@ Grants and endpoints:
   a consent page and logout
 - Token endpoint (`POST /token`) with the `authorization_code`, `client_credentials`,
   `refresh_token` and `urn:ietf:params:oauth:grant-type:jwt-bearer` grants
+- Device Authorization Grant ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)): `POST
+  /device_authorization`, the `/device` screens and the grant
+  `urn:ietf:params:oauth:grant-type:device_code` at `/token`. Off by default
+  (`[device_authorization] enabled`), and only a client registered by an administrator can use it.
+  Behind a reverse proxy set `[proxy] trusted`, or the confirmation screen shows the proxy's address
+  and cannot warn about a different network. This flow is open to phishing
+  ([RFC 10027](https://www.rfc-editor.org/rfc/rfc10027)): **you assess which resources may be
+  protected with it**, and you should not use it for a use that fits on one device or for
+  high-value resources. See [Getting started](docs/getting-started.md#device-authorization-grant-optional),
+  [docs/security/rfc8628.md](docs/security/rfc8628.md) and
+  [docs/security/rfc10027.md](docs/security/rfc10027.md)
 - Token revocation endpoint (`POST /revoke`, RFC 7009). Revoking either token revokes the whole
   grant
 - Token introspection endpoint (`POST /introspect`,
@@ -379,6 +390,7 @@ Environment variables override the file: `KOMAINU_<SECTION>__<KEY>`, for example
 | `[ops]` | `listen` for `/healthz`, `/readyz` and `/metrics` |
 | `[database]` | `url` (required), `max_connections`, `acquire_timeout_secs` |
 | `[session]` | `cookie_secure`, `ttl_secs` |
+| `[device_authorization]` | `enabled`, `ttl_secs`, `verification_uri_complete` |
 | `[oauth]` | lifetimes of codes, access tokens, refresh tokens and authorization requests, `require_state` |
 | `[clients]` | `allow_public`, `allow_private_use_redirect_schemes` |
 | `[registration]` | `mode` (`disabled`, `initial_access_token` or `open`), `allowed_scopes`, `access_token_audiences`, `access_token_format`, `access_token_signing_alg`, `unused_client_ttl_secs`, `require_software_statement` |

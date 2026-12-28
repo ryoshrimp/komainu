@@ -66,6 +66,10 @@ const ja: Record<string, string> = {
   'Known limits': '既知の制限',
   Limits: '制限',
 
+  // docs/security/rfc8628.md と rfc10027.md
+  'Mitigations of §6.1': '§6.1 の緩和策',
+  'Review of the screens and lifetimes': '画面と有効期間の点検',
+
   // docs/security/haip.md
   'Pinned drafts': '固定された draft の版',
   'Combined Issuance': 'Combined Issuance',

@@ -193,7 +193,7 @@ export const ja: Ui = {
     jose: '基盤: komainu-jose',
     joseText: 'JWT の署名と検証は、komainu 独自のクレートで実装しています。このクレートは次の仕様に準拠します。',
     notYet: '未対応の仕様',
-    notYetText: 'OpenID Connect、デバイス認可グラント、トークン交換は対応予定で、まだ実装していません。',
+    notYetText: 'OpenID Connect とトークン交換は対応予定で、まだ実装していません。',
     follow: 'ロードマップを GitHub で見る →',
   },
   spec: {
