@@ -140,7 +140,7 @@ pub struct FormTarget<'a> {
 
 /// Context of the login screen.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct LoginScreen<'a> {
     /// Request facts.
     pub request: ScreenRequest<'a>,
@@ -161,10 +161,28 @@ pub struct LoginScreen<'a> {
     /// receive the response. The default screens then show an extra warning. Always false
     /// when `unverified` is false.
     pub loopback_redirect: bool,
-    /// Username to pre-fill; empty on the first display.
+    /// Username to pre-fill: the `login_hint` of the request on the first display (empty
+    /// without one), then what the user entered. Escape it when rendering. `Debug` does not
+    /// show it.
     pub username: &'a str,
     /// Set when the previous attempt failed.
     pub error: Option<LoginErrorKind>,
+}
+
+impl std::fmt::Debug for LoginScreen<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginScreen")
+            .field("request", &self.request)
+            .field("form", &self.form)
+            .field("client_name", &self.client_name)
+            .field("unverified", &self.unverified)
+            .field("client_id_host", &self.client_id_host)
+            .field("redirect_host", &self.redirect_host)
+            .field("loopback_redirect", &self.loopback_redirect)
+            .field("username", &"[REDACTED]")
+            .field("error", &self.error)
+            .finish()
+    }
 }
 
 /// Context of the consent screen.
@@ -843,6 +861,24 @@ mod tests {
             authorization_request_id: "req-1",
             csrf_token: "csrf-1",
         }
+    }
+
+    #[test]
+    fn login_screen_debug_hides_the_username() {
+        let screen = LoginScreen {
+            request: REQUEST,
+            form: form("https://auth.example.com/login"),
+            client_name: "App",
+            unverified: false,
+            client_id_host: None,
+            redirect_host: "app.example",
+            loopback_redirect: false,
+            username: "alice@example.com",
+            error: None,
+        };
+        let debug = format!("{screen:?}");
+        assert!(!debug.contains("alice"), "{debug}");
+        assert!(debug.contains("App"), "{debug}");
     }
 
     fn login(username: &'static str, error: Option<LoginErrorKind>) -> String {

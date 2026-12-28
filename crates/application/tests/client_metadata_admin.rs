@@ -342,7 +342,7 @@ fn consent_and_login_views_carry_the_client_id_host() {
     let f = flow();
     let started = f.start_with(&[], None).unwrap();
     let rid = request_id(&started.outcome);
-    let view = block_on(f.fx.authz.login_form(&ctx(), rid)).unwrap();
+    let view = block_on(f.fx.authz.login_form(&ctx(), rid, None)).unwrap();
     assert!(view.unverified);
     assert_eq!(view.client_id_host.as_deref(), Some("app.example.com"));
     assert_eq!(view.redirect_host, "app.example.com");
@@ -365,7 +365,11 @@ fn registered_clients_have_no_client_id_host() {
     create_user(&fx, "alice");
     let client = register(&fx, confidential(&ALL_GRANTS));
     let started = block_on(fx.authz.start(&ctx(), params(&client.id, &[]), None)).unwrap();
-    let view = block_on(fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    let view = block_on(
+        fx.authz
+            .login_form(&ctx(), request_id(&started.outcome), None),
+    )
+    .unwrap();
     assert!(!view.unverified);
     assert_eq!(view.client_id_host, None);
 }
@@ -400,7 +404,11 @@ fn purge_skips_metadata_document_clients_when_the_ttl_overflows() {
 fn metadata_document_loopback_redirect_is_flagged() {
     let f = flow_with_redirect(base_config(), "http://localhost:3000/cb");
     let started = f.start_with(&[], None).unwrap();
-    let view = block_on(f.fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    let view = block_on(
+        f.fx.authz
+            .login_form(&ctx(), request_id(&started.outcome), None),
+    )
+    .unwrap();
     assert!(view.loopback_redirect);
 
     let session = f.session();

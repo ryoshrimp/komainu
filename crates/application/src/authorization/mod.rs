@@ -10,10 +10,11 @@ mod ttl;
 mod validate;
 
 use komainu_domain::{
-    AuthorizationCode, AuthorizationDetails, AuthorizationRequest, AuthorizationRequestId,
+    Acr, AuthorizationCode, AuthorizationDetails, AuthorizationRequest, AuthorizationRequestId,
     AuthorizationRequestStatus, Client, ClientId, ClientOrigin, Consent,
-    DeferredAuthorizationError, NewAuthorizationRequest, NewDeferredAuthorizationError,
-    OpaqueToken, Origin, RedirectUri, ScopeSet, Secret, State, Subject, TokenHash,
+    DeferredAuthorizationError, LoginHint, MaxAge, NewAuthorizationRequest,
+    NewDeferredAuthorizationError, OpaqueToken, Origin, RedirectUri, ScopeSet, Secret, State,
+    Subject, TokenHash,
 };
 use time::OffsetDateTime;
 
@@ -28,11 +29,12 @@ use validate::{Rejection, RequestEntry, RequestInvalid, ValidatedRequest, valida
 
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
 use crate::client_metadata::{ResolveEndpoint, ResolveError};
+use crate::config::LoginMode;
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
-use crate::login::{LoginTarget, SignedIn, password_login, signed_in};
-use crate::port::{LoginCredentials, StoreError, UnitOfWork};
+use crate::login::{LoginTarget, SignedIn, finish_login, password_login, signed_in};
+use crate::port::{AuthenticatedUser, LoginCredentials, StoreError, UnitOfWork};
 use crate::signing::PreparedSigners;
 use crate::support::{
     AuditEventExt, append_all, audit_event, code_events, consent_events, request_events,
@@ -142,6 +144,17 @@ pub struct LoginFormView {
     /// Origins that may frame this screen; see `Client::frame_ancestors`. Empty: the screen
     /// cannot be framed.
     pub frame_ancestors: Vec<Origin>,
+    /// The request has `prompt=login` or `max_age`: the user must authenticate now, and a
+    /// route of your own must report when they did (`AuthenticatedUser::with_auth_time`).
+    /// False for a deferred error.
+    pub reauthenticate: bool,
+    /// The `max_age` of the request. `None` for a deferred error.
+    pub max_age: Option<MaxAge>,
+    /// The `acr_values` of the request, in order. Empty for a deferred error.
+    pub acr_values: Vec<Acr>,
+    /// The `login_hint` of the request; `Some` only when the CSRF token given to
+    /// `login_form` is the request's.
+    pub login_hint: Option<LoginHint>,
 }
 
 #[derive(Debug)]
@@ -559,23 +572,33 @@ impl AuthorizationService {
         &self,
         _ctx: &RequestContext,
         request_id: AuthorizationRequestId,
+        csrf: Option<&OpaqueToken>,
     ) -> Result<LoginFormView, AuthorizeError> {
         let now = self.deps.clock.now();
         let mut uow = self.deps.store.begin().await?;
-        let (client, redirect_uri, loopback_redirect) =
+        let (client, redirect_uri, loopback_redirect, requirements, csrf_ok) =
             match self.load_pending(uow.as_mut(), request_id, now).await {
                 Ok((request, client)) => {
                     let loopback = is_loopback_redirect(&client, request.redirect_uri());
-                    (client, request.redirect_uri().clone(), loopback)
+                    let csrf_ok = csrf.is_some_and(|csrf| request.verify_csrf(csrf));
+                    let requirements = request.authentication_requirements().clone();
+                    let redirect_uri = request.redirect_uri().clone();
+                    (client, redirect_uri, loopback, requirements, csrf_ok)
                 }
                 Err(e) if is_request_not_found(&e) => {
                     let (deferred, client) =
                         self.load_deferred(uow.as_mut(), request_id, now).await?;
-                    (client, deferred.redirect_uri().clone(), false)
+                    let redirect_uri = deferred.redirect_uri().clone();
+                    (client, redirect_uri, false, Default::default(), false)
                 }
                 Err(e) => return Err(e),
             };
+        let reauthenticate = requirements.reauthenticate();
         Ok(LoginFormView {
+            reauthenticate,
+            max_age: requirements.max_age,
+            acr_values: requirements.acr_values,
+            login_hint: requirements.login_hint.filter(|_| csrf_ok),
             client_name: client.name().as_inner().to_string(),
             unverified: is_unverified(&client),
             client_id_host: client_id_host(&client),
@@ -594,11 +617,47 @@ impl AuthorizationService {
         credentials: LoginCredentials,
     ) -> Result<LoggedIn, LoginError> {
         let deps = &self.deps;
+        if !matches!(deps.config.login, LoginMode::Screen { password: true }) {
+            return Err(non_redirectable(NonRedirectableError::RequestNotFound).into());
+        }
         let mut uow = deps.store.begin().await?;
         let target = self
             .load_login_target(uow.as_mut(), request_id, csrf)
             .await?;
         password_login(deps, ctx, uow, target, credentials).await
+    }
+
+    /// Finishes the login of a user your own route has identified. Only with
+    /// `LoginMode::External`. `csrf` is the value of the `komainu_csrf` cookie.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidAuthentication` when the mode is another one (nothing is read or audited), when
+    /// the request has `prompt=login` or `max_age` and `user.auth_time` is `None`, or when a
+    /// reported value is invalid. `Inactive` when `is_active` is false for the user.
+    /// `Authorize` for an unknown or expired request or a CSRF mismatch.
+    pub async fn complete_login(
+        &self,
+        ctx: &RequestContext,
+        request_id: AuthorizationRequestId,
+        csrf: &OpaqueToken,
+        user: AuthenticatedUser,
+    ) -> Result<LoggedIn, LoginError> {
+        if !matches!(self.deps.config.login, LoginMode::External { .. }) {
+            return Err(LoginError::InvalidAuthentication(
+                "external login is not enabled",
+            ));
+        }
+        let mut uow = self.deps.store.begin().await?;
+        let target = self
+            .load_login_target(uow.as_mut(), request_id, csrf)
+            .await?;
+        finish_login(&self.deps, ctx, uow, target, user, "external", None).await
+    }
+
+    /// How the resource owner signs in (`ApplicationConfig::login`).
+    pub fn login_mode(&self) -> &LoginMode {
+        &self.deps.config.login
     }
 
     /// The first step of a login: the pending request (or deferred error) exists and the

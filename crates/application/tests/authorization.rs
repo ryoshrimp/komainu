@@ -557,7 +557,7 @@ fn logout_deletes_the_session_and_login_form_names_the_client() {
     let (fx, client) = setup(false);
     let (rid, csrf) = started(&fx, &client);
     assert_eq!(
-        block_on(fx.authz.login_form(&ctx(), rid))
+        block_on(fx.authz.login_form(&ctx(), rid, None))
             .unwrap()
             .client_name,
         "Example App"
@@ -578,7 +578,7 @@ fn authorization_futures_are_send() {
     let (rid, csrf) = started(&fx, &client);
     let c = ctx();
     assert_send(&fx.authz.start(&c, params(&client.id, &[]), None));
-    assert_send(&fx.authz.login_form(&c, rid));
+    assert_send(&fx.authz.login_form(&c, rid, None));
     assert_send(
         &fx.authz
             .login(&c, rid, &csrf, credentials("alice", PASSWORD)),
@@ -910,7 +910,11 @@ fn error_without_session_is_deferred_to_the_login_screen() {
     assert!(result.csrf_token.is_some());
     assert_eq!(deferred_count(&fx), 1);
     assert!(fx.env.store.state().authorization_requests.is_empty());
-    let view = block_on(fx.authz.login_form(&ctx(), request_id(&result.outcome))).unwrap();
+    let view = block_on(
+        fx.authz
+            .login_form(&ctx(), request_id(&result.outcome), None),
+    )
+    .unwrap();
     assert_eq!(view.client_name, "Example App");
 }
 
@@ -1021,7 +1025,7 @@ fn expired_deferred_error_is_not_found() {
     let s = start(&fx, params(&client.id, &[("scope", "admin")])).unwrap();
     let rid = request_id(&s.outcome);
     fx.env.clock.advance(time::Duration::seconds(600));
-    let r = block_on(fx.authz.login_form(&ctx(), rid));
+    let r = block_on(fx.authz.login_form(&ctx(), rid, None));
     assert!(matches!(
         r,
         Err(AuthorizeError::NonRedirectable(
@@ -1145,7 +1149,7 @@ fn dynamic_client_error_without_session_asks_for_confirmation_after_login() {
     let s = start(&fx, params(&client, &[("scope", "admin")])).unwrap();
     let rid = request_id(&s.outcome);
     assert!(matches!(s.outcome, AuthorizeOutcome::LoginRequired { .. }));
-    let view = block_on(fx.authz.login_form(&ctx(), rid)).unwrap();
+    let view = block_on(fx.authz.login_form(&ctx(), rid, None)).unwrap();
     assert!(view.unverified);
     assert_eq!(view.redirect_host, "app.example");
     let csrf = s.csrf_token.unwrap();
@@ -1184,7 +1188,7 @@ fn admin_client_never_asks_for_confirmation() {
     ));
     redirect_location(r);
     let s = start(&fx, params(&client.id, &[("scope", "admin")])).unwrap();
-    let view = block_on(fx.authz.login_form(&ctx(), request_id(&s.outcome))).unwrap();
+    let view = block_on(fx.authz.login_form(&ctx(), request_id(&s.outcome), None)).unwrap();
     assert!(!view.unverified);
 }
 
@@ -1466,7 +1470,11 @@ fn consent_and_login_flags(
         None,
     ))
     .unwrap();
-    let view = block_on(fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    let view = block_on(
+        fx.authz
+            .login_form(&ctx(), request_id(&started.outcome), None),
+    )
+    .unwrap();
     (prompt.loopback_redirect, view.loopback_redirect)
 }
 
@@ -1546,7 +1554,11 @@ fn admin_public_client_has_no_loopback_warning() {
         None,
     ))
     .unwrap();
-    let view = block_on(fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    let view = block_on(
+        fx.authz
+            .login_form(&ctx(), request_id(&started.outcome), None),
+    )
+    .unwrap();
     assert!(!view.unverified);
     assert!(!view.loopback_redirect);
 }
@@ -1565,7 +1577,11 @@ fn deferred_error_login_has_no_loopback_warning() {
         started.outcome,
         AuthorizeOutcome::LoginRequired { .. }
     ));
-    let view = block_on(fx.authz.login_form(&ctx(), request_id(&started.outcome))).unwrap();
+    let view = block_on(
+        fx.authz
+            .login_form(&ctx(), request_id(&started.outcome), None),
+    )
+    .unwrap();
     assert!(view.unverified);
     assert!(!view.loopback_redirect);
 }

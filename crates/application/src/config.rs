@@ -6,6 +6,7 @@ use komainu_domain::{
 };
 use komainu_jose::x509::TrustAnchors;
 use time::Duration;
+use url::Url;
 
 use crate::port::AuthorizationDetailTypeDefinition;
 use crate::signing::SigningConfig;
@@ -306,6 +307,39 @@ fn is_host_name(host: &str) -> bool {
             .is_some_and(|last| last.bytes().any(|b| b.is_ascii_alphabetic()))
 }
 
+/// How the resource owner signs in.
+///
+/// The default is `Screen { password: true }`.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginMode {
+    /// komainu's own login screen.
+    Screen {
+        /// Whether the screen takes a username and password. `false` needs an identity
+        /// provider, which does not exist yet, so `KomainuBuilder::build` rejects it.
+        password: bool,
+    },
+    /// Your own route: `GET /login` redirects (`303`) to `login_url` with `request_id`
+    /// added to its query, and the route calls `complete_login` when it has identified the
+    /// user.
+    ///
+    /// `KomainuBuilder` requires a `ResourceOwnerAuthenticator` for this mode, of which only
+    /// `is_active` is called. `BuiltinAuthenticator` is not the default: it treats a
+    /// `Subject` that is not in komainu's users as inactive.
+    External {
+        /// An absolute `http` or `https` URL without a fragment and without `request_id` in
+        /// its query, on the host of the issuer (the port may differ), so that your route
+        /// receives the `komainu_csrf` cookie. `https` when the issuer is `https`.
+        login_url: String,
+    },
+}
+
+impl Default for LoginMode {
+    fn default() -> Self {
+        Self::Screen { password: true }
+    }
+}
+
 /// Settings of the use cases.
 ///
 /// Start from [`ApplicationConfig::new`] and adjust with the `with_*` methods; the struct is
@@ -331,6 +365,8 @@ pub struct ApplicationConfig {
     /// RFC 9101 §10.5: every client must push a signed request object. Default `false`.
     pub require_signed_request_object: bool,
     pub login_session_ttl: Duration,
+    /// How the resource owner signs in. Defaults to komainu's screen with a password.
+    pub login: LoginMode,
     /// The `acr` values the way of signing in can reach. A request that asks for one of them
     /// with `acr_values` sends a session without it to sign in again. Defaults to empty.
     pub acr_values_supported: Vec<Acr>,
@@ -454,6 +490,13 @@ impl ApplicationConfig {
     #[must_use]
     pub fn with_login_session_ttl(mut self, value: Duration) -> Self {
         self.login_session_ttl = value;
+        self
+    }
+
+    /// Sets `login`.
+    #[must_use]
+    pub fn with_login(mut self, value: LoginMode) -> Self {
+        self.login = value;
         self
     }
 
@@ -781,6 +824,9 @@ impl ApplicationConfig {
                 return Err(ApplicationConfigError::DurationTooLong(name));
             }
         }
+        if let LoginMode::External { login_url } = &self.login {
+            check_login_url(login_url, &self.issuer)?;
+        }
         Ok(())
     }
 
@@ -830,6 +876,7 @@ impl ApplicationConfig {
             require_pushed_authorization_requests: false,
             require_signed_request_object: false,
             login_session_ttl: Duration::hours(8),
+            login: LoginMode::default(),
             acr_values_supported: Vec::new(),
             require_state: false,
             allow_public_clients: false,
@@ -1125,6 +1172,41 @@ pub enum ApplicationConfigError {
     /// setting's name.
     #[error("{0} must be at most 100 years")]
     DurationTooLong(&'static str),
+    /// The `login_url` of `LoginMode::External` is not an absolute `http` or `https` URL, has a
+    /// fragment, or has `request_id` in its query.
+    #[error(
+        "login_url must be an absolute http or https URL without a fragment or a request_id query parameter"
+    )]
+    LoginUrlInvalid,
+    /// `login_url` is `http` while the issuer is `https`.
+    #[error("login_url must use https when the issuer does")]
+    LoginUrlInsecure,
+    /// The host of `login_url` differs from the issuer's, or the issuer is not a URL.
+    #[error("login_url must be on the host of the issuer")]
+    LoginUrlHostMismatch,
+    /// `Screen { password: false }` without an identity provider. Returned by
+    /// `KomainuBuilder::build`, not by [`ApplicationConfig::validate`].
+    #[error("password login cannot be disabled without an identity provider")]
+    PasswordLoginDisabledWithoutIdentityProvider,
+}
+
+fn check_login_url(login_url: &str, issuer: &str) -> Result<(), ApplicationConfigError> {
+    let url = Url::parse(login_url)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.fragment().is_none()
+                && url.query_pairs().all(|(name, _)| name != "request_id")
+        })
+        .ok_or(ApplicationConfigError::LoginUrlInvalid)?;
+    let issuer = Url::parse(issuer).ok();
+    if url.scheme() == "http" && issuer.as_ref().is_some_and(|i| i.scheme() == "https") {
+        return Err(ApplicationConfigError::LoginUrlInsecure);
+    }
+    if issuer.is_none_or(|issuer| issuer.host_str() != url.host_str()) {
+        return Err(ApplicationConfigError::LoginUrlHostMismatch);
+    }
+    Ok(())
 }
 
 /// Checks the count and the duplicates of a used policy's `access_token_audiences`.
@@ -1594,6 +1676,51 @@ mod tests {
             }
             .to_string(),
             "client_metadata_document.access_token_audiences must not contain duplicates: https://api.example.com/"
+        );
+    }
+
+    #[test]
+    fn validate_checks_the_login_url() {
+        use ApplicationConfigError::{LoginUrlHostMismatch, LoginUrlInsecure, LoginUrlInvalid};
+        let check = |issuer: &str, login_url: &str| {
+            ApplicationConfig::new(issuer)
+                .with_login(LoginMode::External {
+                    login_url: login_url.to_owned(),
+                })
+                .validate()
+        };
+        let https = "https://as.example.com";
+        for ok in [
+            "https://as.example.com/signin",
+            "https://AS.example.com:8443/signin?theme=dark",
+        ] {
+            assert_eq!(check(https, ok), Ok(()), "{ok}");
+        }
+        assert_eq!(
+            check("http://localhost:3000", "http://localhost:4000/"),
+            Ok(())
+        );
+        for invalid in [
+            "/signin",
+            "ftp://as.example.com/signin",
+            "https://as.example.com/signin#top",
+            "https://as.example.com/signin?request_id=1",
+            // The URL checks come before the scheme and host checks.
+            "http://other.example.com/#",
+        ] {
+            assert_eq!(check(https, invalid), Err(LoginUrlInvalid), "{invalid}");
+        }
+        assert_eq!(
+            check(https, "http://other.example.com/"),
+            Err(LoginUrlInsecure)
+        );
+        assert_eq!(
+            check(https, "https://other.example.com/"),
+            Err(LoginUrlHostMismatch)
+        );
+        assert_eq!(
+            check("as.example.com", "https://as.example.com/"),
+            Err(LoginUrlHostMismatch)
         );
     }
 

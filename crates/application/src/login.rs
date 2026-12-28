@@ -1,4 +1,4 @@
-//! Password login and login sessions, shared by `/login` and `/device/login`.
+//! Logins and login sessions, shared by `/login`, `complete_login` and `/device/login`.
 
 use komainu_domain::{
     AuthenticationContext, AuthorizationRequest, ClientId, LoginSession, OpaqueToken, Subject,
@@ -7,6 +7,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
 use crate::authorization::{AuthorizeError, LoggedIn, LoginError, NonRedirectableError};
+use crate::config::LoginMode;
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::new_opaque_token;
@@ -66,8 +67,12 @@ pub(crate) async fn password_login(
 /// `LoginError::InvalidAuthentication`.
 fn authentication_context(
     user: AuthenticatedUser,
+    auth_time_required: bool,
     now: OffsetDateTime,
 ) -> Result<AuthenticationContext, &'static str> {
+    if auth_time_required && user.auth_time.is_none() {
+        return Err("auth_time is required");
+    }
     let auth_time = user.auth_time.unwrap_or(now);
     if auth_time > now.saturating_add(AUTH_TIME_LEEWAY) {
         return Err("auth_time is in the future");
@@ -79,7 +84,7 @@ fn authentication_context(
 /// The rest of a login, for an authenticated user: checks what was reported, starts the
 /// session, marks the request and audits. Commits `uow`. A rejected user leaves one
 /// `login.failed` audit event, with `username` when given.
-async fn finish_login(
+pub(crate) async fn finish_login(
     deps: &Dependencies,
     ctx: &RequestContext,
     mut uow: Box<dyn UnitOfWork>,
@@ -95,7 +100,13 @@ async fn finish_login(
     } = target;
     let client_id = client_id.as_ref();
     let subject = user.subject.clone();
-    let authentication = match authentication_context(user, now) {
+    // A route of its own may hold an old session of its own, so it has to say when the
+    // user authenticated; a missing `auth_time` would count as now.
+    let auth_time_required = matches!(deps.config.login, LoginMode::External { .. })
+        && request
+            .as_ref()
+            .is_some_and(|r| r.authentication_requirements().reauthenticate());
+    let authentication = match authentication_context(user, auth_time_required, now) {
         Ok(authentication) => authentication,
         Err(message) => {
             drop(uow);

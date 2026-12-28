@@ -1,6 +1,6 @@
 # 認証の文脈の記録と判定（I-1） 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-28
 - 関連: [#34](https://github.com/ryoshrimp/komainu/issues/34)、[OIDC の着手前の決定](../oidc-groundwork/README.md)（F-1、F-2、§6.2 の I-1）、契約は [authentication.md](../oidc-groundwork/authentication.md)、[OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html)、[RFC 9470](https://www.rfc-editor.org/rfc/rfc9470)
 

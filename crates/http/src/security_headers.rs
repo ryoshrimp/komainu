@@ -27,6 +27,12 @@ pub(crate) async fn add_security_headers(
     next: Next,
 ) -> Response {
     let mut response = next.run(request).await;
+    apply_security_headers(&config, &mut response);
+    response
+}
+
+/// What [`add_security_headers`] does, for responses that do not pass through the router.
+pub(crate) fn apply_security_headers(config: &HttpConfig, response: &mut Response) {
     let is_html = response
         .headers()
         .get(CONTENT_TYPE)
@@ -56,5 +62,4 @@ pub(crate) async fn add_security_headers(
         headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
         headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     }
-    response
 }

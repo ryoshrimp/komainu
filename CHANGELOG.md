@@ -33,6 +33,17 @@ a breaking change bumps the minor version.
   See [Getting started](docs/getting-started.md#device-authorization-grant-optional) and the
   checklists for [RFC 8628](docs/security/rfc8628.md) and [RFC 10027](docs/security/rfc10027.md).
 - The PostgreSQL schema needs migration 0035 (run `komainu migrate`).
+- Your own login page (#34): with `ApplicationConfig::with_login(LoginMode::External { login_url })`,
+  `GET /login` redirects (`303`) to `login_url` with `request_id`, and after you have identified the
+  user, `Komainu::complete_login` (`AppState::complete_login`, or
+  `AuthorizationService::complete_login`) signs them in and the authorization continues.
+  `Komainu::login_form` reads what the page needs. A request with `prompt=login` or `max_age` needs
+  `AuthenticatedUser::auth_time`. `ResourceOwnerAuthenticator` must be given
+  (only `is_active` is called). `POST /login` answers `400`. The audit event `login.succeeded` has
+  the `method` `external`. `AuthorizationService::login_mode` returns the setting.
+- The built-in login screen pre-fills the username with `login_hint` (#34). `LoginFormView` has
+  `reauthenticate`, `max_age`, `acr_values` and `login_hint`, and `Debug` of `LoginScreen` does not
+  show `username`.
 - The authentication context of a login (`auth_time`, `acr`, `amr`) is recorded on the login
   session and carried to the authorization request, the authorization code and the grant
   (#34). The built-in login reports `amr` `["pwd"]`. New types in `komainu_domain`: `Acr`, `Amr`,
@@ -71,6 +82,15 @@ a breaking change bumps the minor version.
   type"), even when the Device Authorization Grant is off.
 - The message of the client rule about `refresh_token` is now
   `refresh_token requires the authorization_code or device_code grant`.
+- Breaking (arguments): `AuthorizationService::login_form` takes `Option<&OpaqueToken>`, the CSRF
+  token of the browser; `login_hint` is returned only when it matches the request (#34).
+- Breaking (new fields and variants). A struct literal of `LoginFormView` must set
+  `reauthenticate`, `max_age`, `acr_values` and `login_hint`. `ApplicationConfigError`, matched
+  exhaustively, has `LoginUrlInvalid`, `LoginUrlInsecure`, `LoginUrlHostMismatch` and
+  `PasswordLoginDisabledWithoutIdentityProvider`.
+- The message of `BuildError::MissingComponent` is now "{name} is required and has no default in
+  this configuration". `AuthorizationService::login` returns `RequestNotFound` unless the login
+  mode is `Screen { password: true }`, which is the default.
 - `/authorize`, `/authorize/resume` and an approval at `/authorize/decision` check the login
   session against `max_age`, `prompt` and `acr_values` (#34): the user is asked to sign in again,
   or the request ends with `login_required` or `unmet_authentication_requirements`.

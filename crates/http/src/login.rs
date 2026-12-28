@@ -2,9 +2,13 @@ use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use komainu_application::{LoginCredentials, LoginError, NonRedirectableError};
-use komainu_domain::{AuthorizationRequestId, Secret};
+use komainu_application::{
+    AuthenticatedUser, AuthorizeError, LoggedIn, LoginCredentials, LoginError, LoginFormView,
+    LoginMode, NonRedirectableError, RequestContext,
+};
+use komainu_domain::{AuthorizationRequestId, LoginHint, OpaqueToken, Secret};
 use serde::Deserialize;
+use url::Url;
 
 use crate::authorize::{authorize_failure, redirect, with_cookie};
 use crate::cookies::{self, CSRF_COOKIE, SESSION_COOKIE};
@@ -13,7 +17,9 @@ use crate::metrics::count_login_attempt;
 use crate::middleware::Ctx;
 use crate::screens::{
     FormTarget, LoggedOutScreen, LoginErrorKind, LoginScreen, ScreenCtx, form_fields,
+    internal_error,
 };
+use crate::security_headers::apply_security_headers;
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -42,33 +48,59 @@ pub(crate) async fn login_get(
     let Some(csrf) = cookies::token(&headers, CSRF_COOKIE) else {
         return screens.bad_request(NonRedirectableError::CsrfMismatch);
     };
-    login_screen(screens, &ctx, request_id, csrf.expose(), "", None).await
+    if let LoginMode::External { login_url } = state.authorization.login_mode() {
+        return match state
+            .authorization
+            .login_form(&ctx, request_id, Some(&csrf))
+            .await
+        {
+            Ok(_) => redirect_to_login_url(login_url, request_id),
+            Err(error) => authorize_failure(screens, error, None).0,
+        };
+    }
+    login_screen(screens, &ctx, request_id, &csrf, None, None).await
 }
 
-/// The login screen (status 200), or the error of `login_form`.
+/// `303` to the `login_url` of `LoginMode::External`, keeping its query.
+fn redirect_to_login_url(login_url: &str, request_id: AuthorizationRequestId) -> Response {
+    let Ok(mut url) = Url::parse(login_url) else {
+        // `ApplicationConfig::validate` rejects such a value.
+        tracing::error!("login_url is not a URL");
+        return internal_error();
+    };
+    url.query_pairs_mut()
+        .append_pair("request_id", &request_id.as_inner().to_string());
+    redirect(url.as_str())
+}
+
+/// The login screen (status 200), or the error of `login_form`. `username` is `None` on the
+/// first display, which pre-fills `login_hint`.
 async fn login_screen(
     screens: ScreenCtx<'_>,
-    ctx: &komainu_application::RequestContext,
+    ctx: &RequestContext,
     request_id: AuthorizationRequestId,
-    csrf_token: &str,
-    username: &str,
+    csrf: &OpaqueToken,
+    username: Option<&str>,
     error: Option<LoginErrorKind>,
 ) -> Response {
     match screens
         .state
         .authorization
-        .login_form(ctx, request_id)
+        .login_form(ctx, request_id, Some(csrf))
         .await
     {
         Ok(view) => {
             let request_id = request_id.as_inner().to_string();
             let action = format!("{}/login", screens.state.config.public_base_url());
+            let username = username
+                .or_else(|| view.login_hint.as_ref().map(LoginHint::as_str))
+                .unwrap_or_default();
             let screen = LoginScreen {
                 request: screens.request(),
                 form: FormTarget {
                     action: &action,
                     authorization_request_id: &request_id,
-                    csrf_token,
+                    csrf_token: csrf.expose(),
                 },
                 client_name: &view.client_name,
                 unverified: view.unverified,
@@ -124,49 +156,121 @@ pub(crate) async fn login_post(
         .login(&ctx, request_id, &csrf, credentials)
         .await
     {
-        Ok(logged_in) => {
-            count_login_attempt("success");
-            let location = format!(
-                "{}/authorize/resume?request_id={}",
-                state.config.public_base_url(),
-                request_id.as_inner()
-            );
-            let cookie = cookies::set(
-                SESSION_COOKIE,
-                logged_in.session_token.expose(),
-                logged_in.max_age.whole_seconds(),
-                state.config.cookie_secure(),
-            );
-            with_cookie(redirect(&location), cookie)
-        }
+        Ok(logged_in) => signed_in(&state, request_id, &logged_in),
         Err(LoginError::InvalidCredentials) => {
             count_login_attempt("invalid_credentials");
             login_screen(
                 screens,
                 &ctx,
                 request_id,
-                csrf_token,
-                username,
+                &csrf,
+                Some(username),
                 Some(LoginErrorKind::InvalidCredentials),
             )
             .await
         }
-        // `login` reports an inactive user as `InvalidCredentials`, so reaching this arm
-        // with `Inactive` is a server fault.
-        Err(error @ (LoginError::Inactive | LoginError::InvalidAuthentication(_))) => {
-            count_login_attempt("error");
-            tracing::error!(%error, "login failed");
-            screens.unavailable()
-        }
-        Err(LoginError::Authorize(error)) => {
-            count_login_attempt("error");
-            authorize_failure(screens, error, None).0
-        }
-        Err(LoginError::Store(error)) => {
-            count_login_attempt("error");
+        Err(error) => login_failure(screens, error),
+    }
+}
+
+/// `303` to `/authorize/resume` with the session cookie.
+fn signed_in(
+    state: &AppState,
+    request_id: AuthorizationRequestId,
+    logged_in: &LoggedIn,
+) -> Response {
+    count_login_attempt("success");
+    let location = format!(
+        "{}/authorize/resume?request_id={}",
+        state.config.public_base_url(),
+        request_id.as_inner()
+    );
+    let cookie = cookies::set(
+        SESSION_COOKIE,
+        logged_in.session_token.expose(),
+        logged_in.max_age.whole_seconds(),
+        state.config.cookie_secure(),
+    );
+    with_cookie(redirect(&location), cookie)
+}
+
+/// The error screen of a login that `login` and `complete_login` answer the same way.
+fn login_failure(screens: ScreenCtx<'_>, error: LoginError) -> Response {
+    count_login_attempt("error");
+    match error {
+        LoginError::Authorize(error) => authorize_failure(screens, error, None).0,
+        LoginError::Store(error) => {
             tracing::error!(%error, "store error");
             screens.unavailable()
         }
+        // `login` reports an inactive user as `InvalidCredentials` and `complete_login`'s
+        // caller answers `Inactive` itself, so reaching this arm with `Inactive` is a server
+        // fault.
+        error @ (LoginError::InvalidCredentials
+        | LoginError::Inactive
+        | LoginError::InvalidAuthentication(_)) => {
+            tracing::error!(%error, "login failed");
+            screens.unavailable()
+        }
+    }
+}
+
+impl AppState {
+    /// Finishes the login of a user that your own route identified
+    /// (`LoginMode::External`): reads the `komainu_csrf` cookie from `headers` and, on
+    /// success, answers `303` to `/authorize/resume` with the `komainu_session` cookie.
+    /// Otherwise it is an error screen (`400`, `403` for an inactive user, `500`), with the
+    /// security headers of the router. `Komainu::complete_login` calls this.
+    pub async fn complete_login(
+        &self,
+        ctx: &RequestContext,
+        headers: &HeaderMap,
+        request_id: AuthorizationRequestId,
+        user: AuthenticatedUser,
+    ) -> Response {
+        let screens = ScreenCtx {
+            state: self,
+            headers,
+            request_id: &ctx.request_id,
+        };
+        let mut response = match cookies::token(headers, CSRF_COOKIE) {
+            None => {
+                count_login_attempt("error");
+                screens.bad_request(NonRedirectableError::CsrfMismatch)
+            }
+            Some(csrf) => match self
+                .authorization
+                .complete_login(ctx, request_id, &csrf, user)
+                .await
+            {
+                Ok(logged_in) => signed_in(self, request_id, &logged_in),
+                Err(LoginError::Inactive) => {
+                    count_login_attempt("inactive");
+                    screens.login_rejected()
+                }
+                Err(error) => login_failure(screens, error),
+            },
+        };
+        apply_security_headers(&self.config, &mut response);
+        response
+    }
+
+    /// `AuthorizationService::login_form` with the `komainu_csrf` cookie of `headers`, so that
+    /// `login_hint` is returned only to the browser that started the request.
+    ///
+    /// # Errors
+    ///
+    /// The errors of `AuthorizationService::login_form`.
+    pub async fn login_form(
+        &self,
+        ctx: &RequestContext,
+        headers: &HeaderMap,
+        request_id: AuthorizationRequestId,
+    ) -> Result<LoginFormView, AuthorizeError> {
+        let csrf = cookies::token(headers, CSRF_COOKIE);
+        self.authorization
+            .login_form(ctx, request_id, csrf.as_ref())
+            .await
     }
 }
 

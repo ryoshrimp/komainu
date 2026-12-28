@@ -6,10 +6,13 @@ use std::sync::Arc;
 
 use common::*;
 use komainu_application::{
-    AuthenticatedUser, AuthenticationOutcome, AuthorizeOutcome, BoxFuture, LoggedIn,
-    LoginCredentials, LoginError, ResourceOwnerAuthenticator, StoreError, UnitOfWork,
+    AuthenticatedUser, AuthenticationOutcome, AuthorizeError, AuthorizeOutcome, BoxFuture,
+    LoggedIn, LoginCredentials, LoginError, LoginMode, NonRedirectableError,
+    ResourceOwnerAuthenticator, StartResult, StoreError, UnitOfWork,
 };
-use komainu_domain::{Amr, AuthenticationContext, AuthorizationRequestId, Prompt, Subject};
+use komainu_domain::{
+    Amr, AuthenticationContext, AuthorizationRequestId, OpaqueToken, Prompt, Secret, Subject,
+};
 use komainu_testkit::TestEnv;
 use time::{Duration, OffsetDateTime};
 
@@ -240,4 +243,127 @@ fn authorize_saves_the_authentication_parameters_and_reports_their_errors() {
     let held = &state.deferred_authorization_errors[&rid];
     assert_eq!(held.error, "invalid_request");
     assert_eq!(held.error_description, "max_age is invalid");
+}
+
+/// A fixture with `LoginMode::External` and one started request of an admin client.
+fn external(extra: &[(&str, &str)]) -> (Fixture, StartResult) {
+    let mut env = TestEnv::new(config().with_login(LoginMode::External {
+        login_url: "https://as.example.com/signin".to_owned(),
+    }));
+    env.deps.authenticator = Arc::new(Reports {
+        user: user(),
+        active: true,
+    });
+    let fx = Fixture::with_env(env);
+    let client = register(&fx, confidential(&ALL_GRANTS));
+    let started = block_on(fx.authz.start(&ctx(), params(&client.id, extra), None)).unwrap();
+    (fx, started)
+}
+
+fn complete(
+    fx: &Fixture,
+    started: &StartResult,
+    user: AuthenticatedUser,
+) -> Result<LoggedIn, LoginError> {
+    let csrf = started.csrf_token.as_ref().unwrap();
+    block_on(
+        fx.authz
+            .complete_login(&ctx(), request_id(&started.outcome), csrf, user),
+    )
+}
+
+#[test]
+fn complete_login_records_the_external_method() {
+    let (fx, started) = external(&[]);
+    complete(&fx, &started, user()).unwrap();
+    assert_eq!(detail(&fx, "login.succeeded", "method"), ["external"]);
+    assert_eq!(session_context(&fx).auth_time(), fx.env.deps.clock.now());
+}
+
+#[test]
+fn a_reauthentication_needs_an_auth_time() {
+    for extra in [("prompt", "login"), ("max_age", "60")] {
+        let (fx, started) = external(&[extra]);
+        let result = complete(&fx, &started, user());
+        assert!(
+            matches!(
+                result,
+                Err(LoginError::InvalidAuthentication("auth_time is required"))
+            ),
+            "{extra:?}: {result:?}"
+        );
+        assert!(fx.env.store.state().login_sessions.is_empty());
+        assert_eq!(
+            detail(&fx, "login.failed", "reason"),
+            ["invalid_authentication"]
+        );
+        let now = fx.env.deps.clock.now();
+        complete(&fx, &started, user().with_auth_time(now)).unwrap();
+    }
+}
+
+#[test]
+fn a_deferred_error_needs_no_auth_time() {
+    let (fx, started) = external(&[("max_age", "60"), ("scope", "no-such-scope")]);
+    assert_eq!(fx.env.store.state().deferred_authorization_errors.len(), 1);
+    complete(&fx, &started, user()).unwrap();
+}
+
+#[test]
+fn complete_login_is_only_for_external_login() {
+    let (fx, started) = {
+        let fx = Fixture::new();
+        let client = register(&fx, confidential(&ALL_GRANTS));
+        let started = block_on(fx.authz.start(&ctx(), params(&client.id, &[]), None)).unwrap();
+        (fx, started)
+    };
+    let events = fx.env.store.audit_events().len();
+    let result = complete(&fx, &started, user());
+    assert!(matches!(
+        result,
+        Err(LoginError::InvalidAuthentication(
+            "external login is not enabled"
+        ))
+    ));
+    assert_eq!(fx.env.store.audit_events().len(), events);
+}
+
+#[test]
+fn password_login_needs_a_screen_with_a_password() {
+    let (fx, started) = external(&[]);
+    let csrf = started.csrf_token.as_ref().unwrap();
+    let result = block_on(fx.authz.login(
+        &ctx(),
+        request_id(&started.outcome),
+        csrf,
+        credentials("alice", PASSWORD),
+    ));
+    assert!(matches!(
+        result,
+        Err(LoginError::Authorize(AuthorizeError::NonRedirectable(
+            NonRedirectableError::RequestNotFound
+        )))
+    ));
+    assert!(fx.env.store.state().login_sessions.is_empty());
+}
+
+#[test]
+fn login_form_returns_the_hint_only_with_the_csrf_token_of_the_request() {
+    let extra = [
+        ("login_hint", "alice@example.com"),
+        ("max_age", "60"),
+        ("acr_values", "a b"),
+    ];
+    let (fx, started) = external(&extra);
+    let rid = request_id(&started.outcome);
+    let form = |csrf| block_on(fx.authz.login_form(&ctx(), rid, csrf)).unwrap();
+    let other = OpaqueToken::try_new(Secret::new("a".repeat(43))).unwrap();
+    for view in [form(None), form(Some(&other))] {
+        assert!(view.login_hint.is_none());
+        assert!(view.reauthenticate);
+        assert_eq!(view.max_age.map(|m| m.as_seconds()), Some(60));
+        assert_eq!(view.acr_values.len(), 2);
+    }
+    let view = form(started.csrf_token.as_ref());
+    assert_eq!(view.login_hint.unwrap().as_str(), "alice@example.com");
 }

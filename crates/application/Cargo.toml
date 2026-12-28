@@ -15,6 +15,7 @@ komainu-jose.workspace = true
 time = { workspace = true, features = ["formatting"] }
 serde.workspace = true
 uuid.workspace = true
+url.workspace = true
 base64.workspace = true
 hmac.workspace = true
 sha2.workspace = true
