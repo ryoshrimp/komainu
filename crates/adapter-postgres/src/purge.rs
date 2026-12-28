@@ -41,6 +41,20 @@ impl PurgeRepository for PgUnitOfWork {
                     cutoff,
                 )
                 .await?;
+            // Attempts first: verifying a user_code locks them before the device authorization,
+            // and the opposite order here could deadlock with it.
+            let user_code_attempts = self
+                .delete_before(
+                    "DELETE FROM user_code_attempts WHERE window_ends_at <= $1",
+                    cutoff,
+                )
+                .await?;
+            let device_authorizations = self
+                .delete_before(
+                    "DELETE FROM device_authorizations WHERE expires_at <= $1",
+                    cutoff,
+                )
+                .await?;
             let access_tokens = self
                 .delete_before("DELETE FROM access_tokens WHERE expires_at <= $1", cutoff)
                 .await?;
@@ -74,7 +88,8 @@ impl PurgeRepository for PgUnitOfWork {
                      AND NOT EXISTS (SELECT 1 FROM access_tokens t WHERE t.grant_id = g.id) \
                      AND NOT EXISTS (SELECT 1 FROM refresh_tokens t WHERE t.grant_id = g.id) \
                      AND NOT EXISTS (SELECT 1 FROM authorization_codes c WHERE c.grant_id = g.id) \
-                     AND NOT EXISTS (SELECT 1 FROM pre_authorized_codes c WHERE c.grant_id = g.id)",
+                     AND NOT EXISTS (SELECT 1 FROM pre_authorized_codes c WHERE c.grant_id = g.id) \
+                     AND NOT EXISTS (SELECT 1 FROM device_authorizations d WHERE d.grant_id = g.id)",
                     cutoff,
                 )
                 .await?;
@@ -109,6 +124,7 @@ impl PurgeRepository for PgUnitOfWork {
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
+            delete_of_deleted_clients!("device_authorizations");
             delete_of_deleted_clients!("access_tokens");
             delete_of_deleted_clients!("refresh_tokens");
             delete_of_deleted_clients!("authorization_requests");
@@ -135,6 +151,8 @@ impl PurgeRepository for PgUnitOfWork {
                 pushed_authorization_requests,
                 authorization_codes,
                 pre_authorized_codes,
+                device_authorizations,
+                user_code_attempts,
                 access_tokens,
                 refresh_tokens,
                 login_sessions,

@@ -41,6 +41,7 @@ fn split(r: &GrantRecord) -> Split<'_> {
             ("pre_authorized_code", Some(hash_to_db(code_hash)), None)
         }
         GrantOrigin::Extension { grant_type } => ("extension", None, Some(grant_type.as_str())),
+        GrantOrigin::DeviceCode { code_hash } => ("device_code", Some(hash_to_db(code_hash)), None),
     };
     let (status, revoked_at, reason) = match r.status {
         GrantStatus::Active => ("active", None, None),
@@ -74,6 +75,9 @@ fn from_row(row: &PgRow) -> Result<Grant, StoreError> {
         },
         ("extension", None, Some(grant_type)) => GrantOrigin::Extension {
             grant_type: valid(ExtensionName::new(grant_type), "grants.origin_grant_type")?,
+        },
+        ("device_code", Some(hash), None) => GrantOrigin::DeviceCode {
+            code_hash: hash_from_db(hash, "grants.origin_code_hash")?,
         },
         _ => return Err(corrupted("grants.origin")),
     };

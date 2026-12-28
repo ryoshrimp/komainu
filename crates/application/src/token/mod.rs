@@ -87,6 +87,7 @@ fn origin_grant_type(origin: &GrantOrigin) -> GrantType {
         GrantOrigin::JwtBearer => GrantType::JwtBearer,
         GrantOrigin::PreAuthorizedCode { .. } => GrantType::PreAuthorizedCode,
         GrantOrigin::Extension { grant_type } => GrantType::Extension(grant_type.clone()),
+        GrantOrigin::DeviceCode { .. } => GrantType::DeviceCode,
     }
 }
 

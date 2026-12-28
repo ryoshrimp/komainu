@@ -1541,3 +1541,32 @@ async fn concurrent_wrong_tx_codes_lock_the_code() {
         .get("n");
     assert_eq!(grants, 0);
 }
+
+/// N-3: a second unit of work that locks the same user's attempts waits for the first, even
+/// when there is no row yet.
+#[tokio::test]
+async fn user_code_attempt_locks_are_serialized() {
+    let db = start().await;
+    let alice = subject("alice");
+    // The first round has no row, the second has the row committed by the first.
+    for failures in [1, 2] {
+        let mut first = db.factory.begin().await.unwrap();
+        let mut attempts = first.user_code_attempts().lock(&alice, t(0)).await.unwrap();
+        let factory = db.factory.clone();
+        let user = alice.clone();
+        let mut second = tokio::spawn(async move {
+            let mut uow = factory.begin().await.unwrap();
+            uow.user_code_attempts().lock(&user, t(0)).await.unwrap()
+        });
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(500), &mut second)
+                .await
+                .is_err(),
+            "the second lock did not wait"
+        );
+        attempts.record_failure(t(0));
+        first.user_code_attempts().update(&attempts).await.unwrap();
+        first.commit().await.unwrap();
+        assert_eq!(second.await.unwrap().failures, failures);
+    }
+}
