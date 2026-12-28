@@ -15,14 +15,17 @@ use time::{Duration, OffsetDateTime};
 
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
 use crate::authorization::{
-    AuthorizationDetailView, AuthorizationService, LoggedIn, LoginError, ScopeView, detail_views,
-    scope_views,
+    AuthorizationDetailView, AuthorizationService, AuthorizeError, LoggedIn, LoginError,
+    NonRedirectableError, ScopeView, detail_views, scope_views,
 };
 use crate::authorization_details::validate_new;
+use crate::config::LoginMode;
 use crate::context::RequestContext;
 use crate::ids::{new_opaque_token, random_string};
-use crate::login::{LoginTarget, password_login, signed_in};
-use crate::port::{AuthorizationDetailStage, LoginCredentials, StoreError, UnitOfWork};
+use crate::login::{LoginTarget, finish_login, password_login, signed_in};
+use crate::port::{
+    AuthenticatedUser, AuthorizationDetailStage, LoginCredentials, StoreError, UnitOfWork,
+};
 use crate::support::{
     AuditEventExt, ResourceRejection, append_all, audit_event, collect_params, collect_repeated,
     device_events, resolve_resources,
@@ -365,20 +368,53 @@ impl DeviceAuthorizationService {
         Ok(signed_in(deps, uow.as_mut(), session, now).await?.is_some())
     }
 
-    /// Authenticates the user and starts a login session.
+    /// Authenticates the user with a password and starts a login session. Only for
+    /// `LoginMode::Screen { password: true }`; otherwise it is
+    /// `NonRedirectableError::RequestNotFound` and the password is not checked.
     pub async fn login(
         &self,
         ctx: &RequestContext,
         credentials: LoginCredentials,
     ) -> Result<LoggedIn, LoginError> {
         let deps = &self.authorization.deps;
+        if !matches!(deps.config.login, LoginMode::Screen { password: true }) {
+            let error = AuthorizeError::NonRedirectable(NonRedirectableError::RequestNotFound);
+            return Err(error.into());
+        }
         let uow = deps.store.begin().await?;
-        let target = LoginTarget {
+        password_login(deps, ctx, uow, self.login_target(), credentials).await
+    }
+
+    /// Starts a login session for a user that your own route identified
+    /// (`LoginMode::External`). The caller checks that the request belongs to the browser;
+    /// `Komainu::complete_device_login` does that.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidAuthentication` for another login mode, when `user.auth_time` is `None`, or for
+    /// another invalid report; `Inactive` for an inactive user; and `Store`.
+    pub async fn complete_login(
+        &self,
+        ctx: &RequestContext,
+        user: AuthenticatedUser,
+    ) -> Result<LoggedIn, LoginError> {
+        let deps = &self.authorization.deps;
+        if !matches!(deps.config.login, LoginMode::External { .. }) {
+            return Err(LoginError::InvalidAuthentication(
+                "external login is not enabled",
+            ));
+        }
+        let uow = deps.store.begin().await?;
+        finish_login(deps, ctx, uow, self.login_target(), user, "external", None).await
+    }
+
+    /// A login of `/device` is for no client and no authorization request.
+    fn login_target(&self) -> LoginTarget {
+        LoginTarget {
             client_id: None,
             request: None,
-            now: deps.clock.now(),
-        };
-        password_login(deps, ctx, uow, target, credentials).await
+            now: self.authorization.deps.clock.now(),
+        }
     }
 
     /// Looks up the `user_code` the signed-in user entered and binds it to them. A wrong one
@@ -499,7 +535,8 @@ impl DeviceAuthorizationService {
         }
         let now = deps.clock.now();
         let mut uow = deps.store.begin().await?;
-        let Some((subject, _)) = signed_in(deps, uow.as_mut(), session, now).await? else {
+        let Some((subject, authentication)) = signed_in(deps, uow.as_mut(), session, now).await?
+        else {
             return Err(DeviceVerificationError::LoginRequired);
         };
         let code = UserCode::parse(user_code).map_err(|_| DeviceVerificationError::InvalidCode)?;
@@ -509,7 +546,7 @@ impl DeviceAuthorizationService {
             .await?
             .ok_or(DeviceVerificationError::InvalidCode)?;
         let decided = if approve {
-            authorization.approve(&subject, now)
+            authorization.approve(&subject, authentication, now)
         } else {
             authorization.deny(&subject, now)
         };

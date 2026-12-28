@@ -35,7 +35,7 @@ pub struct AuthenticatedUser {
     pub subject: Subject,
     pub acr: Option<Acr>,
     pub amr: Vec<Amr>,
-    /// None なら komainu の現在時刻を使う。External の再認証では必須（「完了の処理」の 2）。
+    /// None なら komainu の現在時刻を使う。External では必須（「完了の処理」の 2）。
     pub auth_time: Option<OffsetDateTime>,
 }
 impl AuthenticatedUser {
@@ -159,7 +159,7 @@ Device Authorization Grant の `/device` は、`External` では次のように�
 | `POST /device/login` | `400` のエラー画面（`DeviceCodeNotFound`）。パスワードの照合をしない |
 | `Komainu::complete_device_login` | `device_login` と Cookie を定数時間で比べ、Cookie がないか違えば `400`（`CsrfMismatch`）で、申告を検査しない。成功なら `komainu_session` を設定し、`komainu_device_csrf` を消して、`303` で `/device` へ送る（引き継ぐコードの条件は今と同じ）。ほかの失敗とセキュリティヘッダーは `Komainu::complete_login` と同じ |
 
-`device_login` は URL に載るが、同じ値の Cookie（`HttpOnly`）がなければ使えない。端末のログインには再認証の要求がないので、`auth_time` は省ける。
+`device_login` は URL に載るが、同じ値の Cookie（`HttpOnly`）がなければ使えない。端末のグラントが無効なら `/device` がなく、この Cookie も発行されないので、`complete_device_login` は有効かどうかを検査しない。
 
 ## データ
 
@@ -192,7 +192,7 @@ Device Authorization Grant の `/device` は、`External` では次のように�
 どのログインの方法も、1 つのトランザクションで次を行う。
 
 1. 認可要求（または保留した認可エラー）が保留中で期限内か、CSRF が一致するかを確かめる。
-2. `auth_time` を検査する。`External` で `reauthenticate` が真の認可要求なのに `None` なら `InvalidAuthentication`（`auth_time is required`）。省けば現在時刻とみなすので、利用者のアプリの古いセッションの使い回しを見逃すためである。現在時刻より 60 秒を超えて先なら `InvalidAuthentication`。60 秒以内の先なら現在時刻に丸める。過去の値はそのまま使う。
+2. `auth_time` を検査する。`External` では、端末のログインや保留した認可エラーも含めて、`None` なら `InvalidAuthentication`（`auth_time is required`）。現在時刻とみなすと、利用者のアプリの古いセッションが新しいログインとして記録され、そのときの再認証の要求も、同じセッションを使う後の要求の `max_age` も見逃すためである。現在時刻より 60 秒を超えて先なら `InvalidAuthentication`。60 秒以内の先なら現在時刻に丸める。過去の値はそのまま使う。
 3. `is_active(subject)` が `false` なら `Inactive`。
 4. `LoginSession` を作る。セッションの有効期間は、`auth_time` ではなく現在時刻から数える。
 5. 認可要求の `login_completed_at` に現在時刻を入れる。保留した認可エラーでは何もしない。
@@ -286,7 +286,7 @@ Device Authorization Grant の `/device` は、`External` では次のように�
 - `login_required` で終えた認可要求の `request_id` で `/authorize/resume` を開いても、続けられない。
 - `prompt=none` でセッションがないとき、管理者のクライアントには `login_required` が返り、DCR のクライアントでは `403` の画面になってリダイレクトしない。
 - `External` で認証 port を渡さない builder は、`build` が失敗する。
-- `External` で、`max_age` か `prompt=login` のある要求に `auth_time` なしで `complete_login` を呼ぶと、`InvalidAuthentication` になる。
+- `External` で、`auth_time` なしで `complete_login` か `complete_device_login` を呼ぶと、再認証の要求がなくても `InvalidAuthentication` になり、セッションはできない。
 - `max_age` を過ぎてから同意画面で拒否すると、ログインを求めずに `access_denied` が返る。
 - `External` で、未ログインの `/device` から `login_url` へ送られ、`complete_device_login` の後にコードを入力して許可すると、端末がトークンを得る。Grant に申告した `auth_time`・`acr`・`amr` が残る。
 - `External` で、`device_login` が Cookie と違う `complete_device_login` は `400` になり、セッションを作らない。

@@ -8,8 +8,9 @@ use komainu_domain::*;
 use sqlx::postgres::PgRow;
 
 use crate::codec::{
-    col, details_from_db, details_to_db, hash_from_db, hash_to_db, resources_from_db,
-    resources_to_db, scope_from_db, scope_to_db, valid,
+    authentication_from_db, authentication_to_db, col, details_from_db, details_to_db,
+    hash_from_db, hash_to_db, resources_from_db, resources_to_db, scope_from_db, scope_to_db,
+    valid,
 };
 use crate::error::{corrupted, map_sqlx, not_found};
 use crate::uow::PgUnitOfWork;
@@ -19,7 +20,7 @@ macro_rules! select {
     () => {
         "SELECT id, user_code_hash, client_id, scope, resources, authorization_details, \
          host(requested_ip) AS requested_ip, interval_secs, last_polled_at, subject, status, \
-         grant_id, issued_at, expires_at FROM device_authorizations"
+         grant_id, issued_at, expires_at, auth_time, acr, amr FROM device_authorizations"
     };
 }
 
@@ -86,6 +87,7 @@ fn from_row(row: &PgRow) -> Result<DeviceAuthorization, StoreError> {
             last_polled_at: col(row, "last_polled_at")?,
             subject,
             status,
+            authentication: authentication_from_db(row, "device_authorizations")?,
             issued_at: col(row, "issued_at")?,
             expires_at: col(row, "expires_at")?,
         },
@@ -115,12 +117,14 @@ impl DeviceAuthorizationRepository for PgUnitOfWork {
         let r = authorization.to_record();
         Box::pin(async move {
             let (status, grant_id) = status_to_db(&r.status);
+            let (auth_time, acr, amr) = authentication_to_db(r.authentication.as_ref());
             // A taken user_code must not raise an error, which would abort the transaction.
             let done = sqlx::query(
                 "INSERT INTO device_authorizations (id, user_code_hash, client_id, scope, \
                  resources, authorization_details, requested_ip, interval_secs, last_polled_at, \
-                 subject, status, grant_id, issued_at, expires_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7::text::inet, $8, $9, $10, $11, $12, $13, $14) \
+                 subject, status, grant_id, issued_at, expires_at, auth_time, acr, amr) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7::text::inet, $8, $9, $10, $11, $12, $13, $14, \
+                 $15, $16, $17) \
                  ON CONFLICT (user_code_hash) DO NOTHING",
             )
             .bind(hash_to_db(&r.id))
@@ -137,6 +141,9 @@ impl DeviceAuthorizationRepository for PgUnitOfWork {
             .bind(grant_id)
             .bind(r.issued_at)
             .bind(r.expires_at)
+            .bind(auth_time)
+            .bind(acr)
+            .bind(amr)
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -170,9 +177,11 @@ impl DeviceAuthorizationRepository for PgUnitOfWork {
         let r = authorization.to_record();
         Box::pin(async move {
             let (status, grant_id) = status_to_db(&r.status);
+            let (auth_time, acr, amr) = authentication_to_db(r.authentication.as_ref());
             let done = sqlx::query(
                 "UPDATE device_authorizations SET interval_secs = $2, last_polled_at = $3, \
-                 subject = $4, status = $5, grant_id = $6 WHERE id = $1",
+                 subject = $4, status = $5, grant_id = $6, auth_time = $7, acr = $8, amr = $9 \
+                 WHERE id = $1",
             )
             .bind(hash_to_db(&r.id))
             .bind(interval_to_db(r.interval_secs))
@@ -180,6 +189,9 @@ impl DeviceAuthorizationRepository for PgUnitOfWork {
             .bind(r.subject.as_ref().map(|s| s.as_inner().clone()))
             .bind(status)
             .bind(grant_id)
+            .bind(auth_time)
+            .bind(acr)
+            .bind(amr)
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;

@@ -321,15 +321,21 @@ pub enum LoginMode {
     },
     /// Your own route: `GET /login` redirects (`303`) to `login_url` with `request_id`
     /// added to its query, and the route calls `complete_login` when it has identified the
-    /// user.
+    /// user. It must report when the user authenticated (`AuthenticatedUser::auth_time`).
+    ///
+    /// With the Device Authorization Grant, a `GET /device` without a session redirects to
+    /// `login_url` with `device_login` (and `user_code` when the code from the link is carried
+    /// over) instead, and the route calls `complete_device_login`. `POST /device/login`
+    /// answers `400`.
     ///
     /// `KomainuBuilder` requires a `ResourceOwnerAuthenticator` for this mode, of which only
     /// `is_active` is called. `BuiltinAuthenticator` is not the default: it treats a
     /// `Subject` that is not in komainu's users as inactive.
     External {
-        /// An absolute `http` or `https` URL without a fragment and without `request_id` in
-        /// its query, on the host of the issuer (the port may differ), so that your route
-        /// receives the `komainu_csrf` cookie. `https` when the issuer is `https`.
+        /// An absolute `http` or `https` URL without a fragment and without `request_id`,
+        /// `device_login` or `user_code` in its query, on the host of the issuer (the port may
+        /// differ), so that your route receives the `komainu_csrf` and `komainu_device_csrf`
+        /// cookies. `https` when the issuer is `https`.
         login_url: String,
     },
 }
@@ -1173,9 +1179,9 @@ pub enum ApplicationConfigError {
     #[error("{0} must be at most 100 years")]
     DurationTooLong(&'static str),
     /// The `login_url` of `LoginMode::External` is not an absolute `http` or `https` URL, has a
-    /// fragment, or has `request_id` in its query.
+    /// fragment, or has `request_id`, `device_login` or `user_code` in its query.
     #[error(
-        "login_url must be an absolute http or https URL without a fragment or a request_id query parameter"
+        "login_url must be an absolute http or https URL without a fragment or a request_id, device_login or user_code query parameter"
     )]
     LoginUrlInvalid,
     /// `login_url` is `http` while the issuer is `https`.
@@ -1196,7 +1202,9 @@ fn check_login_url(login_url: &str, issuer: &str) -> Result<(), ApplicationConfi
         .filter(|url| {
             matches!(url.scheme(), "http" | "https")
                 && url.fragment().is_none()
-                && url.query_pairs().all(|(name, _)| name != "request_id")
+                && url
+                    .query_pairs()
+                    .all(|(name, _)| !matches!(&*name, "request_id" | "device_login" | "user_code"))
         })
         .ok_or(ApplicationConfigError::LoginUrlInvalid)?;
     let issuer = Url::parse(issuer).ok();
@@ -1705,6 +1713,8 @@ mod tests {
             "ftp://as.example.com/signin",
             "https://as.example.com/signin#top",
             "https://as.example.com/signin?request_id=1",
+            "https://as.example.com/signin?device_login=1",
+            "https://as.example.com/signin?theme=dark&user_code=1",
             // The URL checks come before the scheme and host checks.
             "http://other.example.com/#",
         ] {

@@ -37,15 +37,23 @@ a breaking change bumps the minor version.
   `GET /login` redirects (`303`) to `login_url` with `request_id`, and after you have identified the
   user, `Komainu::complete_login` (`AppState::complete_login`, or
   `AuthorizationService::complete_login`) signs them in and the authorization continues.
-  `Komainu::login_form` reads what the page needs. A request with `prompt=login` or `max_age` needs
-  `AuthenticatedUser::auth_time`. `ResourceOwnerAuthenticator` must be given
+  `Komainu::login_form` reads what the page needs. Your route must always report
+  `AuthenticatedUser::auth_time`, the time the user really authenticated: without it the login
+  fails. `ResourceOwnerAuthenticator` must be given
   (only `is_active` is called). `POST /login` answers `400`. The audit event `login.succeeded` has
-  the `method` `external`. `AuthorizationService::login_mode` returns the setting.
+  the `method` `external`. `AuthorizationService::login_mode` returns the setting. With the
+  Device Authorization Grant, a `GET /device` without a session redirects to `login_url` with
+  `device_login` (and `user_code` when the code from `verification_uri_complete` is carried
+  over), and `Komainu::complete_device_login` (`AppState::complete_device_login`, or
+  `DeviceAuthorizationService::complete_login` after your own CSRF check) signs the user in.
+  `POST /device/login` answers `400`. A `login_url` with `request_id`, `device_login` or
+  `user_code` in its query is rejected.
 - The built-in login screen pre-fills the username with `login_hint` (#34). `LoginFormView` has
   `reauthenticate`, `max_age`, `acr_values` and `login_hint`, and `Debug` of `LoginScreen` does not
   show `username`.
 - The authentication context of a login (`auth_time`, `acr`, `amr`) is recorded on the login
-  session and carried to the authorization request, the authorization code and the grant
+  session and carried to the authorization request, the authorization code, the device
+  authorization that the user allows, and the grant
   (#34). The built-in login reports `amr` `["pwd"]`. New types in `komainu_domain`: `Acr`, `Amr`,
   `AuthenticationContext`, `MaxAge`, `Prompt`, `LoginHint` and `AuthenticationRequirements`, and
   `komainu_application::AuthenticatedUser`. The audit event `login.succeeded` has the detail

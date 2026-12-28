@@ -1,4 +1,5 @@
-//! `LoginMode::External`, `AppState::complete_login` and `login_hint` on the built-in screen.
+//! `LoginMode::External`, `AppState::complete_login` and `complete_device_login`, and
+//! `login_hint` on the built-in screen.
 
 mod common;
 
@@ -8,8 +9,8 @@ use axum::body::to_bytes;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use common::*;
 use komainu_application::{
-    AuthenticatedUser, AuthenticationOutcome, BoxFuture, LoginCredentials, LoginMode,
-    ResourceOwnerAuthenticator, StoreError, UnitOfWork,
+    AuthenticatedUser, AuthenticationOutcome, BoxFuture, DeviceAuthorizationConfig,
+    LoginCredentials, LoginMode, ResourceOwnerAuthenticator, StoreError, UnitOfWork,
 };
 use komainu_domain::{Amr, AuthorizationRequestId, GrantType, Subject};
 use komainu_http::HttpConfig;
@@ -43,8 +44,12 @@ impl ResourceOwnerAuthenticator for Users {
     }
 }
 
-fn user() -> AuthenticatedUser {
+fn user_without_auth_time() -> AuthenticatedUser {
     AuthenticatedUser::new(Subject::try_new("ext-user".to_owned()).unwrap())
+}
+
+fn user() -> AuthenticatedUser {
+    user_without_auth_time().with_auth_time(time::OffsetDateTime::UNIX_EPOCH)
 }
 
 fn harness(login: LoginMode, active: bool, report: AuthenticatedUser) -> Harness {
@@ -190,8 +195,8 @@ async fn complete_login_errors_are_protected_error_screens() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_protected(&headers);
 
-    // No auth_time for a reauthentication.
-    let (status, headers) = complete(&h, &s, &s.headers(), user()).await;
+    // No auth_time.
+    let (status, headers) = complete(&h, &s, &s.headers(), user_without_auth_time()).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_protected(&headers);
     assert!(!headers.contains_key(header::SET_COOKIE));
@@ -304,4 +309,172 @@ async fn the_built_in_screen_pre_fills_the_escaped_login_hint() {
         "{}",
         page.body
     );
+}
+
+const DEVICE_CSRF: &str = "komainu_device_csrf";
+
+fn device_harness(complete: bool, active: bool, report: AuthenticatedUser) -> Harness {
+    let mut config = app_config()
+        .with_allow_public_clients(true)
+        .with_login(external_mode());
+    config.device_authorization =
+        Some(DeviceAuthorizationConfig::new().with_verification_uri_complete(complete));
+    let mut env = TestEnv::new(config);
+    env.deps.authenticator = Arc::new(Users { active, report });
+    Harness::from_config(env, HttpConfig::new(BASE).unwrap())
+}
+
+/// The `device_login` of a `GET /device` without a session, and its `Cookie` header.
+async fn device_login(h: &Harness) -> (String, HeaderMap) {
+    let page = h.send(get("/device", "")).await;
+    let value = page.cookie_value(DEVICE_CSRF).unwrap();
+    let cookie = HeaderValue::from_str(&format!("{DEVICE_CSRF}={value}")).unwrap();
+    (value, HeaderMap::from_iter([(header::COOKIE, cookie)]))
+}
+
+async fn complete_device(
+    h: &Harness,
+    headers: &HeaderMap,
+    device_login: &str,
+    user_code: Option<&str>,
+    user: AuthenticatedUser,
+) -> (StatusCode, HeaderMap) {
+    let response = h
+        .state
+        .complete_device_login(&ctx(), headers, device_login, user_code, user)
+        .await;
+    (response.status(), response.headers().clone())
+}
+
+fn assert_not_signed_in(h: &Harness) {
+    assert!(h.env.store.state().login_sessions.is_empty());
+    let events = h.env.store.audit_events();
+    assert!(events.iter().all(|e| e.kind.as_str() != "login.succeeded"));
+}
+
+#[tokio::test]
+async fn get_device_redirects_to_the_login_url_and_carries_an_allowed_code() {
+    for complete in [false, true] {
+        let h = device_harness(complete, true, user());
+        let first = h.send(get("/device?user_code=wdjbmjht", "")).await;
+        assert_eq!(first.status, StatusCode::SEE_OTHER);
+        let value = first.cookie_value(DEVICE_CSRF).unwrap();
+        let mut expected = format!("{LOGIN_URL}&device_login={value}");
+        if complete {
+            expected.push_str("&user_code=WDJB-MJHT");
+        }
+        assert_eq!(first.location(), expected);
+
+        // The cookie is renewed, not replaced.
+        let again = h
+            .send(get("/device", &format!("{DEVICE_CSRF}={value}")))
+            .await;
+        assert_eq!(again.cookie_value(DEVICE_CSRF), Some(value.clone()));
+
+        let (value, headers) = device_login(&h).await;
+        let (status, headers) =
+            complete_device(&h, &headers, &value, Some("wdjbmjht"), user()).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let next = if complete {
+            format!("{BASE}/device?user_code=WDJB-MJHT")
+        } else {
+            format!("{BASE}/device")
+        };
+        assert_eq!(headers[header::LOCATION], next.as_str());
+
+        let cookies: Vec<&str> = headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        let [session, dropped] = cookies[..] else {
+            panic!("{cookies:?}");
+        };
+        assert!(session.starts_with("komainu_session="), "{session}");
+        let max_age = h.env.deps.config.login_session_ttl.whole_seconds();
+        let max_age = format!("Max-Age={max_age}");
+        for attribute in ["HttpOnly", "Secure", "SameSite=Lax", max_age.as_str()] {
+            assert!(
+                session.split("; ").any(|part| part == attribute),
+                "{session}"
+            );
+        }
+        assert!(
+            dropped.starts_with(&format!("{DEVICE_CSRF}=;")),
+            "{dropped}"
+        );
+        assert!(dropped.contains("Max-Age=0"), "{dropped}");
+
+        let events = h.env.store.audit_events();
+        let event = events
+            .iter()
+            .find(|e| e.kind.as_str() == "login.succeeded")
+            .unwrap();
+        assert_eq!(event.details["method"], "external");
+        assert_eq!(event.client_id, None);
+    }
+}
+
+#[tokio::test]
+async fn a_device_login_of_another_browser_is_rejected_before_the_report_is_checked() {
+    // An invalid report would be a `500` if it were looked at.
+    let invalid = || user().with_auth_time(user_time_in_the_future());
+    let h = device_harness(false, true, user());
+    let (value, headers) = device_login(&h).await;
+    let (other, _) = device_login(&h).await;
+    for (headers, device_login) in [
+        (&headers, other.as_str()),
+        (&headers, ""),
+        (&HeaderMap::new(), value.as_str()),
+    ] {
+        let (status, response) = complete_device(&h, headers, device_login, None, invalid()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_protected(&response);
+        assert!(!response.contains_key(header::SET_COOKIE));
+    }
+    assert_not_signed_in(&h);
+}
+
+fn user_time_in_the_future() -> time::OffsetDateTime {
+    time::OffsetDateTime::now_utc() + Duration::days(36500)
+}
+
+#[tokio::test]
+async fn complete_device_login_errors_are_protected_error_screens() {
+    let future = user().with_auth_time(user_time_in_the_future());
+    for (active, report, expected) in [
+        (false, user(), StatusCode::FORBIDDEN),
+        (true, future, StatusCode::INTERNAL_SERVER_ERROR),
+        (
+            true,
+            user_without_auth_time(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    ] {
+        let h = device_harness(false, active, user());
+        let (value, headers) = device_login(&h).await;
+        let (status, headers) = complete_device(&h, &headers, &value, None, report).await;
+        assert_eq!(status, expected);
+        assert_protected(&headers);
+        assert!(!headers.contains_key(header::SET_COOKIE));
+        assert_not_signed_in(&h);
+    }
+}
+
+#[tokio::test]
+async fn post_device_login_is_rejected_with_external_login() {
+    // The authenticator of `device_harness` accepts every password.
+    let h = device_harness(false, true, user());
+    let (value, _) = device_login(&h).await;
+    let body = format!("csrf_token={value}&username=alice&password=x");
+    let reply = h
+        .send(post_form(
+            "/device/login",
+            &format!("{DEVICE_CSRF}={value}"),
+            &body,
+        ))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply.set_cookie("komainu_session"), None);
+    assert_not_signed_in(&h);
 }

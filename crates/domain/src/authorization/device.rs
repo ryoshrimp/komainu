@@ -6,7 +6,10 @@ use time::{Duration, OffsetDateTime};
 
 use super::event::DeviceAuthorizationEvent;
 use crate::error::DomainError;
-use crate::{AuthorizationDetails, ClientId, GrantId, ResourceUri, ScopeSet, Subject, TokenHash};
+use crate::{
+    AuthenticationContext, AuthorizationDetails, ClientId, GrantId, ResourceUri, ScopeSet, Subject,
+    TokenHash,
+};
 
 /// A `user_code` in its normalized form: 8 characters of [`UserCode::ALPHABET`].
 /// `Debug` does not show it.
@@ -109,6 +112,8 @@ pub struct DeviceAuthorizationRecord {
     pub last_polled_at: Option<OffsetDateTime>,
     pub subject: Option<Subject>,
     pub status: DeviceAuthorizationStatus,
+    /// How the user who allowed the device had signed in.
+    pub authentication: Option<AuthenticationContext>,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -125,6 +130,7 @@ impl std::fmt::Debug for DeviceAuthorizationRecord {
             .field("last_polled_at", &self.last_polled_at)
             .field("subject", &self.subject)
             .field("status", &self.status)
+            .field("authentication", &self.authentication)
             .field("issued_at", &self.issued_at)
             .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
@@ -172,6 +178,7 @@ pub struct DeviceAuthorization {
     last_polled_at: Option<OffsetDateTime>,
     subject: Option<Subject>,
     status: DeviceAuthorizationStatus,
+    authentication: Option<AuthenticationContext>,
     issued_at: OffsetDateTime,
     expires_at: OffsetDateTime,
     #[aggregate(events)]
@@ -190,6 +197,7 @@ impl std::fmt::Debug for DeviceAuthorization {
             .field("last_polled_at", &self.last_polled_at)
             .field("subject", &self.subject)
             .field("status", &self.status)
+            .field("authentication", &self.authentication)
             .field("issued_at", &self.issued_at)
             .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
@@ -217,6 +225,7 @@ impl DeviceAuthorization {
             last_polled_at: None,
             subject: None,
             status: DeviceAuthorizationStatus::Pending,
+            authentication: None,
             issued_at: now,
             expires_at: now.saturating_add(new.ttl),
             events: Vec::new(),
@@ -242,14 +251,17 @@ impl DeviceAuthorization {
         Ok(())
     }
 
-    /// Only the user who claimed the code can decide.
+    /// Only the user who claimed the code can decide. `authentication` is how they signed
+    /// in; the `device_code` grant takes it over.
     pub fn approve(
         &mut self,
         subject: &Subject,
+        authentication: AuthenticationContext,
         now: OffsetDateTime,
     ) -> Result<(), DeviceAuthorizationUnavailable> {
         self.check_decidable(subject, now)?;
         self.status = DeviceAuthorizationStatus::Approved;
+        self.authentication = Some(authentication);
         self.record_event(DeviceAuthorizationEvent::Approved {
             client_id: self.client_id.clone(),
             subject: subject.clone(),
@@ -357,6 +369,7 @@ impl DeviceAuthorization {
             last_polled_at: self.last_polled_at,
             subject: self.subject.clone(),
             status: self.status,
+            authentication: self.authentication.clone(),
             issued_at: self.issued_at,
             expires_at: self.expires_at,
         }
@@ -376,10 +389,16 @@ impl DeviceAuthorization {
             last_polled_at: record.last_polled_at,
             subject: record.subject,
             status: record.status,
+            authentication: record.authentication,
             issued_at: record.issued_at,
             expires_at: record.expires_at,
             events: Vec::new(),
         }
+    }
+
+    /// `None` until the device is allowed.
+    pub fn authentication(&self) -> Option<&AuthenticationContext> {
+        self.authentication.as_ref()
     }
 
     pub fn client_id(&self) -> &ClientId {
@@ -512,6 +531,10 @@ mod tests {
         GrantId::new(uuid::Uuid::from_u128(n))
     }
 
+    fn authentication() -> AuthenticationContext {
+        AuthenticationContext::try_new(at(0), None, Vec::new()).unwrap()
+    }
+
     fn input() -> NewDeviceAuthorization {
         NewDeviceAuthorization {
             id: TokenHash::from_bytes([0xaa; 32]),
@@ -598,16 +621,34 @@ mod tests {
     #[test]
     fn only_the_claimer_decides_once_before_expiry() {
         let mut unclaimed = issued();
-        assert!(unclaimed.approve(&user("alice"), at(1)).is_err());
+        assert!(
+            unclaimed
+                .approve(&user("alice"), authentication(), at(1))
+                .is_err()
+        );
         assert!(unclaimed.deny(&user("alice"), at(1)).is_err());
-        assert!(claimed().approve(&user("bob"), at(2)).is_err());
+        assert!(
+            claimed()
+                .approve(&user("bob"), authentication(), at(2))
+                .is_err()
+        );
         assert!(claimed().deny(&user("bob"), at(2)).is_err());
-        assert!(claimed().approve(&user("alice"), at(600)).is_err());
+        assert!(
+            claimed()
+                .approve(&user("alice"), authentication(), at(600))
+                .is_err()
+        );
         assert!(claimed().deny(&user("alice"), at(600)).is_err());
 
         let mut approved = claimed();
-        approved.approve(&user("alice"), at(2)).unwrap();
-        assert!(approved.approve(&user("alice"), at(3)).is_err());
+        approved
+            .approve(&user("alice"), authentication(), at(2))
+            .unwrap();
+        assert!(
+            approved
+                .approve(&user("alice"), authentication(), at(3))
+                .is_err()
+        );
         assert!(approved.deny(&user("alice"), at(3)).is_err());
         assert!(approved.claim(&user("alice"), at(3)).is_err());
         assert!(matches!(
@@ -617,7 +658,11 @@ mod tests {
 
         let mut denied = claimed();
         denied.deny(&user("alice"), at(2)).unwrap();
-        assert!(denied.approve(&user("alice"), at(3)).is_err());
+        assert!(
+            denied
+                .approve(&user("alice"), authentication(), at(3))
+                .is_err()
+        );
         assert!(matches!(
             denied.pull_events().as_slice(),
             [DeviceAuthorizationEvent::Denied { .. }]
@@ -653,7 +698,9 @@ mod tests {
     fn approved_code_is_redeemed_once() {
         let mut authorization = claimed();
         authorization.poll(&cid("tv"), gid(1), at(2));
-        authorization.approve(&user("alice"), at(3)).unwrap();
+        authorization
+            .approve(&user("alice"), authentication(), at(3))
+            .unwrap();
         authorization.pull_events();
         // The interval does not apply to an approved code.
         assert_eq!(
@@ -690,7 +737,9 @@ mod tests {
             PollOutcome::Expired
         );
         let mut approved = claimed();
-        approved.approve(&user("alice"), at(2)).unwrap();
+        approved
+            .approve(&user("alice"), authentication(), at(2))
+            .unwrap();
         assert_eq!(
             approved.poll(&cid("tv"), gid(1), at(600)),
             PollOutcome::Expired

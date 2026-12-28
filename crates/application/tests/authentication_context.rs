@@ -275,15 +275,28 @@ fn complete(
 #[test]
 fn complete_login_records_the_external_method() {
     let (fx, started) = external(&[]);
-    complete(&fx, &started, user()).unwrap();
+    let now = fx.env.deps.clock.now();
+    complete(&fx, &started, user().with_auth_time(now)).unwrap();
     assert_eq!(detail(&fx, "login.succeeded", "method"), ["external"]);
-    assert_eq!(session_context(&fx).auth_time(), fx.env.deps.clock.now());
+    assert_eq!(session_context(&fx).auth_time(), now);
 }
 
 #[test]
-fn a_reauthentication_needs_an_auth_time() {
-    for extra in [("prompt", "login"), ("max_age", "60")] {
-        let (fx, started) = external(&[extra]);
+fn an_external_login_needs_an_auth_time() {
+    // The request parameters and the number of errors held until the user signs in.
+    let cases: [(&[(&str, &str)], usize); 4] = [
+        (&[], 0),
+        (&[("prompt", "login")], 0),
+        (&[("max_age", "60")], 0),
+        (&[("scope", "no-such-scope")], 1),
+    ];
+    for (extra, held) in cases {
+        let (fx, started) = external(extra);
+        assert_eq!(
+            fx.env.store.state().deferred_authorization_errors.len(),
+            held,
+            "{extra:?}"
+        );
         let result = complete(&fx, &started, user());
         assert!(
             matches!(
@@ -299,14 +312,8 @@ fn a_reauthentication_needs_an_auth_time() {
         );
         let now = fx.env.deps.clock.now();
         complete(&fx, &started, user().with_auth_time(now)).unwrap();
+        assert_eq!(fx.env.store.state().login_sessions.len(), 1, "{extra:?}");
     }
-}
-
-#[test]
-fn a_deferred_error_needs_no_auth_time() {
-    let (fx, started) = external(&[("max_age", "60"), ("scope", "no-such-scope")]);
-    assert_eq!(fx.env.store.state().deferred_authorization_errors.len(), 1);
-    complete(&fx, &started, user()).unwrap();
 }
 
 #[test]

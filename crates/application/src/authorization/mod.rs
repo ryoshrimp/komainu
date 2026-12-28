@@ -144,9 +144,9 @@ pub struct LoginFormView {
     /// Origins that may frame this screen; see `Client::frame_ancestors`. Empty: the screen
     /// cannot be framed.
     pub frame_ancestors: Vec<Origin>,
-    /// The request has `prompt=login` or `max_age`: the user must authenticate now, and a
-    /// route of your own must report when they did (`AuthenticatedUser::with_auth_time`).
-    /// False for a deferred error.
+    /// The request has `prompt=login` or `max_age`: have the user authenticate again now.
+    /// What to report is described at `AuthenticatedUser::auth_time`. False for a deferred
+    /// error.
     pub reauthenticate: bool,
     /// The `max_age` of the request. `None` for a deferred error.
     pub max_age: Option<MaxAge>,
@@ -633,9 +633,8 @@ impl AuthorizationService {
     /// # Errors
     ///
     /// `InvalidAuthentication` when the mode is another one (nothing is read or audited), when
-    /// the request has `prompt=login` or `max_age` and `user.auth_time` is `None`, or when a
-    /// reported value is invalid. `Inactive` when `is_active` is false for the user.
-    /// `Authorize` for an unknown or expired request or a CSRF mismatch.
+    /// `user.auth_time` is `None`, or when a reported value is invalid. `Inactive` when
+    /// `is_active` is false for the user. `Authorize` for an unknown or expired request or a CSRF mismatch.
     pub async fn complete_login(
         &self,
         ctx: &RequestContext,

@@ -176,7 +176,7 @@ impl Grant {
         subject: Subject,
         now: OffsetDateTime,
     ) -> Grant {
-        Self::create(
+        let mut grant = Self::create(
             id,
             authorization.client_id().clone(),
             Some(subject),
@@ -188,7 +188,9 @@ impl Grant {
                 code_hash: *authorization.id(),
             },
             now,
-        )
+        );
+        grant.authentication = authorization.authentication().cloned();
+        grant
     }
 
     pub fn for_client_credentials(

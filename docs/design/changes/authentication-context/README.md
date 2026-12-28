@@ -1,6 +1,6 @@
 # 認証の文脈の記録と判定（I-1） 設計書
 
-- 状態: 実装中（T5）
+- 状態: 実装済み
 - 最終更新: 2026-12-29
 - 関連: [#34](https://github.com/ryoshrimp/komainu/issues/34)、[OIDC の着手前の決定](../oidc-groundwork/README.md)（F-1、F-2、§6.2 の I-1）、契約は [authentication.md](../oidc-groundwork/authentication.md)、[OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html)、[RFC 9470](https://www.rfc-editor.org/rfc/rfc9470)
 
@@ -45,7 +45,7 @@ OIDC の着手前の決定のうち I-1 を実装する。ログインの時刻�
 | F-1 | [oidc-groundwork F-1](../oidc-groundwork/README.md#23-機能要件) | 同左 |
 | F-2 | [oidc-groundwork F-2](../oidc-groundwork/README.md#23-機能要件) | 同左 |
 | F-3 | 利用者のルートでログインを完了できる | `LoginMode::External` で、`GET /login` が `login_url` へ `303` で送り、`Komainu::complete_login` の後に認可が続く |
-| F-4 | 再認証の要求を、利用者のルートが見落とさない | `max_age` か `prompt=login` のある要求で `auth_time` を渡さずに `complete_login` を呼ぶと `InvalidAuthentication` になり、セッションはできない |
+| F-4 | 利用者のアプリの古いセッションが、新しいログインとして記録されない | `External` で `auth_time` を渡さずに `complete_login` か `complete_device_login` を呼ぶと、再認証の要求がなくても `InvalidAuthentication` になり、セッションはできない |
 | F-5 | 端末のログインも利用者のルートで済ませられる | `External` で、未ログインの `/device` が `login_url` へ送り、`Komainu::complete_device_login` の後にコードの入力画面が出る。komainu のパスワード画面は出ない |
 
 細かい受け入れ条件は [authentication.md の一覧](../oidc-groundwork/authentication.md#受け入れ条件)で、全部を I-1 のテストにする。

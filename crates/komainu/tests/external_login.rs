@@ -1,9 +1,11 @@
 //! `LoginMode::External`: the router and a login route of the library user, from `/authorize`
-//! to the code, and the configurations that `build` rejects.
+//! to the code and from `/device_authorization` to the token, and the configurations that
+//! `build` rejects.
 #![cfg(all(feature = "http", feature = "std"))]
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use axum::Router;
 use axum::body::Body;
@@ -11,15 +13,16 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use komainu::application::DeviceAuthorizationConfig;
 use komainu::application::{
     ApplicationConfig, ApplicationConfigError, AuthenticatedUser, AuthenticationOutcome, BoxFuture,
     LoginCredentials, LoginMode, RegisterClient, RequestContext, ResourceOwnerAuthenticator,
     ScopeDefinition, StoreError, UnitOfWork,
 };
 use komainu::domain::{
-    AccessTokenFormat, AccessTokenSettings, AuthorizationRequestId, AuthorizationSettings,
-    ClientName, ClientType, GrantType, IntrospectionSettings, RedirectUri, ScopeSet, ScopeToken,
-    SigningAlgorithm, Subject, TokenEndpointAuthMethod,
+    AccessTokenFormat, AccessTokenSettings, Acr, Amr, AuthorizationRequestId,
+    AuthorizationSettings, ClientName, ClientType, GrantType, IntrospectionSettings, RedirectUri,
+    ScopeSet, ScopeToken, SigningAlgorithm, Subject, TokenEndpointAuthMethod,
 };
 use komainu::http::HttpConfig;
 use komainu::{BuildError, Komainu, KomainuBuilder};
@@ -49,18 +52,20 @@ impl ResourceOwnerAuthenticator for Active {
     }
 }
 
+fn config(issuer: &str, login: LoginMode) -> ApplicationConfig {
+    ApplicationConfig::new(issuer)
+        .with_scopes(vec![ScopeDefinition {
+            name: ScopeToken::try_new("read".to_owned()).unwrap(),
+            description: "Read".to_owned(),
+        }])
+        .with_login(login)
+}
+
 fn builder(issuer: &str, login: LoginMode) -> KomainuBuilder {
     let http_config = HttpConfig::new_insecure(issuer).unwrap();
     Komainu::builder()
         .store(InMemoryUnitOfWorkFactory::new())
-        .application_config(
-            ApplicationConfig::new(issuer)
-                .with_scopes(vec![ScopeDefinition {
-                    name: ScopeToken::try_new("read".to_owned()).unwrap(),
-                    description: "Read".to_owned(),
-                }])
-                .with_login(login),
-        )
+        .application_config(config(issuer, login))
         .http_config(http_config)
 }
 
@@ -176,7 +181,7 @@ async fn sign_in(
             &ctx(),
             &headers,
             request_id,
-            AuthenticatedUser::new(subject),
+            AuthenticatedUser::new(subject).with_auth_time(SystemTime::now().into()),
         )
         .await
 }
@@ -257,4 +262,141 @@ async fn a_route_of_the_library_user_completes_the_authorization() {
         .unwrap();
     let decision = send(request).await;
     assert!(!query_param(header_of(&decision, header::LOCATION), "code").is_empty());
+}
+
+/// The login route of the library user for `/device`: what was verified is reported.
+async fn device_sign_in(
+    State(komainu): State<Komainu>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let user_code = query.get("user_code").map(String::as_str);
+    komainu
+        .complete_device_login(
+            &ctx(),
+            &headers,
+            &query["device_login"],
+            user_code,
+            device_user(),
+        )
+        .await
+}
+
+fn signed_in_at() -> SystemTime {
+    static AT: OnceLock<SystemTime> = OnceLock::new();
+    *AT.get_or_init(|| SystemTime::now() - Duration::from_secs(600))
+}
+
+fn device_user() -> AuthenticatedUser {
+    AuthenticatedUser::new(Subject::try_new("ext-user".to_owned()).unwrap())
+        .with_acr(Acr::try_new("2".to_owned()).unwrap())
+        .with_amr(vec![Amr::try_new("hwk".to_owned()).unwrap()])
+        .with_auth_time(signed_in_at().into())
+}
+
+async fn body_of(response: Response) -> String {
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+fn form_value(body: &str, name: &str) -> String {
+    let marker = format!("name=\"{name}\" value=\"");
+    let start = body.find(&marker).expect(name) + marker.len();
+    body[start..].split('"').next().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_route_of_the_library_user_signs_in_for_a_device() {
+    let store = InMemoryUnitOfWorkFactory::new();
+    let mut config = config(ISSUER, external(LOGIN_URL)).with_allow_public_clients(true);
+    config.device_authorization =
+        Some(DeviceAuthorizationConfig::new().with_verification_uri_complete(true));
+    let komainu = Komainu::builder()
+        .store(store.clone())
+        .application_config(config)
+        .http_config(HttpConfig::new_insecure(ISSUER).unwrap())
+        .authenticator(Arc::new(Active))
+        .build()
+        .unwrap();
+    let mut input = client();
+    input.client_type = ClientType::Public;
+    input.auth_method = TokenEndpointAuthMethod::None;
+    input.redirect_uris = Vec::new();
+    input.grant_types = [GrantType::DeviceCode].into_iter().collect();
+    let registered = komainu
+        .admin()
+        .register_client(&ctx(), input)
+        .await
+        .unwrap();
+    let client_id = registered.client.id.as_inner().to_string();
+    let route = Router::new()
+        .route("/signin", get(device_sign_in))
+        .with_state(komainu.clone());
+    let app = komainu.router().merge(route);
+    let send = |method: &str, uri: &str, cookies: &str, body: String| {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri.strip_prefix(ISSUER).unwrap_or(uri))
+            .header(header::COOKIE, cookies)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap();
+        let app = app.clone();
+        async move { app.oneshot(request).await.unwrap() }
+    };
+
+    let issued = send(
+        "POST",
+        "/device_authorization",
+        "",
+        format!("client_id={client_id}"),
+    )
+    .await;
+    let issued: serde_json::Value = serde_json::from_str(&body_of(issued).await).unwrap();
+    let user_code = issued["user_code"].as_str().unwrap();
+
+    let link = issued["verification_uri_complete"].as_str().unwrap();
+    let page = send("GET", link, "", String::new()).await;
+    assert_eq!(page.status(), StatusCode::SEE_OTHER);
+    let device_csrf = cookie_of(&page);
+    let login_url = header_of(&page, header::LOCATION).to_owned();
+    assert!(login_url.starts_with(&format!("{LOGIN_URL}?device_login=")));
+
+    let signed_in = send("GET", &login_url, &device_csrf, String::new()).await;
+    assert_eq!(signed_in.status(), StatusCode::SEE_OTHER);
+    let session = cookie_of(&signed_in);
+    let next = header_of(&signed_in, header::LOCATION).to_owned();
+    assert_eq!(next, format!("{ISSUER}/device?user_code={user_code}"));
+
+    let code_page = body_of(send("GET", &next, &session, String::new()).await).await;
+    assert_eq!(form_value(&code_page, "user_code"), user_code);
+    let csrf = form_value(&code_page, "csrf_token");
+    let form = format!("csrf_token={csrf}&user_code={user_code}");
+    let confirm = send("POST", "/device", &session, form.clone()).await;
+    assert_eq!(confirm.status(), StatusCode::OK);
+    let done = send(
+        "POST",
+        "/device/decision",
+        &session,
+        format!("{form}&decision=approve"),
+    )
+    .await;
+    assert_eq!(done.status(), StatusCode::OK);
+
+    let body = format!(
+        "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&client_id={client_id}&device_code={}",
+        issued["device_code"].as_str().unwrap()
+    );
+    let token = send("POST", "/token", "", body).await;
+    assert_eq!(token.status(), StatusCode::OK);
+
+    let state = store.state();
+    let grant = state.grants.values().next().expect("a grant");
+    let expected = device_user();
+    let authentication = grant.authentication.as_ref().expect("authentication");
+    assert_eq!(SystemTime::from(authentication.auth_time()), signed_in_at());
+    assert_eq!(authentication.acr(), expected.acr.as_ref());
+    assert_eq!(authentication.amr(), expected.amr);
 }

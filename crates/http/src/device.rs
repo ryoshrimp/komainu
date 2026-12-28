@@ -8,8 +8,9 @@ use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use komainu_application::{
-    DeviceAuthorizationRequest, DeviceAuthorizationResponse, DeviceVerificationError,
-    LoginCredentials, LoginError, RequestContext, TokenError,
+    AuthenticatedUser, DeviceAuthorizationRequest, DeviceAuthorizationResponse,
+    DeviceVerificationError, LoggedIn, LoginCredentials, LoginError, LoginMode, RequestContext,
+    TokenError,
 };
 use komainu_domain::{OpaqueToken, Secret, UserCode};
 use serde::Serialize;
@@ -18,6 +19,7 @@ use crate::authorize::{redirect, with_cookie};
 use crate::client_auth::client_authentication_with_extensions;
 use crate::cookies::{self, DEVICE_CSRF_COOKIE, SESSION_COOKIE};
 use crate::form::{Form, is_form_content_type, secrets_match, split_client_credentials};
+use crate::login::{login_failure, redirect_to_login_url};
 use crate::metrics::{
     count_device_authorization_request, count_device_verification, count_login_attempt,
 };
@@ -27,6 +29,7 @@ use crate::screens::{
     DeviceCodeErrorKind, DeviceCodeScreen, DeviceConfirmScreen, DeviceDoneScreen, DeviceFormTarget,
     DeviceLoginScreen, ErrorKind, LoginErrorKind, ScreenCtx, form_fields,
 };
+use crate::security_headers::apply_security_headers;
 use crate::state::AppState;
 
 /// Characters of a rejected `user_code` that are put back into the input.
@@ -149,13 +152,35 @@ fn login_screen(
         user_code,
     };
     let response = screens.render(StatusCode::OK, |r| r.device_login(&screen));
+    with_login_csrf_cookie(screens.state, response, csrf)
+}
+
+/// Sets or renews `komainu_device_csrf`.
+fn with_login_csrf_cookie(state: &AppState, response: Response, csrf: &OpaqueToken) -> Response {
     let cookie = cookies::set(
         DEVICE_CSRF_COOKIE,
         csrf.expose(),
-        config.csrf_cookie_ttl().whole_seconds(),
-        config.cookie_secure(),
+        state.config.csrf_cookie_ttl().whole_seconds(),
+        state.config.cookie_secure(),
     );
     with_cookie(response, cookie)
+}
+
+/// `303` to `/device` with the session cookie, dropping `komainu_device_csrf`.
+fn device_signed_in(state: &AppState, code: Option<&str>, logged_in: &LoggedIn) -> Response {
+    count_login_attempt("success");
+    let secure = state.config.cookie_secure();
+    let session = cookies::set(
+        SESSION_COOKIE,
+        logged_in.session_token.expose(),
+        logged_in.max_age.whole_seconds(),
+        secure,
+    );
+    let response = redirect(&device_url(state, code));
+    with_cookie(
+        with_cookie(response, session),
+        cookies::delete(DEVICE_CSRF_COOKIE, secure),
+    )
 }
 
 fn code_screen(
@@ -201,6 +226,12 @@ pub(crate) async fn device_get(
         Ok(false) => {
             let csrf =
                 login_csrf_cookie(&headers).unwrap_or_else(|| state.device.new_login_csrf_token());
+            if let LoginMode::External { login_url } = state.authorization.login_mode() {
+                let mut params = vec![("device_login", csrf.expose())];
+                params.extend(code.as_deref().map(|code| ("user_code", code)));
+                let response = redirect_to_login_url(login_url, &params);
+                return with_login_csrf_cookie(&state, response, &csrf);
+            }
             return login_screen(screens, &csrf, "", None, code.as_deref());
         }
         Err(error) => {
@@ -235,6 +266,9 @@ pub(crate) async fn device_login(
         request_id: &ctx.request_id,
     };
     let bad_form = || screens.error(StatusCode::BAD_REQUEST, ErrorKind::DeviceCodeNotFound);
+    if let LoginMode::External { .. } = state.authorization.login_mode() {
+        return bad_form();
+    }
     let Some(form) = Form::parse(&headers, &body) else {
         return bad_form();
     };
@@ -257,21 +291,7 @@ pub(crate) async fn device_login(
         password: Secret::new(password.to_owned()),
     };
     match state.device.login(&ctx, credentials).await {
-        Ok(logged_in) => {
-            count_login_attempt("success");
-            let secure = state.config.cookie_secure();
-            let session = cookies::set(
-                SESSION_COOKIE,
-                logged_in.session_token.expose(),
-                logged_in.max_age.whole_seconds(),
-                secure,
-            );
-            let response = redirect(&device_url(&state, code.as_deref()));
-            with_cookie(
-                with_cookie(response, session),
-                cookies::delete(DEVICE_CSRF_COOKIE, secure),
-            )
-        }
+        Ok(logged_in) => device_signed_in(&state, code.as_deref(), &logged_in),
         Err(LoginError::InvalidCredentials) => {
             count_login_attempt("invalid_credentials");
             login_screen(
@@ -282,11 +302,51 @@ pub(crate) async fn device_login(
                 code.as_deref(),
             )
         }
-        Err(error) => {
+        Err(error) => login_failure(screens, error),
+    }
+}
+
+impl AppState {
+    /// Finishes the login of `/device` for a user that your own route identified
+    /// (`LoginMode::External`). `device_login` and `user_code` are the values that came with
+    /// `login_url`. When `device_login` matches the `komainu_device_csrf` cookie of `headers`,
+    /// answers `303` to `/device` with the `komainu_session` cookie. Otherwise it is an error
+    /// screen (`400`, `403` for an inactive user, `500`), with the security headers of the
+    /// router. `user.auth_time` is required (`500` without it).
+    /// `Komainu::complete_device_login` calls this.
+    pub async fn complete_device_login(
+        &self,
+        ctx: &RequestContext,
+        headers: &HeaderMap,
+        device_login: &str,
+        user_code: Option<&str>,
+        user: AuthenticatedUser,
+    ) -> Response {
+        let screens = ScreenCtx {
+            state: self,
+            headers,
+            request_id: &ctx.request_id,
+        };
+        let cookie_matches = login_csrf_cookie(headers)
+            .is_some_and(|cookie| secrets_match(cookie.expose(), device_login));
+        let mut response = if cookie_matches {
+            match self.device.complete_login(ctx, user).await {
+                Ok(logged_in) => {
+                    let code = carried_code(self, user_code);
+                    device_signed_in(self, code.as_deref(), &logged_in)
+                }
+                Err(LoginError::Inactive) => {
+                    count_login_attempt("inactive");
+                    screens.login_rejected()
+                }
+                Err(error) => login_failure(screens, error),
+            }
+        } else {
             count_login_attempt("error");
-            tracing::error!(%error, "device login failed");
-            screens.unavailable()
-        }
+            screens.error(StatusCode::BAD_REQUEST, ErrorKind::CsrfMismatch)
+        };
+        apply_security_headers(&self.config, &mut response);
+        response
     }
 }
 

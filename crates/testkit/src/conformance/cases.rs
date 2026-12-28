@@ -3993,6 +3993,7 @@ fn device_record(id: u8, user_code: u8) -> DeviceAuthorizationRecord {
         last_polled_at: None,
         subject: None,
         status: DeviceAuthorizationStatus::Pending,
+        authentication: None,
         issued_at: t(0),
         expires_at: t(600),
     }
@@ -4015,6 +4016,7 @@ async fn device_authorization_roundtrip(store: Store) -> CaseResult {
         last_polled_at: Some(t(7)),
         subject: Some(subject("alice")),
         status: DeviceAuthorizationStatus::Approved,
+        authentication: Some(auth_context()),
         ..device_record(1, 11)
     };
     let ipv6 = DeviceAuthorizationRecord {
@@ -4093,6 +4095,7 @@ async fn device_authorization_roundtrip(store: Store) -> CaseResult {
         last_polled_at: Some(t(9)),
         subject: Some(subject("bob")),
         status: DeviceAuthorizationStatus::Redeemed { grant_id: gid(1) },
+        authentication: Some(auth_context()),
         ..pending.clone()
     };
     let mut uow = store.begin().await?;

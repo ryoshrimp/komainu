@@ -165,10 +165,10 @@ impl Komainu {
     /// `GET /login` redirects to `login_url` with `request_id` in the query. Verify the user
     /// yourself before calling this.
     ///
-    /// When the request has `prompt=login` or `max_age` (`LoginFormView::reauthenticate`),
-    /// authenticate the user again and pass the time you did it as `auth_time`
-    /// (`AuthenticatedUser::with_auth_time`). Never pass the current time for an older session
-    /// of your app. Without `auth_time`, such a request fails.
+    /// Always pass the time the user really authenticated as `auth_time`
+    /// (`AuthenticatedUser::with_auth_time`): without it, the login fails. Never pass the
+    /// current time for an older session of your app. When the request has `prompt=login` or
+    /// `max_age` (`LoginFormView::reauthenticate`), authenticate the user again first.
     ///
     /// Your route does not pass through the middleware of the router, so you build the
     /// `RequestContext` yourself. `client_ip` goes to the audit log: behind a reverse proxy,
@@ -237,6 +237,70 @@ impl Komainu {
     ) -> axum::response::Response {
         self.state
             .complete_login(ctx, headers, request_id, user)
+            .await
+    }
+
+    /// Finishes the login of `/device` (Device Authorization Grant) for a user that your own
+    /// route identified (`LoginMode::External`). When `device_login` matches the
+    /// `komainu_device_csrf` cookie of `headers`, answers `303` to `/device` with the
+    /// `komainu_session` cookie, where the user enters the code. Otherwise it is an error
+    /// screen: `400` without a matching cookie, `403` for an inactive user, `500` for an
+    /// invalid report (logged) or a failure. Return the response as it is; it carries the
+    /// security headers of the router.
+    ///
+    /// Without a session, `GET /device` redirects to `login_url` with `device_login` in the
+    /// query, and with `user_code` when the code from `verification_uri_complete` is carried
+    /// over. Pass both as they are. A query without `device_login` has `request_id` instead:
+    /// it is the login of an authorization request, for [`Self::complete_login`]. Verify the
+    /// user yourself before calling this, and pass the time they really authenticated as
+    /// `auth_time` (`AuthenticatedUser::with_auth_time`): without it, the login fails.
+    /// See [`Self::complete_login`] about `RequestContext`.
+    ///
+    /// The URL of your login page carries `device_login` and `user_code`, so send the page
+    /// with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, and keep its query
+    /// out of your logs.
+    ///
+    /// ```no_run
+    /// use std::collections::HashMap;
+    /// use std::time::SystemTime;
+    ///
+    /// use axum::http::{HeaderMap, StatusCode};
+    /// use axum::response::{IntoResponse, Response};
+    /// use komainu::Komainu;
+    /// use komainu::application::{AuthenticatedUser, RequestContext};
+    /// use komainu::domain::Subject;
+    ///
+    /// /// The handler of your login route, after it has checked the user's credentials.
+    /// async fn after_sign_in(
+    ///     komainu: &Komainu,
+    ///     ctx: &RequestContext,
+    ///     headers: &HeaderMap,
+    ///     query: &HashMap<String, String>, // the query of `login_url`
+    ///     subject: Subject,
+    ///     authenticated_at: SystemTime, // when the user really authenticated
+    /// ) -> Response {
+    ///     let Some(device_login) = query.get("device_login") else {
+    ///         // `request_id`: call `complete_login` instead.
+    ///         return StatusCode::BAD_REQUEST.into_response();
+    ///     };
+    ///     let user_code = query.get("user_code").map(String::as_str);
+    ///     let user = AuthenticatedUser::new(subject).with_auth_time(authenticated_at.into());
+    ///     komainu
+    ///         .complete_device_login(ctx, headers, device_login, user_code, user)
+    ///         .await
+    /// }
+    /// ```
+    #[cfg(feature = "http")]
+    pub async fn complete_device_login(
+        &self,
+        ctx: &RequestContext,
+        headers: &axum::http::HeaderMap,
+        device_login: &str,
+        user_code: Option<&str>,
+        user: AuthenticatedUser,
+    ) -> axum::response::Response {
+        self.state
+            .complete_device_login(ctx, headers, device_login, user_code, user)
             .await
     }
 

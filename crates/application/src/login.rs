@@ -1,4 +1,4 @@
-//! Logins and login sessions, shared by `/login`, `complete_login` and `/device/login`.
+//! Logins and login sessions, shared by `/login`, `/device/login` and `complete_login`.
 
 use komainu_domain::{
     AuthenticationContext, AuthorizationRequest, ClientId, LoginSession, OpaqueToken, Subject,
@@ -26,7 +26,7 @@ pub(crate) type SignedIn = (Subject, AuthenticationContext);
 pub(crate) struct LoginTarget {
     /// The client the login is for, when there is one.
     pub(crate) client_id: Option<ClientId>,
-    /// `None` for a deferred error and for `/device/login`.
+    /// `None` for a deferred error and for a login of `/device`.
     pub(crate) request: Option<AuthorizationRequest>,
     pub(crate) now: OffsetDateTime,
 }
@@ -64,16 +64,19 @@ pub(crate) async fn password_login(
 }
 
 /// Checks the reported authentication; `Err` holds the message of
-/// `LoginError::InvalidAuthentication`.
+/// `LoginError::InvalidAuthentication`. A missing `auth_time` counts as now, except with
+/// `external`: a route of your own may hold an old session of its own, so it has to say when
+/// the user authenticated.
 fn authentication_context(
     user: AuthenticatedUser,
-    auth_time_required: bool,
+    external: bool,
     now: OffsetDateTime,
 ) -> Result<AuthenticationContext, &'static str> {
-    if auth_time_required && user.auth_time.is_none() {
-        return Err("auth_time is required");
-    }
-    let auth_time = user.auth_time.unwrap_or(now);
+    let auth_time = match user.auth_time {
+        Some(auth_time) => auth_time,
+        None if external => return Err("auth_time is required"),
+        None => now,
+    };
     if auth_time > now.saturating_add(AUTH_TIME_LEEWAY) {
         return Err("auth_time is in the future");
     }
@@ -100,13 +103,8 @@ pub(crate) async fn finish_login(
     } = target;
     let client_id = client_id.as_ref();
     let subject = user.subject.clone();
-    // A route of its own may hold an old session of its own, so it has to say when the
-    // user authenticated; a missing `auth_time` would count as now.
-    let auth_time_required = matches!(deps.config.login, LoginMode::External { .. })
-        && request
-            .as_ref()
-            .is_some_and(|r| r.authentication_requirements().reauthenticate());
-    let authentication = match authentication_context(user, auth_time_required, now) {
+    let external = matches!(deps.config.login, LoginMode::External { .. });
+    let authentication = match authentication_context(user, external, now) {
         Ok(authentication) => authentication,
         Err(message) => {
             drop(uow);

@@ -54,7 +54,10 @@ pub(crate) async fn login_get(
             .login_form(&ctx, request_id, Some(&csrf))
             .await
         {
-            Ok(_) => redirect_to_login_url(login_url, request_id),
+            Ok(_) => {
+                let request_id = request_id.as_inner().to_string();
+                redirect_to_login_url(login_url, &[("request_id", &request_id)])
+            }
             Err(error) => authorize_failure(screens, error, None).0,
         };
     }
@@ -62,14 +65,13 @@ pub(crate) async fn login_get(
 }
 
 /// `303` to the `login_url` of `LoginMode::External`, keeping its query.
-fn redirect_to_login_url(login_url: &str, request_id: AuthorizationRequestId) -> Response {
+pub(crate) fn redirect_to_login_url(login_url: &str, params: &[(&str, &str)]) -> Response {
     let Ok(mut url) = Url::parse(login_url) else {
         // `ApplicationConfig::validate` rejects such a value.
         tracing::error!("login_url is not a URL");
         return internal_error();
     };
-    url.query_pairs_mut()
-        .append_pair("request_id", &request_id.as_inner().to_string());
+    url.query_pairs_mut().extend_pairs(params);
     redirect(url.as_str())
 }
 
@@ -195,7 +197,7 @@ fn signed_in(
 }
 
 /// The error screen of a login that `login` and `complete_login` answer the same way.
-fn login_failure(screens: ScreenCtx<'_>, error: LoginError) -> Response {
+pub(crate) fn login_failure(screens: ScreenCtx<'_>, error: LoginError) -> Response {
     count_login_attempt("error");
     match error {
         LoginError::Authorize(error) => authorize_failure(screens, error, None).0,
@@ -220,7 +222,8 @@ impl AppState {
     /// (`LoginMode::External`): reads the `komainu_csrf` cookie from `headers` and, on
     /// success, answers `303` to `/authorize/resume` with the `komainu_session` cookie.
     /// Otherwise it is an error screen (`400`, `403` for an inactive user, `500`), with the
-    /// security headers of the router. `Komainu::complete_login` calls this.
+    /// security headers of the router. `user.auth_time` is required (`500` without it).
+    /// `Komainu::complete_login` calls this.
     pub async fn complete_login(
         &self,
         ctx: &RequestContext,

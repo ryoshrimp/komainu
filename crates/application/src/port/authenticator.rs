@@ -22,7 +22,8 @@ pub struct AuthenticatedUser {
     pub acr: Option<Acr>,
     /// The authentication methods: at most 10, without duplicates.
     pub amr: Vec<Amr>,
-    /// When the user authenticated; `None` means komainu's current time.
+    /// When the user really authenticated. Required with `LoginMode::External`; on komainu's
+    /// own screen, `None` means komainu's current time.
     pub auth_time: Option<OffsetDateTime>,
 }
 

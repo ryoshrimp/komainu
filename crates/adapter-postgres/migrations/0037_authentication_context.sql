@@ -33,3 +33,10 @@ ALTER TABLE grants
     ADD CONSTRAINT grants_authentication CHECK (
         auth_time IS NOT NULL OR (acr IS NULL AND amr = '{}')
     );
+ALTER TABLE device_authorizations
+    ADD COLUMN auth_time timestamptz,
+    ADD COLUMN acr text,
+    ADD COLUMN amr text[] NOT NULL DEFAULT '{}',
+    ADD CONSTRAINT device_authorizations_authentication CHECK (
+        auth_time IS NOT NULL OR (acr IS NULL AND amr = '{}')
+    );
