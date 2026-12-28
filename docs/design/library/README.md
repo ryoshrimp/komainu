@@ -1,6 +1,6 @@
 # ライブラリ facade の設計
 
-- 最終更新: 2026-12-20
+- 最終更新: 2026-12-28
 - 関連仕様: [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)（AS メタデータ）、[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700)（OAuth 2.0 セキュリティ BCP）、[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)（Protected Resource Metadata）
 - 関連 crate: `komainu`、`komainu-http`、`komainu-application`、`komainu-testkit`、`komainu-adapter-std`、`komainu-adapter-postgres`、`komainu-adapter-reqwest`、`komainu-vc-postgres`、`komainu-vc-http`、`komainu-vci`、`komainu-status-list`、`komainu-resource-server`、`komainu-server`
 - 関連する設計書: [ロードマップと領域の一覧](../README.md)、[core](../core/README.md)、[clients](../clients/README.md)、[tokens](../tokens/README.md)、[metadata](../metadata/README.md)、[keys](../keys/README.md)、[resource-server](../resource-server/README.md)、[credential-issuer](../credential-issuer/README.md)、[credential-formats](../credential-formats/README.md)
@@ -29,7 +29,7 @@ komainu を crates.io に公開し、利用者が自分のバイナリ crate で
 
 ### やらないこと
 
-- リダイレクト型の外部 IdP への認証は、認証 port の形を広げる話として [core §6](../core/README.md#6-未対応と今後) で扱う。Hydra 型のログイン・同意の委譲は、komainu の外でログインと同意の画面を持つ構成で、画面の差し替え（`ScreenRenderer`）の範囲を超える。差し替えられるのは `ResourceOwnerAuthenticator`（ID とパスワードの検証）だけである。委譲を提供するかは OIDC Core（#34）の設計の前に決める（#155）
+- 外部 IdP へのリダイレクト型の認証と、ログインと同意の委譲。今差し替えられるのは `ResourceOwnerAuthenticator`（ID とパスワードの検証）だけである。委譲は komainu の外でログインと同意の画面を持つ構成で、画面の差し替え（`ScreenRenderer`）の範囲を超える。OIDC の IdP 連携は同梱すると決めた（#140、[IdP 連携](../changes/oidc-groundwork/identity-provider.md)）。ログインと同意の委譲は HTTP API で提供し、ログインの完了はプロセス内の API でも提供すると決めた（#155、[委譲 API](../changes/oidc-groundwork/delegation.md)、[ログインの完了](../changes/oidc-groundwork/authentication.md)）。どちらもまだ実装していない
 - 静的ファイル（CSS、画像、JS）の配信。利用者が別の場所から配信し、CSP で許可する
 - `komainu-server` の CLI と設定ファイルを再利用できる API として出すこと。これらはサーバー内部のもので、組み込み利用者は自分のバイナリで同じ役割を持つ
 - 組み込み利用者向けの ops エンドポイント（`/healthz`、`/readyz`、`/metrics`）と定期削除ジョブを facade で出すこと。今は `komainu-server` の内部にだけあり、提供するかは未定である（#156）
@@ -308,7 +308,7 @@ crate をまたぐ型の写し替えは次の箇所にある。
 
 - 決めたこと: `ScreenRenderer` が HTML 文字列だけを返し、CSRF、Cookie、リダイレクト、状態コード、ヘッダーは komainu が持つ。
 - 理由: 差し替えで安全の仕組みを壊せないようにするためである。
-- 却下した案: Hydra 型のログイン・同意の委譲（規模が大きく、外部 IdP と合わせて後で設計する）。実行時にテンプレートファイルを差し替える方式（askama はコンパイル時にテンプレートを取り込む）。`axum::Response` を返させる方式（Cookie や CSRF を壊せる）。
+- 却下した案: Hydra 型のログイン・同意の委譲（画面の差し替えの方法としては採らない。別の機能として提供すると決めたが、まだ実装していない。#155、[委譲 API](../changes/oidc-groundwork/delegation.md)）。実行時にテンプレートファイルを差し替える方式（askama はコンパイル時にテンプレートを取り込む）。`axum::Response` を返させる方式（Cookie や CSRF を壊せる）。
 - 出どころ: PR #6
 
 ### ScreenRenderer は同期にする
@@ -428,7 +428,7 @@ crate をまたぐ型の写し替えは次の箇所にある。
 
 | 内容 | Issue |
 |---|---|
-| Hydra 型のログイン・同意の委譲を提供するか。OIDC Core（#34）の設計の前に決める。リダイレクト型の外部 IdP は core §6 で扱う | #155 |
+| ログインと同意を別々に任せられる HTTP API（Hydra 型）を提供する。専用リスナーとクライアント認証の両方で守る。ログインの完了はプロセス内の API でも出す。方針は決まっていて、まだ実装していない（[委譲 API](../changes/oidc-groundwork/delegation.md)、[ログインの完了](../changes/oidc-groundwork/authentication.md)）。リダイレクト型の外部 IdP は core §6 で扱う | #155 |
 | 組み込み利用者向けに ops エンドポイント（`/healthz`、`/readyz`、`/metrics`）と定期削除ジョブを facade で出すか | #156 |
 | 同梱画面の多言語化（翻訳の仕組みか、翻訳済みの画面の同梱か） | #157 |
 | 画面に渡す情報の追加（クライアントのロゴ、利用規約・ポリシーの URL）。入力型は `#[non_exhaustive]` なので、追加は破壊的変更にならない | #130 |
