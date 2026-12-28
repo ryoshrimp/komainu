@@ -186,7 +186,7 @@ updates:
           done
 ```
 
-3 つの `Cargo.lock` は、`cargo check`（`--locked` なし）が書き換えた結果をそのままコミットする。`cargo update` は使わない。
+3 つの `Cargo.lock` は、`cargo check`（`--locked` なし）が書き換えた結果を元にする。`cargo update` は、yank された版と既知の脆弱性のある版を上げるときだけ、crate を指定して使う（mdoc の `p521` 0.14.1 と `ecdsa` 0.17.1、3 つの `serde` 系 1.0.230）。更新後に `cargo deny` で勧告と yank を確かめる。CI の `deny` ジョブはルートの lock しか見ない。
 
 ### 4.4 `CONTRIBUTING.md` の節
 
@@ -231,7 +231,7 @@ graph LR
 - 対象: `.github/workflows/ci.yml`、`crates/{jose,cose,mdoc}/fuzz/Cargo.lock`
 - 内容: §4.3 のステップを足し、lock を更新する（F-3、F-4）
 - 完了条件: ステップのコマンドが手元で通り、その後 `--locked` でも通る
-- 検証: §4.3 のコマンドを実行し、続けて `cargo check --locked` を同じ引数で実行する
+- 検証: §4.3 のコマンドを実行し、続けて `cargo check --locked` を同じ引数で実行する。3 つの fuzz crate で `cargo deny --manifest-path crates/<crate>/fuzz/Cargo.toml --config deny.toml check advisories` を実行する
 
 ### T3. Dependabot の設定と説明を足す
 

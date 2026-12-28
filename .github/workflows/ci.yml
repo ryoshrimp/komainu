@@ -191,6 +191,13 @@ jobs:
       - run: cargo test -p komainu --no-default-features --features vci --test vci_minimal
       - run: cargo check -p komainu-vc-postgres --features vci
       - run: cargo check -p komainu-vc-postgres --features status-list
+      # The fuzz crates are outside the workspace. Not --locked: their lockfiles also record the workspace crates' versions and dependencies.
+      - name: The fuzz crates build
+        run: |
+          set -e
+          for crate in jose cose mdoc; do
+            cargo check --manifest-path "crates/$crate/fuzz/Cargo.toml" --target-dir target
+          done
 
   check:
     needs: [base-branch, lint, test, features, site]
