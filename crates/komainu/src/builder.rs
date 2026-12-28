@@ -8,12 +8,12 @@ use komainu_application::{
     AdminService, ApplicationConfig, ApplicationConfigError, AssertionSubjectResolver,
     AttestationStatusCheck, AuthorizationDetailsPolicy, AuthorizationService, BuiltinAuthenticator,
     Clock, ConfiguredAuthorizationDetailsPolicy, CredentialKeyConfig, CredentialKeyService,
-    Dependencies, EncryptionKeyResolver, ExtensionClientAuth, ExtensionGrant, JwksFetcher,
-    JwksResolver, KeySealer, MaintenanceService, MappingTableSubjectResolver,
-    MetadataDocumentFetcher, PasswordHasher, PreAuthorizationService, RegistrationService,
-    ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, StoredUserClaims, TokenService,
-    UnitOfWorkFactory, UserClaims, WalletAttestationAuth, WalletAttestationConfig,
-    WalletAttestationConfigError, validate_extensions,
+    Dependencies, DeviceAuthorizationService, EncryptionKeyResolver, ExtensionClientAuth,
+    ExtensionGrant, JwksFetcher, JwksResolver, KeySealer, MaintenanceService,
+    MappingTableSubjectResolver, MetadataDocumentFetcher, PasswordHasher, PreAuthorizationService,
+    RegistrationService, ResourceOwnerAuthenticator, SecureRandom, SigningKeyService,
+    StoredUserClaims, TokenService, UnitOfWorkFactory, UserClaims, WalletAttestationAuth,
+    WalletAttestationConfig, WalletAttestationConfigError, validate_extensions,
 };
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
@@ -29,6 +29,7 @@ pub struct Komainu {
     maintenance: MaintenanceService,
     registration: RegistrationService,
     pre_authorization: PreAuthorizationService,
+    device_authorization: DeviceAuthorizationService,
     signing_keys: Option<Arc<SigningKeyService>>,
     credential_keys: Option<CredentialKeyService>,
     user_claims: Arc<dyn UserClaims>,
@@ -78,6 +79,12 @@ impl Komainu {
     /// `credential_datasets` was given and the grant type is not disabled.
     pub fn pre_authorization(&self) -> &PreAuthorizationService {
         &self.pre_authorization
+    }
+
+    /// The Device Authorization Grant (RFC 8628). It does nothing unless
+    /// `ApplicationConfig::device_authorization` is set and the grant type is not disabled.
+    pub fn device_authorization(&self) -> &DeviceAuthorizationService {
+        &self.device_authorization
     }
 
     /// Dynamic client registration (RFC 7591 / 7592). It does nothing unless
@@ -672,6 +679,8 @@ impl KomainuBuilder {
 
         let registration = RegistrationService::new(deps.clone());
         let pre_authorization = PreAuthorizationService::new(deps.clone());
+        let device_authorization =
+            DeviceAuthorizationService::new(authorization.clone(), token.clone());
 
         #[cfg(feature = "http")]
         let state = {
@@ -701,6 +710,7 @@ impl KomainuBuilder {
             maintenance: MaintenanceService::new(deps),
             registration,
             pre_authorization,
+            device_authorization,
             signing_keys,
             credential_keys,
             user_claims,

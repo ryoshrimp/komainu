@@ -1,4 +1,4 @@
-//! `[oauth]`, `[signing]`, `[credential_keys]`, `[dpop]` and `[wallet_attestation]`.
+//! `[oauth]`, `[device_authorization]`, `[signing]`, `[credential_keys]`, `[dpop]` and `[wallet_attestation]`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -42,6 +42,28 @@ pub struct OauthConfig {
     pub disabled_auth_methods: Vec<String>,
     /// PEM file of the CAs of `tls_client_auth` client certificates. Empty: not set.
     pub tls_client_auth_trust_anchors: String,
+}
+
+/// `[device_authorization]`: the Device Authorization Grant (RFC 8628).
+#[derive(Debug, Deserialize)]
+pub struct DeviceAuthorizationSection {
+    pub enabled: bool,
+    /// Lifetime of the `device_code` and the `user_code`. 60 to 1800.
+    pub ttl_secs: u64,
+    /// Also return `verification_uri_complete`, a link that carries the code.
+    pub verification_uri_complete: bool,
+}
+
+/// Checked while the flow is off too, so that turning it on cannot fail on an old value.
+pub(super) fn validate_device_authorization(
+    section: &DeviceAuthorizationSection,
+) -> Result<(), ConfigError> {
+    if !(60..=1800).contains(&section.ttl_secs) {
+        return Err(invalid(
+            "device_authorization.ttl_secs must be between 60 and 1800",
+        ));
+    }
+    Ok(())
 }
 
 /// The trust anchors of `tls_client_auth`. `None` when `oauth.tls_client_auth_trust_anchors` is empty.
