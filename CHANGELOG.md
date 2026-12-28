@@ -9,6 +9,8 @@ a breaking change bumps the minor version.
 
 ## [Unreleased]
 
+## [0.1.0-alpha.6] - 2026-12-28
+
 ### Added
 
 - A guide for FAPI 2.0, [docs/fapi2.md](docs/fapi2.md), that you can run from top to bottom: register a FAPI
@@ -16,10 +18,6 @@ a breaking change bumps the minor version.
   `self_signed_tls_client_auth`, certificate-bound tokens), sign requests (JAR), authorization responses (JARM) and
   introspection responses (RFC 9701), protect an API with `fapi_resource_server` and `BearerLayer`, sign HTTP
   messages (RFC 9421), and find the conformance tests (#290).
-- The example `fapi_resource_server` of `komainu-resource-server` verifies HTTP message signatures
-  (RFC 9421) of requests and signs the responses of `/resource` when `RS_SIGNATURE_CLIENTS` and `RS_SIGNATURE_KEY`
-  are both set, and then publishes the response key at `GET /jwks.json`. The example now needs the
-  feature `http-signatures`. Without the two variables it behaves as before (#290).
 - The example `fapi_client` of `komainu` (features `std` and `http-signatures`), which makes what a
   FAPI 2.0 client needs by hand: a P-256 key and its JWK Set (with an `x5c` certificate if given), a
   `private_key_jwt` assertion, DPoP proofs, a Request Object, and the HTTP message signature
@@ -30,11 +28,7 @@ a breaking change bumps the minor version.
   `JwksUriClientKeys`, even if the feature `reqwest` is off.
 - `komainu_resource_server::proxy` (feature `mtls`): `TrustedNetworks` (the trusted address
   ranges), and `client_certificate`, `client_certificate_chain` and `remove_client_certificate`
-  (RFC 9440 `Client-Cert` and `Client-Cert-Chain`). `komainu-http` and `MtlsConfig` use them, so
-  the parsing of trusted proxies and certificate headers is in one place and `komainu-http` no
-  longer depends on `ipnet`. Two inputs that were refused are now read: a `Client-Cert` whose
-  base64 has trailing bits that are not zero (the authorization server; the DER is still
-  checked), and a `Client-Cert` with a tab around the value (the resource server).
+  (RFC 9440 `Client-Cert` and `Client-Cert-Chain`). `komainu-http` and `MtlsConfig` use them.
 - Signed introspection responses for `IntrospectionVerifier` ([RFC 9701](https://www.rfc-editor.org/rfc/rfc9701);
   FAPI 2.0 Message Signing §5.5.2; #152). `komainu-resource-server` has a feature
   `introspection-jwt` (it adds the dependency `komainu-jose`; `introspection` alone does not) and
@@ -50,7 +44,7 @@ a breaking change bumps the minor version.
 - FAPI 2.0 Message Signing checklist ([docs/security/fapi2-message-signing.md](docs/security/fapi2-message-signing.md);
   #41). It lists the requirements for signed authorization requests (JAR), signed authorization
   responses (JARM) and signed introspection responses (RFC 9701), with the status of each. The
-  FAPI sections of the RFC 9101, JARM and RFC 9701 checklists now refer to it.
+  FAPI sections of the RFC 9101, JARM and RFC 9701 checklists refer to it.
 - HTTP Message Signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421), with the
   `Content-Digest` field of [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530); #41).
   `komainu-resource-server` has a feature `http-signatures` with the module `http_signatures`:
@@ -117,10 +111,12 @@ a breaking change bumps the minor version.
   answers in the four `security-profile*` plans and for signed JWT answers (RFC 9701) in
   `message-signing`; `run.sh` recreates the `resource` container when the format changes (#152).
 - `komainu-resource-server`: the example `fapi_resource_server`, a resource server that checks
-  access tokens by introspection (features `introspection-jwt`, `dpop` and `mtls`). It requires
-  DPoP; with `RS_TRUSTED_PROXIES` set it accepts a DPoP-bound or a certificate-bound token (#40).
-  With `RS_INTROSPECTION_JWT_ISSUER` and `RS_JWKS_URL` set it asks for signed JWT answers and
-  accepts `ES256` only (#152).
+  access tokens by introspection (features `introspection-jwt`, `dpop`, `mtls` and
+  `http-signatures`). It requires DPoP; with `RS_TRUSTED_PROXIES` set it accepts a DPoP-bound or a
+  certificate-bound token (#40). With `RS_INTROSPECTION_JWT_ISSUER` and `RS_JWKS_URL` set it asks
+  for signed JWT answers and accepts `ES256` only (#152). With `RS_SIGNATURE_CLIENTS` and
+  `RS_SIGNATURE_KEY` set it verifies the HTTP message signatures (RFC 9421) of requests, signs the
+  responses of `/resource`, and publishes the response key at `GET /jwks.json` (#290).
 - `komainu serve` logs a warning at start-up for each introspection client whose
   `introspection_signed_response_alg` is not in `[signing].algorithms` (signing on), because every
   request of that client for a JWT answer gets a `500`.
@@ -140,7 +136,9 @@ a breaking change bumps the minor version.
   seconds at most and a `request_uri` 599 seconds at most; the `iat` window of a DPoP proof is held
   within 10 to 60 seconds; the `aud` of a client assertion is the issuer string only; `/par` requires
   `redirect_uri`; and every JWS (client assertion, `jwt-bearer` assertion, DPoP proof, software
-  statement) must be `ES256`. A registration that sets another value is refused. The profile can be
+  statement) must be `ES256`. A registration that sets another value is refused.
+  With `--security-profile fapi2`, `komainu client create` takes `ES256` as the default of
+  `--access-token-signing-alg` and `--introspection-signed-response-alg`. The profile can be
   removed with `komainu client update --security-profile none`, but not by DCR, and not from a
   client that comes from a Client ID Metadata Document (delete it instead). The PostgreSQL schema
   needs migration 0029 (run `komainu migrate`). See
@@ -186,54 +184,57 @@ a breaking change bumps the minor version.
 
 ### Changed
 
-- Breaking (grouped fields): thirteen attributes of a client move into three types in
+- Breaking (grouped fields): nine attributes of a client move into three types in
   `komainu_domain`, `AccessTokenSettings`, `IntrospectionSettings` and `AuthorizationSettings`.
   `NewClient`, `ClientRecord` (`komainu_domain`), `RegisterClient` and `ClientView`
   (`komainu_application`) have the fields `access_token`, `introspection` and `authorization` in
-  place of the thirteen. `ClientUpdate` has the fields of the same names, of the types
+  place of the nine. `ClientUpdate` has the fields of the same names, of the types
   `AccessTokenUpdate`, `IntrospectionUpdate` and `AuthorizationUpdate`, which hold the old
   `Option` fields (`None` leaves the value, `Some(None)` removes `encryption` and
   `response_modes`). The three settings types implement `Default`, with the values of the
   database column defaults; the update types implement `Default` too. `Client` has the new
   readers `access_token()`, `introspection()` and `authorization()`; its other readers are
-  unchanged. The registration members, the error messages, the CLI and the database do not
-  change. The old names and the new ones (the same on `NewClient`, `ClientRecord`,
-  `RegisterClient`, `ClientView` and, in the update types, `ClientUpdate`):
+  unchanged. The registration members, the CLI and the database columns of the nine do not change.
+  The old names and the new ones:
   - `access_token`: `access_token_format` is `format`, `access_token_audiences` is `audiences`,
-    `access_token_signing_alg` is `signing_alg`, `dpop_bound_access_tokens` is `dpop_bound`,
-    `tls_client_certificate_bound_access_tokens` is `tls_client_certificate_bound`.
+    `access_token_signing_alg` is `signing_alg`, `dpop_bound_access_tokens` is `dpop_bound`. New:
+    `tls_client_certificate_bound`.
   - `introspection`: `introspection_allowed` is `allowed`, `introspection_signed_response_alg`
     is `signed_response_alg`, `introspection_encryption` is `encryption`,
     `introspection_resources` is `resources`.
-  - `authorization`: `require_pushed_authorization_requests` is `require_pushed_requests`,
-    `require_signed_request_object` is the same, `response_modes` is the same,
-    `authorization_signed_response_alg` is `signed_response_alg`.
-
-- Breaking: `RESERVED_METADATA_MEMBERS` has two more names,
+  - `authorization`: `require_pushed_authorization_requests` is `require_pushed_requests`. New:
+    `require_signed_request_object`, `response_modes` and `signed_response_alg` (the attribute
+    `authorization_signed_response_alg`).
+- Breaking (new fields). A struct literal must set them (`ClientUpdate` and `AuthorizeParams`
+  implement `Default`), and a custom store must keep the fields of the records:
+  - `NewClient`, `ClientRecord`, `ClientUpdate` (`komainu_domain`), `RegisterClient` and
+    `ClientView` (`komainu_application`): `security_profile` and `tls_client_auth_subject`.
+  - `AccessTokenRecord` and `RefreshTokenRecord` (`komainu_domain`), `AccessTokenInfo` and
+    `IntrospectedToken` (`komainu_application`): `x5t_s256`.
+  - `NewAuthorizationRequest`, `AuthorizationRequestRecord`, `NewDeferredAuthorizationError` and
+    `DeferredAuthorizationErrorRecord` (`komainu_domain`): `signed_response`.
+  - `AuthorizeParams` (`komainu_application`): `response_mode`.
+  - `RequestContext` (`komainu_application`): `client_certificate`.
+  - `komainu_server::config`: `Config::proxy`, `OauthConfig::require_signed_request_object` and
+    `OauthConfig::tls_client_auth_trust_anchors`.
+- Breaking (new variants), for code that matches these enums exhaustively:
+  `TokenEndpointAuthMethod::TlsClientAuth` and `SelfSignedTlsClientAuth` (`komainu_domain`), and
+  `AuthorizeError::ResponseSigning`, `AuthorizeErrorCode::InvalidRequestObject` and
+  `RequestNotSupported`, `AdminError::IntrospectionAlgorithmNotEnabled`,
+  `AuthorizationResponseAlgorithmNotEnabled` and `ClientCertificatesDisabled`
+  (`komainu_application`).
+- Breaking: `RESERVED_METADATA_MEMBERS` has seven more names:
   `introspection_encryption_alg_values_supported` and
-  `introspection_encryption_enc_values_supported`, which komainu already served. An
-  `ExtensionClientAuth` whose `metadata` returns one of them now fails `build` with
-  `metadata member collides`.
+  `introspection_encryption_enc_values_supported`, which komainu already served, and
+  `require_signed_request_object`, `request_object_signing_alg_values_supported`,
+  `authorization_signing_alg_values_supported`, `tls_client_certificate_bound_access_tokens` and
+  `mtls_endpoint_aliases`. An `ExtensionClientAuth` whose `metadata` returns one of them now fails
+  `build` with `metadata member collides`.
 - `ProtectedResourceMetadataError` has a new variant, `InvalidJwksUri`. The enum is
   `#[non_exhaustive]`.
 - `/authorize` reads `response_mode` (also from `/par` and from a Request Object). A value other
   than `query`, `jwt` and `query.jwt` is `invalid_request`, "response_mode is not supported";
   before, it was ignored.
-- Breaking (new fields): `NewClient`, `ClientRecord` and `ClientUpdate` (`response_modes`,
-  `authorization_signed_response_alg`), `NewAuthorizationRequest`, `AuthorizationRequestRecord`,
-  `NewDeferredAuthorizationError` and `DeferredAuthorizationErrorRecord` (`signed_response`)
-  (`komainu_domain`), and `RegisterClient`, `ClientView` and `AuthorizeParams`
-  (`komainu_application`). A struct literal must set them. `AuthorizeError::ResponseSigning` and
-  `AdminError::AuthorizationResponseAlgorithmNotEnabled` are new variants, which break code that
-  matches these enums exhaustively.
-- Breaking (new fields): `NewClient`, `ClientRecord` and `ClientUpdate`
-  (`tls_client_certificate_bound_access_tokens`), `AccessTokenRecord` and `RefreshTokenRecord`
-  (`x5t_s256`) (`komainu_domain`), and `RegisterClient`, `ClientView`, `AccessTokenInfo` and
-  `IntrospectedToken` (`komainu_application`; the last two have `x5t_s256`). A struct literal must
-  set them. `AdminError::ClientCertificatesDisabled` is a new variant, which breaks code that
-  matches the enum exhaustively. `ServerCapabilities`, `ApplicationConfig`,
-  `AuthorizationServerMetadata` and `HttpConfigError` are `#[non_exhaustive]` and get new members
-  without a break. A custom store must keep the new fields.
 - `conformance/vci/`: the files shared with `conformance/fapi2/` (`versions.env`,
   `Dockerfile.runtime`, `lib/render.py`, `lib/jwk.py`, `lib/conditions.py`) moved to
   `conformance/common/`. `lib/jwk.py` prints the public key only when `JWK_PUBLIC=1` is set.
@@ -245,13 +246,6 @@ a breaking change bumps the minor version.
   after it. With `dpop.iat_leeway_secs` below 10, a proof of a client that is not a FAPI client with
   an `iat` outside the window but within 10 seconds is now `400 invalid_dpop_proof` after client
   authentication (a failed authentication is `401 invalid_client`), and its `jti` is recorded.
-- `komainu client create` takes the defaults of `--access-token-signing-alg` and
-  `--introspection-signed-response-alg` from `--security-profile`: `ES256` for `fapi2`, and the
-  same as before without it (`RS256` and `ES256`).
-- Breaking (new fields): `NewClient::security_profile`, `ClientRecord::security_profile` and
-  `ClientUpdate::security_profile` (`komainu_domain`), and `RegisterClient::security_profile` and
-  `ClientView::security_profile` (`komainu_application`). A struct literal must set them
-  (`ClientUpdate` implements `Default`).
 - `komainu client create` signs JWT introspection responses with `ES256` by default
   (`--introspection-signed-response-alg`), as the default `[signing].algorithms = ["ES256"]` can
   sign it; it was `RS256`. Existing clients do not change. To keep `RS256`, pass
@@ -259,8 +253,8 @@ a breaking change bumps the minor version.
 - While signing is on, `AdminService::register_client` and `update_client` (so
   `komainu client create` and `client update`, exit code 2) refuse a client with
   `introspection_allowed` whose `introspection_signed_response_alg` is not in
-  `[signing].algorithms`. This adds `AdminError::IntrospectionAlgorithmNotEnabled`, which breaks
-  code that matches `AdminError` exhaustively. Nothing is checked when signing is off.
+  `[signing].algorithms`. The error is
+  `AdminError::IntrospectionAlgorithmNotEnabled`. Nothing is checked when signing is off.
 - Every redirect of the authorization flow is now `303 See Other`, after a GET as well
   ([FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html)
   §5.3.2.2-11): `GET /authorize` and `GET /authorize/resume` answered `302 Found`. `Location` and
@@ -272,25 +266,8 @@ a breaking change bumps the minor version.
   `request_not_supported`, "request objects are only accepted at the pushed authorization request
   endpoint" (#41). A request object is accepted at `/par` only. `/par` used to answer
   `400 invalid_request` to `request`.
-- Breaking (new fields): `NewClient::require_signed_request_object`,
-  `ClientRecord::require_signed_request_object` and `ClientUpdate::require_signed_request_object`
-  (`komainu_domain`), and `RegisterClient::require_signed_request_object` and
-  `ClientView::require_signed_request_object` (`komainu_application`), and
-  `komainu_server::config::OauthConfig::require_signed_request_object`. A struct literal must set
-  them (`ClientUpdate` implements `Default`). `AuthorizeErrorCode` has two new values,
-  `InvalidRequestObject` and `RequestNotSupported`, which breaks code that matches it exhaustively.
-- Breaking (new values and fields): `TokenEndpointAuthMethod::TlsClientAuth` and
-  `SelfSignedTlsClientAuth` break code that matches it exhaustively.
-  `NewClient::tls_client_auth_subject`, `ClientRecord::tls_client_auth_subject` and
-  `ClientUpdate::tls_client_auth_subject` (`komainu_domain`), and
-  `RegisterClient::tls_client_auth_subject` and `ClientView::tls_client_auth_subject`
-  (`komainu_application`), `RequestContext::client_certificate` (`komainu_application`),
-  `komainu_server::config::ProxyConfig::client_cert` and
-  `OauthConfig::tls_client_auth_trust_anchors` are new;
-  a struct literal must set them (`ClientUpdate` implements `Default`).
 - An extension client authentication method can no longer be named `tls_client_auth` or
-  `self_signed_tls_client_auth`. The error of a FAPI client with another method now reads "fapi2
-  client must use private_key_jwt, tls_client_auth or self_signed_tls_client_auth".
+  `self_signed_tls_client_auth`.
 - `AdminService::update_client` checks the keys of the client when only the authentication method
   changes, as it does when the keys change.
 
@@ -1781,7 +1758,8 @@ in an axum application.
   (`komainu_testkit::conformance`).
 - `minimal` and `custom_screens` examples in the `komainu` crate.
 
-[Unreleased]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.5...HEAD
+[Unreleased]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.6...HEAD
+[0.1.0-alpha.6]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.5...v0.1.0-alpha.6
 [0.1.0-alpha.5]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.4...v0.1.0-alpha.5
 [0.1.0-alpha.4]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.3...v0.1.0-alpha.4
 [0.1.0-alpha.3]: https://github.com/ryoshrimp/komainu/compare/v0.1.0-alpha.2...v0.1.0-alpha.3
