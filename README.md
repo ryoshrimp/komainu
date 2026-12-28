@@ -467,8 +467,13 @@ them as a whole. No endpoint returns them yet: there is no UserInfo endpoint.
 
 `private_key_jwt` clients have no secret, so `client create` prints none and `rotate-secret` refuses
 them. A trusted issuer has its public keys either as an inline JWK Set (`--jwks-file`) or as a
-`jwks_uri` (`--jwks-uri`, https); `issuer update` can switch between the two. A trusted issuer can
-be used only by the clients listed with `--client`, and such a client needs
+`jwks_uri` (`--jwks-uri`, https); `issuer update` can switch between the two. The `jwks_uri` of an
+issuer is fetched for the jwt-bearer grant and for software statements, with the same rules and
+cache as the `jwks_uri` of a client: the keys are kept for at most an hour, and an unknown `kid`
+fetches them again at most once a minute. An issuer that sets no `kid` and replaces its key is
+refused until the cache expires (up to an hour), and a withdrawn key stays valid that long.
+
+A trusted issuer can be used only by the clients listed with `--client`, and such a client needs
 `--grant-type urn:ietf:params:oauth:grant-type:jwt-bearer`. `--client` may be omitted when the issuer
 is created with `--software-statements allow` (an issuer that only signs software statements for
 dynamic client registration); with `deny` (the default) it is still required, and leaving it out is

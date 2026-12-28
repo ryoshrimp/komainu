@@ -19,6 +19,7 @@ pub(crate) struct Expected<'a> {
 }
 
 /// The claims of an assertion that passed [`verify_assertion`].
+#[derive(Clone)]
 pub(crate) struct VerifiedAssertion {
     pub issuer: String,
     pub subject: String,

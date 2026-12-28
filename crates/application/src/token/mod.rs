@@ -19,8 +19,8 @@ use komainu_domain::{
 };
 use komainu_jose::dpop::{DpopError, DpopValidation, normalize_htu, verify_proof};
 use komainu_jose::jwe::{self, EncryptOptions};
+use komainu_jose::jwt;
 use komainu_jose::jwt::{Audience, Claims, RegisteredClaims};
-use komainu_jose::{JwkSet, jwt};
 
 pub use error::{
     IntrospectionError, InvalidDetailsReason, InvalidTargetReason, RevocationError, TokenError,
@@ -36,8 +36,8 @@ pub use request::{
     RevocationRequest, SignedIntrospection, TokenRequest, TokenResponse, TokenTypeHint,
 };
 
-use crate::assertion::jwks::{Freshness, KeyResolveError};
-use crate::assertion::verify::{AssertionError, Expected, verify_assertion};
+use crate::assertion::jwks::{KeyResolveError, KeyedVerifyError};
+use crate::assertion::verify::{AssertionError, Expected, VerifiedAssertion, verify_assertion};
 use crate::assertion::{ASSERTION_LEEWAY, ASSERTION_MAX_LEN};
 use crate::audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 use crate::authorization_details::{narrow, validate_new};
@@ -160,17 +160,30 @@ impl From<StoreError> for AssertionRejected {
     }
 }
 
-/// The audit reason of a failed `jwks_uri` resolution.
-fn key_failure(error: KeyResolveError) -> AssertionRejected {
-    key_failure_reason(&error).into()
-}
-
 /// The audit reason name of a failed `jwks_uri` resolution.
 fn key_failure_reason(error: &KeyResolveError) -> &'static str {
     match error {
         KeyResolveError::InvalidJwks => "invalid_jwks",
         KeyResolveError::Fetch(_) | KeyResolveError::RefetchTooSoon => "key_fetch_failed",
     }
+}
+
+/// The audit reason name of a failed verification of an assertion with a registered key set.
+fn keyed_failure_reason(error: &KeyedVerifyError<AssertionError>) -> &'static str {
+    match error {
+        KeyedVerifyError::Keys(e) => key_failure_reason(e),
+        KeyedVerifyError::Verify(e) => e.reason(),
+    }
+}
+
+/// The assertion of a jwt-bearer request, verified ahead of the grant with keys that had to be
+/// fetched from the issuer's `jwks_uri`.
+pub(crate) struct ExternalAssertion {
+    issuer: IssuerId,
+    /// The keys it was verified with.
+    keys: ClientKeys,
+    /// `Err` is the audit reason.
+    result: Result<VerifiedAssertion, &'static str>,
 }
 
 /// Steps 4 and 8 of the client assertion check: the client exists, is active and uses
@@ -444,7 +457,7 @@ impl TokenService {
         // connection to reload them.
         let signers = PreparedSigners::prepare(self.deps.signing_keys.as_deref()).await;
         let AuthenticatedClient {
-            mut uow,
+            uow,
             client,
             instance_key,
         } = self
@@ -483,6 +496,12 @@ impl TokenService {
             }
             _ => SenderBinding::None,
         };
+        // Last, so that only a request that passed the checks above makes the server fetch.
+        let (mut uow, client, external) = if grant_type == GrantType::JwtBearer {
+            self.verify_ahead(ctx, &auth, &request, uow, client).await?
+        } else {
+            (uow, client, None)
+        };
         let step = handler
             .handle(
                 self,
@@ -493,6 +512,7 @@ impl TokenService {
                 &signers,
                 binding,
                 instance_key.as_ref(),
+                external.as_ref(),
             )
             .await?;
         let (response, grant_id, audit) = match step {
@@ -541,6 +561,104 @@ impl TokenService {
         append_all(uow.as_mut(), vec![event]).await?;
         uow.commit().await?;
         Ok(response)
+    }
+
+    /// For a jwt-bearer request whose issuer has a `jwks_uri`: ends `uow` (nothing was written
+    /// in it), fetches the keys and verifies the assertion, then loads the client again in a new
+    /// unit of work. Otherwise returns `uow` and `client` as they are; the grant makes every
+    /// decision and audits it.
+    async fn verify_ahead(
+        &self,
+        ctx: &RequestContext,
+        auth: &ClientAuthentication,
+        request: &TokenRequest,
+        mut uow: Box<dyn UnitOfWork>,
+        client: Client,
+    ) -> Result<(Box<dyn UnitOfWork>, Client, Option<ExternalAssertion>), TokenError> {
+        let Some(assertion) = request.assertion.as_deref() else {
+            return Ok((uow, client, None));
+        };
+        let Some(iss) = jwt::peek_unverified(assertion, ASSERTION_MAX_LEN)
+            .ok()
+            .and_then(|claims| claims.iss)
+        else {
+            return Ok((uow, client, None));
+        };
+        let Ok(issuer_id) = IssuerId::try_new(iss.clone()) else {
+            return Ok((uow, client, None));
+        };
+        let fapi_alg_refused = client.security_profile() == Some(SecurityProfile::Fapi2)
+            && crate::assertion::check_fapi2_assertion_alg(assertion).is_err();
+        let keys = match uow.trusted_issuers().find(&issuer_id).await? {
+            Some(issuer)
+                if issuer.is_active()
+                    && issuer.allows_client(client.id())
+                    && !fapi_alg_refused
+                    && matches!(issuer.keys(), ClientKeys::JwksUri(_)) =>
+            {
+                issuer.keys().clone()
+            }
+            _ => return Ok((uow, client, None)),
+        };
+        // No unit of work is open while the keys are fetched.
+        drop(uow);
+        let result = self.verify_external_signature(&keys, &iss, assertion).await;
+        let external = ExternalAssertion {
+            issuer: issuer_id,
+            keys,
+            result,
+        };
+        let mut uow = self.deps.store.begin().await?;
+        let current = uow.clients().find(client.id()).await?;
+        match current.filter(|c| c.is_active() && c.updated_at() == client.updated_at()) {
+            Some(current) => Ok((uow, current, Some(external))),
+            None => {
+                drop(uow);
+                self.fail_authentication(
+                    ctx,
+                    client.auth_method().as_str(),
+                    Some(client.id().as_inner().as_str()),
+                    Some("client_changed"),
+                )
+                .await?;
+                Err(TokenError::InvalidClient {
+                    basic_attempted: matches!(auth, ClientAuthentication::Basic { .. }),
+                })
+            }
+        }
+    }
+
+    /// Verifies the signature and claims of a jwt-bearer assertion of the issuer `iss` with
+    /// `keys`. `Err` is the audit reason.
+    async fn verify_external_signature(
+        &self,
+        keys: &ClientKeys,
+        iss: &str,
+        assertion: &str,
+    ) -> Result<VerifiedAssertion, &'static str> {
+        let deps = &self.deps;
+        let own_issuer = self.own_issuer();
+        let token_endpoint = format!("{own_issuer}/token");
+        let mtls_token = deps
+            .config
+            .effective_mtls_base_url()
+            .map(|base| Endpoint::Token.url(base));
+        let mut audiences = vec![own_issuer, token_endpoint.as_str()];
+        audiences.extend(mtls_token.as_deref());
+        let expected = Expected {
+            issuer: iss,
+            subject: None,
+            audiences: &audiences,
+            single_audience: false,
+        };
+        deps.jwks
+            .verify_with(
+                keys,
+                |keys| verify_assertion(assertion, keys.keys(), &expected, deps.clock.now()),
+                |e| matches!(e, AssertionError::KeyNotFound),
+            )
+            .await
+            .map_err(|e| keyed_failure_reason(&e))
     }
 
     /// Handles `POST /revoke` (RFC 7009). Revoking either token revokes its whole grant.
@@ -1159,23 +1277,9 @@ impl TokenService {
             crate::assertion::check_fapi2_assertion_alg(assertion)
                 .map_err(|e| AssertionRejected::from(e.reason()))?;
         }
-        let uri = match client.keys() {
-            Some(ClientKeys::JwksUri(uri)) => Some(uri),
-            _ => None,
+        let Some(keys) = client.keys() else {
+            return Err("invalid_jwks".into());
         };
-        let keys: std::sync::Arc<JwkSet> = match client.keys() {
-            Some(ClientKeys::Jwks(doc)) => std::sync::Arc::new(
-                JwkSet::from_json(doc.as_str())
-                    .map_err(|_| AssertionRejected::from("invalid_jwks"))?,
-            ),
-            Some(ClientKeys::JwksUri(uri)) => deps
-                .jwks
-                .keys(uri, Freshness::Cached)
-                .await
-                .map_err(key_failure)?,
-            None => return Err("invalid_jwks".into()),
-        };
-        let now = deps.clock.now();
         // A FAPI client names the issuer string only. Others may also name the token endpoint
         // and this endpoint, and (RFC 8705 §5) their aliases.
         let mut audiences = vec![issuer.to_owned()];
@@ -1196,20 +1300,15 @@ impl TokenService {
             audiences: &audiences,
             single_audience: fapi,
         };
-        let verified = match verify_assertion(assertion, keys.keys(), &expected, now) {
-            Err(AssertionError::KeyNotFound) if let Some(uri) = uri => {
-                // An unknown `kid` may be a rotated key: refetch (at most once a minute).
-                let keys = match deps.jwks.keys(uri, Freshness::Refresh).await {
-                    Err(KeyResolveError::RefetchTooSoon) => {
-                        return Err(AssertionError::KeyNotFound.reason().into());
-                    }
-                    other => other.map_err(key_failure)?,
-                };
-                verify_assertion(assertion, keys.keys(), &expected, now)
-            }
-            other => other,
-        }
-        .map_err(|e| AssertionRejected::from(e.reason()))?;
+        let verified = deps
+            .jwks
+            .verify_with(
+                keys,
+                |keys| verify_assertion(assertion, keys.keys(), &expected, deps.clock.now()),
+                |e| matches!(e, AssertionError::KeyNotFound),
+            )
+            .await
+            .map_err(|e| AssertionRejected::from(keyed_failure_reason(&e)))?;
         let used = UsedAssertion {
             kind: AssertionKind::ClientAuthentication,
             issuer: iss,
@@ -1760,9 +1859,9 @@ impl TokenService {
         signers: &PreparedSigners,
         binding: SenderBinding<'_>,
         instance_key: Option<&Jkt>,
+        external: Option<&ExternalAssertion>,
     ) -> Result<Step, TokenError> {
         let deps = &self.deps;
-        let own_issuer = self.own_issuer();
         let assertion = request
             .assertion
             .as_deref()
@@ -1780,7 +1879,7 @@ impl TokenService {
         let audiences = self.client_audiences(client, request, &details)?;
         let mut presented: Option<String> = None;
         let verified = match self
-            .verify_external_assertion(uow, client, own_issuer, assertion, &mut presented)
+            .verify_external_assertion(uow, client, assertion, external, &mut presented)
             .await
         {
             Ok(verified) => verified,
@@ -1864,8 +1963,8 @@ impl TokenService {
         &self,
         uow: &mut dyn UnitOfWork,
         client: &Client,
-        own_issuer: &str,
         assertion: &str,
+        external: Option<&ExternalAssertion>,
         presented: &mut Option<String>,
     ) -> Result<ExternalIdentity, AssertionRejected> {
         let deps = &self.deps;
@@ -1891,28 +1990,18 @@ impl TokenService {
             crate::assertion::check_fapi2_assertion_alg(assertion)
                 .map_err(|e| AssertionRejected::from(e.reason()))?;
         }
-        // A `jwks_uri` is not fetched yet.
-        let ClientKeys::Jwks(doc) = issuer.keys() else {
-            return Err("key_fetch_failed".into());
+        let verified = match issuer.keys() {
+            ClientKeys::Jwks(_) => {
+                self.verify_external_signature(issuer.keys(), &iss, assertion)
+                    .await?
+            }
+            // Verified before this unit of work: only if the issuer's keys are still those.
+            keys @ ClientKeys::JwksUri(_) => external
+                .filter(|e| e.issuer == issuer_id && e.keys == *keys)
+                .ok_or(AssertionRejected::Reason("issuer_changed"))?
+                .result
+                .clone()?,
         };
-        let keys =
-            JwkSet::from_json(doc.as_str()).map_err(|_| AssertionRejected::from("invalid_jwks"))?;
-        let now = deps.clock.now();
-        let token_endpoint = format!("{own_issuer}/token");
-        let mtls_token = deps
-            .config
-            .effective_mtls_base_url()
-            .map(|base| Endpoint::Token.url(base));
-        let mut audiences = vec![own_issuer, token_endpoint.as_str()];
-        audiences.extend(mtls_token.as_deref());
-        let expected = Expected {
-            issuer: &iss,
-            subject: None,
-            audiences: &audiences,
-            single_audience: false,
-        };
-        let verified = verify_assertion(assertion, keys.keys(), &expected, now)
-            .map_err(|e| AssertionRejected::from(e.reason()))?;
         let Ok(subject) = ExternalSubject::try_new(verified.subject.clone()) else {
             return Err("malformed".into());
         };

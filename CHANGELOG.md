@@ -38,6 +38,15 @@ a breaking change bumps the minor version.
 - A trusted issuer can be registered with a `jwks_uri` instead of an inline JWK Set (#51).
   `komainu issuer create` and `update` take `--jwks-uri URL`, which excludes `--jwks-file`. The
   URL is not fetched at registration.
+  - The jwt-bearer grant and software statements (`POST /register` and
+    `PUT /register/{client_id}`) verify with the fetched keys. The fetch and the cache are those of
+    a client's `jwks_uri`: the keys are kept for at most an hour, and an unknown `kid` fetches them
+    again at most once a minute. No database transaction is open during the fetch. With
+    `registration.mode = "open"`, a registration request without authentication can cause one.
+  - New audit reasons: `key_fetch_failed` and `issuer_changed` on `assertion.rejected`,
+    `client_changed` on `client_authentication.failed` for a jwt-bearer request, and
+    `software_statement_key_fetch_failed` on `client_registration.rejected`. The existing reason
+    `invalid_jwks` is also recorded when the fetched body cannot be used.
   - The PostgreSQL schema needs migration 0037 (run `komainu migrate`).
 
 ### Changed

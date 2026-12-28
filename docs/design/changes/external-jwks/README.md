@@ -1,6 +1,6 @@
 # 外部の JWKS の扱い 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-29
 - 関連: [#98](https://github.com/ryoshrimp/komainu/issues/98)、[#51](https://github.com/ryoshrimp/komainu/issues/51)、[keys](../../keys/README.md)（§4.15 以降の JOSE、§6）、[clients §4.11](../../clients/README.md#411-jwt-アサーション)、[clients §4.7](../../clients/README.md#47-取得の安全性)
 
@@ -243,7 +243,7 @@ impl JwksResolver {
 **ハンドラー**。スコープ、`authorization_details`、リソースの解決を先に行う順序は変えない（これらの誤りはアサーションの誤りより優先し、監査しない）。`verify_external_assertion` は今までどおり発行者を読んで有効・許可・FAPI の `alg` を確かめた後、鍵の種類で分ける。
 
 - `Jwks`: 今までどおりその場で検証する。
-- `JwksUri`: `external` があり、`issuer` と `keys` が読み直した発行者と同じなら、その `result` を使う。違うか、`external` がなければ reason `issuer_changed` で拒否する。
+- `JwksUri`: `external` があり、`issuer` と `keys` が読み直した発行者と同じなら、その `result` を使う。違うか、`external` がなければ reason `issuer_changed` で拒否する。取得の間に直接の JWKS に切り替わった場合は `Jwks` の扱いになり、読み直した JWKS で検証する（`result` は使わない）。
 
 その後の `sub` の対応づけ、ユーザーの確認、`jti` の記録は変えない。
 
@@ -273,7 +273,7 @@ pub(super) async fn apply(deps: &Dependencies, uow: &mut dyn UnitOfWork, members
     -> Result<(Members, Option<Verified>), Error>;
 ```
 
-- `apply` は発行者を読み直す。鍵が `JwksUri` なら、`fetched` の `issuer` と `keys` が同じときだけその `result` を使い、違うかなければ `Rejection::Invalid` にする。`Jwks` なら今までどおりその場で検証する。クレームの検査は変えない。
+- `apply` は発行者を読み直す。鍵が `JwksUri` なら、`fetched` の `issuer` と `keys` が同じときだけその `result` を使い、違うかなければ `Rejection::Invalid` にする。`Jwks` なら今までどおりその場で検証する（取得の間に直接の JWKS に切り替わった場合も、読み直した JWKS で検証する）。クレームの検査は変えない。
 - `Rejection` に `KeyFetchFailed` を足す。code と description は `Invalid` と同じで、監査の reason だけ `software_statement_key_fetch_failed` にする。`KeyResolveError` の 3 種類（`InvalidJwks` を含む）をすべてこれに写す。
 
 **登録（`register`）**
@@ -294,10 +294,10 @@ pub(super) async fn apply(deps: &Dependencies, uow: &mut dyn UnitOfWork, members
 | jwt-bearer: 取得した本文が JWKS でない、使える鍵がない | `400 invalid_grant` | `invalid_jwks` |
 | jwt-bearer: 再取得しても `kid` がない、または間隔が短く再取得できない | `400 invalid_grant` | `key_not_found` |
 | jwt-bearer: `kid` がなく、候補が 11 個以上 | `400 invalid_grant` | `too_many_keys` |
-| jwt-bearer: 取得の間に発行者の鍵が変わった | `400 invalid_grant` | `issuer_changed` |
+| jwt-bearer: 取得の間に発行者が別の `jwks_uri` に変わった（直接の JWKS に切り替わったときは、読み直した JWKS で検証する） | `400 invalid_grant` | `issuer_changed` |
 | jwt-bearer: 取得の間にクライアントが変わった | `401 invalid_client` | `client_changed`（`client_authentication.failed`） |
 | software statement: 鍵を用意できない | `400 invalid_software_statement` | `software_statement_key_fetch_failed` |
-| software statement: 検証の失敗、取得の間に鍵が変わった | `400 invalid_software_statement` | `software_statement_invalid` |
+| software statement: 検証の失敗、取得の間に発行者が別の `jwks_uri` に変わった（直接の JWKS に切り替わったときは、読み直した JWKS で検証する） | `400 invalid_software_statement` | `software_statement_invalid` |
 | software statement: 取得の間に発行者が無効になった | `400 unapproved_software_statement` | `software_statement_unapproved` |
 
 取得の失敗の原因（URL、状態コード）は応答にも監査にも出さない。

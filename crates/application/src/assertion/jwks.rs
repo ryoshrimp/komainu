@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use komainu_domain::JwksUri;
+use komainu_domain::{ClientKeys, JwksUri};
 use komainu_jose::JwkSet;
 use time::OffsetDateTime;
 
@@ -53,6 +53,14 @@ pub(crate) enum KeyResolveError {
     RefetchTooSoon,
 }
 
+/// Why [`JwksResolver::verify_with`] failed.
+pub(crate) enum KeyedVerifyError<E> {
+    /// No keys could be provided.
+    Keys(KeyResolveError),
+    /// The error of `verify`.
+    Verify(E),
+}
+
 impl JwksResolver {
     /// Without a `fetcher`, every `jwks_uri` fails with `Transport("no fetcher configured")`.
     pub fn new(fetcher: Option<Arc<dyn JwksFetcher>>, clock: Arc<dyn Clock>) -> Self {
@@ -66,6 +74,38 @@ impl JwksResolver {
     /// Whether a fetcher was given, so that a `jwks_uri` can be used at all.
     pub(crate) fn has_fetcher(&self) -> bool {
         self.fetcher.is_some()
+    }
+
+    /// Calls `verify` with the keys of `keys`. A `Jwks` is only read, nothing is fetched. A
+    /// `JwksUri` is verified with the cached keys, and when `key_not_found` is true for the error
+    /// (a rotated key) once more with the keys fetched again. When it is too soon to fetch
+    /// again, the first error is returned.
+    pub(crate) async fn verify_with<T, E>(
+        &self,
+        keys: &ClientKeys,
+        verify: impl Fn(&JwkSet) -> Result<T, E> + Send,
+        key_not_found: impl Fn(&E) -> bool + Send,
+    ) -> Result<T, KeyedVerifyError<E>> {
+        let uri = match keys {
+            ClientKeys::Jwks(doc) => {
+                let set = JwkSet::from_json(doc.as_str())
+                    .map_err(|_| KeyedVerifyError::Keys(KeyResolveError::InvalidJwks))?;
+                return verify(&set).map_err(KeyedVerifyError::Verify);
+            }
+            ClientKeys::JwksUri(uri) => uri,
+        };
+        let set = self
+            .keys(uri, Freshness::Cached)
+            .await
+            .map_err(KeyedVerifyError::Keys)?;
+        match verify(&set) {
+            Err(e) if key_not_found(&e) => match self.keys(uri, Freshness::Refresh).await {
+                Ok(set) => verify(&set).map_err(KeyedVerifyError::Verify),
+                Err(KeyResolveError::RefetchTooSoon) => Err(KeyedVerifyError::Verify(e)),
+                Err(error) => Err(KeyedVerifyError::Keys(error)),
+            },
+            other => other.map_err(KeyedVerifyError::Verify),
+        }
     }
 
     pub(crate) async fn keys(
@@ -167,6 +207,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::{Context, Poll, Waker};
 
+    use komainu_domain::JwksDocument;
     use komainu_jose::SigningKey;
     use time::Duration;
 
@@ -453,6 +494,88 @@ mod tests {
         let mut refresh = pin!(resolver.keys(&f.uri, Freshness::Refresh));
         assert!(matches!(refresh.as_mut().poll(&mut cx), Poll::Ready(Ok(_))));
         assert_eq!(fetcher.calls.load(Ordering::SeqCst), 2);
+    }
+
+    /// `verify_with` with a `verify` that returns `results` in order.
+    fn verify_with(
+        f: &Fixture,
+        keys: &ClientKeys,
+        results: &[Result<(), &'static str>],
+    ) -> (Result<(), KeyedVerifyError<&'static str>>, usize) {
+        let calls = AtomicUsize::new(0);
+        let out = block_on(f.resolver.verify_with(
+            keys,
+            |_| results[calls.fetch_add(1, Ordering::SeqCst)],
+            |e| *e == "key_not_found",
+        ));
+        (out, calls.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn verify_with_a_document_does_not_fetch() {
+        let f = Fixture::new();
+        let body = f.fetcher.body.lock().unwrap().clone();
+        let keys = ClientKeys::Jwks(JwksDocument::try_new(body).unwrap());
+        let (out, verified) = verify_with(&f, &keys, &[Err("key_not_found")]);
+        assert!(matches!(
+            out,
+            Err(KeyedVerifyError::Verify("key_not_found"))
+        ));
+        assert_eq!((verified, f.calls()), (1, 0));
+    }
+
+    #[test]
+    fn verify_with_refetches_once_for_an_unknown_key() {
+        let f = Fixture::new();
+        let keys = ClientKeys::JwksUri(f.uri.clone());
+        assert!(verify_with(&f, &keys, &[Ok(())]).0.is_ok());
+        // Too soon to fetch again: verified once more with the cached keys.
+        let (out, verified) = verify_with(&f, &keys, &[Err("key_not_found"); 2]);
+        assert!(matches!(
+            out,
+            Err(KeyedVerifyError::Verify("key_not_found"))
+        ));
+        assert_eq!((verified, f.calls()), (2, 1));
+        f.advance(60);
+        let (out, verified) = verify_with(&f, &keys, &[Err("key_not_found"), Ok(())]);
+        assert!(out.is_ok());
+        assert_eq!((verified, f.calls()), (2, 2));
+        f.advance(60);
+        let (out, verified) = verify_with(&f, &keys, &[Err("signature")]);
+        assert!(matches!(out, Err(KeyedVerifyError::Verify("signature"))));
+        assert_eq!((verified, f.calls()), (1, 2));
+        // A failed refetch is reported as such.
+        f.fail(true);
+        let (out, _) = verify_with(&f, &keys, &[Err("key_not_found")]);
+        assert!(matches!(
+            out,
+            Err(KeyedVerifyError::Keys(KeyResolveError::Fetch(_)))
+        ));
+        assert_eq!(f.calls(), 3);
+    }
+
+    #[test]
+    fn verify_with_returns_the_first_error_when_no_keys_can_be_had() {
+        let f = Fixture::new();
+        let keys = ClientKeys::JwksUri(f.uri.clone());
+        assert!(f.get(Freshness::Cached).is_ok());
+        f.advance(3599);
+        f.fail(true);
+        assert!(f.get(Freshness::Refresh).is_err());
+        // The cache expires while the first verification runs, just after a failed fetch.
+        let out = block_on(f.resolver.verify_with(
+            &keys,
+            |_| {
+                f.advance(1);
+                Err::<(), _>("key_not_found")
+            },
+            |_| true,
+        ));
+        assert!(matches!(
+            out,
+            Err(KeyedVerifyError::Verify("key_not_found"))
+        ));
+        assert_eq!(f.calls(), 2);
     }
 
     #[test]

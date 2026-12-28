@@ -1,15 +1,15 @@
 //! `POST /par` (RFC 9126): the use case.
 
 use komainu_domain::{
-    Client, ClientKeys, ClientOrigin, Jkt, NewPushedAuthorizationRequest,
-    PushedAuthorizationRequest, SecurityProfile, TokenEndpointAuthMethod,
+    Client, ClientOrigin, Jkt, NewPushedAuthorizationRequest, PushedAuthorizationRequest,
+    SecurityProfile, TokenEndpointAuthMethod,
 };
 use komainu_jose::JwkSet;
 
 use super::request_object::{self, RequestObjectError};
 use super::validate::{RequestEntry, RequestInvalid, validate_request};
 use super::{AuthorizationService, AuthorizeErrorCode, AuthorizeParams, NonRedirectableError};
-use crate::assertion::jwks::{Freshness, KeyResolveError};
+use crate::assertion::jwks::KeyedVerifyError;
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
 use crate::client_attestation::{ATTEST_JWT_CLIENT_AUTH, ATTEST_JWT_CLIENT_AUTH_DPOP};
 use crate::context::RequestContext;
@@ -181,22 +181,7 @@ impl PushedAuthorizationService {
     ) -> Result<AuthorizeParams, RequestObjectError> {
         let deps = &self.authorization.deps;
         let issuer = self.token.own_issuer();
-        let (uri, keys) = match client.keys() {
-            Some(ClientKeys::Jwks(doc)) => (
-                None,
-                std::sync::Arc::new(
-                    JwkSet::from_json(doc.as_str()).map_err(|_| RequestObjectError::NoKeys)?,
-                ),
-            ),
-            Some(ClientKeys::JwksUri(uri)) => (
-                Some(uri),
-                deps.jwks
-                    .keys(uri, Freshness::Cached)
-                    .await
-                    .map_err(|_| RequestObjectError::NoKeys)?,
-            ),
-            None => return Err(RequestObjectError::NoKeys),
-        };
+        let keys = client.keys().ok_or(RequestObjectError::NoKeys)?;
         let verify = |keys: &JwkSet| {
             request_object::verify(
                 token,
@@ -207,16 +192,15 @@ impl PushedAuthorizationService {
                 deps.clock.now(),
             )
         };
-        match verify(&keys) {
-            Err(RequestObjectError::KeyNotFound) if let Some(uri) = uri => {
-                match deps.jwks.keys(uri, Freshness::Refresh).await {
-                    Err(KeyResolveError::RefetchTooSoon) => Err(RequestObjectError::KeyNotFound),
-                    Err(_) => Err(RequestObjectError::NoKeys),
-                    Ok(keys) => verify(&keys),
-                }
-            }
-            other => other,
-        }
+        deps.jwks
+            .verify_with(keys, verify, |e| {
+                matches!(e, RequestObjectError::KeyNotFound)
+            })
+            .await
+            .map_err(|e| match e {
+                KeyedVerifyError::Keys(_) => RequestObjectError::NoKeys,
+                KeyedVerifyError::Verify(e) => e,
+            })
     }
 
     /// `authorization` and `token` must be built from the same `Dependencies`.
@@ -408,9 +392,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use komainu_domain::{
-        AccessTokenFormat, AccessTokenSettings, AuthorizationSettings, ClientName, ClientStatus,
-        ClientType, GrantType, IntrospectionSettings, JwksDocument, NewClient, ScopeSet,
-        SigningAlgorithm,
+        AccessTokenFormat, AccessTokenSettings, AuthorizationSettings, ClientKeys, ClientName,
+        ClientStatus, ClientType, GrantType, IntrospectionSettings, JwksDocument, NewClient,
+        ScopeSet, SigningAlgorithm,
     };
     use komainu_jose::SigningKey;
     use time::OffsetDateTime;

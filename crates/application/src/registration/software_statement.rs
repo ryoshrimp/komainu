@@ -1,15 +1,16 @@
 //! Verification of a software statement (RFC 7591 §2.3 and §3.1.1; design §5.5).
 
-use komainu_domain::{ClientKeys, IssuerId};
-use komainu_jose::JwkSet;
+use komainu_domain::{ClientKeys, IssuerId, TrustedIssuer};
 use komainu_jose::jws::{self, VerifyOptions};
 use komainu_jose::jwt::{self, numeric_date};
+use komainu_jose::{JoseError, JwkSet};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
 use super::error::RegistrationErrorCode;
 use super::metadata::Members;
 use crate::assertion::ASSERTION_LEEWAY;
+use crate::assertion::jwks::KeyedVerifyError;
 use crate::deps::Dependencies;
 use crate::port::{StoreError, UnitOfWork};
 
@@ -44,12 +45,14 @@ pub(super) enum Rejection {
     Invalid,
     /// The issuer is unknown, disabled or not allowed to issue software statements.
     Unapproved,
+    /// The issuer's keys could not be provided. The answer is that of `Invalid`.
+    KeyFetchFailed,
 }
 
 impl Rejection {
     pub(super) fn code(self) -> RegistrationErrorCode {
         match self {
-            Self::Invalid => RegistrationErrorCode::InvalidSoftwareStatement,
+            Self::Invalid | Self::KeyFetchFailed => RegistrationErrorCode::InvalidSoftwareStatement,
             Self::Unapproved => RegistrationErrorCode::UnapprovedSoftwareStatement,
         }
     }
@@ -59,12 +62,13 @@ impl Rejection {
         match self {
             Self::Invalid => "software_statement_invalid",
             Self::Unapproved => "software_statement_unapproved",
+            Self::KeyFetchFailed => "software_statement_key_fetch_failed",
         }
     }
 
     pub(super) fn description(self) -> &'static str {
         match self {
-            Self::Invalid => "software statement is missing or invalid",
+            Self::Invalid | Self::KeyFetchFailed => "software statement is missing or invalid",
             Self::Unapproved => "software statement is not approved",
         }
     }
@@ -96,6 +100,59 @@ pub(super) struct Verified {
     pub alg: komainu_jose::Algorithm,
 }
 
+/// A software statement verified with the keys of the issuer's `jwks_uri`.
+pub(super) struct Fetched {
+    issuer: IssuerId,
+    /// The keys it was verified with.
+    keys: ClientKeys,
+    result: Result<jws::Verified, Rejection>,
+}
+
+/// The issuer and keys to fetch for the software statement in `members`: only when its issuer is
+/// active, may issue software statements and has a `jwks_uri`. Otherwise `None`, and [`apply`]
+/// decides what is wrong.
+pub(super) async fn remote_keys(
+    uow: &mut dyn UnitOfWork,
+    members: &Members,
+) -> Result<Option<(IssuerId, ClientKeys)>, StoreError> {
+    let Some(Value::String(token)) = members.get("software_statement") else {
+        return Ok(None);
+    };
+    match find_issuer(uow, token).await {
+        Ok(record) if matches!(record.keys(), ClientKeys::JwksUri(_)) => {
+            Ok(Some((record.id().clone(), record.keys().clone())))
+        }
+        Ok(_) | Err(Error::Rejected(_)) => Ok(None),
+        Err(Error::Store(e)) => Err(e),
+    }
+}
+
+/// Fetches the keys and verifies the signature of the software statement. Call it with no unit of
+/// work open.
+pub(super) async fn fetch_and_verify(
+    deps: &Dependencies,
+    members: &Members,
+    issuer: IssuerId,
+    keys: ClientKeys,
+) -> Fetched {
+    let result = match members.get("software_statement") {
+        Some(Value::String(token)) => {
+            verify_signature(deps, &keys, token)
+                .await
+                .map_err(|e| match e {
+                    KeyedVerifyError::Keys(_) => Rejection::KeyFetchFailed,
+                    KeyedVerifyError::Verify(_) => Rejection::Invalid,
+                })
+        }
+        _ => Err(Rejection::Invalid),
+    };
+    Fetched {
+        issuer,
+        keys,
+        result,
+    }
+}
+
 /// Applies the software statement in `members`, if any. Returns the members with the claims
 /// applied, and the statement. Without one, fails if `require_software_statement` is set.
 pub(super) async fn apply(
@@ -103,6 +160,7 @@ pub(super) async fn apply(
     uow: &mut dyn UnitOfWork,
     members: &Members,
     now: OffsetDateTime,
+    fetched: Option<&Fetched>,
 ) -> Result<(Members, Option<Verified>), Error> {
     let Some(value) = members.get("software_statement") else {
         if deps.config.registration.require_software_statement {
@@ -113,7 +171,7 @@ pub(super) async fn apply(
     let Value::String(token) = value else {
         return Err(Rejection::Invalid.into());
     };
-    let (issuer, claims, alg) = verify(uow, token, now).await?;
+    let (issuer, claims, alg) = verify(deps, uow, token, now, fetched).await?;
 
     let mut merged = members.clone();
     merged.remove("software_statement");
@@ -135,18 +193,13 @@ pub(super) async fn apply(
     ))
 }
 
-/// Verifies `token`. Returns the issuer, the claims that override request members and the `alg`.
-async fn verify(
-    uow: &mut dyn UnitOfWork,
-    token: &str,
-    now: OffsetDateTime,
-) -> Result<(IssuerId, Map<String, Value>, komainu_jose::Algorithm), Error> {
-    let invalid = Rejection::Invalid;
+/// The active issuer named by `token` that may issue software statements.
+async fn find_issuer(uow: &mut dyn UnitOfWork, token: &str) -> Result<TrustedIssuer, Error> {
     // Only to find the issuer's keys; nothing is trusted before `jws::verify`.
     let iss = jwt::peek_unverified(token, MAX_LEN)
         .ok()
         .and_then(|c| c.iss)
-        .ok_or(invalid)?;
+        .ok_or(Rejection::Invalid)?;
     // An `iss` that is no valid `IssuerId` cannot be a registered issuer (unapproved); a
     // missing `iss` is a malformed statement (invalid).
     let issuer = match IssuerId::try_new(iss) {
@@ -157,17 +210,50 @@ async fn verify(
     let Some(record) = record.filter(|i| i.is_active() && i.software_statements_allowed()) else {
         return Err(Rejection::Unapproved.into());
     };
-    // A `jwks_uri` is not fetched yet.
-    let ClientKeys::Jwks(doc) = record.keys() else {
-        return Err(invalid.into());
+    Ok(record)
+}
+
+/// Verifies the signature of `token` with `keys`, fetching them for a `jwks_uri`.
+async fn verify_signature(
+    deps: &Dependencies,
+    keys: &ClientKeys,
+    token: &str,
+) -> Result<jws::Verified, KeyedVerifyError<JoseError>> {
+    let options = VerifyOptions::new().max_token_len(MAX_LEN);
+    let verify = |keys: &JwkSet| jws::verify(token, keys.keys(), &options);
+    deps.jwks
+        .verify_with(keys, verify, |e| matches!(e, JoseError::KeyNotFound))
+        .await
+}
+
+/// Verifies `token`. Returns the issuer, the claims that override request members and the `alg`.
+/// A `jwks_uri` is not fetched here: `fetched` must hold the result for the same issuer and keys.
+async fn verify(
+    deps: &Dependencies,
+    uow: &mut dyn UnitOfWork,
+    token: &str,
+    now: OffsetDateTime,
+    fetched: Option<&Fetched>,
+) -> Result<(IssuerId, Map<String, Value>, komainu_jose::Algorithm), Error> {
+    let invalid = Rejection::Invalid;
+    let record = find_issuer(uow, token).await?;
+    let issuer = record.id().clone();
+    let direct;
+    let verified = match record.keys() {
+        keys @ ClientKeys::Jwks(_) => {
+            direct = verify_signature(deps, keys, token)
+                .await
+                .map_err(|_| invalid)?;
+            &direct
+        }
+        // The issuer's keys may have changed while they were fetched.
+        keys @ ClientKeys::JwksUri(_) => fetched
+            .filter(|f| f.issuer == issuer && f.keys == *keys)
+            .ok_or(invalid)?
+            .result
+            .as_ref()
+            .map_err(|rejection| *rejection)?,
     };
-    let keys = JwkSet::from_json(doc.as_str()).map_err(|_| invalid)?;
-    let verified = jws::verify(
-        token,
-        keys.keys(),
-        &VerifyOptions::new().max_token_len(MAX_LEN),
-    )
-    .map_err(|_| invalid)?;
     // Re-parsing is safe: `peek_unverified` already parsed the same bytes with the strict,
     // duplicate-rejecting parser.
     let Ok(Value::Object(mut claims)) = serde_json::from_slice::<Value>(&verified.payload) else {
