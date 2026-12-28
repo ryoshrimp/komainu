@@ -11,6 +11,7 @@ pub(crate) mod key;
 mod output;
 mod resource_server;
 mod user;
+mod user_claims;
 
 use std::path::PathBuf;
 

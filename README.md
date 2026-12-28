@@ -446,7 +446,12 @@ komainu issuer unmap-subject ID --subject SUB
 komainu issuer list-subjects ID
 komainu user create USERNAME     # the password is the first line of standard input
 komainu user set-password | list | show | disable | enable
+komainu user claims set (--user NAME | --subject SUB)    # the claims are JSON on standard input
+komainu user claims show | delete (--user NAME | --subject SUB)
 ```
+
+`user claims` stores the claims about a resource owner, such as `name` and `email`. `set` replaces
+them as a whole. No endpoint returns them yet: there is no UserInfo endpoint.
 
 `private_key_jwt` clients have no secret, so `client create` prints none and `rotate-secret`
 refuses them. A trusted issuer can be used only by the clients listed with `--client`, and such a client needs

@@ -6,8 +6,8 @@ use clap::Subcommand;
 use komainu::application::{AdminService, ListPage};
 use komainu::domain::{NewPassword, Secret, Username};
 
-use super::admin_exit;
 use super::output::{self, OutputFormat};
+use super::{admin_exit, user_claims};
 use crate::Exit;
 use crate::wiring::background_context;
 
@@ -36,6 +36,9 @@ pub enum UserCommand {
     Disable { username: String },
     /// Enable a user.
     Enable { username: String },
+    /// Manage the claims about a resource owner, such as the name and the email address.
+    #[command(subcommand)]
+    Claims(user_claims::UserClaimsCommand),
 }
 
 fn username(value: &str) -> Result<Username, Exit> {
@@ -113,6 +116,7 @@ pub async fn run(admin: &AdminService, command: UserCommand) -> Result<(), Exit>
             .await
             .map(drop)
             .map_err(admin_exit),
+        UserCommand::Claims(command) => user_claims::run(admin, command).await,
     }
 }
 

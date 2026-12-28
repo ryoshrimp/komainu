@@ -1,6 +1,6 @@
 # ユーザーのクレーム
 
-- 状態: レビュー済み（実装の単位 I-3）
+- 状態: 実装済み（I-3）
 - 責務: `Subject` から名前やメールアドレスなどのクレームを引く。どのクレームを誰に返すかは決めない（呼び出し側の #34 が決める）
 - 配置: port と既定の実装は `crates/application/src/port/user_claims.rs`、検査・対応表・呼び出し側の関数は `crates/application/src/user_claims.rs`、管理は `crates/application/src/admin/user_claims.rs`、表は `crates/adapter-postgres/src/user_claims.rs`、CLI は `crates/server/src/cli/user_claims.rs`
 - やらないこと（I-3）: UserInfo エンドポイントと `openid` スコープ（I-4）、IdP 連携と委譲 API からの書き込み（I-5、I-6）、値を部分的に変えるコマンド、一覧のコマンド、クレームを読み書きする HTTP API
