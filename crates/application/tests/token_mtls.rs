@@ -795,7 +795,9 @@ fn jwt_bearer_binds_to_the_certificate() {
         &ctx(),
         RegisterIssuer {
             id: issuer.clone(),
-            jwks: komainu_domain::JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
+            keys: komainu_domain::ClientKeys::Jwks(
+                komainu_domain::JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
+            ),
             allowed_clients: [client.id.clone()].into(),
             software_statements_allowed: false,
         },

@@ -6,7 +6,7 @@ use komainu_application::{BoxFuture, ListPage, ResourceServerRepository, StoreEr
 use komainu_domain::*;
 use sqlx::postgres::PgRow;
 
-use crate::codec::{col, valid};
+use crate::codec::{col, keys_from_row, keys_jwks_to_db, keys_uri_to_db, valid};
 use crate::error::{corrupted, map_sqlx, not_found};
 use crate::uow::PgUnitOfWork;
 
@@ -17,18 +17,7 @@ macro_rules! columns {
 }
 
 fn from_row(row: &PgRow) -> Result<ResourceServer, StoreError> {
-    let keys = match (
-        col::<Option<String>>(row, "jwks")?,
-        col::<Option<String>>(row, "jwks_uri")?,
-    ) {
-        (Some(jwks), None) => {
-            ClientKeys::Jwks(valid(JwksDocument::try_new(jwks), "resource_servers.jwks")?)
-        }
-        (None, Some(uri)) => {
-            ClientKeys::JwksUri(valid(JwksUri::try_new(uri), "resource_servers.jwks_uri")?)
-        }
-        _ => return Err(corrupted("resource_servers.jwks")),
-    };
+    let keys = keys_from_row(row, "resource_servers.jwks", "resource_servers.jwks_uri")?;
     Ok(ResourceServer::from_record(ResourceServerRecord {
         uri: valid(
             ResourceUri::try_new(col::<String>(row, "uri")?),
@@ -44,20 +33,6 @@ fn from_row(row: &PgRow) -> Result<ResourceServer, StoreError> {
         created_at: col(row, "created_at")?,
         updated_at: col(row, "updated_at")?,
     }))
-}
-
-fn jwks_of(r: &ResourceServerRecord) -> Option<&str> {
-    match &r.keys {
-        ClientKeys::Jwks(jwks) => Some(jwks.as_str()),
-        ClientKeys::JwksUri(_) => None,
-    }
-}
-
-fn jwks_uri_of(r: &ResourceServerRecord) -> Option<&str> {
-    match &r.keys {
-        ClientKeys::JwksUri(uri) => Some(uri.as_str()),
-        ClientKeys::Jwks(_) => None,
-    }
 }
 
 impl PgUnitOfWork {
@@ -133,8 +108,8 @@ impl ResourceServerRepository for PgUnitOfWork {
                  encryption_enc, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(r.uri.as_str())
-            .bind(jwks_of(&r))
-            .bind(jwks_uri_of(&r))
+            .bind(keys_jwks_to_db(&r.keys))
+            .bind(keys_uri_to_db(&r.keys))
             .bind(r.encryption.alg.as_str())
             .bind(r.encryption.enc.as_str())
             .bind(r.created_at)
@@ -154,8 +129,8 @@ impl ResourceServerRepository for PgUnitOfWork {
                  encryption_enc = $5, created_at = $6, updated_at = $7 WHERE uri = $1",
             )
             .bind(r.uri.as_str())
-            .bind(jwks_of(&r))
-            .bind(jwks_uri_of(&r))
+            .bind(keys_jwks_to_db(&r.keys))
+            .bind(keys_uri_to_db(&r.keys))
             .bind(r.encryption.alg.as_str())
             .bind(r.encryption.enc.as_str())
             .bind(r.created_at)

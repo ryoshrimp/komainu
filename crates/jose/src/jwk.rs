@@ -243,7 +243,15 @@ impl JwkSet {
         self.keys.iter().find(|k| k.kid() == Some(kid))
     }
 
-    /// Reads a JWK Set (`{"keys":[...]}`). Keys of unsupported kinds are skipped.
+    /// Reads a JWK Set (`{"keys":[...]}`). Keys that cannot be used are skipped (RFC 7517 §5):
+    /// an unsupported `kty`, `crv`, `use` or `alg`, and any key that
+    /// [`VerifyingKey::from_jwk`] cannot read, such as one with a `kid` that is not a [`Kid`], a
+    /// missing member or a broken value. The set may end up empty.
+    ///
+    /// The whole document is refused when it is not well-formed, when an entry of `keys` is not
+    /// an object (`Malformed`), when a key that would be used for signatures has private key
+    /// parameters (`InvalidKey("private key parameters")`), or when two usable keys have the
+    /// same kid (`InvalidKey("duplicate kid")`).
     pub fn from_json(json: &str) -> Result<Self, JoseError> {
         let map = json::parse_object(json.as_bytes(), Kind::Jwks)?;
         let Some(Value::Array(items)) = map.get("keys") else {
@@ -267,25 +275,25 @@ impl JwkSet {
 
     /// `None` means the member is skipped.
     fn read_member(item: &Map<String, Value>) -> Result<Option<VerifyingKey>, JoseError> {
-        let Some(kty) = optional_str(item, "kty")? else {
-            return Err(JoseError::InvalidKey("kty"));
+        let text = |name: &str| item.get(name).and_then(Value::as_str);
+        let kty = text("kty");
+        if kty.is_some_and(|k| k != "RSA" && k != "EC")
+            || (kty == Some("EC") && text("crv").is_some_and(|c| c != "P-256"))
+            || text("use").is_some_and(|u| u != "sig")
+            || text("alg").is_some_and(|a| a.parse::<Algorithm>().is_err())
+        {
+            return Ok(None);
+        }
+        // A private key in a public document is a leak: report it rather than skip it.
+        let private: &[&str] = if kty == Some("EC") {
+            &["d"]
+        } else {
+            &PRIVATE_RSA
         };
-        if kty != "RSA" && kty != "EC" {
-            return Ok(None);
+        if private.iter().any(|name| item.contains_key(*name)) {
+            return Err(JoseError::InvalidKey("private key parameters"));
         }
-        let crv = optional_str(item, "crv")?;
-        let use_ = optional_str(item, "use")?;
-        let alg = optional_str(item, "alg")?;
-        if kty == "EC" && crv.is_some_and(|c| c != "P-256") {
-            return Ok(None);
-        }
-        if use_.is_some_and(|u| u != "sig") {
-            return Ok(None);
-        }
-        if alg.is_some_and(|a| a.parse::<Algorithm>().is_err()) {
-            return Ok(None);
-        }
-        VerifyingKey::from_jwk_map(item).map(Some)
+        Ok(VerifyingKey::from_jwk_map(item).ok())
     }
 
     /// Writes `{"keys":[<JWK>, ...]}`.
@@ -683,36 +691,78 @@ mod tests {
                 .is_empty()
         );
 
-        let failing = [
-            (r#"{"x":1}"#.to_owned(), "kty"),
-            (r#"{"kty":1}"#.to_owned(), "kty"),
-            (jwk_with(&ec(), set_member("crv", 1.into())), "crv"),
-            (jwk_with(&ec(), set_member("use", 1.into())), "use"),
-            (jwk_with(&ec(), set_member("alg", 1.into())), "alg"),
-            (jwk_with(&rsa(), set_member("alg", "ES256".into())), "alg"),
-            (jwk_with(&ec(), set_member("alg", "RS256".into())), "alg"),
-            (
-                jwk_with(&rsa(), set_member("d", "AQAB".into())),
-                "private key parameters",
-            ),
-            (jwk_with(&ec(), set_member("kid", "a b".into())), "kid"),
-            (
-                jwk_with(&ec(), |m| {
-                    m.remove("crv");
-                }),
-                "crv",
-            ),
-        ];
-        for (member, name) in failing {
-            assert_eq!(
-                JwkSet::from_json(&set_json(std::slice::from_ref(&member))).unwrap_err(),
-                JoseError::InvalidKey(name),
-                "{member}"
-            );
-        }
         // Good keys survive next to skipped ones.
         let mixed = set_json(&[skipped[0].clone(), rsa().with_kid(kid("a")).to_jwk()]);
         assert_eq!(JwkSet::from_json(&mixed).unwrap().keys().len(), 1);
+    }
+
+    #[test]
+    fn set_skips_keys_that_cannot_be_read() {
+        let without = |name: &'static str| {
+            move |m: &mut Map<String, Value>| {
+                m.remove(name);
+            }
+        };
+        let broken = [
+            "{}".to_owned(),
+            r#"{"x":1}"#.to_owned(),
+            r#"{"kty":1}"#.to_owned(),
+            jwk_with(&ec(), set_member("crv", 1.into())),
+            jwk_with(&ec(), set_member("use", 1.into())),
+            jwk_with(&ec(), set_member("alg", 1.into())),
+            jwk_with(&rsa(), set_member("alg", "ES256".into())),
+            jwk_with(&ec(), set_member("alg", "RS256".into())),
+            jwk_with(&ec(), set_member("kid", "a b".into())),
+            jwk_with(&ec(), set_member("kid", "".into())),
+            jwk_with(&ec(), set_member("kid", 1.into())),
+            jwk_with(&ec(), without("crv")),
+            jwk_with(&ec(), without("y")),
+            jwk_with(&ec(), set_member("x", "AQAB".into())),
+            jwk_with(&rsa(), without("n")),
+            jwk_with(&rsa(), set_member("n", "!!".into())),
+            jwk_with(&rsa(), set_member("e", "AQ".into())),
+        ];
+        let good = rsa().with_kid(kid("a"));
+        for member in broken {
+            let set = JwkSet::from_json(&set_json(&[member.clone(), good.to_jwk()])).unwrap();
+            assert_eq!(set.keys(), std::slice::from_ref(&good), "{member}");
+        }
+        // A skipped key does not take part in the duplicate kid check.
+        let same_kid = jwk_with(&good, without("n"));
+        assert!(JwkSet::from_json(&set_json(&[same_kid, good.to_jwk()])).is_ok());
+    }
+
+    #[test]
+    fn set_refuses_private_key_parameters() {
+        let mut members: Vec<String> = PRIVATE_RSA
+            .iter()
+            .map(|name| jwk_with(&rsa(), set_member(name, "AQAB".into())))
+            .collect();
+        members.push(jwk_with(&ec(), set_member("d", "AQAB".into())));
+        // Also when the key could not be read anyway.
+        members.push(jwk_with(&ec(), |m| {
+            m.insert("d".to_owned(), "AQAB".into());
+            m.insert("kid".to_owned(), "a b".into());
+        }));
+        members.push(r#"{"d":"AQAB"}"#.to_owned());
+        for member in members {
+            assert_eq!(
+                JwkSet::from_json(&set_json(&[member.clone(), rsa().to_jwk()])).unwrap_err(),
+                JoseError::InvalidKey("private key parameters"),
+                "{member}"
+            );
+        }
+        // A key that is not for signatures is skipped with its private parameters.
+        let unused = jwk_with(&ec(), |m| {
+            m.insert("d".to_owned(), "AQAB".into());
+            m.insert("use".to_owned(), "enc".into());
+        });
+        assert!(
+            JwkSet::from_json(&set_json(&[unused]))
+                .unwrap()
+                .keys()
+                .is_empty()
+        );
     }
 
     #[test]

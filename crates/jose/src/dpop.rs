@@ -13,6 +13,7 @@ use crate::algorithm::Algorithm;
 use crate::b64;
 use crate::json::{self, Kind};
 use crate::jws::{self, DEFAULT_MAX_TOKEN_LEN};
+use crate::jwt::numeric_date;
 use crate::key::VerifyingKey;
 use crate::thumbprint::JwkThumbprint;
 
@@ -163,12 +164,9 @@ pub fn verify_proof(proof: &str, validation: &DpopValidation<'_>) -> Result<Dpop
     let htu = claim_str(&claims, "htu")?;
     let issued_at = match claims.get("iat") {
         None => return Err(DpopError::MissingClaim("iat")),
-        Some(Value::Number(n)) => n
-            .as_i64()
-            .filter(|secs| *secs >= 0)
-            .and_then(|secs| OffsetDateTime::from_unix_timestamp(secs).ok())
+        Some(value) => numeric_date(value)
+            .filter(|at| at.unix_timestamp() >= 0)
             .ok_or(DpopError::Malformed)?,
-        Some(_) => return Err(DpopError::Malformed),
     };
 
     if htm != validation.method {
@@ -530,7 +528,7 @@ mod tests {
             ("htm", json!(null)),
             ("htu", json!(["x"])),
             ("iat", json!("1700000000")),
-            ("iat", json!(1.5)),
+            ("iat", json!(-0.5)),
             ("iat", json!(-1)),
             ("iat", json!(u64::MAX)),
             ("nonce", json!(1)),
@@ -593,6 +591,15 @@ mod tests {
         let mut v = validation();
         v.iat_leeway = Duration::MAX;
         assert!(verify_proof(&sign(&header_for(&es()), &iat(0), &es()), &v).is_ok());
+    }
+
+    #[test]
+    fn accepts_a_fractional_iat_rounded_down() {
+        #[expect(clippy::cast_precision_loss, reason = "T is small")]
+        let iat = T as f64 + 0.5;
+        let payload = edit(claims(), |m| _ = m.insert("iat".into(), json!(iat)));
+        let proof = check(&header_for(&es()), &payload).unwrap();
+        assert_eq!(proof.issued_at().unix_timestamp(), T);
     }
 
     #[test]

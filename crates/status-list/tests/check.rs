@@ -140,6 +140,18 @@ async fn caches_until_expiry_and_per_scope() {
 }
 
 #[tokio::test]
+async fn fractional_times_are_accepted() {
+    let s = setup(300);
+    #[expect(clippy::cast_precision_loss, reason = "a Unix time is small")]
+    let now = s.now.unix_timestamp() as f64 + 0.5;
+    s.fetcher.answer(s.token(&s.ca, "statuslist+jwt", |c| {
+        c["iat"] = json!(now);
+        c["exp"] = json!(now + 3600.0);
+    }));
+    assert_eq!(s.check("a", 0, s.now).await.unwrap(), Status::VALID);
+}
+
+#[tokio::test]
 async fn a_bad_token_is_rejected() {
     let s = setup(300);
     let other_ca = TestCa::iaca(TestCurve::P256, s.now);

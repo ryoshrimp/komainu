@@ -7,23 +7,20 @@ use komainu_application::{BoxFuture, ListPage, StoreError, TrustedIssuerReposito
 use komainu_domain::*;
 use sqlx::postgres::PgRow;
 
-use crate::codec::{col, valid};
+use crate::codec::{col, keys_from_row, keys_jwks_to_db, keys_uri_to_db, valid};
 use crate::error::{corrupted, map_sqlx, not_found};
 use crate::uow::PgUnitOfWork;
 
 macro_rules! columns {
     () => {
-        "id, jwks, software_statements_allowed, status, created_at, updated_at"
+        "id, jwks, jwks_uri, software_statements_allowed, status, created_at, updated_at"
     };
 }
 
 fn from_row(row: &PgRow, allowed_clients: BTreeSet<ClientId>) -> Result<TrustedIssuer, StoreError> {
     Ok(TrustedIssuer::from_record(TrustedIssuerRecord {
         id: valid(IssuerId::try_new(col(row, "id")?), "trusted_issuers.id")?,
-        jwks: valid(
-            JwksDocument::try_new(col(row, "jwks")?),
-            "trusted_issuers.jwks",
-        )?,
+        keys: keys_from_row(row, "trusted_issuers.jwks", "trusted_issuers.jwks_uri")?,
         allowed_clients,
         software_statements_allowed: col(row, "software_statements_allowed")?,
         status: IssuerStatus::from_str(&col::<String>(row, "status")?)
@@ -137,14 +134,15 @@ impl TrustedIssuerRepository for PgUnitOfWork {
         Box::pin(async move {
             sqlx::query(
                 "INSERT INTO trusted_issuers (id, jwks, status, created_at, updated_at, \
-                 software_statements_allowed) VALUES ($1, $2, $3, $4, $5, $6)",
+                 software_statements_allowed, jwks_uri) VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(r.id.as_inner())
-            .bind(r.jwks.as_str())
+            .bind(keys_jwks_to_db(&r.keys))
             .bind(r.status.as_str())
             .bind(r.created_at)
             .bind(r.updated_at)
             .bind(r.software_statements_allowed)
+            .bind(keys_uri_to_db(&r.keys))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
@@ -158,14 +156,15 @@ impl TrustedIssuerRepository for PgUnitOfWork {
         Box::pin(async move {
             let done = sqlx::query(
                 "UPDATE trusted_issuers SET jwks = $2, status = $3, created_at = $4, \
-                 updated_at = $5, software_statements_allowed = $6 WHERE id = $1",
+                 updated_at = $5, software_statements_allowed = $6, jwks_uri = $7 WHERE id = $1",
             )
             .bind(r.id.as_inner())
-            .bind(r.jwks.as_str())
+            .bind(keys_jwks_to_db(&r.keys))
             .bind(r.status.as_str())
             .bind(r.created_at)
             .bind(r.updated_at)
             .bind(r.software_statements_allowed)
+            .bind(keys_uri_to_db(&r.keys))
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;

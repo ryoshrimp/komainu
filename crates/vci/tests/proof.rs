@@ -263,13 +263,7 @@ fn aud_problems() {
 
 #[test]
 fn iat_problems() {
-    for iat in [
-        json!(null),
-        json!("1"),
-        json!(1.5),
-        json!(1e3),
-        json!(u64::MAX),
-    ] {
+    for iat in [json!(null), json!("1"), json!(u64::MAX)] {
         let mut c = claims();
         c["iat"] = iat;
         assert_eq!(verify(&es_proof(&c)), invalid("iat"));
@@ -281,6 +275,18 @@ fn iat_problems() {
     let mut c = claims();
     c["iat"] = json!(i64::MAX);
     assert_eq!(verify(&es_proof(&c)), invalid("iat"));
+}
+
+#[test]
+fn a_fractional_iat_is_rounded_down() {
+    let mut c = claims();
+    #[expect(clippy::cast_precision_loss, reason = "a Unix time is small")]
+    let iat = NOW as f64 + 0.5;
+    c["iat"] = json!(iat);
+    let ok = verifier()
+        .verify("es", &es_proof(&c), &ProofContext::anonymous(), at(NOW))
+        .unwrap();
+    assert_eq!(ok.issued_at(), at(NOW));
 }
 
 #[test]
@@ -706,6 +712,24 @@ fn p7_iat_and_nonce_time() {
         .verify_attestation("opt", &attestation(&ca, &claims), at(NOW))
         .unwrap_err();
     assert_eq!(reason(e), "key_attestation_iat");
+}
+
+#[test]
+fn p7_fractional_times_are_rounded_down() {
+    let ca = ca();
+    let v = ka_verifier(&ca);
+    let k = es_key();
+    #[expect(clippy::cast_precision_loss, reason = "a Unix time is small")]
+    let half = |secs: i64| secs as f64 + 0.5;
+    let mut claims = att_claims(&[&k]);
+    claims["iat"] = json!(half(NOW));
+    claims["exp"] = json!(half(NOW + 3600));
+    let ok = v
+        .verify_attestation("opt", &attestation(&ca, &claims), at(NOW))
+        .unwrap();
+    let ka = ok.key_attestation().unwrap();
+    assert_eq!(ka.issued_at(), at(NOW));
+    assert_eq!(ka.expires_at(), Some(at(NOW + 3600)));
 }
 
 #[test]

@@ -10,6 +10,7 @@ use komainu_domain::{
     RegistrationMetadata, Secret, SecurityProfile, TokenEndpointAuthMethod, TokenHash,
 };
 use serde_json::{Map, Value};
+use time::OffsetDateTime;
 
 pub use error::{RegistrationError, RegistrationErrorCode};
 use software_statement::Rejection;
@@ -130,6 +131,44 @@ impl RegistrationService {
         }
     }
 
+    /// Opens the unit of work of a registration and checks the initial access token, if the mode
+    /// needs one. The returned token has this use counted but not saved.
+    async fn begin_registration(
+        &self,
+        ctx: &RequestContext,
+        initial_token: Option<&OpaqueToken>,
+        now: OffsetDateTime,
+    ) -> Result<(Box<dyn UnitOfWork>, Option<InitialAccessToken>), RegistrationError> {
+        let mut uow = self.deps.store.begin().await?;
+        if self.mode() != RegistrationMode::InitialAccessToken {
+            return Ok((uow, None));
+        }
+        let outcome = match initial_token {
+            None => Err("missing"),
+            Some(token) => {
+                match uow
+                    .initial_access_tokens()
+                    .find_by_hash_for_update(&token.hash())
+                    .await?
+                {
+                    None => Err("not_found"),
+                    Some(mut found) => found
+                        .consume(now)
+                        .map(|()| found)
+                        .map_err(|rejection| rejection.as_str()),
+                }
+            }
+        };
+        match outcome {
+            Ok(found) => Ok((uow, Some(found))),
+            Err(reason) => {
+                drop(uow);
+                self.audit_rejection(ctx, None, reason).await?;
+                Err(RegistrationError::InvalidToken)
+            }
+        }
+    }
+
     /// POST /register. `initial_token` is the Bearer token, if any.
     /// `client_configuration_base` is `{public_base_url}/register` (no trailing slash).
     pub async fn register(
@@ -141,48 +180,39 @@ impl RegistrationService {
     ) -> Result<ClientInformation, RegistrationError> {
         let deps = &self.deps;
         self.ensure_enabled()?;
-        let now = deps.clock.now();
-        let mut uow = deps.store.begin().await?;
+        let mut now = deps.clock.now();
+        let (mut uow, mut consumed) = self.begin_registration(ctx, initial_token, now).await?;
 
-        let mut consumed: Option<InitialAccessToken> = None;
-        if self.mode() == RegistrationMode::InitialAccessToken {
-            let outcome = match initial_token {
-                None => Err("missing"),
-                Some(token) => {
-                    match uow
-                        .initial_access_tokens()
-                        .find_by_hash_for_update(&token.hash())
-                        .await?
-                    {
-                        None => Err("not_found"),
-                        Some(mut found) => found
-                            .consume(now)
-                            .map(|()| found)
-                            .map_err(|rejection| rejection.as_str()),
-                    }
-                }
-            };
-            match outcome {
-                Ok(found) => consumed = Some(found),
-                Err(reason) => {
-                    drop(uow);
-                    self.audit_rejection(ctx, None, reason).await?;
-                    return Err(RegistrationError::InvalidToken);
-                }
-            }
+        let mut fetched = None;
+        if let Some((issuer, keys)) =
+            software_statement::remote_keys(uow.as_mut(), &request.members).await?
+        {
+            // No unit of work is open while the keys are fetched. The initial access token is
+            // checked again afterwards; its use is saved only once, with the client.
+            drop(uow);
+            fetched = Some(
+                software_statement::fetch_and_verify(deps, &request.members, issuer, keys).await,
+            );
+            now = deps.clock.now();
+            (uow, consumed) = self.begin_registration(ctx, initial_token, now).await?;
         }
 
-        let (members, statement) =
-            match software_statement::apply(deps, uow.as_mut(), &request.members, deps.clock.now())
-                .await
-            {
-                Ok(applied) => applied,
-                Err(software_statement::Error::Rejected(rejection)) => {
-                    drop(uow);
-                    return Err(self.reject_software_statement(ctx, None, rejection).await);
-                }
-                Err(software_statement::Error::Store(e)) => return Err(e.into()),
-            };
+        let (members, statement) = match software_statement::apply(
+            deps,
+            uow.as_mut(),
+            &request.members,
+            deps.clock.now(),
+            fetched.as_ref(),
+        )
+        .await
+        {
+            Ok(applied) => applied,
+            Err(software_statement::Error::Rejected(rejection)) => {
+                drop(uow);
+                return Err(self.reject_software_statement(ctx, None, rejection).await);
+            }
+            Err(software_statement::Error::Store(e)) => return Err(e.into()),
+        };
 
         let id = ClientId::try_new(
             crate::ids::new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()).to_string(),
@@ -268,6 +298,32 @@ impl RegistrationService {
         Ok((uow, client))
     }
 
+    /// [`Self::authenticate`], then the checks of an update request against the client.
+    async fn authenticate_update(
+        &self,
+        client_id: &str,
+        token: &OpaqueToken,
+        members: &Map<String, Value>,
+    ) -> Result<(Box<dyn UnitOfWork>, Client), RegistrationError> {
+        let (uow, client) = self.authenticate(client_id, token).await?;
+        let id = client.id().as_inner().as_str();
+        if members.get("client_id").and_then(Value::as_str) != Some(id) {
+            return Err(RegistrationError::metadata(
+                "client_id must be present and match the client",
+            ));
+        }
+        if let Some(secret) = members.get("client_secret") {
+            let matches = secret
+                .as_str()
+                .and_then(|s| OpaqueToken::try_new(Secret::new(s.to_owned())).ok())
+                .is_some_and(|presented| client.verify_secret(&presented));
+            if !matches {
+                return Err(RegistrationError::metadata("client_secret does not match"));
+            }
+        }
+        Ok((uow, client))
+    }
+
     /// GET /register/{client_id}. Returns the presented registration access token as is.
     pub async fn read(
         &self,
@@ -296,35 +352,37 @@ impl RegistrationService {
         client_configuration_base: &str,
     ) -> Result<ClientInformation, RegistrationError> {
         let deps = &self.deps;
-        let (mut uow, mut client) = self.authenticate(client_id, token).await?;
         let members = &request.members;
+        let (mut uow, mut client) = self.authenticate_update(client_id, token, members).await?;
+
+        let mut fetched = None;
+        if let Some((issuer, keys)) = software_statement::remote_keys(uow.as_mut(), members).await?
+        {
+            // No unit of work is open while the keys are fetched.
+            drop(uow);
+            fetched = Some(software_statement::fetch_and_verify(deps, members, issuer, keys).await);
+            (uow, client) = self.authenticate_update(client_id, token, members).await?;
+        }
         let id = client.id().clone();
 
-        if members.get("client_id").and_then(Value::as_str) != Some(id.as_inner().as_str()) {
-            return Err(RegistrationError::metadata(
-                "client_id must be present and match the client",
-            ));
-        }
-        if let Some(secret) = members.get("client_secret") {
-            let matches = secret
-                .as_str()
-                .and_then(|s| OpaqueToken::try_new(Secret::new(s.to_owned())).ok())
-                .is_some_and(|presented| client.verify_secret(&presented));
-            if !matches {
-                return Err(RegistrationError::metadata("client_secret does not match"));
+        let (members, statement) = match software_statement::apply(
+            deps,
+            uow.as_mut(),
+            members,
+            deps.clock.now(),
+            fetched.as_ref(),
+        )
+        .await
+        {
+            Ok(applied) => applied,
+            Err(software_statement::Error::Rejected(rejection)) => {
+                drop(uow);
+                return Err(self
+                    .reject_software_statement(ctx, Some(&id), rejection)
+                    .await);
             }
-        }
-        let (members, statement) =
-            match software_statement::apply(deps, uow.as_mut(), members, deps.clock.now()).await {
-                Ok(applied) => applied,
-                Err(software_statement::Error::Rejected(rejection)) => {
-                    drop(uow);
-                    return Err(self
-                        .reject_software_statement(ctx, Some(&id), rejection)
-                        .await);
-                }
-                Err(software_statement::Error::Store(e)) => return Err(e.into()),
-            };
+            Err(software_statement::Error::Store(e)) => return Err(e.into()),
+        };
 
         let (new, mut metadata) = validate::validate(deps, &members, &id)?;
         if statement_alg_refused(new.security_profile, statement.as_ref()) {

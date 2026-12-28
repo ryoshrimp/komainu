@@ -189,7 +189,7 @@ pub(super) fn external_subject(s: &str) -> ExternalSubject {
 pub(super) fn issuer_record(id: &str, clients: &[&str]) -> TrustedIssuerRecord {
     TrustedIssuerRecord {
         id: issuer_id(id),
-        jwks: jwks_document(),
+        keys: ClientKeys::Jwks(jwks_document()),
         allowed_clients: clients.iter().map(|c| cid(c)).collect(),
         software_statements_allowed: false,
         status: IssuerStatus::Active,

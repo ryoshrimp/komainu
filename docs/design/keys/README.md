@@ -453,6 +453,7 @@ mTLS のクライアント認証（`tls_client_auth`、`self_signed_tls_client_a
 - 決めたこと: 小数の NumericDate を `InvalidClaim` で拒む。
 - 理由: 解釈のぶれを避ける。外部との相互運用の見直しは #98 で扱う。
 - 出どころ: PR #16、#98
+- この判断は external-jwks で変えた（小数を切り捨てて受ける）: [設計書](../changes/external-jwks/README.md)
 
 ### 拡張の再送防止の記録はコアが行い、拡張は依頼だけをする
 
@@ -521,7 +522,7 @@ mTLS のクライアント認証（`tls_client_auth`、`self_signed_tls_client_a
 | 内容 | Issue |
 |------|-------|
 | 鍵暗号化鍵を、発行済みの JWT を無効にせずに交換できるようにする | #91 |
-| 外部の JWT と JWKS を受け入れるときの `komainu-jose` の扱いを見直す。含むもの: 小数の NumericDate を拒むこと（U2）、`kid` のない JWS が候補の鍵を順にすべて試し、候補数に上限がないこと（U3）、外部の JWKS に `kid` の規則を破る鍵が一つでもあると JWKS 全体が `InvalidKey("kid")` で失敗すること（U6） | #98 |
+| ~~外部の JWT と JWKS を受け入れるときの `komainu-jose` の扱いを見直す~~ 解決: 小数の NumericDate は切り捨てて受ける（U2）。`kid` のない JWS で試す鍵は 10 個までにする（U3）。JWKS の使えない鍵は読み飛ばす（U6）（[external-jwks](../changes/external-jwks/README.md)） | #98 |
 | 外部の KMS / HSM の `KeySealer` を用意するかを決める | #150 |
 | ~~`GrantHandler` と `ClientAuthMethod` をライブラリ利用者へ公開するかを決める~~ 解決: 狭い公開 trait で開いた（§4.11、§5） | #151 |
 | ~~JWE（暗号化）への対応~~ 解決: `komainu-jose::jwe` で対応した（[§4.21](#421-jwe-の暗号化と復号)） | #145 |

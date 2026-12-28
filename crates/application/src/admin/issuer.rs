@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    ClientId, ExternalSubject, IssuerId, IssuerStatus, JwksDocument, NewTrustedIssuer,
+    ClientId, ClientKeys, ExternalSubject, IssuerId, IssuerStatus, NewTrustedIssuer,
     SubjectMapping, TrustedIssuer, TrustedIssuerUpdate, UserId, Username,
 };
 use time::OffsetDateTime;
@@ -11,6 +11,7 @@ use time::OffsetDateTime;
 use super::{AdminError, AdminService};
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
 use crate::context::RequestContext;
+use crate::deps::Dependencies;
 use crate::port::{ListPage, UnitOfWork};
 use crate::support::{AuditEventExt, append_all, audit_event, issuer_events, truncate_chars};
 
@@ -18,7 +19,7 @@ use crate::support::{AuditEventExt, append_all, audit_event, issuer_events, trun
 #[derive(Debug, Clone)]
 pub struct RegisterIssuer {
     pub id: IssuerId,
-    pub jwks: JwksDocument,
+    pub keys: ClientKeys,
     pub allowed_clients: BTreeSet<ClientId>,
     /// Whether software statements signed by the issuer are accepted (RFC 7591 §2.3).
     pub software_statements_allowed: bool,
@@ -28,7 +29,7 @@ pub struct RegisterIssuer {
 #[derive(Debug, Clone)]
 pub struct IssuerView {
     pub id: IssuerId,
-    pub jwks: JwksDocument,
+    pub keys: ClientKeys,
     pub allowed_clients: BTreeSet<ClientId>,
     pub software_statements_allowed: bool,
     pub status: IssuerStatus,
@@ -40,7 +41,7 @@ impl IssuerView {
     fn of(issuer: &TrustedIssuer) -> Self {
         Self {
             id: issuer.id().clone(),
-            jwks: issuer.jwks().clone(),
+            keys: issuer.keys().clone(),
             allowed_clients: issuer.allowed_clients().clone(),
             software_statements_allowed: issuer.software_statements_allowed(),
             status: issuer.status(),
@@ -84,6 +85,15 @@ impl AdminService {
         Ok(())
     }
 
+    /// A `jwks` must hold usable keys. A `jwks_uri` needs a fetcher and is not fetched here.
+    fn check_issuer_keys(deps: &Dependencies, keys: &ClientKeys) -> Result<(), AdminError> {
+        super::checks::check_fetcher(deps, Some(keys))?;
+        match keys {
+            ClientKeys::Jwks(doc) => super::checks::check_jwks(doc),
+            ClientKeys::JwksUri(_) => Ok(()),
+        }
+    }
+
     pub async fn register_issuer(
         &self,
         ctx: &RequestContext,
@@ -93,13 +103,13 @@ impl AdminService {
         let mut issuer = TrustedIssuer::register(
             NewTrustedIssuer {
                 id: input.id,
-                jwks: input.jwks,
+                keys: input.keys,
                 allowed_clients: input.allowed_clients,
                 software_statements_allowed: input.software_statements_allowed,
             },
             deps.clock.now(),
         )?;
-        super::checks::check_jwks(issuer.jwks())?;
+        Self::check_issuer_keys(deps, issuer.keys())?;
         let mut uow = deps.store.begin().await?;
         Self::check_allowed_clients(uow.as_mut(), issuer.allowed_clients()).await?;
         uow.trusted_issuers().insert(&issuer).await?;
@@ -118,10 +128,10 @@ impl AdminService {
         let mut uow = deps.store.begin().await?;
         let mut issuer = Self::load_issuer(uow.as_mut(), id).await?;
         let allowed = update.allowed_clients.clone();
-        let doc = update.jwks.clone();
+        let keys = update.keys.clone();
         issuer.update(update, deps.clock.now())?;
-        if let Some(doc) = &doc {
-            super::checks::check_jwks(doc)?;
+        if let Some(keys) = &keys {
+            Self::check_issuer_keys(deps, keys)?;
         }
         if let Some(allowed) = &allowed {
             Self::check_allowed_clients(uow.as_mut(), allowed).await?;

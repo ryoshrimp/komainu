@@ -6,7 +6,7 @@ use komainu_domain::{Client, GrantType, Jkt};
 
 use super::access_jwt::SenderBinding;
 use super::extension::{ExtensionGrant, ExtensionGrantAdapter};
-use super::{Step, TokenError, TokenRequest, TokenService};
+use super::{ExternalAssertion, Step, TokenError, TokenRequest, TokenService};
 use crate::config::ApplicationConfig;
 use crate::context::RequestContext;
 use crate::port::{BoxFuture, UnitOfWork};
@@ -22,7 +22,8 @@ pub(crate) trait GrantHandler: Send + Sync {
     /// Called after client authentication and the `client.supports_grant` check. `binding` is what
     /// the tokens are bound to: the key of the verified DPoP proof, the client certificate, or
     /// nothing (decided by `TokenService::exchange`). `instance_key` is the
-    /// client instance key an extension client authentication proved, if any.
+    /// client instance key an extension client authentication proved, if any. `external` is
+    /// the jwt-bearer assertion verified ahead with fetched keys; the other grants ignore it.
     #[expect(
         clippy::too_many_arguments,
         reason = "one argument per input of a grant"
@@ -37,6 +38,7 @@ pub(crate) trait GrantHandler: Send + Sync {
         signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
+        external: Option<&'a ExternalAssertion>,
     ) -> BoxFuture<'a, Result<Step, TokenError>>;
 }
 
@@ -135,6 +137,7 @@ impl GrantHandler for AuthorizationCodeGrant {
         signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
+        _external: Option<&'a ExternalAssertion>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
         Box::pin(service.authorization_code(
             ctx,
@@ -165,6 +168,7 @@ impl GrantHandler for ClientCredentialsGrant {
         signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
+        _external: Option<&'a ExternalAssertion>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
         Box::pin(service.client_credentials(
             ctx,
@@ -195,6 +199,7 @@ impl GrantHandler for RefreshTokenGrant {
         signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
+        _external: Option<&'a ExternalAssertion>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
         Box::pin(service.refresh_token(ctx, uow, client, request, signers, binding, instance_key))
     }
@@ -217,8 +222,18 @@ impl GrantHandler for JwtBearerGrant {
         signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
+        external: Option<&'a ExternalAssertion>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
-        Box::pin(service.jwt_bearer(ctx, uow, client, request, signers, binding, instance_key))
+        Box::pin(service.jwt_bearer(
+            ctx,
+            uow,
+            client,
+            request,
+            signers,
+            binding,
+            instance_key,
+            external,
+        ))
     }
 }
 
@@ -240,6 +255,7 @@ impl GrantHandler for PreAuthorizedCodeGrant {
         signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
+        _external: Option<&'a ExternalAssertion>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
         Box::pin(service.pre_authorized_code(
             ctx,
@@ -270,6 +286,7 @@ impl GrantHandler for DeviceCodeGrant {
         signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
+        _external: Option<&'a ExternalAssertion>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
         Box::pin(service.device_code(ctx, uow, client, request, signers, binding, instance_key))
     }

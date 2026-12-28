@@ -747,7 +747,9 @@ fn trusted_issuer_urls_are_not_allowed() {
     let issuer = TrustedIssuer::register(
         NewTrustedIssuer {
             id: IssuerId::try_new("https://idp.example.com/tenant".to_owned()).unwrap(),
-            jwks: komainu_domain::JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
+            keys: komainu_domain::ClientKeys::Jwks(
+                komainu_domain::JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
+            ),
             allowed_clients: [id("some-client")].into(),
             software_statements_allowed: false,
         },

@@ -68,7 +68,7 @@ async fn setup(h: &Harness) -> (String, SigningKey) {
             &ctx(),
             RegisterIssuer {
                 id: issuer.clone(),
-                jwks: JwksDocument::try_new(doc).unwrap(),
+                keys: komainu_domain::ClientKeys::Jwks(JwksDocument::try_new(doc).unwrap()),
                 allowed_clients: [c.id.clone()].into(),
                 software_statements_allowed: false,
             },

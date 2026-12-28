@@ -237,7 +237,9 @@ fn bearer_setup(config: ApplicationConfig, fapi: bool) -> Bearer {
         &ctx(),
         RegisterIssuer {
             id: IssuerId::try_new(IDP.to_owned()).unwrap(),
-            jwks: komainu_domain::JwksDocument::try_new(jwks_json(&[&idp_key])).unwrap(),
+            keys: komainu_domain::ClientKeys::Jwks(
+                komainu_domain::JwksDocument::try_new(jwks_json(&[&idp_key])).unwrap(),
+            ),
             allowed_clients: [client.clone()].into(),
             software_statements_allowed: false,
         },

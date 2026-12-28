@@ -33,9 +33,42 @@ a breaking change bumps the minor version.
   See [Getting started](docs/getting-started.md#device-authorization-grant-optional) and the
   checklists for [RFC 8628](docs/security/rfc8628.md) and [RFC 10027](docs/security/rfc10027.md).
 - The PostgreSQL schema needs migration 0035 (run `komainu migrate`).
+- `komainu_jose::jwt::numeric_date`, which reads a `NumericDate`, `jws::MAX_CANDIDATE_KEYS` (10)
+  and `JoseError::TooManyKeys` (#98).
+- A trusted issuer can be registered with a `jwks_uri` instead of an inline JWK Set (#51).
+  `komainu issuer create` and `update` take `--jwks-uri URL`, which excludes `--jwks-file`. The
+  URL is not fetched at registration.
+  - The jwt-bearer grant and software statements (`POST /register` and
+    `PUT /register/{client_id}`) verify with the fetched keys. The fetch and the cache are those of
+    a client's `jwks_uri`: the keys are kept for at most an hour, and an unknown `kid` fetches them
+    again at most once a minute. No database transaction is open during the fetch. With
+    `registration.mode = "open"`, a registration request without authentication can cause one.
+  - New audit reasons: `key_fetch_failed` and `issuer_changed` on `assertion.rejected`,
+    `client_changed` on `client_authentication.failed` for a jwt-bearer request, and
+    `software_statement_key_fetch_failed` on `client_registration.rejected`. The existing reason
+    `invalid_jwks` is also recorded when the fetched body cannot be used.
+  - The PostgreSQL schema needs migration 0037 (run `komainu migrate`).
 
 ### Changed
 
+- Breaking: a trusted issuer holds `keys: ClientKeys` instead of `jwks: JwksDocument` (#51). This
+  changes `NewTrustedIssuer`, `TrustedIssuerRecord`, `TrustedIssuerUpdate`, `RegisterIssuer` and
+  `IssuerView`, and `TrustedIssuer::jwks` is now `TrustedIssuer::keys`. A custom store must keep
+  either of the two.
+- The `keys` line of the text output of `komainu issuer create`, `show` and `update` is now
+  `keys: jwks (N keys)` or `keys: jwks_uri <URL>` instead of `keys: N`. The JSON output has
+  `jwks_uri` instead of `jwks` for an issuer with a URL (#51).
+- A fractional `NumericDate` (`exp`, `nbf`, `iat`) in a JWT from outside is accepted and rounded
+  down to a whole second: assertions, request objects, JWT access tokens, signed introspection
+  responses, DPoP proofs, software statements, credential proofs and key attestations (#98). The
+  JSON introspection response still needs an integer `exp`. A software statement whose `exp`,
+  `iat` or `nbf` is out of the range that can be represented is now refused with
+  `invalid_software_statement` (#98).
+- `jws::verify` refuses a token without a `kid` when more than 10 keys have its algorithm, without
+  trying a signature. The audit reason of an assertion is `too_many_keys` (#98).
+- `JwkSet::from_json` skips a key that it cannot use, such as one with a `kid` that breaks the
+  rules or a broken value, instead of refusing the whole set. A signing key with private key
+  parameters and two usable keys with the same `kid` still refuse the set (#98).
 - Breaking (new method): `UnitOfWork::user_claims`. A custom store must implement
   `UserClaimsRepository`; the conformance suite of `komainu-testkit` has the new case
   `user_claims_roundtrip`.

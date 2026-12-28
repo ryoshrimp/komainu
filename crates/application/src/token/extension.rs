@@ -19,7 +19,9 @@ use time::OffsetDateTime;
 use super::access_jwt::{IssueAt, SenderBinding};
 use super::auth::AuthenticatedClient;
 use super::grant::GrantHandler;
-use super::{Endpoint, Step, TokenError, TokenRequest, TokenService, enrich_details};
+use super::{
+    Endpoint, ExternalAssertion, Step, TokenError, TokenRequest, TokenService, enrich_details,
+};
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
 use crate::authorization_details::validate_new;
 use crate::capabilities::RESERVED_METADATA_MEMBERS;
@@ -505,6 +507,7 @@ impl GrantHandler for ExtensionGrantAdapter {
         signers: &'a PreparedSigners,
         binding: SenderBinding<'a>,
         instance_key: Option<&'a Jkt>,
+        _external: Option<&'a ExternalAssertion>,
     ) -> BoxFuture<'a, Result<Step, TokenError>> {
         Box::pin(service.extension_grant(
             ctx,
