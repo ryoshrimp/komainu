@@ -1005,6 +1005,22 @@ mod software_statement {
     }
 
     #[test]
+    fn fractional_times_are_rounded_down() {
+        let env = setup();
+        let t = now(&env);
+        #[expect(clippy::cast_precision_loss, reason = "a Unix time is small")]
+        let half = |secs: i64| secs as f64 + 0.5;
+        let ok =
+            |claims: Value| register(&env.service, with_statement(&sign_with(&env.key, claims)));
+        ok(json!({ "nbf": half(t + 60), "iat": half(t + 60), "exp": half(t + 1) })).unwrap();
+        // `exp` is rounded down to now.
+        assert_eq!(
+            code_of(ok(json!({ "exp": half(t) })).unwrap_err()),
+            RegistrationErrorCode::InvalidSoftwareStatement
+        );
+    }
+
+    #[test]
     fn the_largest_statement_within_16_kib_is_accepted() {
         let env = setup();
         let build = |pad: usize| sign_with(&env.key, json!({ "x": "a".repeat(pad) }));

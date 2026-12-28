@@ -43,6 +43,8 @@ pub(crate) enum AssertionError {
     MissingJti,
     /// The `alg` header is not the one a `fapi2` client may use.
     AlgorithmNotAllowed,
+    /// No `kid`, and too many keys to try.
+    TooManyKeys,
 }
 
 impl AssertionError {
@@ -61,6 +63,7 @@ impl AssertionError {
             Self::SubjectMismatch => "subject_mismatch",
             Self::MissingJti => "missing_jti",
             Self::AlgorithmNotAllowed => "algorithm_not_allowed",
+            Self::TooManyKeys => "too_many_keys",
         }
     }
 }
@@ -69,6 +72,7 @@ impl From<JoseError> for AssertionError {
     fn from(error: JoseError) -> Self {
         match error {
             JoseError::KeyNotFound => Self::KeyNotFound,
+            JoseError::TooManyKeys => Self::TooManyKeys,
             JoseError::InvalidSignature
             | JoseError::AlgorithmMismatch
             | JoseError::UnsupportedAlgorithm => Self::Signature,
@@ -377,6 +381,10 @@ mod tests {
         assert_eq!(
             AssertionError::from(JoseError::InvalidTyp).reason(),
             "malformed"
+        );
+        assert_eq!(
+            AssertionError::from(JoseError::TooManyKeys).reason(),
+            "too_many_keys"
         );
         assert_eq!(
             AssertionError::from(JoseError::MissingClaim("exp")).reason(),

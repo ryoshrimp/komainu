@@ -16,6 +16,9 @@ use crate::x5c::CertificateChain;
 /// The default limit on the length of a token, in bytes.
 pub const DEFAULT_MAX_TOKEN_LEN: usize = 8192;
 
+/// The most keys that [`verify`] tries for a token without a `kid`.
+pub const MAX_CANDIDATE_KEYS: usize = 10;
+
 /// Options for [`sign`].
 #[derive(Debug, Clone, Default)]
 pub struct SignOptions {
@@ -305,7 +308,9 @@ pub fn peek_header(token: &str, max_token_len: usize) -> Result<Header, JoseErro
 /// Verifies a JWS Compact string against `keys`.
 ///
 /// With a `kid` header, the first key with that kid is used. Without one, every key with the
-/// same algorithm is tried in order.
+/// same algorithm is tried in order. If there is no such key it is
+/// [`JoseError::KeyNotFound`]; if there are more than [`MAX_CANDIDATE_KEYS`], no signature is
+/// tried and it is [`JoseError::TooManyKeys`].
 pub fn verify(
     token: &str,
     keys: &[VerifyingKey],
@@ -342,14 +347,13 @@ pub fn verify(
             key.verify_message(signing_input.as_bytes(), &signature)?;
         }
         None => {
-            let mut candidates = keys
-                .iter()
-                .filter(|k| k.algorithm() == header.algorithm())
-                .peekable();
-            if candidates.peek().is_none() {
-                return Err(JoseError::KeyNotFound);
+            let candidates = || keys.iter().filter(|k| k.algorithm() == header.algorithm());
+            match candidates().count() {
+                0 => return Err(JoseError::KeyNotFound),
+                n if n > MAX_CANDIDATE_KEYS => return Err(JoseError::TooManyKeys),
+                _ => {}
             }
-            if !candidates.any(|k| {
+            if !candidates().any(|k| {
                 k.verify_message(signing_input.as_bytes(), &signature)
                     .is_ok()
             }) {
@@ -879,6 +883,31 @@ mod tests {
         // Keys with kids are candidates too.
         let with_kid = [a.verifying_key().with_kid(kid("x"))];
         assert!(verify(&token, &with_kid, &opts()).is_ok());
+    }
+
+    #[test]
+    fn keyless_tokens_try_at_most_ten_candidates() {
+        let signer = es();
+        let token = sign(b"", &signer, &SignOptions::new()).unwrap();
+        // The signer comes last, so every candidate before it is tried.
+        let mut keys = vec![es_b().verifying_key(); MAX_CANDIDATE_KEYS - 1];
+        keys.push(signer.verifying_key());
+        // Keys of another algorithm are not candidates.
+        keys.push(rsa().verifying_key());
+        assert!(verify(&token, &keys, &opts()).is_ok());
+
+        // Too many, even though the first key would verify.
+        keys.insert(0, signer.verifying_key());
+        assert_eq!(
+            verify(&token, &keys, &opts()).unwrap_err(),
+            JoseError::TooManyKeys
+        );
+
+        // A kid selects one key, however many there are.
+        let signer = signer.with_kid(kid("k"));
+        let token = sign(b"", &signer, &SignOptions::new()).unwrap();
+        keys.push(signer.verifying_key());
+        assert!(verify(&token, &keys, &opts()).is_ok());
     }
 
     #[test]

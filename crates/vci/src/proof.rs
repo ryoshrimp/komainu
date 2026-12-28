@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use komainu_jose::jws::{self, DEFAULT_MAX_TOKEN_LEN, VerifyOptions};
+use komainu_jose::jwt::numeric_date;
 use komainu_jose::x509::TrustAnchors;
 use komainu_jose::{Algorithm, JoseError, Kid, VerifyingKey};
 use serde::{Deserialize, Deserializer};
@@ -310,12 +311,12 @@ impl ProofVerifier {
             Some(Value::String(aud)) if *aud == self.credential_issuer => {}
             _ => return Err(invalid("aud")),
         }
-        let iat = claims
+        let issued_at = claims
             .iat
             .as_ref()
-            .and_then(Value::as_i64)
+            .and_then(numeric_date)
             .ok_or_else(|| invalid("iat"))?;
-        let issued_at = OffsetDateTime::from_unix_timestamp(iat).map_err(|_| invalid("iat"))?;
+        let iat = issued_at.unix_timestamp();
         let issuer = match claims.iss {
             None => None,
             Some(Value::String(iss)) => Some(iss),

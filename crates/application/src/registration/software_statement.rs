@@ -3,7 +3,7 @@
 use komainu_domain::IssuerId;
 use komainu_jose::JwkSet;
 use komainu_jose::jws::{self, VerifyOptions};
-use komainu_jose::jwt;
+use komainu_jose::jwt::{self, numeric_date};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
@@ -186,7 +186,9 @@ async fn verify(
     let time = |name: &str| -> Result<Option<i64>, Rejection> {
         match claims.get(name) {
             None => Ok(None),
-            Some(v) => v.as_i64().map(Some).ok_or(invalid),
+            Some(v) => numeric_date(v)
+                .map(|at| Some(at.unix_timestamp()))
+                .ok_or(invalid),
         }
     };
     if time("exp")?.is_some_and(|exp| now_s >= exp)

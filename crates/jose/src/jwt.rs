@@ -225,18 +225,34 @@ fn string_claim(
     }
 }
 
+/// A NumericDate (RFC 7519 §2) as a time, rounded down to a whole second.
+/// None if `value` is not a JSON number or is out of the range of `OffsetDateTime`.
+pub fn numeric_date(value: &Value) -> Option<OffsetDateTime> {
+    let seconds = match value.as_i64() {
+        Some(seconds) => seconds,
+        None => {
+            let seconds = value.as_f64()?.floor();
+            if !seconds.is_finite() || seconds.abs() > 1e12 {
+                return None;
+            }
+            #[expect(clippy::cast_possible_truncation, reason = "bounded just above")]
+            {
+                seconds as i64
+            }
+        }
+    };
+    OffsetDateTime::from_unix_timestamp(seconds).ok()
+}
+
 fn time_claim(
     map: &mut Map<String, Value>,
     name: &'static str,
 ) -> Result<Option<OffsetDateTime>, JoseError> {
     match map.remove(name) {
         None => Ok(None),
-        Some(Value::Number(n)) => n
-            .as_i64()
-            .and_then(|s| OffsetDateTime::from_unix_timestamp(s).ok())
+        Some(value) => numeric_date(&value)
             .map(Some)
             .ok_or(JoseError::InvalidClaim(name)),
-        Some(_) => Err(JoseError::InvalidClaim(name)),
     }
 }
 
@@ -621,9 +637,7 @@ mod tests {
             (r#""sub":1"#, "sub"),
             (r#""jti":[]"#, "jti"),
             (r#""nbf":"1""#, "nbf"),
-            (r#""nbf":1.5"#, "nbf"),
-            (r#""nbf":1e3"#, "nbf"),
-            (r#""nbf":1.0"#, "nbf"),
+            (r#""nbf":1e300"#, "nbf"),
             (r#""nbf":null"#, "nbf"),
             (r#""iat":true"#, "iat"),
             (r#""iat":9223372036854775807"#, "iat"),
@@ -642,7 +656,7 @@ mod tests {
             (r#"{"iss":"i","aud":["a",1],"exp":1}"#, "aud"),
             (r#"{"iss":"i","aud":null,"exp":1}"#, "aud"),
             (r#"{"iss":"i","aud":"a","exp":"1"}"#, "exp"),
-            (r#"{"iss":"i","aud":"a","exp":1.5}"#, "exp"),
+            (r#"{"iss":"i","aud":"a","exp":1e13}"#, "exp"),
         ] {
             assert_eq!(
                 decode_now(&token(payload), T).unwrap_err(),
@@ -650,6 +664,43 @@ mod tests {
                 "{payload}"
             );
         }
+    }
+
+    #[test]
+    fn numeric_date_rounds_down_to_a_whole_second() {
+        for (value, secs) in [
+            (json!(1_300_819_380), 1_300_819_380),
+            (json!(1.5), 1),
+            (json!(1.0), 1),
+            (json!(1e3), 1000),
+            (json!(-0.5), -1),
+        ] {
+            assert_eq!(numeric_date(&value), Some(at(secs)), "{value}");
+        }
+        for value in [
+            json!(1e13),
+            json!(-1e13),
+            json!(1e300),
+            json!(i64::MAX),
+            json!(u64::MAX),
+            json!("1"),
+            json!(true),
+            json!(null),
+        ] {
+            assert_eq!(numeric_date(&value), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn fractional_times_are_accepted() {
+        let t = token(&format!(
+            r#"{{"iss":"https://as.example","aud":"api","exp":{T}.5,"nbf":1.0,"iat":1e3}}"#
+        ));
+        let registered = decode_now(&t, T).unwrap().claims.registered;
+        assert_eq!(registered.exp, Some(at(T)));
+        assert_eq!(registered.nbf, Some(at(1)));
+        assert_eq!(registered.iat, Some(at(1000)));
+        assert_eq!(peek_unverified(&t, 4096).unwrap().exp, Some(at(T)));
     }
 
     #[test]

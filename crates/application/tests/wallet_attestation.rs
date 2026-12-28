@@ -551,6 +551,20 @@ fn the_pop_claims_and_signature_are_checked() {
 }
 
 #[test]
+fn fractional_times_are_accepted() {
+    let s = s_normal();
+    #[expect(clippy::cast_precision_loss, reason = "a Unix time is small")]
+    let half = |secs: i64| secs as f64 + 0.5;
+    let attestation = s.attestation_with(Setup::jwk_of(&s.instance), |c| {
+        c["iat"] = json!(half(s.now));
+        c["nbf"] = json!(half(s.now));
+        c["exp"] = json!(half(s.now + 3600));
+    });
+    let pop = s.pop(|c| c["iat"] = json!(half(s.now)));
+    assert!(exchange(&s.fx, present(&attestation, Some(&pop)), cc()).is_ok());
+}
+
+#[test]
 fn a_replayed_pop_is_invalid() {
     let s = s_normal();
     let att = s.attestation();

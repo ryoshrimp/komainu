@@ -6,6 +6,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use komainu_jose::jws::{self, VerifyOptions};
+use komainu_jose::jwt::numeric_date;
 use komainu_jose::x509::{CertificateProfile, TrustAnchors, validate_chain};
 use komainu_jose::{Algorithm, CertificateChain, JoseError, VerifyingKey};
 use serde_json::{Map, Value};
@@ -217,26 +218,25 @@ pub(crate) fn verify_key_attestation(
         serde_json::from_slice(&verified.payload).map_err(|_| claims_err.clone())?;
     // 7
     let leeway = i64::try_from(v.leeway.as_secs()).unwrap_or(i64::MAX);
-    let iat = claims
+    let issued_at = claims
         .get("iat")
-        .and_then(Value::as_i64)
+        .and_then(numeric_date)
         .ok_or(invalid("key_attestation_iat"))?;
+    let iat = issued_at.unix_timestamp();
     if iat > v.now.unix_timestamp().saturating_add(leeway) {
         return Err(invalid("key_attestation_iat"));
     }
-    let issued_at =
-        OffsetDateTime::from_unix_timestamp(iat).map_err(|_| invalid("key_attestation_iat"))?;
     // 8
     let exp_err = invalid("key_attestation_exp");
     let expires_at = match claims.get("exp") {
         None if v.usage == Use::JwtProof => return Err(exp_err),
         None => None,
         Some(exp) => {
-            let exp = exp.as_i64().ok_or(exp_err.clone())?;
-            if v.now.unix_timestamp() >= exp {
+            let exp = numeric_date(exp).ok_or(exp_err.clone())?;
+            if v.now.unix_timestamp() >= exp.unix_timestamp() {
                 return Err(exp_err);
             }
-            Some(OffsetDateTime::from_unix_timestamp(exp).map_err(|_| exp_err)?)
+            Some(exp)
         }
     };
     // 9

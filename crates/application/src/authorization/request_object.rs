@@ -140,7 +140,7 @@ pub(crate) fn verify(
     let decoded =
         jwt::decode::<Map<String, Value>>(token, keys, &validation, now).map_err(|e| match e {
             JoseError::KeyNotFound => RequestObjectError::KeyNotFound,
-            JoseError::InvalidSignature | JoseError::AlgorithmMismatch => {
+            JoseError::InvalidSignature | JoseError::AlgorithmMismatch | JoseError::TooManyKeys => {
                 RequestObjectError::Signature
             }
             JoseError::InvalidIssuer | JoseError::MissingClaim("iss") => RequestObjectError::Issuer,
@@ -498,6 +498,17 @@ mod tests {
         assert_eq!(
             verify(&token, false, &[], CLIENT, ISSUER, at(NOW)).unwrap_err(),
             RequestObjectError::KeyNotFound
+        );
+    }
+
+    #[test]
+    fn too_many_keys_for_a_token_without_a_kid_is_a_signature_failure() {
+        let key = SigningKey::generate_es256().unwrap();
+        let token = sign(&spec(), &key);
+        let keys = vec![key.verifying_key(); komainu_jose::jws::MAX_CANDIDATE_KEYS + 1];
+        assert_eq!(
+            verify(&token, false, &keys, CLIENT, ISSUER, at(NOW)).unwrap_err(),
+            RequestObjectError::Signature
         );
     }
 

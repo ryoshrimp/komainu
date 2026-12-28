@@ -33,9 +33,22 @@ a breaking change bumps the minor version.
   See [Getting started](docs/getting-started.md#device-authorization-grant-optional) and the
   checklists for [RFC 8628](docs/security/rfc8628.md) and [RFC 10027](docs/security/rfc10027.md).
 - The PostgreSQL schema needs migration 0035 (run `komainu migrate`).
+- `komainu_jose::jwt::numeric_date`, which reads a `NumericDate`, `jws::MAX_CANDIDATE_KEYS` (10)
+  and `JoseError::TooManyKeys` (#98).
 
 ### Changed
 
+- A fractional `NumericDate` (`exp`, `nbf`, `iat`) in a JWT from outside is accepted and rounded
+  down to a whole second: assertions, request objects, JWT access tokens, signed introspection
+  responses, DPoP proofs, software statements, credential proofs and key attestations (#98). The
+  JSON introspection response still needs an integer `exp`. A software statement whose `exp`,
+  `iat` or `nbf` is out of the range that can be represented is now refused with
+  `invalid_software_statement` (#98).
+- `jws::verify` refuses a token without a `kid` when more than 10 keys have its algorithm, without
+  trying a signature. The audit reason of an assertion is `too_many_keys` (#98).
+- `JwkSet::from_json` skips a key that it cannot use, such as one with a `kid` that breaks the
+  rules or a broken value, instead of refusing the whole set. A signing key with private key
+  parameters and two usable keys with the same `kid` still refuse the set (#98).
 - Breaking (new method): `UnitOfWork::user_claims`. A custom store must implement
   `UserClaimsRepository`; the conformance suite of `komainu-testkit` has the new case
   `user_claims_roundtrip`.

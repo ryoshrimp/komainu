@@ -12,6 +12,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use komainu_jose::jws::{self, VerifyOptions};
+use komainu_jose::jwt::numeric_date;
 use komainu_jose::x509::{CertificateProfile, TrustAnchors, validate_chain};
 use komainu_jose::{Algorithm, CertificateChain, VerifyingKey};
 use serde_json::{Map, Value};
@@ -220,12 +221,7 @@ fn read_x5c(token: &str) -> Option<CertificateChain> {
 
 /// A timestamp claim, as a time. `None` when missing, not a number or out of range.
 fn time_claim(claims: &Map<String, Value>, name: &str) -> Option<OffsetDateTime> {
-    let seconds = claims.get(name)?.as_f64()?.floor();
-    if !seconds.is_finite() || seconds.abs() > 1e12 {
-        return None;
-    }
-    #[expect(clippy::cast_possible_truncation, reason = "bounded just above")]
-    OffsetDateTime::from_unix_timestamp(seconds as i64).ok()
+    claims.get(name).and_then(numeric_date)
 }
 
 /// Carries the `kid` of the token header over to `key`, if there is one.

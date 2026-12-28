@@ -28,6 +28,10 @@ pub enum JoseError {
     /// No key could be selected for the token.
     #[error("no matching key")]
     KeyNotFound,
+    /// The token has no `kid`, and more than
+    /// [`MAX_CANDIDATE_KEYS`](crate::jws::MAX_CANDIDATE_KEYS) keys have its algorithm.
+    #[error("too many candidate keys")]
+    TooManyKeys,
     /// The `alg` of the header differs from the algorithm of the selected key.
     #[error("algorithm does not match the key")]
     AlgorithmMismatch,
@@ -128,6 +132,10 @@ mod tests {
         assert_eq!(
             JoseError::Encoding("pem").to_string(),
             "encoding failed: pem"
+        );
+        assert_eq!(
+            JoseError::TooManyKeys.to_string(),
+            "too many candidate keys"
         );
         assert_eq!(JoseError::DecryptionFailed.to_string(), "decryption failed");
         assert_eq!(

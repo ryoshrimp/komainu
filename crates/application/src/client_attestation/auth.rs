@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use komainu_domain::Jkt;
 use komainu_jose::jws::{self, VerifyOptions};
+use komainu_jose::jwt::numeric_date;
 use komainu_jose::x509::{CertificateProfile, validate_chain};
 use komainu_jose::{Algorithm, VerifyingKey};
 use serde_json::{Map, Value, json};
@@ -117,18 +118,9 @@ pub(super) fn with_header_kid(
     }
 }
 
-fn number(claims: &Map<String, Value>, name: &str) -> Option<f64> {
-    claims.get(name)?.as_f64()
-}
-
 /// A timestamp claim, as a time. `None` when missing, not a number or out of range.
 pub(super) fn time_claim(claims: &Map<String, Value>, name: &str) -> Option<OffsetDateTime> {
-    let seconds = number(claims, name)?.floor();
-    if !seconds.is_finite() || seconds.abs() > 1e12 {
-        return None;
-    }
-    #[expect(clippy::cast_possible_truncation, reason = "bounded just above")]
-    OffsetDateTime::from_unix_timestamp(seconds as i64).ok()
+    claims.get(name).and_then(numeric_date)
 }
 
 /// What `verify` takes from a valid attestation.
