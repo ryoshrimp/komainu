@@ -607,3 +607,31 @@ fn audit_never_records_a_code() {
         assert!(!audit.contains(&secret), "{secret}");
     }
 }
+
+#[test]
+fn private_key_jwt_accepts_the_device_authorization_endpoint_as_aud() {
+    let fx = Fixture::with_env(TestEnv::new(device_config()));
+    let key = key_with_kid("k1");
+    let mut input = private_key_jwt(jwks_keys(&[&key]));
+    input.grant_types = [GrantType::DeviceCode].into();
+    input.redirect_uris = Vec::new();
+    let client = block_on(fx.admin.register_client(&ctx(), input))
+        .unwrap()
+        .client
+        .id;
+    let service = DeviceAuthorizationService::new(fx.authz.clone(), fx.token.clone());
+    for (jti, path, ok) in [
+        ("j1", "device_authorization", true),
+        ("j2", "revoke", false),
+    ] {
+        let id = client.as_inner();
+        let aud = format!("{ISSUER}/{path}");
+        let assertion = assertion_with(&fx, &key, id, id, jti, &aud, 60);
+        let result = block_on(service.authorize(
+            &ctx(),
+            assertion_auth(Some(&client), assertion),
+            DeviceAuthorizationRequest::default(),
+        ));
+        assert_eq!(result.is_ok(), ok, "{aud}: {result:?}");
+    }
+}

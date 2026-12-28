@@ -351,6 +351,12 @@ impl DeviceAuthorizationService {
         URL_SAFE_NO_PAD.encode(digest)
     }
 
+    /// A new random value for the CSRF cookie of the login form, which is shown before there is
+    /// a session to derive one from: 32 random bytes in base64url.
+    pub fn new_login_csrf_token(&self) -> OpaqueToken {
+        new_opaque_token(self.token.deps.random.as_ref())
+    }
+
     /// Whether `session` is a valid login session of an active user.
     pub async fn is_signed_in(&self, session: Option<&OpaqueToken>) -> Result<bool, StoreError> {
         let deps = &self.authorization.deps;

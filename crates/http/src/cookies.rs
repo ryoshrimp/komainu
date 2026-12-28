@@ -4,6 +4,9 @@ use komainu_domain::{OpaqueToken, Secret};
 
 pub(crate) const SESSION_COOKIE: &str = "komainu_session";
 pub(crate) const CSRF_COOKIE: &str = "komainu_csrf";
+/// The CSRF cookie of the login form of `/device`. Separate from [`CSRF_COOKIE`], so that it
+/// does not replace the one of an `/authorize` flow in another tab.
+pub(crate) const DEVICE_CSRF_COOKIE: &str = "komainu_device_csrf";
 
 /// The value of the first cookie called `name`.
 fn read<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

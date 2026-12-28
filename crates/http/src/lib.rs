@@ -13,6 +13,7 @@ mod consent;
 mod cookies;
 mod cors;
 mod csp;
+mod device;
 mod dpop;
 mod form;
 mod introspect;
@@ -44,9 +45,10 @@ pub use metadata::{
 };
 pub use proxy::{ClientIpHeader, TrustedProxies, TrustedProxiesError};
 pub use screens::{
-    ConsentScreen, DefaultScreens, ErrorKind, ErrorRedirectScreen, ErrorScreen, FormTarget,
-    LoggedOutScreen, LoginErrorKind, LoginScreen, RenderError, ScreenRenderer, ScreenRequest,
-    form_fields,
+    ConsentScreen, DefaultScreens, DeviceCodeErrorKind, DeviceCodeScreen, DeviceConfirmScreen,
+    DeviceDoneScreen, DeviceFormTarget, DeviceLoginScreen, ErrorKind, ErrorRedirectScreen,
+    ErrorScreen, FormTarget, LoggedOutScreen, LoginErrorKind, LoginScreen, RenderError,
+    ScreenRenderer, ScreenRequest, form_fields,
 };
 pub use state::{AppState, AppStateError, HttpConfig, HttpConfigError};
 pub use url::Url;
@@ -62,7 +64,7 @@ pub fn router(state: AppState) -> Router {
     let client_certificate_config = config.clone();
     // The form endpoints share the small body limit. Registration takes JSON of up to 64 KiB
     // and reads its own body, so that it can answer 413 with the RFC 7591 error body.
-    let forms = Router::new()
+    let mut forms = Router::new()
         .route(
             "/authorize",
             get(authorize::authorize_get).post(authorize::authorize_post),
@@ -80,8 +82,19 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/.well-known/oauth-authorization-server",
             get(metadata::serve),
-        )
-        .layer(RequestBodyLimitLayer::new(max_body_bytes));
+        );
+    // The Device Authorization Grant is off by default; then these routes do not exist.
+    if state.device.is_enabled() {
+        forms = forms
+            .route("/device_authorization", post(device::device_authorization))
+            .route(
+                "/device",
+                get(device::device_get).post(device::device_verify),
+            )
+            .route("/device/login", post(device::device_login))
+            .route("/device/decision", post(device::device_decision));
+    }
+    let forms = forms.layer(RequestBodyLimitLayer::new(max_body_bytes));
     let registration = Router::new()
         .route("/register", post(registration::register))
         .route(

@@ -74,6 +74,15 @@ impl Form {
             .then(|| Form(form_urlencoded::parse(body).into_owned().collect()))
     }
 
+    /// The parameters of a query string.
+    pub(crate) fn from_query(query: &str) -> Form {
+        Form(
+            form_urlencoded::parse(query.as_bytes())
+                .into_owned()
+                .collect(),
+        )
+    }
+
     /// The value of `name`. Absent and repeated fields both give `None`.
     pub(crate) fn get(&self, name: &str) -> Option<&str> {
         let mut values = self.0.iter().filter(|(key, _)| key == name);
@@ -88,6 +97,11 @@ pub(crate) fn parse_request_id(raw: &str) -> Option<AuthorizationRequestId> {
         .map(AuthorizationRequestId::new)
 }
 
+/// Compares two secrets in constant time (their lengths are not hidden).
+pub(crate) fn secrets_match(expected: &str, presented: &str) -> bool {
+    expected.as_bytes().ct_eq(presented.as_bytes()).into()
+}
+
 /// Checks that the form's `csrf_token` equals the `komainu_csrf` cookie (constant time) and
 /// returns it for the use case, which compares it with the stored hash.
 pub(crate) fn verified_csrf(
@@ -98,12 +112,7 @@ pub(crate) fn verified_csrf(
     let cookie = cookies::token(headers, CSRF_COOKIE).ok_or_else(mismatch)?;
     let presented =
         OpaqueToken::try_new(Secret::new(form_value.to_owned())).map_err(|_| mismatch())?;
-    let equal: bool = cookie
-        .expose()
-        .as_bytes()
-        .ct_eq(presented.expose().as_bytes())
-        .into();
-    if equal {
+    if secrets_match(cookie.expose(), presented.expose()) {
         Ok(presented)
     } else {
         Err(mismatch())

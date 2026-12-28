@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Authorize a device{% endblock %}
+{% block content %}
+<h1>{{ client_name }} wants to access your account from another device</h1>
+<p role="note"><strong>Continue only if you started this yourself, on a device that you have with you. If someone sent you this code or a link, choose Deny.</strong></p>
+<p><strong>{{ user_code }}</strong></p>
+<p>Check that your device shows this code.</p>
+<p>{{ requested }}</p>{% if different_network %}
+<p class="error" role="alert">The request came from a different network than the one you are using now. If the device is next to you and on the same network, choose Deny.</p>{% endif %}
+<p>This application is requesting permission to:</p>
+<ul>
+{% for scope in scopes %}
+<li><strong>{{ scope.name }}</strong>{% if !scope.description.is_empty() %}: {{ scope.description }}{% endif %}</li>
+{% endfor %}
+</ul>
+{% if !resources.is_empty() %}
+<h2>Resource servers</h2>
+<ul>
+{% for resource in resources %}
+<li>{{ resource }}</li>
+{% endfor %}
+</ul>
+{% endif %}{% if !authorization_details.is_empty() %}
+<h2>Requested details</h2>
+<ul>
+{% for detail in authorization_details %}
+<li>{% if let Some(description) = detail.description %}{{ description }}{% else %}{{ detail.detail_type }}{% endif %}
+<pre>{{ detail.json }}</pre></li>
+{% endfor %}
+</ul>
+{% endif %}<form method="post" action="{{ base_url }}/device/decision">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="user_code" value="{{ user_code }}">
+<button type="submit" name="decision" value="deny" style="min-width: 8rem">Deny</button>
+<button type="submit" name="decision" value="approve" style="min-width: 8rem">Allow</button>
+</form>
+{% endblock %}

@@ -5,7 +5,9 @@ use askama::Template;
 use axum::http::header::{ACCEPT_LANGUAGE, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use komainu_application::{AuthorizationDetailView, NonRedirectableError, ScopeView};
+use komainu_application::{
+    AuthorizationDetailView, DeviceNetwork, DevicePrompt, NonRedirectableError, ScopeView,
+};
 use komainu_domain::Origin;
 
 use crate::security_headers::FrameAncestors;
@@ -27,6 +29,8 @@ pub mod form_fields {
     pub const DECISION_APPROVE: &str = "approve";
     /// Value of [`DECISION`] to deny.
     pub const DECISION_DENY: &str = "deny";
+    /// Device screens: the code shown on the device.
+    pub const USER_CODE: &str = "user_code";
 }
 
 /// Renders the HTML documents of the browser-facing screens.
@@ -71,6 +75,42 @@ pub trait ScreenRenderer: Send + Sync + 'static {
     ///
     /// Returns a [`RenderError`] when the document cannot be produced.
     fn logged_out(&self, screen: &LoggedOutScreen<'_>) -> Result<String, RenderError>;
+    /// The login screen of `/device` (RFC 8628). The default calls [`DefaultScreens`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RenderError`] when the document cannot be produced.
+    fn device_login(&self, screen: &DeviceLoginScreen<'_>) -> Result<String, RenderError> {
+        DefaultScreens.device_login(screen)
+    }
+    /// The screen where the user enters the code shown on the device. The default calls
+    /// [`DefaultScreens`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RenderError`] when the document cannot be produced.
+    fn device_code(&self, screen: &DeviceCodeScreen<'_>) -> Result<String, RenderError> {
+        DefaultScreens.device_code(screen)
+    }
+    /// The screen where the user allows or denies the device. It must show the client, the
+    /// code, what is requested and the warnings; otherwise the user approves without knowing
+    /// what is granted, and to whom. Offer "deny" first and do not make "allow" stand out.
+    /// The default calls [`DefaultScreens`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RenderError`] when the document cannot be produced.
+    fn device_confirm(&self, screen: &DeviceConfirmScreen<'_>) -> Result<String, RenderError> {
+        DefaultScreens.device_confirm(screen)
+    }
+    /// The screen shown after the decision. The default calls [`DefaultScreens`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RenderError`] when the document cannot be produced.
+    fn device_done(&self, screen: &DeviceDoneScreen<'_>) -> Result<String, RenderError> {
+        DefaultScreens.device_done(screen)
+    }
 }
 
 /// Facts about the request that every screen receives.
@@ -197,6 +237,132 @@ pub struct LoggedOutScreen<'a> {
     pub request: ScreenRequest<'a>,
 }
 
+/// A form of the device screens. Method is always `post`.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy)]
+pub struct DeviceFormTarget<'a> {
+    /// Absolute URL for the `action` attribute.
+    pub action: &'a str,
+    /// Hidden field `csrf_token` (name: [`form_fields::CSRF_TOKEN`]).
+    pub csrf_token: &'a str,
+}
+
+/// Context of the login screen of `/device`.
+#[non_exhaustive]
+#[derive(Clone, Copy)]
+pub struct DeviceLoginScreen<'a> {
+    /// Request facts.
+    pub request: ScreenRequest<'a>,
+    /// The form; `action` is `{base_url}/device/login`.
+    pub form: DeviceFormTarget<'a>,
+    /// Username to pre-fill; empty on the first display.
+    pub username: &'a str,
+    /// Set when the previous attempt failed.
+    pub error: Option<LoginErrorKind>,
+    /// When `Some`, send it back in the hidden field `user_code`
+    /// ([`form_fields::USER_CODE`]).
+    pub user_code: Option<&'a str>,
+}
+
+/// Does not show `user_code`.
+impl std::fmt::Debug for DeviceLoginScreen<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceLoginScreen")
+            .field("request", &self.request)
+            .field("form", &self.form)
+            .field("username", &self.username)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Context of the screen where the user enters the code.
+#[non_exhaustive]
+#[derive(Clone, Copy)]
+pub struct DeviceCodeScreen<'a> {
+    /// Request facts.
+    pub request: ScreenRequest<'a>,
+    /// The form; `action` is `{base_url}/device`.
+    pub form: DeviceFormTarget<'a>,
+    /// Value to pre-fill; empty on the first display. It can be any text the user sent.
+    pub user_code: &'a str,
+    /// True when `user_code` came from a link and not from the user.
+    pub prefilled: bool,
+    /// Set when the previous code was not accepted.
+    pub error: Option<DeviceCodeErrorKind>,
+}
+
+/// Does not show `user_code`.
+impl std::fmt::Debug for DeviceCodeScreen<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceCodeScreen")
+            .field("request", &self.request)
+            .field("form", &self.form)
+            .field("prefilled", &self.prefilled)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why the code screen shows an error.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceCodeErrorKind {
+    /// Wrong, expired or already decided code.
+    InvalidCode,
+    /// The user entered too many wrong codes.
+    TooManyAttempts {
+        /// Seconds until a code is accepted again.
+        retry_after_secs: u64,
+    },
+}
+
+impl DeviceCodeErrorKind {
+    /// The English text the default screens show.
+    #[must_use]
+    pub fn default_message(self) -> String {
+        match self {
+            Self::InvalidCode => "This code is not valid or has expired. Check the code on your device and try again.".to_owned(),
+            Self::TooManyAttempts { retry_after_secs } => format!(
+                "Too many wrong codes. Try again in {}.",
+                minutes(retry_after_secs.div_ceil(60))
+            ),
+        }
+    }
+}
+
+/// "1 minute" or "N minutes".
+fn minutes(count: u64) -> String {
+    if count == 1 {
+        "1 minute".to_owned()
+    } else {
+        format!("{count} minutes")
+    }
+}
+
+/// Context of the confirmation screen of `/device`.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy)]
+pub struct DeviceConfirmScreen<'a> {
+    /// Request facts.
+    pub request: ScreenRequest<'a>,
+    /// The form; `action` is `{base_url}/device/decision`. Send back the hidden fields
+    /// `csrf_token` and `user_code` (`prompt.user_code`) and `decision`.
+    pub form: DeviceFormTarget<'a>,
+    /// What the device asks for. Its strings are untrusted: escape them when rendering.
+    pub prompt: &'a DevicePrompt,
+}
+
+/// Context of the screen shown after the decision.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy)]
+pub struct DeviceDoneScreen<'a> {
+    /// Request facts.
+    pub request: ScreenRequest<'a>,
+    /// Whether the user allowed the device.
+    pub approved: bool,
+}
+
 /// Why the login screen shows an error.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,6 +413,8 @@ pub enum ErrorKind {
     InvalidClientMetadataDocument,
     /// The client's metadata document could not be fetched now (status 503).
     ClientMetadataUnavailable,
+    /// The code of a device is expired, already decided, or not the user's.
+    DeviceCodeNotFound,
 }
 
 impl ErrorKind {
@@ -275,6 +443,9 @@ impl ErrorKind {
             }
             Self::ClientMetadataUnavailable => {
                 "The application's metadata is temporarily unavailable. Please try again later."
+            }
+            Self::DeviceCodeNotFound => {
+                "This code has expired or was already used. Please start again on your device."
             }
         }
     }
@@ -377,6 +548,66 @@ struct ErrorPage {
 #[template(path = "logged_out.html")]
 struct LoggedOutPage;
 
+#[derive(Template)]
+#[template(path = "device_login.html")]
+struct DeviceLoginPage<'a> {
+    base_url: &'a str,
+    csrf_token: &'a str,
+    username: &'a str,
+    error: Option<&'static str>,
+    user_code: Option<&'a str>,
+}
+
+#[derive(Template)]
+#[template(path = "device_code.html")]
+struct DeviceCodePage<'a> {
+    base_url: &'a str,
+    csrf_token: &'a str,
+    user_code: &'a str,
+    prefilled: bool,
+    error: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "device_confirm.html")]
+struct DeviceConfirmPage<'a> {
+    base_url: &'a str,
+    csrf_token: &'a str,
+    client_name: &'a str,
+    user_code: &'a str,
+    requested: String,
+    different_network: bool,
+    scopes: &'a [ScopeView],
+    resources: &'a [String],
+    authorization_details: &'a [AuthorizationDetailView],
+}
+
+#[derive(Template)]
+#[template(path = "device_done.html")]
+struct DeviceDonePage {
+    approved: bool,
+}
+
+/// "Requested 2 minutes ago (2026-12-28 13:55 UTC) from 203.0.113.5".
+fn requested_line(prompt: &DevicePrompt) -> String {
+    let ago = match prompt.requested_minutes_ago {
+        0 => "less than a minute".to_owned(),
+        count => minutes(count),
+    };
+    let at = prompt.requested_at.to_offset(time::UtcOffset::UTC);
+    let from = prompt
+        .requested_ip
+        .map_or_else(String::new, |ip| format!(" from {ip}"));
+    format!(
+        "Requested {ago} ago ({}-{:02}-{:02} {:02}:{:02} UTC){from}",
+        at.year(),
+        u8::from(at.month()),
+        at.day(),
+        at.hour(),
+        at.minute(),
+    )
+}
+
 fn render<T: Template>(page: &T) -> Result<String, RenderError> {
     page.render().map_err(RenderError::new)
 }
@@ -436,6 +667,47 @@ impl ScreenRenderer for DefaultScreens {
 
     fn logged_out(&self, _screen: &LoggedOutScreen<'_>) -> Result<String, RenderError> {
         render(&LoggedOutPage)
+    }
+
+    fn device_login(&self, screen: &DeviceLoginScreen<'_>) -> Result<String, RenderError> {
+        render(&DeviceLoginPage {
+            base_url: screen.request.base_url,
+            csrf_token: screen.form.csrf_token,
+            username: screen.username,
+            error: screen.error.map(LoginErrorKind::default_message),
+            user_code: screen.user_code,
+        })
+    }
+
+    fn device_code(&self, screen: &DeviceCodeScreen<'_>) -> Result<String, RenderError> {
+        render(&DeviceCodePage {
+            base_url: screen.request.base_url,
+            csrf_token: screen.form.csrf_token,
+            user_code: screen.user_code,
+            prefilled: screen.prefilled,
+            error: screen.error.map(DeviceCodeErrorKind::default_message),
+        })
+    }
+
+    fn device_confirm(&self, screen: &DeviceConfirmScreen<'_>) -> Result<String, RenderError> {
+        let prompt = screen.prompt;
+        render(&DeviceConfirmPage {
+            base_url: screen.request.base_url,
+            csrf_token: screen.form.csrf_token,
+            client_name: &prompt.client_name,
+            user_code: &prompt.user_code,
+            requested: requested_line(prompt),
+            different_network: prompt.network == DeviceNetwork::Different,
+            scopes: &prompt.scopes,
+            resources: &prompt.resources,
+            authorization_details: &prompt.authorization_details,
+        })
+    }
+
+    fn device_done(&self, screen: &DeviceDoneScreen<'_>) -> Result<String, RenderError> {
+        render(&DeviceDonePage {
+            approved: screen.approved,
+        })
     }
 }
 
@@ -537,6 +809,18 @@ impl<'a> ScreenCtx<'a> {
 
 #[cfg(test)]
 mod tests {
+    use komainu_application::{
+        AdminService, ApplicationConfig, AuthorizationService, ClientAuthentication,
+        DeviceAuthorizationConfig, DeviceAuthorizationRequest, DeviceAuthorizationService,
+        LoginCredentials, RegisterClient, RequestContext, ScopeDefinition, TokenService,
+    };
+    use komainu_domain::{
+        AccessTokenFormat, AccessTokenSettings, AuthorizationSettings, ClientName, ClientType,
+        GrantType, IntrospectionSettings, NewPassword, ScopeSet, ScopeToken, Secret,
+        SigningAlgorithm, TokenEndpointAuthMethod, Username,
+    };
+    use komainu_testkit::TestEnv;
+
     use super::*;
 
     const REQUEST: ScreenRequest<'static> = ScreenRequest {
@@ -834,6 +1118,250 @@ mod tests {
             })
             .unwrap();
         assert_eq!(body, include_str!("snapshots/consent_loopback.html"));
+    }
+
+    fn device_form(action: &'static str) -> DeviceFormTarget<'static> {
+        DeviceFormTarget {
+            action,
+            csrf_token: "csrf-1",
+        }
+    }
+
+    #[test]
+    fn device_login_matches_snapshot() {
+        let body = DefaultScreens
+            .device_login(&DeviceLoginScreen {
+                request: REQUEST,
+                form: device_form("https://auth.example.com/device/login"),
+                username: "",
+                error: None,
+                user_code: Some("WDJB-MJHT"),
+            })
+            .unwrap();
+        assert_eq!(body, include_str!("snapshots/device_login.html"));
+    }
+
+    fn device_code(user_code: &str, prefilled: bool, error: Option<DeviceCodeErrorKind>) -> String {
+        DefaultScreens
+            .device_code(&DeviceCodeScreen {
+                request: REQUEST,
+                form: device_form("https://auth.example.com/device"),
+                user_code,
+                prefilled,
+                error,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn device_code_matches_snapshots() {
+        assert_eq!(
+            device_code("", false, None),
+            include_str!("snapshots/device_code.html")
+        );
+        assert_eq!(
+            device_code("WDJB-MJHT", true, None),
+            include_str!("snapshots/device_code_link.html")
+        );
+        assert_eq!(
+            device_code("<x>", false, Some(DeviceCodeErrorKind::InvalidCode)),
+            include_str!("snapshots/device_code_invalid.html")
+        );
+        assert_eq!(
+            device_code(
+                "",
+                false,
+                Some(DeviceCodeErrorKind::TooManyAttempts {
+                    retry_after_secs: 61
+                })
+            ),
+            include_str!("snapshots/device_code_locked.html")
+        );
+        assert_eq!(
+            DeviceCodeErrorKind::TooManyAttempts {
+                retry_after_secs: 60
+            }
+            .default_message(),
+            "Too many wrong codes. Try again in 1 minute."
+        );
+    }
+
+    fn device_client() -> RegisterClient {
+        RegisterClient {
+            client_id: None,
+            authorization_details_types: Vec::new(),
+            name: ClientName::try_new("Example App".to_owned()).unwrap(),
+            client_type: ClientType::Public,
+            auth_method: TokenEndpointAuthMethod::None,
+            redirect_uris: Vec::new(),
+            grant_types: [GrantType::DeviceCode].into(),
+            allowed_scopes: ScopeSet::parse("read").unwrap(),
+            default_scopes: ScopeSet::parse("read").unwrap(),
+            skip_consent: false,
+            keys: None,
+            allowed_origins: Vec::new(),
+            frame_ancestors: Vec::new(),
+            tls_client_auth_subject: None,
+            security_profile: None,
+            access_token: AccessTokenSettings {
+                tls_client_certificate_bound: false,
+                format: AccessTokenFormat::Opaque,
+                audiences: Vec::new(),
+                signing_alg: SigningAlgorithm::Rs256,
+                dpop_bound: false,
+            },
+            introspection: IntrospectionSettings {
+                allowed: false,
+                signed_response_alg: SigningAlgorithm::Rs256,
+                encryption: None,
+                resources: Vec::new(),
+            },
+            authorization: AuthorizationSettings {
+                require_pushed_requests: false,
+                require_signed_request_object: false,
+                response_modes: None,
+                signed_response_alg: SigningAlgorithm::Es256,
+            },
+        }
+    }
+
+    /// A prompt from the real use case, whose fields the tests then overwrite
+    /// (`DevicePrompt` cannot be built outside its crate).
+    async fn prompt() -> DevicePrompt {
+        let mut config = ApplicationConfig::new("https://auth.example.com")
+            .with_scopes(vec![ScopeDefinition {
+                name: ScopeToken::try_new("read".to_owned()).unwrap(),
+                description: "Read your data".to_owned(),
+            }])
+            .with_allow_public_clients(true);
+        config.device_authorization = Some(DeviceAuthorizationConfig::new());
+        let env = TestEnv::new(config);
+        let deps = env.deps.clone();
+        let ctx = RequestContext {
+            request_id: "test".to_owned(),
+            client_ip: None,
+            client_certificate: None,
+        };
+        let admin = AdminService::new(deps.clone());
+        let client = admin
+            .register_client(&ctx, device_client())
+            .await
+            .unwrap()
+            .client
+            .id;
+        let password = || Secret::new("correct horse".to_owned());
+        admin
+            .create_user(
+                &ctx,
+                Username::try_new("alice".to_owned()).unwrap(),
+                NewPassword::try_new(password()).unwrap(),
+            )
+            .await
+            .unwrap();
+        let service = DeviceAuthorizationService::new(
+            AuthorizationService::new(deps.clone()),
+            TokenService::new(deps),
+        );
+        let issued = service
+            .authorize(
+                &ctx,
+                ClientAuthentication::PublicId {
+                    client_id: client.as_inner().to_string(),
+                },
+                DeviceAuthorizationRequest::default(),
+            )
+            .await
+            .unwrap();
+        let session = service
+            .login(
+                &ctx,
+                LoginCredentials {
+                    username: "alice".to_owned(),
+                    password: password(),
+                },
+            )
+            .await
+            .unwrap()
+            .session_token;
+        let mut prompt = service
+            .verify(&ctx, Some(&session), &issued.user_code)
+            .await
+            .unwrap();
+        prompt.client_name = "Example <App>".to_owned();
+        prompt.user_code = "WDJB-MJHT".to_owned();
+        prompt.scopes = vec![ScopeView {
+            name: "read".into(),
+            description: "Read <your> data".into(),
+        }];
+        prompt.requested_ip = Some("203.0.113.5".parse().unwrap());
+        // 2026-12-28 13:55 UTC.
+        prompt.requested_at = time::OffsetDateTime::from_unix_timestamp(1_798_466_100).unwrap();
+        prompt.requested_minutes_ago = 2;
+        prompt
+    }
+
+    fn device_confirm(prompt: &DevicePrompt) -> String {
+        DefaultScreens
+            .device_confirm(&DeviceConfirmScreen {
+                request: REQUEST,
+                form: device_form("https://auth.example.com/device/decision"),
+                prompt,
+            })
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn device_confirm_matches_snapshots() {
+        let mut prompt = prompt().await;
+        prompt.network = DeviceNetwork::Same;
+        assert_eq!(
+            device_confirm(&prompt),
+            include_str!("snapshots/device_confirm.html")
+        );
+        prompt.network = DeviceNetwork::Different;
+        assert_eq!(
+            device_confirm(&prompt),
+            include_str!("snapshots/device_confirm_different_network.html")
+        );
+        prompt.network = DeviceNetwork::Unknown;
+        prompt.requested_ip = None;
+        prompt.requested_minutes_ago = 0;
+        assert_eq!(
+            device_confirm(&prompt),
+            include_str!("snapshots/device_confirm_no_ip.html")
+        );
+        prompt.requested_minutes_ago = 1;
+        prompt.resources = vec!["https://api.example.com/a".to_owned()];
+        prompt.authorization_details = vec![AuthorizationDetailView {
+            detail_type: "payment".into(),
+            description: None,
+            json: "{\n  \"type\": \"payment\",\n  \"note\": \"<b>\"\n}".into(),
+        }];
+        assert_eq!(
+            device_confirm(&prompt),
+            include_str!("snapshots/device_confirm_details.html")
+        );
+    }
+
+    fn device_done(approved: bool) -> String {
+        DefaultScreens
+            .device_done(&DeviceDoneScreen {
+                request: REQUEST,
+                approved,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn device_done_matches_snapshots() {
+        assert_eq!(
+            device_done(true),
+            include_str!("snapshots/device_done_approved.html")
+        );
+        assert_eq!(
+            device_done(false),
+            include_str!("snapshots/device_done_denied.html")
+        );
     }
 
     #[test]

@@ -10,8 +10,8 @@ use common::*;
 use komainu_application::port::BoxFuture;
 use komainu_application::{
     ClientAuthEndpoint, ClientAuthRejection, ClientAuthRequest, ClientAuthVerified,
-    CredentialNames, ExtensionClientAuth, ExtensionGrant, ExtensionGrantRequest, GrantDecision,
-    GrantRejection, PresentedClientCredentials,
+    CredentialNames, DeviceAuthorizationConfig, ExtensionClientAuth, ExtensionGrant,
+    ExtensionGrantRequest, GrantDecision, GrantRejection, PresentedClientCredentials,
 };
 use komainu_domain::{GrantType, ScopeSet, TokenEndpointAuthMethod};
 use komainu_http::HttpConfig;
@@ -93,14 +93,20 @@ impl ExtensionClientAuth for Attest {
 }
 
 fn harness() -> Harness {
-    let env = TestEnv::new(app_config())
+    let mut config = app_config();
+    config.device_authorization = Some(DeviceAuthorizationConfig::new());
+    let env = TestEnv::new(config)
         .with_extension_grant(Arc::new(Echo))
         .with_extension_client_auth(Arc::new(Attest));
     Harness::from_config(env, HttpConfig::new(BASE).unwrap())
 }
 
 async fn client(h: &Harness) -> Registered {
-    let mut input = confidential(&[URN.parse().unwrap(), GrantType::ClientCredentials]);
+    let mut input = confidential(&[
+        URN.parse().unwrap(),
+        GrantType::ClientCredentials,
+        GrantType::DeviceCode,
+    ]);
     input.redirect_uris.clear();
     input.auth_method = "attest_jwt".parse().unwrap();
     input.introspection.allowed = true;
@@ -212,7 +218,8 @@ fn endpoint_request(uri: &str, header_value: &str, body: &str) -> Request<Body> 
         .unwrap()
 }
 
-/// Success and `invalid_client` at `/revoke`, `/introspect` and `/par` (F-12).
+/// Success and `invalid_client` at `/revoke`, `/introspect`, `/par` and
+/// `/device_authorization` (F-12).
 #[tokio::test]
 async fn extension_authentication_works_at_every_endpoint() {
     let cases = [
@@ -226,6 +233,11 @@ async fn extension_authentication_works_at_every_endpoint() {
             "/par",
             "response_type=code",
             ClientAuthEndpoint::PushedAuthorization,
+        ),
+        (
+            "/device_authorization",
+            "scope=read",
+            ClientAuthEndpoint::DeviceAuthorization,
         ),
     ];
     for (uri, body, endpoint) in cases {
@@ -258,6 +270,7 @@ async fn the_new_rejections_are_answered_at_every_endpoint() {
         ("/revoke", "token=abc"),
         ("/introspect", "token=abc"),
         ("/par", "response_type=code"),
+        ("/device_authorization", "scope=read"),
     ] {
         let h = harness();
         let c = client(&h).await;

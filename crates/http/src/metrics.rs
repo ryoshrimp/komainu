@@ -39,6 +39,15 @@ pub(crate) fn count_token_request(grant_type: &'static str, result: &str) {
     .increment(1);
 }
 
+pub(crate) fn count_device_authorization_request(result: &str) {
+    counter!("komainu_device_authorization_requests_total", "result" => result.to_owned())
+        .increment(1);
+}
+
+pub(crate) fn count_device_verification(result: &'static str) {
+    counter!("komainu_device_verifications_total", "result" => result).increment(1);
+}
+
 pub(crate) fn count_revocation_request(result: &str) {
     counter!("komainu_revocation_requests_total", "result" => result.to_owned()).increment(1);
 }
