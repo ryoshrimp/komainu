@@ -77,6 +77,10 @@ pub enum AuditKind {
     UserPasswordChanged,
     UserDisabled,
     UserEnabled,
+    /// The stored claims of a resource owner were set.
+    UserClaimsUpdated,
+    /// The stored claims of a resource owner were deleted.
+    UserClaimsDeleted,
     LoginSucceeded,
     LoginFailed,
     Logout,
@@ -156,6 +160,8 @@ impl AuditKind {
             Self::UserPasswordChanged => "user.password_changed",
             Self::UserDisabled => "user.disabled",
             Self::UserEnabled => "user.enabled",
+            Self::UserClaimsUpdated => "user.claims_updated",
+            Self::UserClaimsDeleted => "user.claims_deleted",
             Self::LoginSucceeded => "login.succeeded",
             Self::LoginFailed => "login.failed",
             Self::Logout => "logout",

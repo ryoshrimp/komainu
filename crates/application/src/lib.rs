@@ -30,11 +30,13 @@ pub mod registration;
 pub mod signing;
 mod support;
 pub mod token;
+pub mod user_claims;
 
 pub use admin::{
     AdminError, AdminService, ClientView, InitialAccessTokenView, IssueInitialAccessToken,
     IssuedInitialAccessToken, IssuerView, RegisterClient, RegisterIssuer, RegisterResourceServer,
-    RegisteredClient, ResourceServerView, SubjectMappingView, UpdateResourceServer, UserView,
+    RegisteredClient, ResourceServerView, SubjectMappingView, UpdateResourceServer,
+    UserClaimsOwner, UserView,
 };
 pub use assertion::{
     ASSERTION_LEEWAY, ASSERTION_MAX_LEN, ASSERTION_MAX_LIFETIME, CLIENT_ASSERTION_TYPE_JWT_BEARER,
@@ -92,4 +94,7 @@ pub use token::{
     PresentedClientCredentials, RevocationError, RevocationRequest, SignedIntrospection,
     TOKEN_INTROSPECTION_JWT_TYP, TokenError, TokenRequest, TokenResponse, TokenService,
     TokenTypeHint, validate_extensions,
+};
+pub use user_claims::{
+    InvalidUserClaims, claim_names_for_scope, find_user_claims, validate_user_claims,
 };

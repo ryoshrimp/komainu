@@ -1,6 +1,7 @@
 use komainu_domain::{ClientId, DomainError, GrantType, SigningAlgorithm, TokenEndpointAuthMethod};
 
 use crate::port::{PasswordHashError, StoreError};
+use crate::user_claims::InvalidUserClaims;
 
 /// Failure of an [`AdminService`](super::AdminService) operation.
 #[derive(Debug, thiserror::Error)]
@@ -8,6 +9,9 @@ pub enum AdminError {
     /// Domain validation or client invariant violation.
     #[error("invalid input: {0}")]
     Invalid(DomainError),
+    /// Claims that cannot be stored.
+    #[error("invalid user claims: {0}")]
+    InvalidUserClaims(InvalidUserClaims),
     /// `allowed_scopes` contains a scope not defined in `ApplicationConfig::scopes`.
     #[error("scope is not defined in the configuration: {0}")]
     UnknownScope(String),

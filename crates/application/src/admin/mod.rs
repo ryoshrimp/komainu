@@ -5,6 +5,7 @@ mod error;
 mod initial_access_token;
 mod issuer;
 mod resource_server;
+mod user_claims;
 
 use std::collections::BTreeSet;
 
@@ -23,6 +24,7 @@ pub use initial_access_token::{
 };
 pub use issuer::{IssuerView, RegisterIssuer, SubjectMappingView};
 pub use resource_server::{RegisterResourceServer, ResourceServerView, UpdateResourceServer};
+pub use user_claims::UserClaimsOwner;
 
 use crate::audit::AuditActor;
 use crate::context::RequestContext;
