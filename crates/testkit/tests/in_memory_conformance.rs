@@ -18,7 +18,7 @@ async fn in_memory_store_passes() {
 }
 
 #[test]
-fn forty_seven_cases_with_the_documented_names() {
+fn forty_eight_cases_with_the_documented_names() {
     let names: Vec<_> = store_cases().iter().map(|case| case.name).collect();
     assert_eq!(
         names,
@@ -56,6 +56,7 @@ fn forty_seven_cases_with_the_documented_names() {
             "private_key_jwt_client_and_jwt_bearer_grant_roundtrip",
             "trusted_issuer_roundtrip",
             "subject_mapping_roundtrip",
+            "user_claims_roundtrip",
             "resource_server_roundtrip",
             "used_assertion_replay",
             "dpop_client_and_jkt_updates_roundtrip",
@@ -169,6 +170,9 @@ impl UnitOfWork for BrokenUow {
     }
     fn subject_mappings(&mut self) -> &mut dyn SubjectMappingRepository {
         self.inner.subject_mappings()
+    }
+    fn user_claims(&mut self) -> &mut dyn UserClaimsRepository {
+        self.inner.user_claims()
     }
     fn resource_servers(&mut self) -> &mut dyn ResourceServerRepository {
         self.inner.resource_servers()

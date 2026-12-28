@@ -130,6 +130,10 @@ required-features = ["http", "std"]
 name = "credential_datasets"
 required-features = ["http", "std"]
 
+[[test]]
+name = "user_claims"
+required-features = ["http", "std"]
+
 [dev-dependencies]
 komainu-testkit.workspace = true
 komainu-resource-server = { workspace = true, features = ["jwt"] }

@@ -6,7 +6,7 @@ use crate::config::ApplicationConfig;
 use crate::encryption::EncryptionKeyResolver;
 use crate::port::{
     AssertionSubjectResolver, AuthorizationDetailsPolicy, Clock, CredentialDatasets,
-    PasswordHasher, ResourceOwnerAuthenticator, SecureRandom, UnitOfWorkFactory,
+    PasswordHasher, ResourceOwnerAuthenticator, SecureRandom, UnitOfWorkFactory, UserClaims,
 };
 use crate::signing::SigningKeyService;
 use crate::token::{ExtensionClientAuth, ExtensionGrant};
@@ -38,6 +38,8 @@ pub struct Dependencies {
     pub extension_client_auths: Vec<Arc<dyn ExtensionClientAuth>>,
     /// The datasets behind `openid_credential` (OID4VCI). `None` turns off `issuer_state`.
     pub credential_datasets: Option<Arc<dyn CredentialDatasets>>,
+    /// The claims about resource owners.
+    pub user_claims: Arc<dyn UserClaims>,
 }
 
 impl Dependencies {

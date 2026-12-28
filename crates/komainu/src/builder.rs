@@ -11,9 +11,9 @@ use komainu_application::{
     Dependencies, EncryptionKeyResolver, ExtensionClientAuth, ExtensionGrant, JwksFetcher,
     JwksResolver, KeySealer, MaintenanceService, MappingTableSubjectResolver,
     MetadataDocumentFetcher, PasswordHasher, PreAuthorizationService, RegistrationService,
-    ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, TokenService, UnitOfWorkFactory,
-    WalletAttestationAuth, WalletAttestationConfig, WalletAttestationConfigError,
-    validate_extensions,
+    ResourceOwnerAuthenticator, SecureRandom, SigningKeyService, StoredUserClaims, TokenService,
+    UnitOfWorkFactory, UserClaims, WalletAttestationAuth, WalletAttestationConfig,
+    WalletAttestationConfigError, validate_extensions,
 };
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
@@ -31,6 +31,7 @@ pub struct Komainu {
     pre_authorization: PreAuthorizationService,
     signing_keys: Option<Arc<SigningKeyService>>,
     credential_keys: Option<CredentialKeyService>,
+    user_claims: Arc<dyn UserClaims>,
     #[cfg(feature = "http")]
     dpop_nonces: Option<Arc<dyn komainu_resource_server::DpopNonces>>,
     #[cfg(feature = "http")]
@@ -101,6 +102,12 @@ impl Komainu {
     /// [`StoreCredentialSigner`](crate::StoreCredentialSigner).
     pub fn credential_keys(&self) -> Option<&CredentialKeyService> {
         self.credential_keys.as_ref()
+    }
+
+    /// The source of user claims: the one given to [`KomainuBuilder::user_claims`], or
+    /// `StoredUserClaims`.
+    pub fn user_claims(&self) -> &Arc<dyn UserClaims> {
+        &self.user_claims
     }
 
     /// The DPoP nonces of `ApplicationConfig::dpop`, for
@@ -184,6 +191,7 @@ pub struct KomainuBuilder {
     subject_resolver: Option<Arc<dyn AssertionSubjectResolver>>,
     authorization_details: Option<Arc<dyn AuthorizationDetailsPolicy>>,
     credential_datasets: Option<Arc<dyn CredentialDatasets>>,
+    user_claims: Option<Arc<dyn UserClaims>>,
     key_sealer: Option<Arc<dyn KeySealer>>,
     credential_keys: Option<CredentialKeyConfig>,
     extension_grants: Vec<Arc<dyn ExtensionGrant>>,
@@ -306,6 +314,13 @@ impl KomainuBuilder {
     /// `MappingTableSubjectResolver`.
     pub fn subject_resolver(mut self, resolver: Arc<dyn AssertionSubjectResolver>) -> Self {
         self.subject_resolver = Some(resolver);
+        self
+    }
+
+    /// Looks up the claims about resource owners, such as the name and the email address.
+    /// Default: `StoredUserClaims`, which reads the store.
+    pub fn user_claims(mut self, user_claims: Arc<dyn UserClaims>) -> Self {
+        self.user_claims = Some(user_claims);
         self
     }
 
@@ -623,6 +638,9 @@ impl KomainuBuilder {
             None => None,
         };
 
+        let user_claims = self
+            .user_claims
+            .unwrap_or_else(|| Arc::new(StoredUserClaims));
         let deps = Dependencies {
             store,
             encryption_keys: Arc::new(EncryptionKeyResolver::new(
@@ -645,6 +663,7 @@ impl KomainuBuilder {
             extension_grants: self.extension_grants,
             extension_client_auths,
             credential_datasets: self.credential_datasets,
+            user_claims: user_claims.clone(),
             authenticator,
             config: Arc::new(application_config),
         };
@@ -684,6 +703,7 @@ impl KomainuBuilder {
             pre_authorization,
             signing_keys,
             credential_keys,
+            user_claims,
             #[cfg(feature = "http")]
             dpop_nonces,
             #[cfg(feature = "http")]

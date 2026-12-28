@@ -27,6 +27,7 @@ pub struct InMemoryState {
     pub trusted_issuers: BTreeMap<IssuerId, TrustedIssuerRecord>,
     pub subject_mappings: BTreeMap<(IssuerId, ExternalSubject), SubjectMapping>,
     pub resource_servers: BTreeMap<ResourceUri, ResourceServerRecord>,
+    pub user_claims: BTreeMap<Subject, UserClaimsRecord>,
     /// Keyed by `(kind, issuer, jti)`; the value is `expires_at`.
     pub used_assertions: BTreeMap<(AssertionKind, String, String), OffsetDateTime>,
     /// Keyed by `kid`.
@@ -187,6 +188,9 @@ impl UnitOfWork for InMemoryUnitOfWork {
         self
     }
     fn subject_mappings(&mut self) -> &mut dyn SubjectMappingRepository {
+        self
+    }
+    fn user_claims(&mut self) -> &mut dyn UserClaimsRepository {
         self
     }
     fn resource_servers(&mut self) -> &mut dyn ResourceServerRepository {
@@ -1033,6 +1037,26 @@ impl ResourceServerRepository for InMemoryUnitOfWork {
             .map(|(_, r)| ResourceServer::from_record(r.clone()))
             .collect();
         ready(Ok(items))
+    }
+}
+
+impl UserClaimsRepository for InMemoryUnitOfWork {
+    fn find(
+        &mut self,
+        subject: &Subject,
+    ) -> BoxFuture<'_, Result<Option<UserClaimsRecord>, StoreError>> {
+        ready(Ok(self.working.user_claims.get(subject).cloned()))
+    }
+
+    fn upsert(&mut self, record: &UserClaimsRecord) -> BoxFuture<'_, Result<(), StoreError>> {
+        self.working
+            .user_claims
+            .insert(record.subject.clone(), record.clone());
+        ready(Ok(()))
+    }
+
+    fn delete(&mut self, subject: &Subject) -> BoxFuture<'_, Result<bool, StoreError>> {
+        ready(Ok(self.working.user_claims.remove(subject).is_some()))
     }
 }
 

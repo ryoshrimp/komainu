@@ -13,6 +13,7 @@ pub mod pkce;
 mod random;
 mod sealer;
 mod store;
+mod user_claims;
 
 pub use clock::FixedClock;
 pub use env::TestEnv;
@@ -22,6 +23,7 @@ pub use password::PlainPasswordHasher;
 pub use random::SequenceRandom;
 pub use sealer::TestKeySealer;
 pub use store::{InMemoryState, InMemoryUnitOfWorkFactory};
+pub use user_claims::StaticUserClaims;
 
 #[cfg(test)]
 mod test_util {

@@ -178,6 +178,23 @@ async fn corrupted_enum_value_is_other() {
 }
 
 #[tokio::test]
+async fn non_object_user_claims_is_other() {
+    let db = start().await;
+    sqlx::query(
+        "INSERT INTO user_claims (subject, claims, updated_at) VALUES ('alice', '[\"a\"]', now())",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let mut uow = db.factory.begin().await.unwrap();
+    let subject = Subject::try_new("alice".to_owned()).unwrap();
+    assert!(matches!(
+        uow.user_claims().find(&subject).await,
+        Err(StoreError::Other(m)) if m.contains("user_claims.claims")
+    ));
+}
+
+#[tokio::test]
 async fn security_profile_is_stored_read_back_and_null_is_none() {
     let db = start().await;
     seed_client(&db, "plain").await;
@@ -495,6 +512,7 @@ fn service_with(db: &TestDb, config: ApplicationConfig) -> komainu_application::
         jwks: Arc::new(komainu_application::JwksResolver::new(None, clock.clone())),
         encryption_keys: Arc::new(komainu_application::EncryptionKeyResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
+        user_claims: Arc::new(komainu_application::StoredUserClaims),
         authorization_details: Arc::new(
             komainu_application::ConfiguredAuthorizationDetailsPolicy::default(),
         ),
@@ -670,6 +688,7 @@ async fn tokens_are_stored_hashed_only() {
         jwks: Arc::new(komainu_application::JwksResolver::new(None, clock.clone())),
         encryption_keys: Arc::new(komainu_application::EncryptionKeyResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
+        user_claims: Arc::new(komainu_application::StoredUserClaims),
         authorization_details: Arc::new(
             komainu_application::ConfiguredAuthorizationDetailsPolicy::default(),
         ),
@@ -1396,6 +1415,7 @@ async fn offer_services(db: &TestDb) -> (TokenService, PreAuthorizationService) 
         jwks: Arc::new(komainu_application::JwksResolver::new(None, clock.clone())),
         encryption_keys: Arc::new(komainu_application::EncryptionKeyResolver::new(None, clock)),
         subject_resolver: Arc::new(komainu_application::MappingTableSubjectResolver),
+        user_claims: Arc::new(komainu_application::StoredUserClaims),
         authorization_details: Arc::new(
             komainu_application::ConfiguredAuthorizationDetailsPolicy::default(),
         ),

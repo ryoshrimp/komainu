@@ -16,6 +16,7 @@ mod repository;
 mod sealer;
 mod store;
 mod subject;
+mod user_claims;
 
 pub use attestation_status::{
     AttestationStatusCheck, AttestationStatusError, AttestationStatusOutcome, StatusListReference,
@@ -41,6 +42,7 @@ pub use repository::*;
 pub use sealer::{KeySealer, SealError};
 pub use store::{ListPage, PurgeCounts, StoreError, UnitOfWork, UnitOfWorkFactory};
 pub use subject::{AssertionSubjectResolver, MappingTableSubjectResolver};
+pub use user_claims::{StoredUserClaims, UserClaims, UserClaimsError, UserClaimsRequest};
 
 /// Boxed future returned by port methods so that ports can be trait objects.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
