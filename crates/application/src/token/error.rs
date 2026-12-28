@@ -28,6 +28,18 @@ pub enum TokenError {
     /// The client's metadata document could not be fetched now (503); retry later.
     #[error("temporarily_unavailable")]
     TemporarilyUnavailable,
+    /// The user has not decided on the device code yet (RFC 8628 §3.5).
+    #[error("authorization_pending")]
+    AuthorizationPending,
+    /// The device polled too fast; its interval grew by 5 seconds (RFC 8628 §3.5).
+    #[error("slow_down")]
+    SlowDown,
+    /// The user denied the device's request (RFC 8628 §3.5).
+    #[error("access_denied")]
+    AccessDenied,
+    /// The device code has expired (RFC 8628 §3.5).
+    #[error("expired_token")]
+    ExpiredToken,
     /// The DPoP proof (RFC 9449) is invalid or was used before, or the client must send one and
     /// did not.
     #[error("invalid_dpop_proof")]
@@ -78,6 +90,10 @@ impl TokenError {
             Self::InvalidTarget(_) => "invalid_target",
             Self::InvalidAuthorizationDetails(_) => "invalid_authorization_details",
             Self::TemporarilyUnavailable => "temporarily_unavailable",
+            Self::AuthorizationPending => "authorization_pending",
+            Self::SlowDown => "slow_down",
+            Self::AccessDenied => "access_denied",
+            Self::ExpiredToken => "expired_token",
             Self::InvalidDpopProof => "invalid_dpop_proof",
             Self::UseDpopNonce => "use_dpop_nonce",
             Self::UseAttestationChallenge { .. } => "use_attestation_challenge",

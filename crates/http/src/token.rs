@@ -17,6 +17,7 @@ use crate::oauth_error::{apply_headers, token_error_response, token_headers};
 use crate::state::AppState;
 
 const GRANT_TYPE_PRE_AUTHORIZED_CODE: &str = "urn:ietf:params:oauth:grant-type:pre-authorized_code";
+const GRANT_TYPE_DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 #[derive(Serialize)]
 struct TokenBody {
@@ -37,6 +38,7 @@ fn grant_type_label(grant_type: Option<&str>) -> &'static str {
         Some("refresh_token") => "refresh_token",
         Some(GRANT_TYPE_JWT_BEARER) => "jwt_bearer",
         Some(GRANT_TYPE_PRE_AUTHORIZED_CODE) => "pre_authorized_code",
+        Some(GRANT_TYPE_DEVICE_CODE) => "device_code",
         _ => "other",
     }
 }
@@ -127,6 +129,10 @@ mod tests {
         assert_eq!(
             grant_type_label(Some("urn:ietf:params:oauth:grant-type:jwt-bearer")),
             "jwt_bearer"
+        );
+        assert_eq!(
+            grant_type_label(Some("urn:ietf:params:oauth:grant-type:device_code")),
+            "device_code"
         );
         assert_eq!(grant_type_label(Some("password")), "other");
         assert_eq!(grant_type_label(None), "other");

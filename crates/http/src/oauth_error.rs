@@ -58,6 +58,10 @@ fn description(error: &TokenError) -> &'static str {
         TokenError::TemporarilyUnavailable => {
             "The server is temporarily unable to authenticate the client."
         }
+        TokenError::AuthorizationPending => "The user has not decided yet.",
+        TokenError::SlowDown => "Polling too fast; wait 5 seconds longer between requests.",
+        TokenError::AccessDenied => "The user denied the request.",
+        TokenError::ExpiredToken => "The device code has expired.",
         TokenError::InvalidDpopProof => "The DPoP proof is invalid.",
         TokenError::UseDpopNonce => "The DPoP proof must contain the server-provided nonce.",
         TokenError::UseAttestationChallenge { .. } => {

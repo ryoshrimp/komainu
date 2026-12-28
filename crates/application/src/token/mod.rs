@@ -12,8 +12,8 @@ mod target;
 use komainu_domain::{
     AccessToken, AccessTokenFormat, AuthorizationDetail, AuthorizationDetails, Client, ClientId,
     ClientKeys, ClientOrigin, CodeVerifier, ExternalSubject, Grant, GrantId, GrantOrigin,
-    GrantType, IssuerId, IssuerState, Jkt, JweSettings, OpaqueToken, Origin, RedeemCodeError,
-    RedeemOutcome, RedirectUri, RefreshToken, ResourceUri, RevocationReason,
+    GrantType, IssuerId, IssuerState, Jkt, JweSettings, OpaqueToken, Origin, PollOutcome,
+    RedeemCodeError, RedeemOutcome, RedirectUri, RefreshToken, ResourceUri, RevocationReason,
     RotateRefreshTokenError, ScopeSet, Secret, SecurityProfile, Subject, TokenEndpointAuthMethod,
     UserId,
 };
@@ -54,8 +54,8 @@ use crate::port::{
 };
 use crate::signing::{PreparedSigners, SigningKeyError, SigningKeyService};
 use crate::support::{
-    AuditEventExt, append_all, audit_event, code_events, details_types, grant_events,
-    pre_authorized_code_events, refresh_events, truncate_chars,
+    AuditEventExt, append_all, audit_event, code_events, details_types, device_events,
+    grant_events, pre_authorized_code_events, refresh_events, truncate_chars,
 };
 use komainu_domain::{ClientType, TokenHash};
 use std::sync::Arc;
@@ -514,10 +514,10 @@ impl TokenService {
             Step::Refused { audit, error } => {
                 return Err(self.finish_rejected(ctx, uow, *audit, error).await);
             }
-            Step::RejectedCommitted { audit } => {
+            Step::RejectedCommitted { audit, error } => {
                 append_all(uow.as_mut(), audit).await?;
                 uow.commit().await?;
-                return Err(TokenError::InvalidGrant);
+                return Err(error);
             }
         };
         let mut event = audit
@@ -1423,6 +1423,117 @@ impl TokenService {
         Ok(self.issued(ctx, client, &grant, response, binding))
     }
 
+    /// Device Authorization Grant (RFC 8628 §3.4 and §3.5).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the arguments mirror GrantHandler::handle"
+    )]
+    async fn device_code(
+        &self,
+        ctx: &RequestContext,
+        uow: &mut dyn UnitOfWork,
+        client: &Client,
+        request: &TokenRequest,
+        signers: &PreparedSigners,
+        binding: SenderBinding<'_>,
+        instance_key: Option<&Jkt>,
+    ) -> Result<Step, TokenError> {
+        let deps = &self.deps;
+        let now = deps.clock.now();
+        let raw = request
+            .device_code
+            .as_deref()
+            .ok_or(TokenError::InvalidRequest)?;
+        let code_token = parse_token(raw).ok_or(TokenError::InvalidGrant)?;
+        let mut authorization = uow
+            .device_authorizations()
+            .find_for_update(&code_token.hash())
+            .await?
+            .ok_or(TokenError::InvalidGrant)?;
+        let grant_id = GrantId::new(new_uuid_v7(deps.clock.as_ref(), deps.random.as_ref()));
+        // The errors returned below commit nothing: the code stays as it was.
+        let subject = match authorization.poll(client.id(), grant_id, now) {
+            PollOutcome::Redeemed { subject } => subject,
+            PollOutcome::Rejected => return Err(TokenError::InvalidGrant),
+            // The issued grant is left alone: only the audit is committed.
+            PollOutcome::Replayed { .. } => {
+                let audit = device_events(deps, ctx, &mut authorization, None).pop();
+                return match audit {
+                    Some(audit) => Ok(Step::Refused {
+                        audit: Box::new(audit),
+                        error: TokenError::InvalidGrant,
+                    }),
+                    None => Err(TokenError::InvalidGrant),
+                };
+            }
+            PollOutcome::Expired => return Err(TokenError::ExpiredToken),
+            PollOutcome::Denied => return Err(TokenError::AccessDenied),
+            outcome @ (PollOutcome::SlowDown | PollOutcome::Pending) => {
+                uow.device_authorizations().update(&authorization).await?;
+                return Ok(Step::RejectedCommitted {
+                    audit: Vec::new(),
+                    error: if outcome == PollOutcome::SlowDown {
+                        TokenError::SlowDown
+                    } else {
+                        TokenError::AuthorizationPending
+                    },
+                });
+            }
+        };
+        if !deps.authenticator.is_active(uow, &subject).await? {
+            return Err(TokenError::InvalidGrant);
+        }
+        // Failing here returns without commit, so the code stays unused.
+        let details = narrow(
+            request.authorization_details.as_deref(),
+            authorization.authorization_details(),
+            client,
+            deps.authorization_details.as_ref(),
+        )
+        .map_err(TokenError::InvalidAuthorizationDetails)?;
+        let issued_details = enrich_details(
+            details,
+            deps.authorization_details.as_ref(),
+            AuthorizationDetailEnrichContext::new(client.id(), Some(&subject))
+                .with_grant_type(&GrantType::DeviceCode),
+        )
+        .await?;
+        let audiences = resolve_audiences(
+            &request.resources,
+            &issued_details.locations(),
+            &authorization.target_resources(),
+            client.access_token_audiences(),
+            client.access_token_format() == AccessTokenFormat::Jwt,
+        )?;
+        let grant = Grant::from_device_authorization(grant_id, &authorization, subject, now);
+        // The grant goes first: tokens and the code reference it.
+        uow.grants().insert(&grant).await?;
+        uow.device_authorizations().update(&authorization).await?;
+        let response = match self
+            .issue_tokens(
+                ctx,
+                uow,
+                client,
+                &grant,
+                (grant.scope().clone(), audiences, issued_details),
+                true,
+                IssueAt {
+                    grant_type: &GrantType::DeviceCode,
+                    now,
+                    signers,
+                    access: binding,
+                    refresh: refresh_binding(client, binding),
+                    instance_jkt: instance_key,
+                },
+            )
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return error.into_step(),
+        };
+        Ok(self.issued(ctx, client, &grant, response, binding))
+    }
+
     /// Pre-Authorized Code grant (OID4VCI 1.0 §3.5).
     #[expect(
         clippy::too_many_arguments,
@@ -1495,7 +1606,10 @@ impl TokenService {
                     .detail("grant_type", GrantType::PreAuthorizedCode.as_str())
                     .detail("reason", "tx_code_mismatch"),
                 );
-                return Ok(Step::RejectedCommitted { audit });
+                return Ok(Step::RejectedCommitted {
+                    audit,
+                    error: TokenError::InvalidGrant,
+                });
             }
             RedeemOutcome::TxCodePresence => return Err(TokenError::InvalidRequest),
             RedeemOutcome::Rejected => return Err(TokenError::InvalidGrant),
@@ -2317,14 +2431,18 @@ pub(crate) enum Step {
     },
     /// A jwt-bearer assertion was rejected: commit only the audit, then fail.
     Rejected { audit: Box<AuditEvent> },
-    /// An extension grant refused the request: commit only the audit, then fail with `error`.
+    /// An extension grant refused the request, or a used `device_code` was presented again:
+    /// commit only the audit, then fail with `error`.
     Refused {
         audit: Box<AuditEvent>,
         error: TokenError,
     },
-    /// A wrong `tx_code`: the handler already updated the code, so commit that together with
-    /// `audit`, then fail with `invalid_grant`.
-    RejectedCommitted { audit: Vec<AuditEvent> },
+    /// The request failed but the handler already updated its state (a wrong `tx_code`, an early
+    /// or pending device poll): commit that together with `audit`, then fail with `error`.
+    RejectedCommitted {
+        audit: Vec<AuditEvent>,
+        error: TokenError,
+    },
     /// Replay detected: revoke the grant and commit `events`, then fail.
     Replay {
         events: Vec<AuditEvent>,
