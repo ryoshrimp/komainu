@@ -5,11 +5,10 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use komainu::application::{AdminService, ListPage, RegisterIssuer};
-use komainu::domain::{
-    ClientId, ExternalSubject, IssuerId, JwksDocument, TrustedIssuerUpdate, Username,
-};
+use komainu::domain::{ClientId, ExternalSubject, IssuerId, TrustedIssuerUpdate, Username};
 
 use super::admin_exit;
+use super::client::client_keys;
 use super::output::{self, OutputFormat};
 use crate::Exit;
 use crate::wiring::background_context;
@@ -86,8 +85,16 @@ pub struct CreateArgs {
     #[arg(long = "issuer", value_name = "ID")]
     id: String,
     /// JWK Set file with the issuer's public keys.
-    #[arg(long, value_name = "PATH")]
-    jwks_file: PathBuf,
+    #[arg(
+        long,
+        value_name = "PATH",
+        conflicts_with = "jwks_uri",
+        required_unless_present = "jwks_uri"
+    )]
+    jwks_file: Option<PathBuf>,
+    /// URL of the issuer's JWK Set (https).
+    #[arg(long, value_name = "URL")]
+    jwks_uri: Option<String>,
     /// A client allowed to use the issuer's assertions (1 to 100; may be omitted when
     /// `--software-statements allow`).
     #[arg(long = "client", value_name = "CLIENT_ID")]
@@ -103,8 +110,11 @@ pub struct CreateArgs {
 #[group(required = true, multiple = true)]
 pub struct UpdateKeys {
     /// JWK Set file with the issuer's public keys.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", conflicts_with = "jwks_uri")]
     jwks_file: Option<PathBuf>,
+    /// URL of the issuer's JWK Set (https).
+    #[arg(long, value_name = "URL")]
+    jwks_uri: Option<String>,
     /// A client allowed to use the issuer's assertions. Replaces the whole list.
     #[arg(long = "client", value_name = "CLIENT_ID")]
     clients: Vec<String>,
@@ -130,13 +140,6 @@ fn subject(value: &str) -> Result<ExternalSubject, Exit> {
     ExternalSubject::try_new(value.to_owned()).map_err(Exit::usage)
 }
 
-/// A file is read here; whether it is a usable JWK Set is checked by the use case.
-fn jwks(path: &PathBuf) -> Result<JwksDocument, Exit> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| Exit::new(2, format!("cannot read {}: {e}", path.display())))?;
-    JwksDocument::try_new(text).map_err(Exit::usage)
-}
-
 fn clients(values: &[String]) -> Result<BTreeSet<ClientId>, Exit> {
     values
         .iter()
@@ -150,7 +153,9 @@ pub async fn run(admin: &AdminService, command: IssuerCommand) -> Result<(), Exi
         IssuerCommand::Create(args) => {
             let input = RegisterIssuer {
                 id: issuer_id(&args.id)?,
-                jwks: jwks(&args.jwks_file)?,
+                // clap requires one of the two options.
+                keys: client_keys(args.jwks_file.as_ref(), args.jwks_uri.as_ref())?
+                    .ok_or_else(|| Exit::new(2, "--jwks-file or --jwks-uri is required"))?,
                 allowed_clients: clients(&args.clients)?,
                 software_statements_allowed: args.software_statements.allowed(),
             };
@@ -181,7 +186,10 @@ pub async fn run(admin: &AdminService, command: IssuerCommand) -> Result<(), Exi
         }
         IssuerCommand::Update(args) => {
             let update = TrustedIssuerUpdate {
-                jwks: args.changes.jwks_file.as_ref().map(jwks).transpose()?,
+                keys: client_keys(
+                    args.changes.jwks_file.as_ref(),
+                    args.changes.jwks_uri.as_ref(),
+                )?,
                 allowed_clients: if args.changes.clients.is_empty() {
                     None
                 } else {

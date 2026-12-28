@@ -451,7 +451,7 @@ komainu credential-status list --user NAME [--configuration ID]
 komainu credential-status set --list ID --index N --status valid|invalid|suspended
 komainu access-token create --label L [--expires-in-secs N] [--max-uses N] [--output text|json]
 komainu access-token list | revoke
-komainu issuer create --issuer ID --jwks-file PATH [--client CLIENT_ID]... [--software-statements allow|deny]
+komainu issuer create --issuer ID (--jwks-file PATH | --jwks-uri URL) [--client CLIENT_ID]... [--software-statements allow|deny]
 komainu issuer list | show | update | disable | enable
 komainu issuer map-subject ID --subject SUB --username NAME
 komainu issuer unmap-subject ID --subject SUB
@@ -465,13 +465,15 @@ komainu user claims show | delete (--user NAME | --subject SUB)
 `user claims` stores the claims about a resource owner, such as `name` and `email`. `set` replaces
 them as a whole. No endpoint returns them yet: there is no UserInfo endpoint.
 
-`private_key_jwt` clients have no secret, so `client create` prints none and `rotate-secret`
-refuses them. A trusted issuer can be used only by the clients listed with `--client`, and such a client needs
-`--grant-type urn:ietf:params:oauth:grant-type:jwt-bearer`. `--client` may be omitted when the
-issuer is created with `--software-statements allow` (an issuer that only signs software
-statements for dynamic client registration); with `deny` (the default) it is still required, and
-leaving it out is a usage error (exit 2). `client delete` deletes a client of any origin
-logically and revokes its grants; the cleanup job removes it for good after `cleanup.grace_secs`.
+`private_key_jwt` clients have no secret, so `client create` prints none and `rotate-secret` refuses
+them. A trusted issuer has its public keys either as an inline JWK Set (`--jwks-file`) or as a
+`jwks_uri` (`--jwks-uri`, https); `issuer update` can switch between the two. A trusted issuer can
+be used only by the clients listed with `--client`, and such a client needs
+`--grant-type urn:ietf:params:oauth:grant-type:jwt-bearer`. `--client` may be omitted when the issuer
+is created with `--software-statements allow` (an issuer that only signs software statements for
+dynamic client registration); with `deny` (the default) it is still required, and leaving it out is
+a usage error (exit 2). `client delete` deletes a client of any origin logically and revokes its
+grants; the cleanup job removes it for good after `cleanup.grace_secs`.
 
 Run `komainu --help` or `komainu client create --help` for all options. Exit codes: 0 success,
 1 runtime error, 2 usage or configuration error, 3 not found, 4 already exists. Disabling a client

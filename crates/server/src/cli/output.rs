@@ -225,13 +225,20 @@ struct IssuerJson<'a> {
     status: &'static str,
     allowed_clients: Vec<&'a str>,
     software_statements_allowed: bool,
-    jwks: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    jwks: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    jwks_uri: Option<&'a str>,
     created_at: String,
     updated_at: String,
 }
 
 impl<'a> IssuerJson<'a> {
     fn new(view: &'a IssuerView) -> Self {
+        let (jwks, jwks_uri) = match &view.keys {
+            ClientKeys::Jwks(doc) => (Some(jwks_value(doc)), None),
+            ClientKeys::JwksUri(uri) => (None, Some(uri.as_str())),
+        };
         Self {
             id: view.id.as_inner(),
             status: view.status.as_str(),
@@ -241,7 +248,8 @@ impl<'a> IssuerJson<'a> {
                 .map(|c| c.as_inner().as_str())
                 .collect(),
             software_statements_allowed: view.software_statements_allowed,
-            jwks: jwks_value(&view.jwks),
+            jwks,
+            jwks_uri,
             created_at: rfc3339(view.created_at),
             updated_at: rfc3339(view.updated_at),
         }
@@ -581,7 +589,7 @@ pub fn print_issuer_details(format: OutputFormat, view: &IssuerView) -> Result<(
                     "deny"
                 }
             );
-            println!("keys: {}", jwks_key_count(&view.jwks));
+            println!("{}", keys_line(&view.keys));
             println!("created_at: {}", rfc3339(view.created_at));
             println!("updated_at: {}", rfc3339(view.updated_at));
         }

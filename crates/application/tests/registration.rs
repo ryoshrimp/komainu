@@ -771,7 +771,9 @@ mod software_statement {
             &ctx(),
             RegisterIssuer {
                 id: IssuerId::try_new(IDP.to_owned()).unwrap(),
-                jwks: JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
+                keys: komainu_domain::ClientKeys::Jwks(
+                    JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
+                ),
                 allowed_clients,
                 software_statements_allowed: allowed,
             },
@@ -1122,7 +1124,9 @@ mod software_statement {
             &ctx(),
             &IssuerId::try_new(IDP.to_owned()).unwrap(),
             komainu_domain::TrustedIssuerUpdate {
-                jwks: Some(JwksDocument::try_new(jwks_json(&[&env.key, &rsa])).unwrap()),
+                keys: Some(komainu_domain::ClientKeys::Jwks(
+                    JwksDocument::try_new(jwks_json(&[&env.key, &rsa])).unwrap(),
+                )),
                 ..Default::default()
             },
         ))

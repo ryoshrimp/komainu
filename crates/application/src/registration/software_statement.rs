@@ -1,6 +1,6 @@
 //! Verification of a software statement (RFC 7591 §2.3 and §3.1.1; design §5.5).
 
-use komainu_domain::IssuerId;
+use komainu_domain::{ClientKeys, IssuerId};
 use komainu_jose::JwkSet;
 use komainu_jose::jws::{self, VerifyOptions};
 use komainu_jose::jwt::{self, numeric_date};
@@ -157,7 +157,11 @@ async fn verify(
     let Some(record) = record.filter(|i| i.is_active() && i.software_statements_allowed()) else {
         return Err(Rejection::Unapproved.into());
     };
-    let keys = JwkSet::from_json(record.jwks().as_str()).map_err(|_| invalid)?;
+    // A `jwks_uri` is not fetched yet.
+    let ClientKeys::Jwks(doc) = record.keys() else {
+        return Err(invalid.into());
+    };
+    let keys = JwkSet::from_json(doc.as_str()).map_err(|_| invalid)?;
     let verified = jws::verify(
         token,
         keys.keys(),

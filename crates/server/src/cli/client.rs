@@ -368,7 +368,7 @@ impl TlsClientAuthArgs {
 
 /// The key source given on the command line, if any. A file is read here; whether it is a
 /// usable JWK Set is checked by the use case.
-fn client_keys(
+pub(super) fn client_keys(
     jwks_file: Option<&PathBuf>,
     jwks_uri: Option<&String>,
 ) -> Result<Option<ClientKeys>, Exit> {

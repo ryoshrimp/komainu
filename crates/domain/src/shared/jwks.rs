@@ -84,7 +84,8 @@ fn validate_jwks_uri(value: &JwksUri) -> Result<(), DomainError> {
     Ok(())
 }
 
-/// How a client holds its public keys: exactly one of an inline JWKS or a `jwks_uri`.
+/// How a client, a resource server or a trusted issuer holds its public keys: exactly one of
+/// an inline JWKS or a `jwks_uri`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientKeys {
     Jwks(JwksDocument),

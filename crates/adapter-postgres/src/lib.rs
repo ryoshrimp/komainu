@@ -333,6 +333,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0036_user_claims.sql").into_sql_str(),
         false,
     );
+    let trusted_issuer_jwks_uri = Migration::new(
+        37,
+        Cow::Borrowed("trusted_issuer_jwks_uri"),
+        MigrationType::Simple,
+        include_str!("../migrations/0037_trusted_issuer_jwks_uri.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -370,6 +377,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         certificate_bound_tokens,
         device_authorizations,
         user_claims,
+        trusted_issuer_jwks_uri,
     ])
     .run(pool)
     .await

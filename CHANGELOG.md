@@ -35,9 +35,20 @@ a breaking change bumps the minor version.
 - The PostgreSQL schema needs migration 0035 (run `komainu migrate`).
 - `komainu_jose::jwt::numeric_date`, which reads a `NumericDate`, `jws::MAX_CANDIDATE_KEYS` (10)
   and `JoseError::TooManyKeys` (#98).
+- A trusted issuer can be registered with a `jwks_uri` instead of an inline JWK Set (#51).
+  `komainu issuer create` and `update` take `--jwks-uri URL`, which excludes `--jwks-file`. The
+  URL is not fetched at registration.
+  - The PostgreSQL schema needs migration 0037 (run `komainu migrate`).
 
 ### Changed
 
+- Breaking: a trusted issuer holds `keys: ClientKeys` instead of `jwks: JwksDocument` (#51). This
+  changes `NewTrustedIssuer`, `TrustedIssuerRecord`, `TrustedIssuerUpdate`, `RegisterIssuer` and
+  `IssuerView`, and `TrustedIssuer::jwks` is now `TrustedIssuer::keys`. A custom store must keep
+  either of the two.
+- The `keys` line of the text output of `komainu issuer create`, `show` and `update` is now
+  `keys: jwks (N keys)` or `keys: jwks_uri <URL>` instead of `keys: N`. The JSON output has
+  `jwks_uri` instead of `jwks` for an issuer with a URL (#51).
 - A fractional `NumericDate` (`exp`, `nbf`, `iat`) in a JWT from outside is accepted and rounded
   down to a whole second: assertions, request objects, JWT access tokens, signed introspection
   responses, DPoP proofs, software statements, credential proofs and key attestations (#98). The

@@ -743,7 +743,9 @@ mod keys {
 mod issuers {
     use super::*;
     use komainu_application::RegisterIssuer;
-    use komainu_domain::{ExternalSubject, IssuerId, IssuerStatus, TrustedIssuerUpdate};
+    use komainu_domain::{
+        ClientKeys, ExternalSubject, IssuerId, IssuerStatus, TrustedIssuerUpdate,
+    };
     use std::collections::BTreeSet;
 
     const IDP: &str = "https://idp.example.com";
@@ -760,7 +762,9 @@ mod issuers {
         let key = key_with_kid("k");
         RegisterIssuer {
             id: issuer_id(id),
-            jwks: komainu_domain::JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
+            keys: ClientKeys::Jwks(
+                komainu_domain::JwksDocument::try_new(jwks_json(&[&key])).unwrap(),
+            ),
             allowed_clients: [client.id].into(),
             software_statements_allowed: false,
         }
@@ -861,7 +865,9 @@ mod issuers {
         assert!(matches!(update_unknown, Err(AdminError::NotFound)));
         let bad = input.clone();
         let mut bad_jwks = bad;
-        bad_jwks.jwks = komainu_domain::JwksDocument::try_new(r#"{"keys":[]}"#.to_owned()).unwrap();
+        bad_jwks.keys = ClientKeys::Jwks(
+            komainu_domain::JwksDocument::try_new(r#"{"keys":[]}"#.to_owned()).unwrap(),
+        );
         assert!(matches!(
             block_on(fx.admin.register_issuer(&ctx(), bad_jwks)),
             Err(AdminError::InvalidJwks(_))
@@ -893,6 +899,57 @@ mod issuers {
             },
         ));
         assert!(matches!(none, Err(AdminError::Invalid(_))));
+    }
+
+    #[test]
+    fn jwks_uri_is_registered_and_changed_without_fetching() {
+        let (fx, fetcher) = assertion_fixture();
+        let uri = |path: &str| komainu_domain::JwksUri::try_new(format!("{IDP}/{path}")).unwrap();
+        let keys_update = |keys| TrustedIssuerUpdate {
+            keys: Some(keys),
+            ..Default::default()
+        };
+        let mut input = register_input(&fx, IDP);
+        let inline = input.keys.clone();
+        input.keys = ClientKeys::JwksUri(uri("jwks"));
+        let view = block_on(fx.admin.register_issuer(&ctx(), input.clone())).unwrap();
+        assert_eq!(view.keys, input.keys);
+        for keys in [inline, ClientKeys::JwksUri(uri("other"))] {
+            let view = block_on(fx.admin.update_issuer(
+                &ctx(),
+                &issuer_id(IDP),
+                keys_update(keys.clone()),
+            ))
+            .unwrap();
+            assert_eq!(view.keys, keys);
+            let shown = block_on(fx.admin.get_issuer(&ctx(), &issuer_id(IDP))).unwrap();
+            assert_eq!(shown.keys, keys);
+        }
+        assert_eq!(fetcher.calls(&uri("jwks")), 0);
+        assert_eq!(fetcher.calls(&uri("other")), 0);
+    }
+
+    #[test]
+    fn jwks_uri_needs_a_fetcher() {
+        let fx = Fixture::new();
+        let uri =
+            ClientKeys::JwksUri(komainu_domain::JwksUri::try_new(format!("{IDP}/jwks")).unwrap());
+        let input = register_input(&fx, IDP);
+        let mut by_uri = input.clone();
+        by_uri.keys = uri.clone();
+        assert!(matches!(
+            block_on(fx.admin.register_issuer(&ctx(), by_uri)),
+            Err(AdminError::InvalidJwks(_))
+        ));
+        block_on(fx.admin.register_issuer(&ctx(), input)).unwrap();
+        let update = TrustedIssuerUpdate {
+            keys: Some(uri),
+            ..Default::default()
+        };
+        assert!(matches!(
+            block_on(fx.admin.update_issuer(&ctx(), &issuer_id(IDP), update)),
+            Err(AdminError::InvalidJwks(_))
+        ));
     }
 
     #[test]

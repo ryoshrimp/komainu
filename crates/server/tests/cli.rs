@@ -1070,7 +1070,7 @@ async fn cli_issuer_lifecycle_and_exit_codes() {
     let shown = common::stdout(&env.run(&["issuer", "show", idp]));
     assert_eq!(field(&shown, "status"), "active");
     assert_eq!(field(&shown, "clients"), client);
-    assert_eq!(field(&shown, "keys"), "1");
+    assert_eq!(field(&shown, "keys"), "jwks (1 keys)");
     let json = common::stdout(&env.run(&["issuer", "show", idp, "--output", "json"]));
     assert!(json.contains("\"allowed_clients\""), "{json}");
     assert!(common::stdout(&env.run(&["issuer", "list"])).contains(idp));
@@ -1238,6 +1238,67 @@ async fn cli_client_delete_revokes_grants_and_audits() {
     // Deleting again, or changing a deleted client, is refused.
     assert_eq!(env.run(&["client", "delete", &id]).status.code(), Some(4));
     assert_eq!(env.run(&["client", "disable", &id]).status.code(), Some(4));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_issuer_jwks_uri_is_created_shown_updated_and_misused() {
+    let env = env().await;
+    let dir = std::env::temp_dir().join(format!("komainu-cli-issuer-uri-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("jwks.json");
+    std::fs::write(&file, JWKS).unwrap();
+    let path = file.to_str().unwrap();
+    let idp = "https://uri.example.org";
+    let url = "https://uri.example.org/jwks";
+    let create = |id: &str, keys: &[&str]| {
+        let mut args = vec![
+            "issuer",
+            "create",
+            "--issuer",
+            id,
+            "--software-statements",
+            "allow",
+        ];
+        args.extend_from_slice(keys);
+        env.run(&args)
+    };
+    let update = |keys: &[&str]| {
+        let mut args = vec!["issuer", "update", idp];
+        args.extend_from_slice(keys);
+        env.run(&args)
+    };
+    let shown = || common::stdout(&env.run(&["issuer", "show", idp]));
+    let json = || -> serde_json::Value {
+        let out = env.run(&["issuer", "show", idp, "--output", "json"]);
+        serde_json::from_str(&common::stdout(&out)).unwrap()
+    };
+
+    let created = create(idp, &["--jwks-uri", url]);
+    assert_eq!(created.status.code(), Some(0));
+    let keys_text = format!("jwks_uri {url}");
+    assert_eq!(field(&common::stdout(&created), "keys"), keys_text);
+    assert_eq!(field(&shown(), "keys"), keys_text);
+    assert_eq!(json()["jwks_uri"], url);
+    assert!(json().get("jwks").is_none());
+
+    // A JWKS and a URL replace each other.
+    assert_eq!(update(&["--jwks-file", path]).status.code(), Some(0));
+    assert_eq!(field(&shown(), "keys"), "jwks (1 keys)");
+    assert!(json()["jwks"]["keys"].is_array());
+    assert!(json().get("jwks_uri").is_none());
+    assert_eq!(update(&["--jwks-uri", url]).status.code(), Some(0));
+    assert_eq!(field(&shown(), "keys"), keys_text);
+
+    // Both, neither and a plain http URL are usage errors.
+    let both = ["--jwks-file", path, "--jwks-uri", url];
+    let http = ["--jwks-uri", "http://uri.example.org/jwks"];
+    let other = "https://other.example.org";
+    for keys in [&both[..], &[], &http] {
+        assert_eq!(create(other, keys).status.code(), Some(2), "{keys:?}");
+        assert_eq!(update(keys).status.code(), Some(2), "{keys:?}");
+    }
+    assert_eq!(field(&shown(), "keys"), keys_text);
+    std::fs::remove_dir_all(dir).ok();
 }
 
 #[tokio::test(flavor = "multi_thread")]

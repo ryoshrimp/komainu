@@ -1891,8 +1891,12 @@ impl TokenService {
             crate::assertion::check_fapi2_assertion_alg(assertion)
                 .map_err(|e| AssertionRejected::from(e.reason()))?;
         }
-        let keys = JwkSet::from_json(issuer.jwks().as_str())
-            .map_err(|_| AssertionRejected::from("invalid_jwks"))?;
+        // A `jwks_uri` is not fetched yet.
+        let ClientKeys::Jwks(doc) = issuer.keys() else {
+            return Err("key_fetch_failed".into());
+        };
+        let keys =
+            JwkSet::from_json(doc.as_str()).map_err(|_| AssertionRejected::from("invalid_jwks"))?;
         let now = deps.clock.now();
         let token_endpoint = format!("{own_issuer}/token");
         let mtls_token = deps

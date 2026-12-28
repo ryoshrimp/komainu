@@ -2241,6 +2241,37 @@ async fn trusted_issuer_roundtrip(store: Store) -> CaseResult {
         vec![issuer_id("https://b.example.com")],
         "trusted_issuers().list after the first id"
     );
+
+    // jwks_uri rows: insert, then update from a JWKS to a URL and back.
+    let uri =
+        ClientKeys::JwksUri(JwksUri::try_new("https://c.example.com/jwks".to_owned()).unwrap());
+    let mut by_uri = issuer_record("https://c.example.com", &["a"]);
+    by_uri.keys = uri.clone();
+    uow.trusted_issuers()
+        .insert(&TrustedIssuer::from_record(by_uri.clone()))
+        .await?;
+    ensure_eq!(
+        uow.trusted_issuers()
+            .find(&by_uri.id)
+            .await?
+            .map(|i| i.to_record()),
+        Some(by_uri.clone()),
+        "trusted_issuers().find of a jwks_uri issuer"
+    );
+    for keys in [uri, first.keys.clone()] {
+        changed.keys = keys;
+        uow.trusted_issuers()
+            .update(&TrustedIssuer::from_record(changed.clone()))
+            .await?;
+        ensure_eq!(
+            uow.trusted_issuers()
+                .find(&first.id)
+                .await?
+                .map(|i| i.to_record()),
+            Some(changed.clone()),
+            "trusted_issuers().find after changing the keys"
+        );
+    }
     Ok(())
 }
 

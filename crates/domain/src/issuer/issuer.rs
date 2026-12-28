@@ -4,7 +4,7 @@ use ddd_toolkit::{AggregateRoot, DomainEvent, Entity, ValueObject};
 use time::OffsetDateTime;
 
 use crate::error::DomainError;
-use crate::{ClientId, JwksDocument};
+use crate::{ClientId, ClientKeys};
 
 /// Identifier matched exactly against the assertion's `iss` (1-255 bytes of 0x21-0x7E).
 #[derive(ValueObject, PartialOrd, Ord)]
@@ -56,7 +56,7 @@ impl std::str::FromStr for IssuerStatus {
 #[derive(Debug, Clone)]
 pub struct NewTrustedIssuer {
     pub id: IssuerId,
-    pub jwks: JwksDocument,
+    pub keys: ClientKeys,
     pub allowed_clients: BTreeSet<ClientId>,
     /// Whether software statements signed by this issuer are accepted (RFC 7591 §2.3).
     pub software_statements_allowed: bool,
@@ -65,7 +65,7 @@ pub struct NewTrustedIssuer {
 /// Input of [`TrustedIssuer::update`]. `None` means "leave unchanged".
 #[derive(Debug, Clone, Default)]
 pub struct TrustedIssuerUpdate {
-    pub jwks: Option<JwksDocument>,
+    pub keys: Option<ClientKeys>,
     /// `Some` replaces the whole set.
     pub allowed_clients: Option<BTreeSet<ClientId>>,
     pub software_statements_allowed: Option<bool>,
@@ -97,7 +97,7 @@ pub enum IssuerEvent {
 pub struct TrustedIssuer {
     #[entity(id)]
     id: IssuerId,
-    jwks: JwksDocument,
+    keys: ClientKeys,
     allowed_clients: BTreeSet<ClientId>,
     software_statements_allowed: bool,
     status: IssuerStatus,
@@ -111,7 +111,7 @@ pub struct TrustedIssuer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustedIssuerRecord {
     pub id: IssuerId,
-    pub jwks: JwksDocument,
+    pub keys: ClientKeys,
     pub allowed_clients: BTreeSet<ClientId>,
     pub software_statements_allowed: bool,
     pub status: IssuerStatus,
@@ -144,7 +144,7 @@ impl TrustedIssuer {
         check_allowed_clients(&new.allowed_clients, new.software_statements_allowed)?;
         let mut issuer = TrustedIssuer {
             id: new.id,
-            jwks: new.jwks,
+            keys: new.keys,
             allowed_clients: new.allowed_clients,
             software_statements_allowed: new.software_statements_allowed,
             status: IssuerStatus::Active,
@@ -174,8 +174,8 @@ impl TrustedIssuer {
                 .software_statements_allowed
                 .unwrap_or(self.software_statements_allowed),
         )?;
-        if let Some(jwks) = update.jwks {
-            self.jwks = jwks;
+        if let Some(keys) = update.keys {
+            self.keys = keys;
         }
         if let Some(clients) = update.allowed_clients {
             self.allowed_clients = clients;
@@ -218,8 +218,8 @@ impl TrustedIssuer {
         });
     }
 
-    pub fn jwks(&self) -> &JwksDocument {
-        &self.jwks
+    pub fn keys(&self) -> &ClientKeys {
+        &self.keys
     }
 
     pub fn allowed_clients(&self) -> &BTreeSet<ClientId> {
@@ -253,7 +253,7 @@ impl TrustedIssuer {
     pub fn to_record(&self) -> TrustedIssuerRecord {
         TrustedIssuerRecord {
             id: self.id.clone(),
-            jwks: self.jwks.clone(),
+            keys: self.keys.clone(),
             allowed_clients: self.allowed_clients.clone(),
             software_statements_allowed: self.software_statements_allowed,
             status: self.status,
@@ -266,7 +266,7 @@ impl TrustedIssuer {
     pub fn from_record(record: TrustedIssuerRecord) -> Self {
         TrustedIssuer {
             id: record.id,
-            jwks: record.jwks,
+            keys: record.keys,
             allowed_clients: record.allowed_clients,
             software_statements_allowed: record.software_statements_allowed,
             status: record.status,
@@ -280,6 +280,7 @@ impl TrustedIssuer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::JwksDocument;
 
     fn now() -> OffsetDateTime {
         OffsetDateTime::UNIX_EPOCH
@@ -292,7 +293,7 @@ mod tests {
     fn new_issuer(clients: usize) -> NewTrustedIssuer {
         NewTrustedIssuer {
             id: IssuerId::try_new("https://idp.example.com".to_owned()).unwrap(),
-            jwks: JwksDocument::try_new("{\"keys\":[]}".to_owned()).unwrap(),
+            keys: ClientKeys::Jwks(JwksDocument::try_new("{\"keys\":[]}".to_owned()).unwrap()),
             allowed_clients: (0..clients).map(cid).collect(),
             software_statements_allowed: false,
         }
@@ -388,13 +389,15 @@ mod tests {
         assert!(issuer.pull_events().is_empty());
 
         let good = TrustedIssuerUpdate {
-            jwks: Some(JwksDocument::try_new("{}".to_owned()).unwrap()),
+            keys: Some(ClientKeys::Jwks(
+                JwksDocument::try_new("{}".to_owned()).unwrap(),
+            )),
             allowed_clients: Some([cid(5)].into()),
             software_statements_allowed: Some(true),
         };
         issuer.update(good, now()).unwrap();
         assert!(issuer.software_statements_allowed());
-        assert_eq!(issuer.jwks().as_str(), "{}");
+        assert!(matches!(issuer.keys(), ClientKeys::Jwks(d) if d.as_str() == "{}"));
         assert!(issuer.allows_client(&cid(5)));
         assert!(!issuer.allows_client(&cid(0)));
         assert!(matches!(

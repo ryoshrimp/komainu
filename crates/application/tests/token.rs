@@ -1311,7 +1311,7 @@ mod jwt_bearer {
             &ctx(),
             RegisterIssuer {
                 id: IssuerId::try_new(IDP.to_owned()).unwrap(),
-                jwks: jwks_document(&key),
+                keys: komainu_domain::ClientKeys::Jwks(jwks_document(&key)),
                 allowed_clients: [client.id.clone()].into(),
                 software_statements_allowed: false,
             },
@@ -1334,7 +1334,7 @@ mod jwt_bearer {
             &ctx(),
             RegisterIssuer {
                 id: IssuerId::try_new(IDP.to_owned()).unwrap(),
-                jwks: jwks_document(&key),
+                keys: komainu_domain::ClientKeys::Jwks(jwks_document(&key)),
                 allowed_clients: [client.clone()].into(),
                 software_statements_allowed: false,
             },
@@ -1432,7 +1432,9 @@ mod jwt_bearer {
             &ctx(),
             RegisterIssuer {
                 id: IssuerId::try_new(IDP.to_owned()).unwrap(),
-                jwks: komainu_domain::JwksDocument::try_new(jwks_json(&[&rs, &es])).unwrap(),
+                keys: komainu_domain::ClientKeys::Jwks(
+                    komainu_domain::JwksDocument::try_new(jwks_json(&[&rs, &es])).unwrap(),
+                ),
                 allowed_clients: [fapi.clone(), plain.id.clone()].into(),
                 software_statements_allowed: false,
             },
@@ -1562,7 +1564,7 @@ mod jwt_bearer {
             &ctx(),
             RegisterIssuer {
                 id: IssuerId::try_new(IDP.to_owned()).unwrap(),
-                jwks: jwks_document(&key),
+                keys: komainu_domain::ClientKeys::Jwks(jwks_document(&key)),
                 allowed_clients: [client.id.clone()].into(),
                 software_statements_allowed: false,
             },
@@ -1754,7 +1756,7 @@ mod jwt_bearer {
             &ctx(),
             RegisterIssuer {
                 id: IssuerId::try_new(IDP.to_owned()).unwrap(),
-                jwks: jwks_document(&idp_key),
+                keys: komainu_domain::ClientKeys::Jwks(jwks_document(&idp_key)),
                 allowed_clients: [client_id.clone()].into(),
                 software_statements_allowed: false,
             },

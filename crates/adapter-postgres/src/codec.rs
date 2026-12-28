@@ -2,8 +2,8 @@
 
 use komainu_application::StoreError;
 use komainu_domain::{
-    AuthorizationDetailType, AuthorizationDetails, DomainError, IssuerState, Jkt, ResourceUri,
-    ScopeSet, ScopeToken, TokenHash, X5tS256,
+    AuthorizationDetailType, AuthorizationDetails, ClientKeys, DomainError, IssuerState, Jkt,
+    JwksDocument, JwksUri, ResourceUri, ScopeSet, ScopeToken, TokenHash, X5tS256,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Decode, Row, Type};
@@ -21,6 +21,44 @@ where
 /// Marks a domain validation failure on `column` as corrupted data.
 pub(crate) fn valid<T>(value: Result<T, DomainError>, column: &str) -> Result<T, StoreError> {
     value.map_err(|_| corrupted(column))
+}
+
+/// Reads the keys of a row that holds exactly one of the columns `jwks` and `jwks_uri`.
+pub(crate) fn keys_from_row(
+    row: &PgRow,
+    jwks_column: &str,
+    uri_column: &str,
+) -> Result<ClientKeys, StoreError> {
+    match (
+        col::<Option<String>>(row, "jwks")?,
+        col::<Option<String>>(row, "jwks_uri")?,
+    ) {
+        (Some(jwks), None) => Ok(ClientKeys::Jwks(valid(
+            JwksDocument::try_new(jwks),
+            jwks_column,
+        )?)),
+        (None, Some(uri)) => Ok(ClientKeys::JwksUri(valid(
+            JwksUri::try_new(uri),
+            uri_column,
+        )?)),
+        _ => Err(corrupted(jwks_column)),
+    }
+}
+
+/// The `jwks` column of `keys`.
+pub(crate) fn keys_jwks_to_db(keys: &ClientKeys) -> Option<&str> {
+    match keys {
+        ClientKeys::Jwks(jwks) => Some(jwks.as_str()),
+        ClientKeys::JwksUri(_) => None,
+    }
+}
+
+/// The `jwks_uri` column of `keys`.
+pub(crate) fn keys_uri_to_db(keys: &ClientKeys) -> Option<&str> {
+    match keys {
+        ClientKeys::JwksUri(uri) => Some(uri.as_str()),
+        ClientKeys::Jwks(_) => None,
+    }
 }
 
 pub(crate) fn scope_to_db(scope: &ScopeSet) -> Vec<String> {
