@@ -9,7 +9,7 @@ use komainu_application::{
     AuthenticatedUser, AuthenticationOutcome, AuthorizeOutcome, BoxFuture, LoggedIn,
     LoginCredentials, LoginError, ResourceOwnerAuthenticator, StoreError, UnitOfWork,
 };
-use komainu_domain::{Amr, AuthenticationContext, AuthorizationRequestId, Subject};
+use komainu_domain::{Amr, AuthenticationContext, AuthorizationRequestId, Prompt, Subject};
 use komainu_testkit::TestEnv;
 use time::{Duration, OffsetDateTime};
 
@@ -216,4 +216,27 @@ fn an_inactive_user_looks_like_wrong_credentials() {
     assert_eq!(state.authorization_requests[&rid].login_completed_at, None);
     assert_eq!(detail(&fx, "login.failed", "reason"), ["disabled"]);
     assert_eq!(detail(&fx, "login.failed", "username"), ["alice"]);
+}
+
+#[test]
+fn authorize_saves_the_authentication_parameters_and_reports_their_errors() {
+    let fx = Fixture::new();
+    let client = register(&fx, confidential(&ALL_GRANTS));
+
+    let extra = [("max_age", "60"), ("prompt", "login")];
+    let started = block_on(fx.authz.start(&ctx(), params(&client.id, &extra), None)).unwrap();
+    let rid = request_id(&started.outcome);
+    let state = fx.env.store.state();
+    let saved = &state.authorization_requests[&rid].authentication_requirements;
+    assert_eq!(saved.max_age.map(|m| m.as_seconds()), Some(60));
+    assert_eq!(saved.prompt, vec![Prompt::Login]);
+
+    // Without a session the error is held until the user signs in.
+    let extra = [("max_age", "-1")];
+    let started = block_on(fx.authz.start(&ctx(), params(&client.id, &extra), None)).unwrap();
+    let rid = request_id(&started.outcome);
+    let state = fx.env.store.state();
+    let held = &state.deferred_authorization_errors[&rid];
+    assert_eq!(held.error, "invalid_request");
+    assert_eq!(held.error_description, "max_age is invalid");
 }

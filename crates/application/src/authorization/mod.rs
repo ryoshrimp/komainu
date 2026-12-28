@@ -9,8 +9,8 @@ mod ttl;
 mod validate;
 
 use komainu_domain::{
-    AuthenticationRequirements, AuthorizationCode, AuthorizationDetails, AuthorizationRequest,
-    AuthorizationRequestId, AuthorizationRequestStatus, Client, ClientId, ClientOrigin, Consent,
+    AuthorizationCode, AuthorizationDetails, AuthorizationRequest, AuthorizationRequestId,
+    AuthorizationRequestStatus, Client, ClientId, ClientOrigin, Consent,
     DeferredAuthorizationError, NewAuthorizationRequest, NewDeferredAuthorizationError,
     OpaqueToken, Origin, RedirectUri, ScopeSet, Secret, State, TokenHash,
 };
@@ -331,6 +331,7 @@ impl AuthorizationService {
             dpop_jkt,
             issuer_state,
             pkce,
+            authentication_requirements,
             signed_response,
         } = match validate_request(deps, ctx, uow.as_mut(), &client, params, entry).await? {
             Ok(validated) => validated,
@@ -377,7 +378,7 @@ impl AuthorizationService {
                 csrf_token_hash: csrf.hash(),
                 pkce,
                 signed_response,
-                authentication_requirements: AuthenticationRequirements::default(),
+                authentication_requirements,
             },
             now,
             deps.config.authorization_request_ttl,

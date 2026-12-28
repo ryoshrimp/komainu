@@ -201,6 +201,11 @@ fn to_params(claims: &Map<String, Value>) -> Result<AuthorizeParams, RequestObje
             .ok_or(RequestObjectError::ClaimType)?,
         Some(_) => return Err(RequestObjectError::ClaimType),
     };
+    // OpenID Connect Core 1.0 §6.1 allows a JSON number; `validate_request` checks the range.
+    let max_age = match claims.get("max_age") {
+        Some(Value::Number(seconds)) => Some(seconds.to_string()),
+        _ => string_claim(claims, "max_age")?,
+    };
     Ok(AuthorizeParams {
         response_type: string_claim(claims, "response_type")?,
         redirect_uri: string_claim(claims, "redirect_uri")?,
@@ -211,6 +216,11 @@ fn to_params(claims: &Map<String, Value>) -> Result<AuthorizeParams, RequestObje
         authorization_details,
         dpop_jkt: string_claim(claims, "dpop_jkt")?,
         response_mode: string_claim(claims, "response_mode")?,
+        nonce: string_claim(claims, "nonce")?,
+        max_age,
+        acr_values: string_claim(claims, "acr_values")?,
+        prompt: string_claim(claims, "prompt")?,
+        login_hint: string_claim(claims, "login_hint")?,
         issuer_state: string_claim(claims, "issuer_state")?,
         resources,
         ..AuthorizeParams::default()
@@ -694,6 +704,39 @@ mod tests {
             let mut payload = base();
             payload[name] = value;
             assert_eq!(raw(payload), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn authentication_claims() {
+        let key = key();
+        let mut spec = spec();
+        for name in ["nonce", "acr_values", "prompt", "login_hint"] {
+            spec.custom.insert(name.into(), json!(name));
+        }
+        for (claim, expected) in [
+            (json!(60), Some("60")),
+            (json!(-1), Some("-1")),
+            (json!(1.5), Some("1.5")),
+            (json!("007"), Some("007")),
+            (json!(""), None),
+        ] {
+            spec.custom.insert("max_age".into(), claim);
+            let params = run(&spec, &key, false).unwrap();
+            assert_eq!(params.max_age.as_deref(), expected);
+            assert_eq!(params.nonce.as_deref(), Some("nonce"));
+            assert_eq!(params.acr_values.as_deref(), Some("acr_values"));
+            assert_eq!(params.prompt.as_deref(), Some("prompt"));
+            assert_eq!(params.login_hint.as_deref(), Some("login_hint"));
+        }
+        for name in ["nonce", "max_age", "acr_values", "prompt", "login_hint"] {
+            assert_eq!(
+                refused(|s| {
+                    s.custom.insert(name.into(), json!(true));
+                }),
+                RequestObjectError::ClaimType,
+                "{name}"
+            );
         }
     }
 

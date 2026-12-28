@@ -40,6 +40,11 @@ a breaking change bumps the minor version.
   `komainu_application::AuthenticatedUser`. The audit event `login.succeeded` has the detail
   `method` (`password`). The PostgreSQL migration 0037 adds the columns; existing login sessions
   get `auth_time` = `created_at`.
+- `/authorize` and `/par` (also in a request object) read `nonce`, `max_age`, `acr_values`,
+  `prompt` and `login_hint` (#34). A malformed `max_age`, `acr_values` or `prompt` is
+  `invalid_request`, a repeated parameter of the five too, and a malformed `login_hint` is
+  ignored. The values are saved with the authorization request (`nonce` only with the pushed
+  request), and are not yet enforced.
 
 ### Changed
 
@@ -75,7 +80,8 @@ a breaking change bumps the minor version.
 - Breaking (new fields). A struct literal must set them: `LoginSessionRecord::authentication`,
   `NewAuthorizationRequest::authentication_requirements`,
   `AuthorizationRequestRecord::{authentication_requirements, login_completed_at, authentication}`,
-  `AuthorizationCodeRecord::authentication` and `GrantRecord::authentication`. A custom store
+  `AuthorizationCodeRecord::authentication`, `GrantRecord::authentication` and
+  `AuthorizeParams::{nonce, max_age, acr_values, prompt, login_hint}`. A custom store
   persists them (`run_store_conformance` checks it).
 - Breaking (new variants), for code that matches these enums exhaustively:
   `LoginError::Inactive` and `LoginError::InvalidAuthentication`. The `subject` of

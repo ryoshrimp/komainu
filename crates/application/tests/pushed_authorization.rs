@@ -8,8 +8,9 @@ use komainu_application::{
     NonRedirectableError, UnitOfWorkFactory,
 };
 use komainu_domain::{
-    AuthorizationSettings, Client, ClientId, ClientRecord, NewPushedAuthorizationRequest,
-    OpaqueToken, PushedAuthorizationRequest, ResourceUri, Secret,
+    Acr, AuthenticationRequirements, AuthorizationSettings, Client, ClientId, ClientRecord,
+    LoginHint, MaxAge, NewPushedAuthorizationRequest, OpaqueToken, Prompt,
+    PushedAuthorizationRequest, ResourceUri, Secret,
 };
 use time::Duration;
 
@@ -1609,6 +1610,249 @@ mod par {
         let mut without = body(&id, &[]);
         without.redirect_uri = None;
         push_with_auth(&fx, auth, without).unwrap();
+    }
+
+    // ---- authentication parameters (authentication.md) ----
+
+    /// The requirements saved by `/authorize` with the `request_uri` of a pushed request.
+    fn saved_requirements(
+        fx: &Fixture,
+        id: &ClientId,
+        request_uri: &str,
+    ) -> AuthenticationRequirements {
+        let started = start(fx, by_uri(id, request_uri, &[])).unwrap();
+        let rid = request_id(&started.outcome);
+        let state = fx.env.store.state();
+        state.authorization_requests[&rid]
+            .authentication_requirements
+            .clone()
+    }
+
+    fn pushed_requirements(extra: &[(&str, &str)]) -> AuthenticationRequirements {
+        let (fx, client) = setup();
+        let response = push_with_auth(&fx, client.basic(), body(&client.id, extra)).unwrap();
+        saved_requirements(&fx, &client.id, &response.request_uri)
+    }
+
+    fn acrs(values: &[&str]) -> Vec<Acr> {
+        values
+            .iter()
+            .map(|v| Acr::try_new((*v).to_owned()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn authentication_parameters_are_parsed_into_the_request() {
+        assert_eq!(
+            pushed_requirements(&[]),
+            AuthenticationRequirements::default()
+        );
+
+        for (raw, seconds) in [("0", 0), ("2147483647", 2_147_483_647), ("007", 7)] {
+            let saved = pushed_requirements(&[("max_age", raw)]);
+            assert_eq!(
+                saved.max_age.map(|m| m.as_seconds()),
+                Some(seconds),
+                "{raw}"
+            );
+        }
+
+        let ten = "a b c d e f g h i j";
+        assert_eq!(
+            pushed_requirements(&[("acr_values", ten)]).acr_values.len(),
+            10
+        );
+        assert_eq!(
+            pushed_requirements(&[("acr_values", "b a b")]).acr_values,
+            acrs(&["b", "a"])
+        );
+
+        for (raw, expected) in [
+            ("none", vec![Prompt::None]),
+            ("none none", vec![Prompt::None]),
+            ("consent", vec![]),
+            ("login", vec![Prompt::Login]),
+            ("consent login login", vec![Prompt::Login]),
+        ] {
+            assert_eq!(
+                pushed_requirements(&[("prompt", raw)]).prompt,
+                expected,
+                "{raw}"
+            );
+        }
+
+        let longest = "é".repeat(255);
+        let saved = pushed_requirements(&[("login_hint", &longest)]);
+        assert_eq!(saved.login_hint.unwrap().as_str(), longest);
+        for ignored in ["a".repeat(256), "a\nb".to_owned()] {
+            let saved = pushed_requirements(&[("login_hint", &ignored)]);
+            assert_eq!(saved.login_hint, None);
+        }
+    }
+
+    #[test]
+    fn malformed_authentication_parameters_are_invalid_request() {
+        let (fx, client) = setup();
+        let eleven = "a b c d e f g h i j k";
+        let repeated_eleven = "a a a a a a a a a a a";
+        for (name, raw) in [
+            ("max_age", "2147483648"),
+            ("max_age", "4294967296"),
+            ("max_age", "+1"),
+            ("max_age", "-1"),
+            ("max_age", "1.5"),
+            ("max_age", " 1"),
+            ("acr_values", eleven),
+            ("acr_values", repeated_eleven),
+            ("acr_values", "a  b"),
+            ("acr_values", " a"),
+            ("acr_values", "a "),
+            ("acr_values", "a\"b"),
+            ("prompt", "none login"),
+            ("prompt", "none consent"),
+            ("prompt", "login  consent"),
+            ("prompt", " login"),
+            ("prompt", "login "),
+        ] {
+            let result = push_with_auth(&fx, client.basic(), body(&client.id, &[(name, raw)]));
+            assert_eq!(
+                rejected(result),
+                (
+                    AuthorizeErrorCode::InvalidRequest,
+                    format!("{name} is invalid")
+                ),
+                "{name}={raw:?}"
+            );
+        }
+        for name in ["nonce", "max_age", "acr_values", "prompt", "login_hint"] {
+            let mut pairs = body(&client.id, &[]).to_pairs();
+            pairs.extend([
+                (name.to_owned(), "1".to_owned()),
+                (name.to_owned(), "1".to_owned()),
+            ]);
+            let result = push_with_auth(&fx, client.basic(), AuthorizeParams::from_pairs(pairs));
+            assert_eq!(
+                rejected(result),
+                (
+                    AuthorizeErrorCode::InvalidRequest,
+                    "a parameter appears more than once".to_owned()
+                ),
+                "{name}"
+            );
+        }
+        assert_eq!(pushed_rows(&fx), 0);
+    }
+
+    #[test]
+    fn authentication_parameters_of_a_body_and_of_a_request_object_are_kept() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        let mut claims = object(&fx, &id);
+        for (name, value) in [
+            ("nonce", json!("n-1")),
+            ("max_age", json!(60)),
+            ("acr_values", json!("a b")),
+            ("prompt", json!("login")),
+            ("login_hint", json!("alice")),
+        ] {
+            claims.custom.insert(name.to_owned(), value);
+        }
+        let jar = push_object(&fx, &id, &key, "a1", &sign_object(&claims, &key), &[]).unwrap();
+        let auth = assertion_auth(Some(&id), assertion(&fx, &key, &id, "a2"));
+        let plain = push_with_auth(
+            &fx,
+            auth,
+            body(
+                &id,
+                &[
+                    ("nonce", "n-1"),
+                    ("max_age", "60"),
+                    ("acr_values", "a b"),
+                    ("prompt", "login"),
+                    ("login_hint", "alice"),
+                ],
+            ),
+        )
+        .unwrap();
+
+        // `nonce` stays in the pushed request only; the authorization request has no field yet.
+        let rows = fx.env.store.state().pushed_authorization_requests;
+        assert_eq!(rows.len(), 2);
+        for row in rows.values() {
+            assert!(
+                row.parameters
+                    .contains(&("nonce".to_owned(), "n-1".to_owned()))
+            );
+        }
+        let expected = AuthenticationRequirements {
+            max_age: Some(MaxAge::try_new(60).unwrap()),
+            acr_values: acrs(&["a", "b"]),
+            prompt: vec![Prompt::Login],
+            login_hint: Some(LoginHint::try_new("alice".to_owned()).unwrap()),
+        };
+        for response in [jar, plain] {
+            assert_eq!(
+                saved_requirements(&fx, &id, &response.request_uri),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn prompt_login_survives_an_ignored_value_with_nul() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        let mut claims = object(&fx, &id);
+        claims
+            .custom
+            .insert("prompt".to_owned(), json!("login x\0"));
+        let jar = push_object(&fx, &id, &key, "a1", &sign_object(&claims, &key), &[]).unwrap();
+        let auth = assertion_auth(Some(&id), assertion(&fx, &key, &id, "a2"));
+        let plain = push_with_auth(&fx, auth, body(&id, &[("prompt", "login x\0")])).unwrap();
+        for response in [jar, plain] {
+            let saved = saved_requirements(&fx, &id, &response.request_uri);
+            assert_eq!(saved.prompt, vec![Prompt::Login]);
+        }
+    }
+
+    #[test]
+    fn a_numeric_max_age_out_of_range_in_a_request_object_is_invalid_request() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        for (jti, value) in [("a1", json!(-1)), ("a2", json!(1.5))] {
+            let mut claims = object(&fx, &id);
+            claims.custom.insert("max_age".to_owned(), value);
+            let result = push_object(&fx, &id, &key, jti, &sign_object(&claims, &key), &[]);
+            assert_eq!(
+                rejected(result),
+                (
+                    AuthorizeErrorCode::InvalidRequest,
+                    "max_age is invalid".to_owned()
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn authentication_parameters_are_checked_after_scope_and_before_resource() {
+        let (fx, client) = setup();
+        let check = |extra: &[(&str, &str)]| {
+            rejected(push_with_auth(&fx, client.basic(), body(&client.id, extra)))
+        };
+        assert_eq!(
+            check(&[("scope", "no-such-scope"), ("max_age", "-1")]).0,
+            AuthorizeErrorCode::InvalidScope
+        );
+        assert_eq!(
+            check(&[("max_age", "-1"), ("resource", "not a uri")]),
+            (
+                AuthorizeErrorCode::InvalidRequest,
+                "max_age is invalid".to_owned()
+            )
+        );
     }
 
     // ---- request objects (RFC 9101) ----
