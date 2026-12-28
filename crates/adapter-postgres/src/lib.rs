@@ -333,6 +333,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0036_user_claims.sql").into_sql_str(),
         false,
     );
+    let authentication_context = Migration::new(
+        37,
+        Cow::Borrowed("authentication_context"),
+        MigrationType::Simple,
+        include_str!("../migrations/0037_authentication_context.sql").into_sql_str(),
+        false,
+    );
     Migrator::with_migrations(vec![
         init,
         client_request,
@@ -370,6 +377,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         certificate_bound_tokens,
         device_authorizations,
         user_claims,
+        authentication_context,
     ])
     .run(pool)
     .await

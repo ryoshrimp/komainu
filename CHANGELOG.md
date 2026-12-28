@@ -33,6 +33,13 @@ a breaking change bumps the minor version.
   See [Getting started](docs/getting-started.md#device-authorization-grant-optional) and the
   checklists for [RFC 8628](docs/security/rfc8628.md) and [RFC 10027](docs/security/rfc10027.md).
 - The PostgreSQL schema needs migration 0035 (run `komainu migrate`).
+- The authentication context of a login (`auth_time`, `acr`, `amr`) is recorded on the login
+  session and carried to the authorization request, the authorization code and the grant
+  (#34). The built-in login reports `amr` `["pwd"]`. New types in `komainu_domain`: `Acr`, `Amr`,
+  `AuthenticationContext`, `MaxAge`, `Prompt`, `LoginHint` and `AuthenticationRequirements`, and
+  `komainu_application::AuthenticatedUser`. The audit event `login.succeeded` has the detail
+  `method` (`password`). The PostgreSQL migration 0037 adds the columns; existing login sessions
+  get `auth_time` = `created_at`.
 
 ### Changed
 
@@ -59,6 +66,20 @@ a breaking change bumps the minor version.
   type"), even when the Device Authorization Grant is off.
 - The message of the client rule about `refresh_token` is now
   `refresh_token requires the authorization_code or device_code grant`.
+- Breaking (return type of a port): `AuthenticationOutcome::Authenticated` holds an
+  `AuthenticatedUser` instead of a `Subject`. A `ResourceOwnerAuthenticator` returns
+  `AuthenticatedUser::new(subject)`.
+- Breaking (arguments): `LoginSession::start` takes an `AuthenticationContext`,
+  `AuthorizationRequest::approve` takes one too, and `AuthorizationRequest::deny` takes
+  `Option<Subject>`.
+- Breaking (new fields). A struct literal must set them: `LoginSessionRecord::authentication`,
+  `NewAuthorizationRequest::authentication_requirements`,
+  `AuthorizationRequestRecord::{authentication_requirements, login_completed_at, authentication}`,
+  `AuthorizationCodeRecord::authentication` and `GrantRecord::authentication`. A custom store
+  persists them (`run_store_conformance` checks it).
+- Breaking (new variants), for code that matches these enums exhaustively:
+  `LoginError::Inactive` and `LoginError::InvalidAuthentication`. The `subject` of
+  `AuthorizationRequestEvent::Denied` is now an `Option<Subject>`.
 
 ## [0.1.0-alpha.6] - 2026-12-28
 

@@ -161,6 +161,7 @@ pub(super) fn gid(n: u128) -> GrantId {
 
 pub(super) fn grant_record(n: u128, client: &str) -> GrantRecord {
     GrantRecord {
+        authentication: None,
         id: gid(n),
         client_id: cid(client),
         subject: Some(subject("alice")),
@@ -172,6 +173,17 @@ pub(super) fn grant_record(n: u128, client: &str) -> GrantRecord {
         status: GrantStatus::Active,
         created_at: t(0),
     }
+}
+
+pub(super) fn auth_context() -> AuthenticationContext {
+    AuthenticationContext::try_new(
+        t(-30),
+        Some(Acr::try_new("urn:example:acr:2".to_owned()).unwrap()),
+        ["pwd", "otp"]
+            .map(|v| Amr::try_new(v.to_owned()).unwrap())
+            .to_vec(),
+    )
+    .unwrap()
 }
 
 pub(super) fn jwks_document() -> JwksDocument {

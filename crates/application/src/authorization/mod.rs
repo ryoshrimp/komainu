@@ -9,10 +9,10 @@ mod ttl;
 mod validate;
 
 use komainu_domain::{
-    AuthorizationCode, AuthorizationDetails, AuthorizationRequest, AuthorizationRequestId,
-    AuthorizationRequestStatus, Client, ClientId, ClientOrigin, Consent,
+    AuthenticationRequirements, AuthorizationCode, AuthorizationDetails, AuthorizationRequest,
+    AuthorizationRequestId, AuthorizationRequestStatus, Client, ClientId, ClientOrigin, Consent,
     DeferredAuthorizationError, NewAuthorizationRequest, NewDeferredAuthorizationError,
-    OpaqueToken, Origin, RedirectUri, ScopeSet, Secret, State, Subject, TokenHash,
+    OpaqueToken, Origin, RedirectUri, ScopeSet, Secret, State, TokenHash,
 };
 use time::OffsetDateTime;
 
@@ -29,7 +29,7 @@ use crate::client_metadata::{ResolveEndpoint, ResolveError};
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
-use crate::login::{password_login, session_subject};
+use crate::login::{LoginTarget, SignedIn, password_login, signed_in};
 use crate::port::{LoginCredentials, StoreError, UnitOfWork};
 use crate::signing::PreparedSigners;
 use crate::support::{
@@ -377,15 +377,16 @@ impl AuthorizationService {
                 csrf_token_hash: csrf.hash(),
                 pkce,
                 signed_response,
+                authentication_requirements: AuthenticationRequirements::default(),
             },
             now,
             deps.config.authorization_request_ttl,
         );
 
         // 12
-        let subject = session_subject(&self.deps, uow.as_mut(), session, now).await?;
+        let signed_in = signed_in(deps, uow.as_mut(), session, now).await?;
         let outcome = self
-            .proceed(ctx, uow, &client, request, subject, true, &signers)
+            .proceed(ctx, uow, &client, request, signed_in, true, &signers)
             .await?;
         let csrf_token = (!matches!(outcome, AuthorizeOutcome::Redirect { .. })).then_some(csrf);
         Ok(StartResult {
@@ -480,9 +481,7 @@ impl AuthorizationService {
     ) -> Result<StartResult, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
-        let signed_in = session_subject(&self.deps, uow.as_mut(), session, now)
-            .await?
-            .is_some();
+        let signed_in = signed_in(deps, uow.as_mut(), session, now).await?.is_some();
         // A dynamic or metadata document client's redirect URI is self-asserted, so even a
         // signed-in user is asked first.
         if signed_in && !is_unverified(&client) {
@@ -591,8 +590,22 @@ impl AuthorizationService {
         credentials: LoginCredentials,
     ) -> Result<LoggedIn, LoginError> {
         let deps = &self.deps;
-        let now = deps.clock.now();
         let mut uow = deps.store.begin().await?;
+        let target = self
+            .load_login_target(uow.as_mut(), request_id, csrf)
+            .await?;
+        password_login(deps, ctx, uow, target, credentials).await
+    }
+
+    /// The first step of a login: the pending request (or deferred error) exists and the
+    /// CSRF token matches. The request stays locked in `uow`.
+    async fn load_login_target(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        request_id: AuthorizationRequestId,
+        csrf: &OpaqueToken,
+    ) -> Result<LoginTarget, LoginError> {
+        let now = self.deps.clock.now();
         let request = uow
             .authorization_requests()
             .find_for_update(request_id)
@@ -602,14 +615,18 @@ impl AuthorizationService {
         let (client_id, csrf_ok) = match &request {
             Some(request) => (request.client_id().clone(), request.verify_csrf(csrf)),
             None => {
-                let (deferred, _) = self.load_deferred(uow.as_mut(), request_id, now).await?;
+                let (deferred, _) = self.load_deferred(uow, request_id, now).await?;
                 (deferred.client_id().clone(), deferred.verify_csrf(csrf))
             }
         };
         if !csrf_ok {
             return Err(non_redirectable(NonRedirectableError::CsrfMismatch).into());
         }
-        password_login(deps, ctx, uow, Some(&client_id), credentials).await
+        Ok(LoginTarget {
+            client_id: Some(client_id),
+            request,
+            now,
+        })
     }
 
     /// Continues a stored request after login (same decision as the end of `start`).
@@ -626,7 +643,7 @@ impl AuthorizationService {
             Ok(found) => found,
             Err(e) if is_request_not_found(&e) => {
                 let (deferred, client) = self.load_deferred(uow.as_mut(), request_id, now).await?;
-                if session_subject(&self.deps, uow.as_mut(), session, now)
+                if signed_in(&self.deps, uow.as_mut(), session, now)
                     .await?
                     .is_none()
                 {
@@ -658,8 +675,8 @@ impl AuthorizationService {
             }
             Err(e) => return Err(e),
         };
-        let subject = session_subject(&self.deps, uow.as_mut(), session, now).await?;
-        self.proceed(ctx, uow, &client, request, subject, false, &signers)
+        let signed_in = signed_in(&self.deps, uow.as_mut(), session, now).await?;
+        self.proceed(ctx, uow, &client, request, signed_in, false, &signers)
             .await
     }
 
@@ -680,7 +697,7 @@ impl AuthorizationService {
         if !deferred.verify_csrf(csrf) {
             return Err(non_redirectable(NonRedirectableError::CsrfMismatch));
         }
-        if session_subject(&self.deps, uow.as_mut(), session, now)
+        if signed_in(&self.deps, uow.as_mut(), session, now)
             .await?
             .is_none()
         {
@@ -742,7 +759,9 @@ impl AuthorizationService {
         if !request.verify_csrf(csrf) {
             return Err(non_redirectable(NonRedirectableError::CsrfMismatch));
         }
-        let Some(subject) = session_subject(&self.deps, uow.as_mut(), session, now).await? else {
+        let Some((subject, authentication)) =
+            signed_in(&self.deps, uow.as_mut(), session, now).await?
+        else {
             return Err(non_redirectable(NonRedirectableError::LoginRequired));
         };
         let not_found = |_| non_redirectable(NonRedirectableError::RequestNotFound);
@@ -766,7 +785,9 @@ impl AuthorizationService {
             };
             uow.consents().upsert(&consent).await?;
             events.extend(consent_events(deps, ctx, &mut consent));
-            request.approve(subject, now).map_err(not_found)?;
+            request
+                .approve(subject, authentication, now)
+                .map_err(not_found)?;
             let (mut code, location) = self.issue_code(&signers, &client, &request, now)?;
             uow.authorization_requests().update(&request).await?;
             uow.authorization_codes().insert(&code).await?;
@@ -776,7 +797,7 @@ impl AuthorizationService {
             location
         } else {
             Self::use_up_request_uri(uow.as_mut(), &request, now).await?;
-            request.deny(subject, now).map_err(not_found)?;
+            request.deny(Some(subject), now).map_err(not_found)?;
             uow.authorization_requests().update(&request).await?;
             events.extend(request_events(deps, ctx, &mut request));
             location(
@@ -924,14 +945,14 @@ impl AuthorizationService {
         mut uow: Box<dyn UnitOfWork>,
         client: &Client,
         mut request: AuthorizationRequest,
-        subject: Option<Subject>,
+        signed_in: Option<SignedIn>,
         is_new: bool,
         signers: &PreparedSigners,
     ) -> Result<AuthorizeOutcome, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
         let request_id = *request.id();
-        let Some(subject) = subject else {
+        let Some((subject, authentication)) = signed_in else {
             if is_new {
                 uow.authorization_requests().insert(&request).await?;
             }
@@ -952,7 +973,7 @@ impl AuthorizationService {
         if client.skip_consent() || covered {
             Self::use_up_request_uri(uow.as_mut(), &request, now).await?;
             request
-                .approve(subject, now)
+                .approve(subject, authentication, now)
                 .map_err(|_| non_redirectable(NonRedirectableError::RequestNotFound))?;
             let (mut code, location) = self.issue_code(signers, client, &request, now)?;
             if is_new {

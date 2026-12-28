@@ -1,7 +1,7 @@
 use ddd_toolkit::Entity;
 use time::{Duration, OffsetDateTime};
 
-use crate::{Subject, TokenHash};
+use crate::{AuthenticationContext, Subject, TokenHash};
 
 /// A login session of a resource owner. Its id is the hash of the cookie value.
 #[derive(Debug, Entity)]
@@ -9,6 +9,7 @@ pub struct LoginSession {
     #[entity(id)]
     id: TokenHash,
     subject: Subject,
+    authentication: AuthenticationContext,
     created_at: OffsetDateTime,
     expires_at: OffsetDateTime,
 }
@@ -18,6 +19,7 @@ pub struct LoginSession {
 pub struct LoginSessionRecord {
     pub id: TokenHash,
     pub subject: Subject,
+    pub authentication: AuthenticationContext,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -27,12 +29,14 @@ impl LoginSession {
     pub fn start(
         id: TokenHash,
         subject: Subject,
+        authentication: AuthenticationContext,
         now: OffsetDateTime,
         ttl: Duration,
     ) -> LoginSession {
         LoginSession {
             id,
             subject,
+            authentication,
             created_at: now,
             expires_at: now.saturating_add(ttl),
         }
@@ -40,6 +44,11 @@ impl LoginSession {
 
     pub fn subject(&self) -> &Subject {
         &self.subject
+    }
+
+    /// How and when the user of this session authenticated.
+    pub fn authentication(&self) -> &AuthenticationContext {
+        &self.authentication
     }
 
     /// `now < expires_at`.
@@ -51,6 +60,7 @@ impl LoginSession {
         LoginSessionRecord {
             id: self.id,
             subject: self.subject.clone(),
+            authentication: self.authentication.clone(),
             created_at: self.created_at,
             expires_at: self.expires_at,
         }
@@ -60,6 +70,7 @@ impl LoginSession {
         LoginSession {
             id: record.id,
             subject: record.subject,
+            authentication: record.authentication,
             created_at: record.created_at,
             expires_at: record.expires_at,
         }
@@ -76,6 +87,7 @@ mod tests {
         let session = LoginSession::start(
             TokenHash::from_bytes([0; 32]),
             Subject::try_new("u".to_owned()).unwrap(),
+            AuthenticationContext::try_new(t, None, Vec::new()).unwrap(),
             t,
             Duration::seconds(60),
         );
@@ -93,6 +105,7 @@ mod tests {
         let session = LoginSession::start(
             TokenHash::from_bytes([0; 32]),
             Subject::try_new("u".to_owned()).unwrap(),
+            AuthenticationContext::try_new(t, None, Vec::new()).unwrap(),
             t,
             Duration::MAX,
         );

@@ -21,7 +21,7 @@ use crate::authorization::{
 use crate::authorization_details::validate_new;
 use crate::context::RequestContext;
 use crate::ids::{new_opaque_token, random_string};
-use crate::login::{password_login, session_subject};
+use crate::login::{LoginTarget, password_login, signed_in};
 use crate::port::{AuthorizationDetailStage, LoginCredentials, StoreError, UnitOfWork};
 use crate::support::{
     AuditEventExt, ResourceRejection, append_all, audit_event, collect_params, collect_repeated,
@@ -362,9 +362,7 @@ impl DeviceAuthorizationService {
         let deps = &self.authorization.deps;
         let mut uow = deps.store.begin().await?;
         let now = deps.clock.now();
-        Ok(session_subject(deps, uow.as_mut(), session, now)
-            .await?
-            .is_some())
+        Ok(signed_in(deps, uow.as_mut(), session, now).await?.is_some())
     }
 
     /// Authenticates the user and starts a login session.
@@ -375,7 +373,12 @@ impl DeviceAuthorizationService {
     ) -> Result<LoggedIn, LoginError> {
         let deps = &self.authorization.deps;
         let uow = deps.store.begin().await?;
-        password_login(deps, ctx, uow, None, credentials).await
+        let target = LoginTarget {
+            client_id: None,
+            request: None,
+            now: deps.clock.now(),
+        };
+        password_login(deps, ctx, uow, target, credentials).await
     }
 
     /// Looks up the `user_code` the signed-in user entered and binds it to them. A wrong one
@@ -392,7 +395,7 @@ impl DeviceAuthorizationService {
         }
         let now = deps.clock.now();
         let mut uow = deps.store.begin().await?;
-        let Some(subject) = session_subject(deps, uow.as_mut(), session, now).await? else {
+        let Some((subject, _)) = signed_in(deps, uow.as_mut(), session, now).await? else {
             return Err(DeviceVerificationError::LoginRequired);
         };
         // Locked before the code is looked up, so that concurrent guesses are all counted.
@@ -496,7 +499,7 @@ impl DeviceAuthorizationService {
         }
         let now = deps.clock.now();
         let mut uow = deps.store.begin().await?;
-        let Some(subject) = session_subject(deps, uow.as_mut(), session, now).await? else {
+        let Some((subject, _)) = signed_in(deps, uow.as_mut(), session, now).await? else {
             return Err(DeviceVerificationError::LoginRequired);
         };
         let code = UserCode::parse(user_code).map_err(|_| DeviceVerificationError::InvalidCode)?;

@@ -151,6 +151,13 @@ pub(crate) async fn login_post(
             )
             .await
         }
+        // `login` reports an inactive user as `InvalidCredentials`, so reaching this arm
+        // with `Inactive` is a server fault.
+        Err(error @ (LoginError::Inactive | LoginError::InvalidAuthentication(_))) => {
+            count_login_attempt("error");
+            tracing::error!(%error, "login failed");
+            screens.unavailable()
+        }
         Err(LoginError::Authorize(error)) => {
             count_login_attempt("error");
             authorize_failure(screens, error, None).0

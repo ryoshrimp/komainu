@@ -319,6 +319,18 @@ fn wrong_csrf_is_rejected() {
             NonRedirectableError::CsrfMismatch
         )))
     ));
+    // The password is not checked, so a wrong one changes neither the error nor the audit.
+    let r = block_on(
+        fx.authz
+            .login(&ctx(), rid, &other, credentials("alice", "wrong")),
+    );
+    assert!(matches!(
+        r,
+        Err(LoginError::Authorize(AuthorizeError::NonRedirectable(
+            NonRedirectableError::CsrfMismatch
+        )))
+    ));
+    assert_eq!(count_events(&fx, "login.failed"), 0);
 }
 
 #[test]

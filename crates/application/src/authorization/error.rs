@@ -112,6 +112,13 @@ pub enum LoginError {
     /// Wrong credentials or a disabled user (indistinguishable on purpose).
     #[error("invalid credentials")]
     InvalidCredentials,
+    /// `ResourceOwnerAuthenticator::is_active` is false for the user. `login` reports
+    /// this as `InvalidCredentials`.
+    #[error("user is not active")]
+    Inactive,
+    /// A value reported about the authentication is invalid. Holds a fixed message.
+    #[error("invalid authentication: {0}")]
+    InvalidAuthentication(&'static str),
     /// Request unknown/expired/handled, or CSRF mismatch.
     #[error(transparent)]
     Authorize(AuthorizeError),

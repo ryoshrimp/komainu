@@ -65,6 +65,53 @@ async fn migrate_upgrades_from_0001() {
     .await;
 }
 
+/// The migrations up to `last`, read from the files (the checksums match `migrate`).
+fn migrator_up_to(last: i64) -> Migrator {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+    let mut migrations: Vec<Migration> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.unwrap().path();
+            let (version, name) = path.file_stem()?.to_str()?.split_once('_')?;
+            let version: i64 = version.parse().ok()?;
+            (version <= last).then(|| {
+                Migration::new(
+                    version,
+                    Cow::Owned(name.to_owned()),
+                    MigrationType::Simple,
+                    sqlx::AssertSqlSafe(std::fs::read_to_string(&path).unwrap()).into_sql_str(),
+                    false,
+                )
+            })
+        })
+        .collect();
+    migrations.sort_by_key(|m| m.version);
+    Migrator::with_migrations(migrations)
+}
+
+#[tokio::test]
+async fn migrate_0037_gives_old_sessions_their_creation_time_as_auth_time() {
+    let db = start_raw().await;
+    migrator_up_to(36).run(&db.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO login_sessions (id, subject, created_at, expires_at) \
+         VALUES ($1, 'u1', $2, $3)",
+    )
+    .bind(hash(1).as_bytes().as_slice())
+    .bind(t(0))
+    .bind(t(60))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    migrate(&db.pool).await.unwrap();
+    let mut uow = db.factory.begin().await.unwrap();
+    let session = uow.login_sessions().find(&hash(1)).await.unwrap().unwrap();
+    assert_eq!(
+        session.authentication(),
+        &AuthenticationContext::try_new(t(0), None, Vec::new()).unwrap()
+    );
+}
+
 #[tokio::test]
 async fn migrate_0003_drops_pending_codes_and_requests() {
     let db = start_raw().await;
@@ -191,6 +238,27 @@ async fn non_object_user_claims_is_other() {
     assert!(matches!(
         uow.user_claims().find(&subject).await,
         Err(StoreError::Other(m)) if m.contains("user_claims.claims")
+    ));
+}
+
+#[tokio::test]
+async fn corrupted_amr_value_is_other() {
+    let db = start().await;
+    // A space is not allowed in `amr`; no CHECK constraint covers the values.
+    sqlx::query(
+        "INSERT INTO login_sessions (id, subject, created_at, expires_at, auth_time, amr) \
+         VALUES ($1, 'u1', $2, $3, $2, '{\"a b\"}')",
+    )
+    .bind(hash(1).as_bytes().as_slice())
+    .bind(t(0))
+    .bind(t(60))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let mut uow = db.factory.begin().await.unwrap();
+    assert!(matches!(
+        uow.login_sessions().find(&hash(1)).await,
+        Err(StoreError::Other(m)) if m.contains("login_sessions.amr")
     ));
 }
 
@@ -560,6 +628,7 @@ async fn seed_public_code_and_client(db: &TestDb) {
 async fn seed_code_and(db: &TestDb, client: ClientRecord) {
     let now = time::OffsetDateTime::now_utc();
     let code = AuthorizationCodeRecord {
+        authentication: None,
         dpop_jkt: None,
         issuer_state: None,
         id: opaque("the-code").hash(),

@@ -16,7 +16,8 @@ pub enum AuthorizationRequestEvent {
     Denied {
         request_id: AuthorizationRequestId,
         client_id: ClientId,
-        subject: Subject,
+        /// `None` when nobody was signed in.
+        subject: Option<Subject>,
         scope: ScopeSet,
         occurred_at: OffsetDateTime,
     },

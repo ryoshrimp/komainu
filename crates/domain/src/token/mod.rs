@@ -62,12 +62,18 @@ mod test_support {
                     .unwrap(),
                     CodeChallengeMethod::S256,
                 ),
+                authentication_requirements: AuthenticationRequirements::default(),
             },
             t0(),
             Duration::seconds(600),
         );
+        let authentication = AuthenticationContext::try_new(t0(), None, Vec::new()).unwrap();
         request
-            .approve(Subject::try_new("u1".to_owned()).unwrap(), t0())
+            .approve(
+                Subject::try_new("u1".to_owned()).unwrap(),
+                authentication,
+                t0(),
+            )
             .unwrap();
         let code = AuthorizationCode::issue(
             TokenHash::from_bytes([2; 32]),

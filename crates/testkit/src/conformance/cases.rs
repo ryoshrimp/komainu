@@ -45,11 +45,12 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 52] = [
+pub(super) static CASES: [StoreCase; 53] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
     case!(authorization_details_roundtrip),
+    case!(authentication_context_roundtrip),
     case!(grant_revoked_by_client_request_roundtrip),
     case!(audit_append_commits),
     case!(dropped_uow_is_rolled_back),
@@ -120,6 +121,7 @@ async fn client_user_session_roundtrip(store: Store) -> CaseResult {
     let client = client_record("c1");
     let user = user_record(1, "alice");
     let session = LoginSessionRecord {
+        authentication: auth_context(),
         id: hash(5),
         subject: subject("alice"),
         created_at: t(0),
@@ -229,6 +231,9 @@ async fn client_user_session_roundtrip(store: Store) -> CaseResult {
 async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
     seed_client(&store, "c1").await?;
     let request = AuthorizationRequestRecord {
+        authentication_requirements: AuthenticationRequirements::default(),
+        login_completed_at: None,
+        authentication: None,
         dpop_jkt: Some(jkt()),
         id: AuthorizationRequestId::new(uuid::Uuid::from_u128(7)),
         client_id: cid("c1"),
@@ -250,6 +255,9 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         expires_at: t(600),
     };
     let query_request = AuthorizationRequestRecord {
+        authentication_requirements: AuthenticationRequirements::default(),
+        login_completed_at: None,
+        authentication: None,
         id: AuthorizationRequestId::new(uuid::Uuid::from_u128(8)),
         request_uri_hash: None,
         signed_response: false,
@@ -258,6 +266,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
     let mut grant = grant_record(1, "c1");
     grant.issuer_state = Some(IssuerState::new("issuer-state-1").unwrap());
     let code = AuthorizationCodeRecord {
+        authentication: None,
         dpop_jkt: Some(jkt()),
         id: hash(1),
         client_id: cid("c1"),
@@ -312,6 +321,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         expires_at: t(7200),
     };
     let revoked = GrantRecord {
+        authentication: None,
         id: gid(2),
         client_id: cid("c1"),
         subject: None,
@@ -329,6 +339,7 @@ async fn authorization_flow_records_roundtrip(store: Store) -> CaseResult {
         created_at: t(0),
     };
     let pre_authorized = GrantRecord {
+        authentication: None,
         id: gid(3),
         origin: GrantOrigin::PreAuthorizedCode { code_hash: hash(5) },
         ..revoked.clone()
@@ -665,6 +676,9 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
     let res = |v: &str| ResourceUri::try_new(v).unwrap();
     let resources = vec![res("https://b.example"), res("https://a.example/")];
     let request = AuthorizationRequestRecord {
+        authentication_requirements: AuthenticationRequirements::default(),
+        login_completed_at: None,
+        authentication: None,
         dpop_jkt: None,
         id: AuthorizationRequestId::new(uuid::Uuid::from_u128(7)),
         client_id: cid("c1"),
@@ -686,6 +700,7 @@ async fn resource_indicator_records_roundtrip(store: Store) -> CaseResult {
         expires_at: t(600),
     };
     let code = AuthorizationCodeRecord {
+        authentication: None,
         dpop_jkt: None,
         id: hash(1),
         client_id: cid("c1"),
@@ -822,6 +837,9 @@ async fn authorization_details_roundtrip(store: Store) -> CaseResult {
         uow.commit().await?;
     }
     let request = AuthorizationRequestRecord {
+        authentication_requirements: AuthenticationRequirements::default(),
+        login_completed_at: None,
+        authentication: None,
         dpop_jkt: None,
         id: AuthorizationRequestId::new(uuid::Uuid::from_u128(7)),
         client_id: cid("c1"),
@@ -843,6 +861,7 @@ async fn authorization_details_roundtrip(store: Store) -> CaseResult {
         expires_at: t(600),
     };
     let code = AuthorizationCodeRecord {
+        authentication: None,
         dpop_jkt: None,
         id: hash(1),
         client_id: cid("c1"),
@@ -983,9 +1002,172 @@ async fn authorization_details_roundtrip(store: Store) -> CaseResult {
     Ok(())
 }
 
+/// The authentication context and requirements survive insert and update.
+async fn authentication_context_roundtrip(store: Store) -> CaseResult {
+    seed_client(&store, "c1").await?;
+    let session = LoginSessionRecord {
+        id: hash(5),
+        subject: subject("alice"),
+        authentication: auth_context(),
+        created_at: t(0),
+        expires_at: t(60),
+    };
+    // No `acr` and no `amr` is a context of its own, not a missing one.
+    let bare = LoginSessionRecord {
+        id: hash(6),
+        authentication: AuthenticationContext::try_new(t(-90), None, Vec::new()).unwrap(),
+        ..session.clone()
+    };
+    let mut request = AuthorizationRequestRecord {
+        authentication_requirements: AuthenticationRequirements {
+            max_age: Some(MaxAge::try_new(MaxAge::MAX_SECONDS).unwrap()),
+            acr_values: ["b", "a"]
+                .map(|v| Acr::try_new(v.to_owned()).unwrap())
+                .to_vec(),
+            prompt: vec![Prompt::Login],
+            login_hint: Some(LoginHint::try_new("alice@example.com".to_owned()).unwrap()),
+        },
+        login_completed_at: None,
+        authentication: None,
+        dpop_jkt: None,
+        id: AuthorizationRequestId::new(uuid::Uuid::from_u128(7)),
+        client_id: cid("c1"),
+        redirect_uri: uri("https://a.example/cb"),
+        redirect_uri_provided: true,
+        scope: scope("read"),
+        resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        state: None,
+        csrf_token_hash: hash(2),
+        issuer_state: None,
+        request_uri_hash: None,
+        signed_response: false,
+        pkce: pkce(),
+        status: AuthorizationRequestStatus::Pending,
+        subject: None,
+        created_at: t(0),
+        updated_at: t(0),
+        expires_at: t(600),
+    };
+    let mut code = AuthorizationCodeRecord {
+        authentication: Some(auth_context()),
+        dpop_jkt: None,
+        id: hash(1),
+        client_id: cid("c1"),
+        subject: subject("alice"),
+        redirect_uri: uri("https://a.example/cb"),
+        redirect_uri_provided: true,
+        scope: scope("read"),
+        resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        issuer_state: None,
+        pkce: pkce(),
+        status: AuthorizationCodeStatus::Issued,
+        issued_at: t(0),
+        expires_at: t(60),
+    };
+    let mut grant = grant_record(1, "c1");
+    grant.authentication = Some(auth_context());
+    let without = grant_record(2, "c1");
+    {
+        let mut uow = store.begin().await?;
+        for s in [&session, &bare] {
+            uow.login_sessions()
+                .insert(&LoginSession::from_record(s.clone()))
+                .await?;
+        }
+        uow.authorization_requests()
+            .insert(&AuthorizationRequest::from_record(request.clone()))
+            .await?;
+        for g in [&grant, &without] {
+            uow.grants().insert(&Grant::from_record(g.clone())).await?;
+        }
+        uow.authorization_codes()
+            .insert(&AuthorizationCode::from_record(code.clone()))
+            .await?;
+        uow.commit().await?;
+    }
+    let mut uow = store.begin().await?;
+    for s in [&session, &bare] {
+        ensure_eq!(
+            uow.login_sessions()
+                .find(&s.id)
+                .await?
+                .map(|s| s.to_record()),
+            Some(s.clone()),
+            "login_sessions().find"
+        );
+    }
+    ensure_eq!(
+        uow.authorization_requests()
+            .find_for_update(request.id)
+            .await?
+            .map(|r| r.to_record()),
+        Some(request.clone()),
+        "authorization_requests().find_for_update"
+    );
+    ensure_eq!(
+        uow.authorization_codes()
+            .find_for_update(&code.id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(code.clone()),
+        "authorization_codes().find_for_update"
+    );
+    for g in [&grant, &without] {
+        ensure_eq!(
+            uow.grants().find(g.id).await?.map(|g| g.to_record()),
+            Some(g.clone()),
+            "grants().find"
+        );
+    }
+    // Updates replace the stored values.
+    let changed = AuthenticationContext::try_new(t(-5), None, Vec::new()).unwrap();
+    request.authentication_requirements = AuthenticationRequirements {
+        prompt: vec![Prompt::None],
+        ..AuthenticationRequirements::default()
+    };
+    request.login_completed_at = Some(t(3));
+    request.authentication = Some(auth_context());
+    uow.authorization_requests()
+        .update(&AuthorizationRequest::from_record(request.clone()))
+        .await?;
+    ensure_eq!(
+        uow.authorization_requests()
+            .find_for_update(request.id)
+            .await?
+            .map(|r| r.to_record()),
+        Some(request),
+        "authorization_requests().find_for_update after update"
+    );
+    code.authentication = Some(changed.clone());
+    uow.authorization_codes()
+        .update(&AuthorizationCode::from_record(code.clone()))
+        .await?;
+    ensure_eq!(
+        uow.authorization_codes()
+            .find_for_update(&code.id)
+            .await?
+            .map(|c| c.to_record()),
+        Some(code),
+        "authorization_codes().find_for_update after update"
+    );
+    grant.authentication = Some(changed);
+    uow.grants()
+        .update(&Grant::from_record(grant.clone()))
+        .await?;
+    ensure_eq!(
+        uow.grants().find(grant.id).await?.map(|g| g.to_record()),
+        Some(grant),
+        "grants().find after update"
+    );
+    Ok(())
+}
+
 async fn grant_revoked_by_client_request_roundtrip(store: Store) -> CaseResult {
     seed_client(&store, "c1").await?;
     let record = GrantRecord {
+        authentication: None,
         id: gid(1),
         client_id: cid("c1"),
         subject: None,
@@ -1368,6 +1550,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     let cutoff = t(1000);
     let session = |n: u8, expires: i64| {
         LoginSession::from_record(LoginSessionRecord {
+            authentication: auth_context(),
             id: hash(n),
             subject: subject("alice"),
             created_at: t(0),
@@ -1398,6 +1581,7 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     };
     let code = |n: u8, expires: i64| {
         AuthorizationCode::from_record(AuthorizationCodeRecord {
+            authentication: None,
             dpop_jkt: None,
             id: hash(n),
             client_id: cid("c1"),
@@ -1429,6 +1613,9 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
     };
     let request = |n: u128, expires: i64| {
         AuthorizationRequest::from_record(AuthorizationRequestRecord {
+            authentication_requirements: AuthenticationRequirements::default(),
+            login_completed_at: None,
+            authentication: None,
             dpop_jkt: None,
             id: AuthorizationRequestId::new(uuid::Uuid::from_u128(n)),
             client_id: cid("c1"),
@@ -1720,6 +1907,7 @@ async fn try_redeem(store: &Store, n: u128) -> Result<bool, CaseFailure> {
 async fn concurrent_code_redemption_has_one_winner(store: Store) -> CaseResult {
     seed_client(&store, "c1").await?;
     let code = AuthorizationCodeRecord {
+        authentication: None,
         dpop_jkt: None,
         id: hash(1),
         client_id: cid("c1"),
@@ -1800,6 +1988,7 @@ async fn authorization_code_exists_with_challenge(store: Store) -> CaseResult {
         "exists before insert"
     );
     let record = AuthorizationCodeRecord {
+        authentication: None,
         dpop_jkt: None,
         id: hash(1),
         client_id: cid("a"),
@@ -1876,6 +2065,9 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
     client.access_token.dpop_bound = true;
     let grant = grant_record(1, "c1");
     let mut request = AuthorizationRequestRecord {
+        authentication_requirements: AuthenticationRequirements::default(),
+        login_completed_at: None,
+        authentication: None,
         dpop_jkt: None,
         id: AuthorizationRequestId::new(uuid::Uuid::from_u128(7)),
         client_id: cid("c1"),
@@ -1897,6 +2089,7 @@ async fn dpop_client_and_jkt_updates_roundtrip(store: Store) -> CaseResult {
         expires_at: t(600),
     };
     let mut code = AuthorizationCodeRecord {
+        authentication: None,
         dpop_jkt: None,
         id: hash(1),
         client_id: cid("c1"),
@@ -3013,6 +3206,9 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
     uow.authorization_requests()
         .insert(&AuthorizationRequest::from_record(
             AuthorizationRequestRecord {
+                authentication_requirements: AuthenticationRequirements::default(),
+                login_completed_at: None,
+                authentication: None,
                 dpop_jkt: None,
                 id: AuthorizationRequestId::new(uuid::Uuid::from_u128(1)),
                 client_id: cid(old),
@@ -3050,6 +3246,7 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
         .await?;
     uow.authorization_codes()
         .insert(&AuthorizationCode::from_record(AuthorizationCodeRecord {
+            authentication: None,
             dpop_jkt: None,
             id: hash(83),
             client_id: cid(old),
@@ -3396,6 +3593,7 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
         .await?;
     uow.authorization_codes()
         .insert(&AuthorizationCode::from_record(AuthorizationCodeRecord {
+            authentication: None,
             dpop_jkt: None,
             id: hash(63),
             client_id: cid("gone"),
@@ -3415,6 +3613,9 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
     uow.authorization_requests()
         .insert(&AuthorizationRequest::from_record(
             AuthorizationRequestRecord {
+                authentication_requirements: AuthenticationRequirements::default(),
+                login_completed_at: None,
+                authentication: None,
                 dpop_jkt: None,
                 id: AuthorizationRequestId::new(uuid::Uuid::from_u128(1)),
                 client_id: cid("gone"),
@@ -3503,6 +3704,9 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
     uow.authorization_requests()
         .insert(&AuthorizationRequest::from_record(
             AuthorizationRequestRecord {
+                authentication_requirements: AuthenticationRequirements::default(),
+                login_completed_at: None,
+                authentication: None,
                 dpop_jkt: None,
                 id: AuthorizationRequestId::new(uuid::Uuid::from_u128(3)),
                 client_id: cid("recent"),

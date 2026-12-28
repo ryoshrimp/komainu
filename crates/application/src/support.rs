@@ -240,7 +240,7 @@ pub(crate) fn request_events(
                     AuditKind::AuthorizationApproved,
                     AuditOutcome::Success,
                     client_id,
-                    subject,
+                    Some(subject),
                     scope,
                 ),
                 AuthorizationRequestEvent::Denied {
@@ -258,8 +258,11 @@ pub(crate) fn request_events(
             };
             let event = audit_event(deps, ctx, kind, outcome, AuditActor::User)
                 .client(&client_id)
-                .subject(&subject)
                 .detail("scope", scope.to_string());
+            let event = match &subject {
+                Some(subject) => event.subject(subject),
+                None => event,
+            };
             let event = if kind == AuditKind::AuthorizationApproved && !types.is_empty() {
                 event.detail("authorization_details_types", types.clone())
             } else {

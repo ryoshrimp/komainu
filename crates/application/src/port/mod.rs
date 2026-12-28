@@ -21,7 +21,9 @@ mod user_claims;
 pub use attestation_status::{
     AttestationStatusCheck, AttestationStatusError, AttestationStatusOutcome, StatusListReference,
 };
-pub use authenticator::{AuthenticationOutcome, LoginCredentials, ResourceOwnerAuthenticator};
+pub use authenticator::{
+    AuthenticatedUser, AuthenticationOutcome, LoginCredentials, ResourceOwnerAuthenticator,
+};
 pub use authorization_details::{
     AuthorizationDetailContext, AuthorizationDetailEnrichContext, AuthorizationDetailEnrichError,
     AuthorizationDetailRejection, AuthorizationDetailStage, AuthorizationDetailTypeDefinition,

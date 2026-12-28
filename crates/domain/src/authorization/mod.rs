@@ -1,5 +1,6 @@
 //! Authorization requests, authorization codes and consents.
 
+mod authentication_requirements;
 mod code;
 mod consent;
 mod deferred_error;
@@ -10,6 +11,7 @@ mod pre_authorized;
 mod pushed;
 mod request;
 
+pub use authentication_requirements::{AuthenticationRequirements, LoginHint, MaxAge, Prompt};
 pub use code::{
     AuthorizationCode, AuthorizationCodeRecord, AuthorizationCodeStatus, RedeemCodeError,
 };
