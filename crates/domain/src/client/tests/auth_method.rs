@@ -23,6 +23,10 @@ fn parse_builtin_rejects_extension_names() {
         GrantType::parse_builtin("refresh_token"),
         Ok(GrantType::RefreshToken)
     );
+    assert_eq!(
+        GrantType::parse_builtin("urn:ietf:params:oauth:grant-type:device_code"),
+        Ok(GrantType::DeviceCode)
+    );
     for bad in [
         "urn:example:grant",
         "urn:ietf:params:oauth:grant-type:pre-authorized_code",

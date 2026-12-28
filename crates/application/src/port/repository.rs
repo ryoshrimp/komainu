@@ -5,10 +5,11 @@
 use komainu_domain::{
     AccessToken, AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, Client, ClientId,
     CodeChallenge, Consent, CredentialCertificate, CredentialSigningKey,
-    DeferredAuthorizationError, ExternalSubject, Grant, GrantId, InitialAccessToken,
-    InitialAccessTokenId, IssuerId, LoginSession, PreAuthorizedCode, PushedAuthorizationRequest,
-    RefreshToken, ResourceServer, ResourceUri, ServerSigningKey, SigningKeyId, Subject,
-    SubjectMapping, TokenHash, TrustedIssuer, User, UserId, Username,
+    DeferredAuthorizationError, DeviceAuthorization, ExternalSubject, Grant, GrantId,
+    InitialAccessToken, InitialAccessTokenId, IssuerId, LoginSession, PreAuthorizedCode,
+    PushedAuthorizationRequest, RefreshToken, ResourceServer, ResourceUri, ServerSigningKey,
+    SigningKeyId, Subject, SubjectMapping, TokenHash, TrustedIssuer, User, UserCodeAttempts,
+    UserId, Username,
 };
 use time::OffsetDateTime;
 
@@ -177,6 +178,42 @@ pub trait PreAuthorizedCodeRepository: Send {
     /// Writes the failure count and the status. A `Redeemed` status refers to a grant that must
     /// be stored already; otherwise this is a `StoreError`.
     fn update(&mut self, code: &PreAuthorizedCode) -> BoxFuture<'_, Result<(), StoreError>>;
+}
+
+pub trait DeviceAuthorizationRepository: Send {
+    /// Returns false, storing nothing, when the `user_code_hash` is taken (the unit of work
+    /// stays usable). `StoreError::Conflict` when the id is taken.
+    fn insert(
+        &mut self,
+        authorization: &DeviceAuthorization,
+    ) -> BoxFuture<'_, Result<bool, StoreError>>;
+    /// Reads the row and locks it until the unit of work ends.
+    fn find_for_update(
+        &mut self,
+        id: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<DeviceAuthorization>, StoreError>>;
+    /// Same, by the hash of the `user_code`.
+    fn find_by_user_code_for_update(
+        &mut self,
+        user_code_hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<DeviceAuthorization>, StoreError>>;
+    /// Writes `interval_secs`, `last_polled_at`, `subject` and `status`. A `Redeemed` status
+    /// refers to a grant that must be stored already.
+    fn update(
+        &mut self,
+        authorization: &DeviceAuthorization,
+    ) -> BoxFuture<'_, Result<(), StoreError>>;
+}
+
+pub trait UserCodeAttemptRepository: Send {
+    /// Returns the user's row, creating `UserCodeAttempts::new` when there is none, and locks it
+    /// until the unit of work ends. A concurrent call for the same user waits.
+    fn lock(
+        &mut self,
+        subject: &Subject,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<UserCodeAttempts, StoreError>>;
+    fn update(&mut self, attempts: &UserCodeAttempts) -> BoxFuture<'_, Result<(), StoreError>>;
 }
 
 pub trait ConsentRepository: Send {

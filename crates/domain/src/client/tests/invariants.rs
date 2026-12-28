@@ -961,3 +961,49 @@ fn check_invariants_reports_the_earlier_of_two_neighbouring_groups() {
         "introspection_resources must not contain duplicates"
     );
 }
+
+#[test]
+fn refresh_token_requires_authorization_code_or_device_code() {
+    let mut new = new_client(ClientType::Public);
+    new.redirect_uris = Vec::new();
+    new.grant_types = [GrantType::DeviceCode, GrantType::RefreshToken].into();
+    assert!(Client::register(new.clone(), None, now()).is_ok());
+    new.grant_types = [GrantType::RefreshToken].into();
+    assert_eq!(
+        invariant_message(Client::register(new, None, now())),
+        "refresh_token requires the authorization_code or device_code grant"
+    );
+}
+
+#[test]
+fn device_code_is_only_for_admin_clients() {
+    let message = "device_code is only allowed for clients registered by an administrator";
+    for client_type in [ClientType::Public, ClientType::Confidential] {
+        let mut new = new_client(client_type);
+        new.redirect_uris = Vec::new();
+        new.grant_types = [GrantType::DeviceCode].into();
+        let hash = (client_type == ClientType::Confidential).then(|| secret("x").hash());
+        assert!(Client::register(new.clone(), hash, now()).is_ok());
+        assert_eq!(
+            invariant_message(Client::register_dynamic(
+                new,
+                hash,
+                dynamic_registration("x"),
+                now()
+            )),
+            message
+        );
+    }
+}
+
+#[test]
+fn fapi2_client_must_not_use_device_code() {
+    let mut new = fapi2_input();
+    new.grant_types.insert(GrantType::DeviceCode);
+    assert_eq!(
+        invariant_message(Client::register(new.clone(), None, now())),
+        "fapi2 client must not use the device_code grant"
+    );
+    new.security_profile = None;
+    assert!(Client::register(new, None, now()).is_ok());
+}

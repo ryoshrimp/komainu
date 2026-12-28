@@ -34,6 +34,7 @@ export const guidePages: GuidePage[] = [
   { slug: 'native-apps', title: { en: 'Native apps', ja: 'ネイティブアプリ' }, group: 'guides', source: GS, headings: ['Native apps'], continuesFrom: '' },
   { slug: 'browser-based-apps', title: { en: 'Browser-based apps', ja: 'ブラウザーベースのアプリ' }, group: 'guides', source: GS, headings: ['Browser-based apps (SPA)'], continuesFrom: '' },
   { slug: 'rich-authorization-requests', title: { en: 'Rich authorization requests', ja: 'Rich Authorization Requests' }, group: 'guides', source: GS, headings: ['Rich authorization requests (optional)'], continuesFrom: '' },
+  { slug: 'device-authorization', title: { en: 'Device authorization', ja: 'デバイス認可' }, group: 'guides', source: GS, headings: ['Device Authorization Grant (optional)'], continuesFrom: '' },
   { slug: 'dpop', title: { en: 'DPoP', ja: 'DPoP' }, group: 'guides', source: GS, headings: ['DPoP (optional)'], continuesFrom: '' },
   { slug: 'fapi2', title: { en: 'Set up a FAPI 2.0 client', ja: 'FAPI 2.0 クライアントを用意する' }, group: 'fapi', source: FAPI, headings: ['1. Overview', '2. Before you start', '3. Register a FAPI client', '4. Get a token'], continuesFrom: '' },
   { slug: 'fapi2-mtls', title: { en: 'Mutual TLS', ja: 'mTLS（相互 TLS）' }, group: 'fapi', source: FAPI, headings: ['5. Set up the proxy for mutual TLS', '6. Authenticate with a certificate', '7. Certificate-bound access tokens'], continuesFrom: 'fapi2' },

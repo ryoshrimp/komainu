@@ -33,8 +33,9 @@ pub use credential_issuer::{
 };
 pub use metadata::{AuthorizationDetailsTypeConfig, MetadataSection, ScopeConfig, metadata_config};
 pub use oauth::{
-    CredentialKeysSection, DpopSection, OauthConfig, SigningSection, WalletAttestationSection,
-    dpop_policy, tls_client_auth_trust_anchors, wallet_attestation_config,
+    CredentialKeysSection, DeviceAuthorizationSection, DpopSection, OauthConfig, SigningSection,
+    WalletAttestationSection, dpop_policy, tls_client_auth_trust_anchors,
+    wallet_attestation_config,
 };
 
 /// Defaults of every item that has one. `server.public_base_url` and `database.url` have
@@ -74,6 +75,11 @@ require_state = false
 disabled_grant_types = []
 disabled_auth_methods = []
 tls_client_auth_trust_anchors = ""
+
+[device_authorization]
+enabled = false
+ttl_secs = 600
+verification_uri_complete = false
 
 [signing]
 # Empty disables signing. Generate with `komainu key generate-encryption-key`.
@@ -163,6 +169,7 @@ pub struct Config {
     pub database: DatabaseConfig,
     pub session: SessionConfig,
     pub oauth: OauthConfig,
+    pub device_authorization: DeviceAuthorizationSection,
     pub signing: SigningSection,
     pub credential_keys: CredentialKeysSection,
     pub dpop: DpopSection,
@@ -474,6 +481,7 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
         );
     }
     oauth::validate_extension_points(&config.oauth)?;
+    oauth::validate_device_authorization(&config.device_authorization)?;
     oauth::validate_signing(&config.signing)?;
     dpop_policy(&config.dpop)?;
     wallet_attestation_config(&config.wallet_attestation, &config.dpop)?;

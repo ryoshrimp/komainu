@@ -512,6 +512,7 @@ impl ClientRepository for PgUnitOfWork {
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;
+            delete_of_clients!("device_authorizations");
             delete_of_clients!("access_tokens");
             delete_of_clients!("refresh_tokens");
             delete_of_clients!("authorization_requests");

@@ -23,6 +23,16 @@ a breaking change bumps the minor version.
   - `komainu user claims set`, `show` and `delete`.
   - `komainu-testkit` has `StaticUserClaims` and `TestEnv::with_user_claims`.
   - The PostgreSQL schema needs migration 0036 (run `komainu migrate`).
+- The OAuth 2.0 Device Authorization Grant ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628); #33):
+  `POST /device_authorization`, the `/device` screens and the `device_code` grant at `/token`. Off
+  by default; `komainu-server` turns it on with `[device_authorization]` and `komainu client create`
+  takes the grant type. The metadata has `device_authorization_endpoint` while it is on. A library
+  user turns it on with `ApplicationConfig::with_device_authorization`, and gets
+  `Komainu::device_authorization`, `DeviceAuthorizationService` and four new `ScreenRenderer` methods
+  with default implementations. Only clients registered by an administrator can use the grant.
+  See [Getting started](docs/getting-started.md#device-authorization-grant-optional) and the
+  checklists for [RFC 8628](docs/security/rfc8628.md) and [RFC 10027](docs/security/rfc10027.md).
+- The PostgreSQL schema needs migration 0035 (run `komainu migrate`).
 
 ### Changed
 
@@ -34,6 +44,21 @@ a breaking change bumps the minor version.
 - Breaking (new variants), for code that matches these enums exhaustively:
   `AdminError::InvalidUserClaims`, and `AuditKind::UserClaimsUpdated` and `UserClaimsDeleted`
   (`komainu_application`).
+- Breaking (new methods): `UnitOfWork::device_authorizations` and `user_code_attempts`. A custom
+  store must implement `DeviceAuthorizationRepository` and `UserCodeAttemptRepository`; the
+  conformance suite of `komainu-testkit` has cases for both.
+- Breaking (new members): `PurgeCounts::device_authorizations` and `user_code_attempts`.
+- Breaking (new variants), for code that matches these enums exhaustively: `GrantType::DeviceCode`,
+  `GrantOrigin::DeviceCode`, the `AuditKind` variants of the grant and
+  `ApplicationConfigError::DeviceAuthorizationTtlOutOfRange`.
+- Breaking (new member): `TokenRequest::device_code`. Code that builds `TokenRequest` with a struct
+  literal no longer compiles.
+- Breaking: the URN `urn:ietf:params:oauth:grant-type:device_code` is now a built-in grant type. If
+  you register your own `ExtensionGrant` with it (`KomainuBuilder::grant_handler`),
+  `KomainuBuilder::build` returns `BuildError::InvalidExtension` ("clashes with a built-in grant
+  type"), even when the Device Authorization Grant is off.
+- The message of the client rule about `refresh_token` is now
+  `refresh_token requires the authorization_code or device_code grant`.
 
 ## [0.1.0-alpha.6] - 2026-12-28
 

@@ -146,6 +146,8 @@ pub enum GrantType {
     JwtBearer,
     /// OID4VCI 1.0 §3.5. `urn:ietf:params:oauth:grant-type:pre-authorized_code`.
     PreAuthorizedCode,
+    /// RFC 8628. `urn:ietf:params:oauth:grant-type:device_code`.
+    DeviceCode,
     /// A grant added through `ExtensionGrant`.
     Extension(ExtensionName),
 }
@@ -158,6 +160,7 @@ impl GrantType {
             Self::RefreshToken => "refresh_token",
             Self::JwtBearer => "urn:ietf:params:oauth:grant-type:jwt-bearer",
             Self::PreAuthorizedCode => "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+            Self::DeviceCode => "urn:ietf:params:oauth:grant-type:device_code",
             Self::Extension(name) => name.as_str(),
         }
     }
@@ -186,6 +189,7 @@ impl FromStr for GrantType {
             "refresh_token" => Ok(Self::RefreshToken),
             "urn:ietf:params:oauth:grant-type:jwt-bearer" => Ok(Self::JwtBearer),
             "urn:ietf:params:oauth:grant-type:pre-authorized_code" => Ok(Self::PreAuthorizedCode),
+            "urn:ietf:params:oauth:grant-type:device_code" => Ok(Self::DeviceCode),
             _ => ExtensionName::new(s)
                 .map(Self::Extension)
                 .map_err(|_| DomainError::invalid("grant_type", "unknown value")),

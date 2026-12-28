@@ -292,6 +292,8 @@ pub enum ClientAuthEndpoint {
     Revocation,
     Introspection,
     PushedAuthorization,
+    /// `POST /device_authorization` (RFC 8628).
+    DeviceAuthorization,
 }
 
 /// What `ExtensionClientAuth::verify` returns on success.
@@ -781,6 +783,7 @@ impl TokenService {
             Endpoint::Revocation => ClientAuthEndpoint::Revocation,
             Endpoint::Introspection => ClientAuthEndpoint::Introspection,
             Endpoint::PushedAuthorization => ClientAuthEndpoint::PushedAuthorization,
+            Endpoint::DeviceAuthorization => ClientAuthEndpoint::DeviceAuthorization,
         };
         let endpoint_url = endpoint.url(issuer);
         let verified = ext

@@ -101,6 +101,16 @@ pub enum AuditKind {
     PreAuthorizedCodeReplayed,
     /// A wrong `tx_code` was presented. `failures` and `locked` are in the details.
     PreAuthorizedCodeTxCodeFailed,
+    /// A device authorization was issued (RFC 8628).
+    DeviceAuthorizationIssued,
+    /// A user allowed a device.
+    DeviceAuthorizationApproved,
+    /// A user denied a device.
+    DeviceAuthorizationDenied,
+    /// A redeemed `device_code` was presented again.
+    DeviceAuthorizationReplayed,
+    /// A wrong `user_code` was entered. `failures` and `locked` are in the details.
+    UserCodeFailed,
     RefreshTokenReplayDetected,
     GrantRevoked,
     TokenIssued,
@@ -176,6 +186,11 @@ impl AuditKind {
             Self::PreAuthorizedCodeIssued => "pre_authorized_code.issued",
             Self::PreAuthorizedCodeReplayed => "pre_authorized_code.replayed",
             Self::PreAuthorizedCodeTxCodeFailed => "pre_authorized_code.tx_code_failed",
+            Self::DeviceAuthorizationIssued => "device_authorization.issued",
+            Self::DeviceAuthorizationApproved => "device_authorization.approved",
+            Self::DeviceAuthorizationDenied => "device_authorization.denied",
+            Self::DeviceAuthorizationReplayed => "device_authorization.replayed",
+            Self::UserCodeFailed => "device_authorization.user_code_failed",
             Self::RefreshTokenReplayDetected => "refresh_token.replay_detected",
             Self::GrantRevoked => "grant.revoked",
             Self::TokenIssued => "token.issued",

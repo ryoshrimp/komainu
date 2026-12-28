@@ -31,6 +31,8 @@ pub trait UnitOfWork: Send {
     fn pushed_authorization_requests(&mut self) -> &mut dyn PushedAuthorizationRequestRepository;
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository;
     fn pre_authorized_codes(&mut self) -> &mut dyn PreAuthorizedCodeRepository;
+    fn device_authorizations(&mut self) -> &mut dyn DeviceAuthorizationRepository;
+    fn user_code_attempts(&mut self) -> &mut dyn UserCodeAttemptRepository;
     fn consents(&mut self) -> &mut dyn ConsentRepository;
     fn grants(&mut self) -> &mut dyn GrantRepository;
     fn access_tokens(&mut self) -> &mut dyn AccessTokenRepository;
@@ -62,6 +64,8 @@ pub struct PurgeCounts {
     pub pushed_authorization_requests: u64,
     pub authorization_codes: u64,
     pub pre_authorized_codes: u64,
+    pub device_authorizations: u64,
+    pub user_code_attempts: u64,
     pub access_tokens: u64,
     pub refresh_tokens: u64,
     pub login_sessions: u64,

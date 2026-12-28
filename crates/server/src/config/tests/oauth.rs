@@ -306,12 +306,50 @@ fn pushed_authorization_request_settings_default_and_are_limited() {
 }
 
 #[test]
+fn device_authorization_settings_default_and_are_limited() {
+    Jail::expect_with(|jail| {
+        jail.create_file("komainu.toml", EXAMPLE)?;
+        let config = load_validated(jail).expect("valid");
+        assert!(!config.device_authorization.enabled);
+        assert_eq!(config.device_authorization.ttl_secs, 600);
+        assert!(!config.device_authorization.verification_uri_complete);
+        for value in [60, 1800] {
+            let file = EXAMPLE.replace("ttl_secs = 600 ", &format!("ttl_secs = {value} "));
+            jail.create_file("komainu.toml", &file)?;
+            let config = load_validated(jail).expect("in range");
+            assert_eq!(config.device_authorization.ttl_secs, value);
+        }
+        // The example has the flow off: the range is checked all the same.
+        for value in [59, 1801] {
+            let file = EXAMPLE.replace("ttl_secs = 600 ", &format!("ttl_secs = {value} "));
+            jail.create_file("komainu.toml", &file)?;
+            let error = load_validated(jail).expect_err("out of range").to_string();
+            assert!(
+                error.contains("device_authorization.ttl_secs must be between 60 and 1800"),
+                "{value}: {error}"
+            );
+        }
+        jail.create_file("komainu.toml", EXAMPLE)?;
+        jail.set_env("KOMAINU_DEVICE_AUTHORIZATION__ENABLED", "true");
+        let config = load_validated(jail).expect("valid");
+        assert!(config.device_authorization.enabled);
+        Ok(())
+    });
+}
+
+#[test]
 fn disabled_lists_are_validated() {
     Jail::expect_with(|jail| {
         with_extra(
             jail,
             "[oauth]",
             "disabled_grant_types = [\"client_credentials\"]\ndisabled_auth_methods = [\"none\"]",
+        )
+        .expect("valid");
+        with_extra(
+            jail,
+            "[oauth]",
+            "disabled_grant_types = [\"urn:ietf:params:oauth:grant-type:device_code\"]",
         )
         .expect("valid");
         for line in [

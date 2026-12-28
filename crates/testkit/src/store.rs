@@ -19,6 +19,9 @@ pub struct InMemoryState {
     pub pushed_authorization_requests: BTreeMap<TokenHash, PushedAuthorizationRequestRecord>,
     pub authorization_codes: BTreeMap<TokenHash, AuthorizationCodeRecord>,
     pub pre_authorized_codes: BTreeMap<TokenHash, PreAuthorizedCodeRecord>,
+    pub device_authorizations: BTreeMap<TokenHash, DeviceAuthorizationRecord>,
+    /// Keyed by the user.
+    pub user_code_attempts: BTreeMap<Subject, UserCodeAttempts>,
     pub consents: BTreeMap<ConsentId, ConsentRecord>,
     pub grants: BTreeMap<GrantId, GrantRecord>,
     pub access_tokens: BTreeMap<TokenHash, AccessTokenRecord>,
@@ -164,6 +167,12 @@ impl UnitOfWork for InMemoryUnitOfWork {
         self
     }
     fn authorization_codes(&mut self) -> &mut dyn AuthorizationCodeRepository {
+        self
+    }
+    fn device_authorizations(&mut self) -> &mut dyn DeviceAuthorizationRepository {
+        self
+    }
+    fn user_code_attempts(&mut self) -> &mut dyn UserCodeAttemptRepository {
         self
     }
     fn consents(&mut self) -> &mut dyn ConsentRepository {
@@ -359,6 +368,8 @@ impl ClientRepository for InMemoryUnitOfWork {
             !r.client_id.as_ref().is_some_and(|c| gone.contains(c))
                 && !matches!(r.status, PreAuthorizedCodeStatus::Redeemed { grant_id } if gone_grants.contains(&grant_id))
         });
+        s.device_authorizations
+            .retain(|_, r| !gone.contains(&r.client_id));
         s.access_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.refresh_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.authorization_requests
@@ -764,6 +775,99 @@ impl PreAuthorizedCodeRepository for InMemoryUnitOfWork {
             record.id,
             record,
             "pre-authorized code",
+        ))
+    }
+}
+
+impl DeviceAuthorizationRepository for InMemoryUnitOfWork {
+    fn insert(
+        &mut self,
+        authorization: &DeviceAuthorization,
+    ) -> BoxFuture<'_, Result<bool, StoreError>> {
+        let record = authorization.to_record();
+        let rows = &mut self.working.device_authorizations;
+        // The user_code is judged first, as `ON CONFLICT` of PostgreSQL does.
+        if rows
+            .values()
+            .any(|other| other.user_code_hash == record.user_code_hash)
+        {
+            return ready(Ok(false));
+        }
+        ready(insert_unique(rows, record.id, record).map(|()| true))
+    }
+
+    fn find_for_update(
+        &mut self,
+        id: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<DeviceAuthorization>, StoreError>> {
+        let found = self
+            .working
+            .device_authorizations
+            .get(id)
+            .cloned()
+            .map(DeviceAuthorization::from_record);
+        ready(Ok(found))
+    }
+
+    fn find_by_user_code_for_update(
+        &mut self,
+        user_code_hash: &TokenHash,
+    ) -> BoxFuture<'_, Result<Option<DeviceAuthorization>, StoreError>> {
+        let found = self
+            .working
+            .device_authorizations
+            .values()
+            .find(|r| r.user_code_hash == *user_code_hash)
+            .cloned()
+            .map(DeviceAuthorization::from_record);
+        ready(Ok(found))
+    }
+
+    /// Like the foreign key of PostgreSQL, `Redeemed` needs the grant to exist.
+    fn update(
+        &mut self,
+        authorization: &DeviceAuthorization,
+    ) -> BoxFuture<'_, Result<(), StoreError>> {
+        let record = authorization.to_record();
+        if let DeviceAuthorizationStatus::Redeemed { grant_id } = record.status
+            && !self.working.grants.contains_key(&grant_id)
+        {
+            return ready(Err(StoreError::Other("grant not found".to_owned())));
+        }
+        ready(replace_existing(
+            &mut self.working.device_authorizations,
+            record.id,
+            record,
+            "device authorization",
+        ))
+    }
+}
+
+impl UserCodeAttemptRepository for InMemoryUnitOfWork {
+    fn lock(
+        &mut self,
+        subject: &Subject,
+        now: OffsetDateTime,
+    ) -> BoxFuture<'_, Result<UserCodeAttempts, StoreError>> {
+        let attempts = self
+            .working
+            .user_code_attempts
+            .entry(subject.clone())
+            .or_insert_with(|| UserCodeAttempts::new(subject.clone(), now))
+            .clone();
+        ready(Ok(attempts))
+    }
+
+    /// Like the `CHECK` of PostgreSQL, rejects more than `MAX_FAILURES` failures.
+    fn update(&mut self, attempts: &UserCodeAttempts) -> BoxFuture<'_, Result<(), StoreError>> {
+        if attempts.failures > UserCodeAttempts::MAX_FAILURES {
+            return ready(Err(StoreError::Other("too many failures".to_owned())));
+        }
+        ready(replace_existing(
+            &mut self.working.user_code_attempts,
+            attempts.subject.clone(),
+            attempts.clone(),
+            "user code attempts",
         ))
     }
 }
@@ -1240,6 +1344,10 @@ impl PurgeRepository for InMemoryUnitOfWork {
             delete_where(&mut s.authorization_codes, |r| r.expires_at <= cutoff);
         let pre_authorized_codes =
             delete_where(&mut s.pre_authorized_codes, |r| r.expires_at <= cutoff);
+        let device_authorizations =
+            delete_where(&mut s.device_authorizations, |r| r.expires_at <= cutoff);
+        let user_code_attempts =
+            delete_where(&mut s.user_code_attempts, |r| r.window_ends_at <= cutoff);
         let access_tokens = delete_where(&mut s.access_tokens, |r| r.expires_at <= cutoff);
         let refresh_tokens = delete_where(&mut s.refresh_tokens, |r| r.expires_at <= cutoff);
         let authorization_requests =
@@ -1270,6 +1378,14 @@ impl PurgeRepository for InMemoryUnitOfWork {
                 .values()
                 .filter_map(|r| match r.status {
                     PreAuthorizedCodeStatus::Redeemed { grant_id } => Some(grant_id),
+                    _ => None,
+                }),
+        );
+        referenced.extend(
+            s.device_authorizations
+                .values()
+                .filter_map(|r| match r.status {
+                    DeviceAuthorizationStatus::Redeemed { grant_id } => Some(grant_id),
                     _ => None,
                 }),
         );
@@ -1306,6 +1422,8 @@ impl PurgeRepository for InMemoryUnitOfWork {
             !r.client_id.as_ref().is_some_and(|c| gone.contains(c))
                 && !matches!(r.status, PreAuthorizedCodeStatus::Redeemed { grant_id } if gone_grants.contains(&grant_id))
         });
+        s.device_authorizations
+            .retain(|_, r| !gone.contains(&r.client_id));
         s.access_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.refresh_tokens.retain(|_, r| !gone.contains(&r.client_id));
         s.authorization_requests
@@ -1319,6 +1437,8 @@ impl PurgeRepository for InMemoryUnitOfWork {
         let clients = delete_where(&mut s.clients, |r| gone.contains(&r.id));
 
         ready(Ok(PurgeCounts {
+            device_authorizations,
+            user_code_attempts,
             authorization_requests,
             deferred_authorization_errors,
             pushed_authorization_requests,

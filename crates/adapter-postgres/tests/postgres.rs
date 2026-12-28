@@ -497,10 +497,14 @@ fn service(db: &TestDb) -> komainu_application::TokenService {
 }
 
 fn service_with(db: &TestDb, config: ApplicationConfig) -> komainu_application::TokenService {
+    TokenService::new(deps_with(db, config))
+}
+
+fn deps_with(db: &TestDb, config: ApplicationConfig) -> Dependencies {
     use std::sync::Arc;
     let hasher = Arc::new(komainu_testkit::PlainPasswordHasher);
     let clock: Arc<dyn komainu_application::Clock> = Arc::new(komainu_adapter_std::SystemClock);
-    let deps = Dependencies {
+    Dependencies {
         store: Arc::new(db.factory.clone()),
         clock: clock.clone(),
         client_metadata_documents: Arc::new(
@@ -524,8 +528,7 @@ fn service_with(db: &TestDb, config: ApplicationConfig) -> komainu_application::
         password_hasher: hasher.clone(),
         authenticator: Arc::new(BuiltinAuthenticator::new(hasher)),
         config: Arc::new(config),
-    };
-    TokenService::new(deps)
+    }
 }
 
 fn pkce() -> PkceChallenge {
@@ -1540,4 +1543,155 @@ async fn concurrent_wrong_tx_codes_lock_the_code() {
         .unwrap()
         .get("n");
     assert_eq!(grants, 0);
+}
+
+/// N-3: a second unit of work that locks the same user's attempts waits for the first, even
+/// when there is no row yet.
+#[tokio::test]
+async fn user_code_attempt_locks_are_serialized() {
+    let db = start().await;
+    let alice = subject("alice");
+    // The first round has no row, the second has the row committed by the first.
+    for failures in [1, 2] {
+        let mut first = db.factory.begin().await.unwrap();
+        let mut attempts = first.user_code_attempts().lock(&alice, t(0)).await.unwrap();
+        let factory = db.factory.clone();
+        let user = alice.clone();
+        let mut second = tokio::spawn(async move {
+            let mut uow = factory.begin().await.unwrap();
+            uow.user_code_attempts().lock(&user, t(0)).await.unwrap()
+        });
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(500), &mut second)
+                .await
+                .is_err(),
+            "the second lock did not wait"
+        );
+        attempts.record_failure(t(0));
+        first.user_code_attempts().update(&attempts).await.unwrap();
+        first.commit().await.unwrap();
+        assert_eq!(second.await.unwrap().failures, failures);
+    }
+}
+
+/// The device flow on PostgreSQL: a client `c1` allowed to use `device_code` and a signed-in
+/// user.
+async fn device_services(db: &TestDb) -> (TokenService, DeviceAuthorizationService, OpaqueToken) {
+    let mut client = client_record("c1");
+    client.secret_hash = Some(opaque("client-secret").hash());
+    client.grant_types = [GrantType::DeviceCode].into();
+    client.redirect_uris = Vec::new();
+    commit_with(db, |uow| {
+        Box::pin(async move {
+            uow.clients()
+                .insert(&Client::from_record(client))
+                .await
+                .unwrap();
+        })
+    })
+    .await;
+    let mut config = ApplicationConfig::new("https://as.example.com");
+    config.device_authorization = Some(DeviceAuthorizationConfig::new());
+    let deps = deps_with(db, config);
+    let password = "correct horse";
+    AdminService::new(deps.clone())
+        .create_user(
+            &ctx(),
+            Username::try_new("alice".to_owned()).unwrap(),
+            NewPassword::try_new(Secret::new(password.to_owned())).unwrap(),
+        )
+        .await
+        .unwrap();
+    let token = TokenService::new(deps.clone());
+    let service = DeviceAuthorizationService::new(AuthorizationService::new(deps), token.clone());
+    let session = service
+        .login(
+            &ctx(),
+            LoginCredentials {
+                username: "alice".to_owned(),
+                password: Secret::new(password.to_owned()),
+            },
+        )
+        .await
+        .unwrap()
+        .session_token;
+    (token, service, session)
+}
+
+/// N-3: ten concurrent exchanges of one approved `device_code` issue tokens once.
+#[tokio::test]
+async fn concurrent_device_code_exchange_issues_tokens_once() {
+    let db = start().await;
+    let (token, service, session) = device_services(&db).await;
+    let response = service
+        .authorize(&ctx(), basic(), DeviceAuthorizationRequest::default())
+        .await
+        .unwrap();
+    service
+        .verify(&ctx(), Some(&session), &response.user_code)
+        .await
+        .unwrap();
+    service
+        .decide(&ctx(), Some(&session), &response.user_code, true)
+        .await
+        .unwrap();
+    let device_code = response.device_code.expose().to_owned();
+    let mut tasks = Vec::new();
+    for _ in 0..10 {
+        let (token, device_code) = (token.clone(), device_code.clone());
+        tasks.push(tokio::spawn(async move {
+            let request = TokenRequest {
+                grant_type: Some(GrantType::DeviceCode.as_str().to_owned()),
+                device_code: Some(device_code),
+                ..TokenRequest::default()
+            };
+            token.exchange(&ctx(), basic(), request).await
+        }));
+    }
+    let (mut ok, mut invalid) = (0, 0);
+    for task in tasks {
+        match task.await.unwrap() {
+            Ok(_) => ok += 1,
+            Err(TokenError::InvalidGrant) => invalid += 1,
+            Err(other) => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!((ok, invalid), (1, 9));
+    let grants: i64 = sqlx::query("SELECT count(*) AS n FROM grants")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+        .get("n");
+    assert_eq!(grants, 1);
+}
+
+/// N-3: ten concurrent wrong codes of one user are all serialized: five are counted, and the
+/// rest get `TooManyAttempts` without an error.
+#[tokio::test]
+async fn concurrent_wrong_user_codes_are_all_counted() {
+    let db = start().await;
+    let (_, service, session) = device_services(&db).await;
+    let session = std::sync::Arc::new(session);
+    let mut tasks = Vec::new();
+    for _ in 0..10 {
+        let (service, session) = (service.clone(), session.clone());
+        tasks.push(tokio::spawn(async move {
+            service.verify(&ctx(), Some(&session), "BBBB-BBBB").await
+        }));
+    }
+    let (mut invalid, mut locked) = (0, 0);
+    for task in tasks {
+        match task.await.unwrap() {
+            Err(DeviceVerificationError::InvalidCode) => invalid += 1,
+            Err(DeviceVerificationError::TooManyAttempts { .. }) => locked += 1,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!((invalid, locked), (5, 5));
+    let failures: i16 = sqlx::query("SELECT failures FROM user_code_attempts")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+        .get("failures");
+    assert_eq!(failures, 5);
 }

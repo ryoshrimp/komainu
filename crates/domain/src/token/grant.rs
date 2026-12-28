@@ -6,8 +6,8 @@ use time::OffsetDateTime;
 use super::event::GrantEvent;
 use crate::error::DomainError;
 use crate::{
-    AuthorizationCode, AuthorizationDetails, ClientId, ExtensionName, GrantId, IssuerState,
-    ResourceUri, ScopeSet, Subject, TokenHash,
+    AuthorizationCode, AuthorizationDetails, ClientId, DeviceAuthorization, ExtensionName, GrantId,
+    IssuerState, ResourceUri, ScopeSet, Subject, TokenHash,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +24,10 @@ pub enum GrantOrigin {
     /// A grant added through `ExtensionGrant`.
     Extension {
         grant_type: ExtensionName,
+    },
+    /// RFC 8628; `code_hash` is the SHA-256 of the `device_code`.
+    DeviceCode {
+        code_hash: TokenHash,
     },
 }
 
@@ -159,6 +163,29 @@ impl Grant {
         )
     }
 
+    /// The grant an approved device authorization (RFC 8628) is redeemed for. It holds all of the
+    /// scope and authorization details the user allowed, and there is no `issuer_state`.
+    pub fn from_device_authorization(
+        id: GrantId,
+        authorization: &DeviceAuthorization,
+        subject: Subject,
+        now: OffsetDateTime,
+    ) -> Grant {
+        Self::create(
+            id,
+            authorization.client_id().clone(),
+            Some(subject),
+            authorization.scope().clone(),
+            authorization.target_resources(),
+            authorization.authorization_details().clone(),
+            None,
+            GrantOrigin::DeviceCode {
+                code_hash: *authorization.id(),
+            },
+            now,
+        )
+    }
+
     pub fn for_client_credentials(
         id: GrantId,
         client_id: ClientId,
@@ -269,6 +296,7 @@ impl Grant {
                 GrantOrigin::JwtBearer => "jwt_bearer",
                 GrantOrigin::PreAuthorizedCode { .. } => "pre_authorized_code",
                 GrantOrigin::Extension { .. } => "extension",
+                GrantOrigin::DeviceCode { .. } => "device_code",
             },
         });
         grant
@@ -368,6 +396,56 @@ impl Grant {
 mod tests {
     use super::super::test_support::*;
     use super::*;
+    use crate::NewDeviceAuthorization;
+
+    #[test]
+    fn a_device_grant_holds_everything_the_user_allowed() {
+        let authorization = DeviceAuthorization::issue(
+            NewDeviceAuthorization {
+                id: TokenHash::from_bytes([7; 32]),
+                user_code_hash: TokenHash::from_bytes([8; 32]),
+                client_id: cid(),
+                scope: scopes("read write"),
+                resources: vec![res("https://a.example")],
+                authorization_details: AuthorizationDetails::from_json(serde_json::json!([
+                    {"type": "payment", "locations": ["https://b.example"]}
+                ]))
+                .unwrap(),
+                requested_ip: None,
+                ttl: time::Duration::minutes(10),
+            },
+            t0(),
+        );
+        let subject = Subject::try_new("alice".to_owned()).unwrap();
+
+        let mut grant =
+            Grant::from_device_authorization(gid(5), &authorization, subject.clone(), t0());
+
+        assert_eq!(grant.subject(), Some(&subject));
+        assert_eq!(grant.scope(), authorization.scope());
+        assert_eq!(
+            grant.resources(),
+            [res("https://a.example"), res("https://b.example")]
+        );
+        assert_eq!(
+            grant.authorization_details(),
+            authorization.authorization_details()
+        );
+        assert!(grant.issuer_state().is_none());
+        assert_eq!(
+            grant.origin(),
+            &GrantOrigin::DeviceCode {
+                code_hash: TokenHash::from_bytes([7; 32])
+            }
+        );
+        assert!(matches!(
+            grant.pull_events().as_slice(),
+            [GrantEvent::Created {
+                origin: "device_code",
+                ..
+            }]
+        ));
+    }
 
     #[test]
     fn created_events_name_the_origin() {

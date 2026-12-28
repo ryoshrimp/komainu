@@ -2139,3 +2139,77 @@ async fn cli_client_update_reports_the_first_invalid_argument_in_a_fixed_order()
     assert_ne!(only_subject, only_resource);
     assert_eq!(with(&[&subject[..], &resource[..]].concat()), only_resource);
 }
+
+const DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+fn enable_device_authorization(env: &Env, extra: &str) {
+    let mut body = std::fs::read_to_string(&env.config).unwrap();
+    body.push_str(&format!(
+        "\n[device_authorization]\nenabled = true\n{extra}\n"
+    ));
+    std::fs::write(&env.config, body).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_device_code_is_refused_unless_the_flow_is_on() {
+    let env = env().await;
+    let create = [
+        "client",
+        "create",
+        "--name",
+        "tv",
+        "--grant-type",
+        DEVICE_CODE,
+    ];
+    let refused = format!("grant type is disabled: {DEVICE_CODE}");
+    let error = usage_error(&env, &create);
+    assert!(error.contains(&refused), "{error}");
+    let output = env.run(&create_args("read"));
+    let id = field(&common::stdout(&output), "client_id");
+    let error = usage_error(
+        &env,
+        &["client", "update", &id, "--grant-type", DEVICE_CODE],
+    );
+    assert!(error.contains(&refused), "{error}");
+
+    // `disabled_grant_types` wins over `enabled`.
+    let original = std::fs::read_to_string(&env.config).unwrap();
+    enable_device_authorization(
+        &env,
+        &format!("[oauth]\ndisabled_grant_types = [\"{DEVICE_CODE}\"]"),
+    );
+    let error = usage_error(&env, &create);
+    assert!(error.contains(&refused), "{error}");
+
+    std::fs::write(&env.config, original).unwrap();
+    enable_device_authorization(&env, "");
+    assert_eq!(env.run(&create).status.code(), Some(0));
+    let output = env.run(&["client", "update", &id, "--grant-type", DEVICE_CODE]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_cleanup_logs_the_device_authorization_counts() {
+    let db = common::start_db().await;
+    let listeners = common::Listeners::bind();
+    let config = common::write_config(&db.url, listeners.main_addr(), listeners.ops_addr());
+    let body = std::fs::read_to_string(&config).unwrap().replace(
+        "[cleanup]\nenabled = false",
+        "[cleanup]\nenabled = true\ninterval_secs = 1",
+    );
+    std::fs::write(&config, body).unwrap();
+    let mut server = common::ServeProcess::spawn(&config, listeners);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let log = loop {
+        let log = std::fs::read_to_string(config.with_file_name("serve.log")).unwrap();
+        if log.contains("cleanup finished") {
+            break log;
+        }
+        server.assert_running();
+        assert!(std::time::Instant::now() < deadline, "no cleanup: {log}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    for name in ["device_authorizations", "user_code_attempts"] {
+        assert!(log.contains(name), "{log}");
+    }
+}

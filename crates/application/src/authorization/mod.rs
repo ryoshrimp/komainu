@@ -9,10 +9,10 @@ mod ttl;
 mod validate;
 
 use komainu_domain::{
-    AuthorizationCode, AuthorizationRequest, AuthorizationRequestId, AuthorizationRequestStatus,
-    Client, ClientId, ClientOrigin, Consent, DeferredAuthorizationError, LoginSession,
-    NewAuthorizationRequest, NewDeferredAuthorizationError, OpaqueToken, Origin, RedirectUri,
-    Secret, State, Subject, TokenHash,
+    AuthorizationCode, AuthorizationDetails, AuthorizationRequest, AuthorizationRequestId,
+    AuthorizationRequestStatus, Client, ClientId, ClientOrigin, Consent,
+    DeferredAuthorizationError, NewAuthorizationRequest, NewDeferredAuthorizationError,
+    OpaqueToken, Origin, RedirectUri, ScopeSet, Secret, State, Subject, TokenHash,
 };
 use time::OffsetDateTime;
 
@@ -29,11 +29,11 @@ use crate::client_metadata::{ResolveEndpoint, ResolveError};
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
-use crate::port::{AuthenticationOutcome, LoginCredentials, StoreError, UnitOfWork};
+use crate::login::{password_login, session_subject};
+use crate::port::{LoginCredentials, StoreError, UnitOfWork};
 use crate::signing::PreparedSigners;
 use crate::support::{
     AuditEventExt, append_all, audit_event, code_events, consent_events, request_events,
-    truncate_chars,
 };
 use komainu_domain::ClientType;
 
@@ -151,7 +151,40 @@ pub struct LoggedIn {
 
 #[derive(Clone)]
 pub struct AuthorizationService {
-    deps: Dependencies,
+    pub(crate) deps: Dependencies,
+}
+
+/// The scopes of a confirmation screen, with their descriptions from the configuration.
+pub(crate) fn scope_views(deps: &Dependencies, scope: &ScopeSet) -> Vec<ScopeView> {
+    scope
+        .iter()
+        .map(|name| ScopeView {
+            name: name.as_str().to_owned(),
+            description: deps
+                .config
+                .scopes
+                .iter()
+                .find(|d| d.name == *name)
+                .map(|d| d.description.clone())
+                .unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// The `authorization_details` elements of a confirmation screen.
+pub(crate) fn detail_views(
+    deps: &Dependencies,
+    details: &AuthorizationDetails,
+) -> Vec<AuthorizationDetailView> {
+    details
+        .iter()
+        .map(|detail| AuthorizationDetailView {
+            detail_type: detail.detail_type().as_str().to_owned(),
+            description: deps.authorization_details.describe(detail),
+            json: serde_json::to_string_pretty(detail.as_object())
+                .expect("a JSON object always serializes"),
+        })
+        .collect()
 }
 
 fn non_redirectable(error: NonRedirectableError) -> AuthorizeError {
@@ -350,7 +383,7 @@ impl AuthorizationService {
         );
 
         // 12
-        let subject = self.session_subject(uow.as_mut(), session, now).await?;
+        let subject = session_subject(&self.deps, uow.as_mut(), session, now).await?;
         let outcome = self
             .proceed(ctx, uow, &client, request, subject, true, &signers)
             .await?;
@@ -447,8 +480,7 @@ impl AuthorizationService {
     ) -> Result<StartResult, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
-        let signed_in = self
-            .session_subject(uow.as_mut(), session, now)
+        let signed_in = session_subject(&self.deps, uow.as_mut(), session, now)
             .await?
             .is_some();
         // A dynamic or metadata document client's redirect URI is self-asserted, so even a
@@ -577,58 +609,7 @@ impl AuthorizationService {
         if !csrf_ok {
             return Err(non_redirectable(NonRedirectableError::CsrfMismatch).into());
         }
-        let outcome = deps
-            .authenticator
-            .authenticate(uow.as_mut(), &credentials)
-            .await?;
-        let subject = match outcome {
-            AuthenticationOutcome::Authenticated(subject) => subject,
-            failed => {
-                drop(uow);
-                let reason = match failed {
-                    AuthenticationOutcome::Disabled => "disabled",
-                    _ => "invalid_credentials",
-                };
-                let event = audit_event(
-                    deps,
-                    ctx,
-                    AuditKind::LoginFailed,
-                    AuditOutcome::Failure,
-                    AuditActor::User,
-                )
-                .client(&client_id)
-                .detail("reason", reason)
-                .detail("username", truncate_chars(&credentials.username, 64));
-                let mut audit_uow = deps.store.begin().await?;
-                append_all(audit_uow.as_mut(), vec![event]).await?;
-                audit_uow.commit().await?;
-                return Err(LoginError::InvalidCredentials);
-            }
-        };
-        let token = new_opaque_token(deps.random.as_ref());
-        let session = LoginSession::start(
-            token.hash(),
-            subject.clone(),
-            now,
-            deps.config.login_session_ttl,
-        );
-        uow.login_sessions().insert(&session).await?;
-        let event = audit_event(
-            deps,
-            ctx,
-            AuditKind::LoginSucceeded,
-            AuditOutcome::Success,
-            AuditActor::User,
-        )
-        .client(&client_id)
-        .subject(&subject);
-        append_all(uow.as_mut(), vec![event]).await?;
-        uow.commit().await?;
-        Ok(LoggedIn {
-            session_token: token,
-            expires_at: now.saturating_add(deps.config.login_session_ttl),
-            max_age: deps.config.login_session_ttl,
-        })
+        password_login(deps, ctx, uow, Some(&client_id), credentials).await
     }
 
     /// Continues a stored request after login (same decision as the end of `start`).
@@ -645,8 +626,7 @@ impl AuthorizationService {
             Ok(found) => found,
             Err(e) if is_request_not_found(&e) => {
                 let (deferred, client) = self.load_deferred(uow.as_mut(), request_id, now).await?;
-                if self
-                    .session_subject(uow.as_mut(), session, now)
+                if session_subject(&self.deps, uow.as_mut(), session, now)
                     .await?
                     .is_none()
                 {
@@ -678,7 +658,7 @@ impl AuthorizationService {
             }
             Err(e) => return Err(e),
         };
-        let subject = self.session_subject(uow.as_mut(), session, now).await?;
+        let subject = session_subject(&self.deps, uow.as_mut(), session, now).await?;
         self.proceed(ctx, uow, &client, request, subject, false, &signers)
             .await
     }
@@ -700,8 +680,7 @@ impl AuthorizationService {
         if !deferred.verify_csrf(csrf) {
             return Err(non_redirectable(NonRedirectableError::CsrfMismatch));
         }
-        if self
-            .session_subject(uow.as_mut(), session, now)
+        if session_subject(&self.deps, uow.as_mut(), session, now)
             .await?
             .is_none()
         {
@@ -763,7 +742,7 @@ impl AuthorizationService {
         if !request.verify_csrf(csrf) {
             return Err(non_redirectable(NonRedirectableError::CsrfMismatch));
         }
-        let Some(subject) = self.session_subject(uow.as_mut(), session, now).await? else {
+        let Some(subject) = session_subject(&self.deps, uow.as_mut(), session, now).await? else {
             return Err(non_redirectable(NonRedirectableError::LoginRequired));
         };
         let not_found = |_| non_redirectable(NonRedirectableError::RequestNotFound);
@@ -901,29 +880,6 @@ impl AuthorizationService {
         Ok((deferred, client))
     }
 
-    /// The subject of a valid login session of an active user.
-    async fn session_subject(
-        &self,
-        uow: &mut dyn UnitOfWork,
-        session: Option<&OpaqueToken>,
-        now: OffsetDateTime,
-    ) -> Result<Option<Subject>, StoreError> {
-        let Some(session) = session else {
-            return Ok(None);
-        };
-        let Some(found) = uow.login_sessions().find(&session.hash()).await? else {
-            return Ok(None);
-        };
-        if !found.is_valid_at(now) {
-            return Ok(None);
-        }
-        let subject = found.subject().clone();
-        if !self.deps.authenticator.is_active(uow, &subject).await? {
-            return Ok(None);
-        }
-        Ok(Some(subject))
-    }
-
     /// Issues a code for an approved request and builds the redirect URI carrying it.
     fn issue_code(
         &self,
@@ -1016,20 +972,6 @@ impl AuthorizationService {
             uow.authorization_requests().insert(&request).await?;
             uow.commit().await?;
         }
-        let scopes = request
-            .scope()
-            .iter()
-            .map(|name| ScopeView {
-                name: name.as_str().to_owned(),
-                description: deps
-                    .config
-                    .scopes
-                    .iter()
-                    .find(|d| d.name == *name)
-                    .map(|d| d.description.clone())
-                    .unwrap_or_default(),
-            })
-            .collect();
         Ok(AuthorizeOutcome::ConsentRequired {
             request_id,
             prompt: ConsentPrompt {
@@ -1038,22 +980,13 @@ impl AuthorizationService {
                 client_id_host: client_id_host(client),
                 redirect_host: redirect_host(request.redirect_uri()),
                 loopback_redirect: is_loopback_redirect(client, request.redirect_uri()),
-                scopes,
+                scopes: scope_views(deps, request.scope()),
                 resources: request
                     .target_resources()
                     .iter()
                     .map(|r| r.as_str().to_owned())
                     .collect(),
-                authorization_details: request
-                    .authorization_details()
-                    .iter()
-                    .map(|detail| AuthorizationDetailView {
-                        detail_type: detail.detail_type().as_str().to_owned(),
-                        description: deps.authorization_details.describe(detail),
-                        json: serde_json::to_string_pretty(detail.as_object())
-                            .expect("a JSON object always serializes"),
-                    })
-                    .collect(),
+                authorization_details: detail_views(deps, request.authorization_details()),
                 frame_ancestors: client.frame_ancestors().to_vec(),
             },
         })

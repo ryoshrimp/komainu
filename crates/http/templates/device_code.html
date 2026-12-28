@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Connect a device{% endblock %}
+{% block content %}
+<h1>Connect a device</h1>
+{% if let Some(message) = error %}
+<p class="error" role="alert">{{ message }}</p>
+{% endif %}
+<form method="post" action="{{ base_url }}/device">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label>Enter the code shown on your device.
+<input type="text" name="user_code" value="{{ user_code }}" autocomplete="off" autocapitalize="characters" required>
+</label>{% if prefilled %}
+<p>Check that this is the code shown on your device before you continue.</p>{% endif %}
+<button type="submit">Continue</button>
+</form>
+{% endblock %}

@@ -46,7 +46,7 @@ pub(crate) struct GrantRegistry {
 
 impl GrantRegistry {
     /// Registers every built-in handler in the order authorization_code,
-    /// client_credentials, refresh_token, jwt-bearer, pre-authorized_code, except `config.disabled_grant_types`.
+    /// client_credentials, refresh_token, jwt-bearer, pre-authorized_code, device_code, except `config.disabled_grant_types`.
     pub(crate) fn builtin(config: &ApplicationConfig) -> Self {
         let handlers: Vec<Box<dyn GrantHandler>> = vec![
             Box::new(AuthorizationCodeGrant),
@@ -54,6 +54,7 @@ impl GrantRegistry {
             Box::new(RefreshTokenGrant),
             Box::new(JwtBearerGrant),
             Box::new(PreAuthorizedCodeGrant),
+            Box::new(DeviceCodeGrant),
         ];
         Self {
             handlers: handlers
@@ -115,6 +116,7 @@ struct ClientCredentialsGrant;
 struct RefreshTokenGrant;
 struct JwtBearerGrant;
 struct PreAuthorizedCodeGrant;
+struct DeviceCodeGrant;
 
 impl GrantHandler for AuthorizationCodeGrant {
     fn grant_type(&self) -> GrantType {
@@ -248,6 +250,28 @@ impl GrantHandler for PreAuthorizedCodeGrant {
             binding,
             instance_key,
         ))
+    }
+}
+
+impl GrantHandler for DeviceCodeGrant {
+    fn grant_type(&self) -> GrantType {
+        GrantType::DeviceCode
+    }
+    fn is_available(&self, config: &ApplicationConfig) -> bool {
+        config.active_device_authorization().is_some()
+    }
+    fn handle<'a>(
+        &'a self,
+        service: &'a TokenService,
+        ctx: &'a RequestContext,
+        uow: &'a mut dyn UnitOfWork,
+        client: &'a Client,
+        request: &'a TokenRequest,
+        signers: &'a PreparedSigners,
+        binding: SenderBinding<'a>,
+        instance_key: Option<&'a Jkt>,
+    ) -> BoxFuture<'a, Result<Step, TokenError>> {
+        Box::pin(service.device_code(ctx, uow, client, request, signers, binding, instance_key))
     }
 }
 

@@ -57,6 +57,8 @@ pub struct TokenRequest {
     pub pre_authorized_code: Option<String>,
     /// `tx_code` of the Pre-Authorized Code grant.
     pub tx_code: Option<String>,
+    /// `device_code` of the Device Authorization Grant (RFC 8628 §3.4). Not shown by `Debug`.
+    pub device_code: Option<String>,
     /// Every `resource` (RFC 8707), in order. Unlike the others, empty values are kept and
     /// repetition is allowed.
     pub resources: Vec<String>,
@@ -109,6 +111,7 @@ impl TokenRequest {
                 authorization_details,
                 pre_authorized_code,
                 tx_code,
+                device_code,
             ],
             duplicated,
         ) = collect_params(
@@ -124,6 +127,7 @@ impl TokenRequest {
                 "authorization_details",
                 "pre-authorized_code",
                 "tx_code",
+                "device_code",
             ],
         );
         Self {
@@ -137,6 +141,7 @@ impl TokenRequest {
             authorization_details,
             pre_authorized_code,
             tx_code,
+            device_code,
             resources,
             duplicated,
             dpop_proof: None,
@@ -182,6 +187,7 @@ impl fmt::Debug for TokenRequest {
             )
             .field("pre_authorized_code", &Redacted(&self.pre_authorized_code))
             .field("tx_code", &Redacted(&self.tx_code))
+            .field("device_code", &Redacted(&self.device_code))
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
             .field("dpop_proof", &Redacted(&self.dpop_proof))

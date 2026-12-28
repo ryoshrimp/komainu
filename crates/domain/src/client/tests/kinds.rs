@@ -20,6 +20,7 @@ fn enums_round_trip_and_reject_unknown() {
         GrantType::RefreshToken,
         GrantType::JwtBearer,
         GrantType::PreAuthorizedCode,
+        GrantType::DeviceCode,
         GrantType::Extension(ExtensionName::new("urn:example:grant").unwrap()),
     ] {
         assert_eq!(g.as_str().parse::<GrantType>(), Ok(g));

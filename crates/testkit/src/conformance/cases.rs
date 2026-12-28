@@ -45,7 +45,7 @@ macro_rules! case {
     };
 }
 
-pub(super) static CASES: [StoreCase; 48] = [
+pub(super) static CASES: [StoreCase; 52] = [
     case!(client_user_session_roundtrip),
     case!(authorization_flow_records_roundtrip),
     case!(resource_indicator_records_roundtrip),
@@ -94,6 +94,10 @@ pub(super) static CASES: [StoreCase; 48] = [
     case!(credential_signing_key_duplicate_kid_is_conflict),
     case!(credential_signing_key_set_certificate_and_delete),
     case!(credential_signing_key_request_encryption_roundtrip),
+    case!(device_authorization_roundtrip),
+    case!(device_authorization_duplicate_user_code),
+    case!(device_authorization_purge),
+    case!(user_code_attempts_lock_update_and_purge),
 ];
 
 async fn seed_client_in(uow: &mut dyn UnitOfWork, id: &str) -> CaseResult {
@@ -1516,6 +1520,8 @@ async fn purge_expired_deletes_only_expired_rows(store: Store) -> CaseResult {
             pushed_authorization_requests: 1,
             authorization_codes: 1,
             pre_authorized_codes: 0,
+            device_authorizations: 0,
+            user_code_attempts: 0,
             access_tokens: 1,
             refresh_tokens: 1,
             login_sessions: 1,
@@ -3097,6 +3103,17 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
             &[old, "admin"],
         )))
         .await?;
+    uow.device_authorizations()
+        .insert(&DeviceAuthorization::from_record(
+            DeviceAuthorizationRecord {
+                client_id: cid(old),
+                subject: Some(subject("alice")),
+                status: DeviceAuthorizationStatus::Redeemed { grant_id: gid(1) },
+                expires_at: t(5000),
+                ..device_record(85, 86)
+            },
+        ))
+        .await?;
     let ids = uow
         .clients()
         .delete_unused_metadata_document(t(100))
@@ -3127,6 +3144,13 @@ async fn client_delete_unused_metadata_document(store: Store) -> CaseResult {
     ensure!(
         uow.grants().find(gid(1)).await?.is_none(),
         "a grant of a deleted metadata document client remains"
+    );
+    ensure!(
+        uow.device_authorizations()
+            .find_for_update(&hash(85))
+            .await?
+            .is_none(),
+        "a device authorization of a deleted metadata document client remains"
     );
     ensure!(
         uow.refresh_tokens()
@@ -3432,6 +3456,17 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
     uow.pushed_authorization_requests()
         .insert(&pushed(31, "gone", 5000, 5000))
         .await?;
+    uow.device_authorizations()
+        .insert(&DeviceAuthorization::from_record(
+            DeviceAuthorizationRecord {
+                client_id: cid("gone"),
+                subject: Some(subject("alice")),
+                status: DeviceAuthorizationStatus::Redeemed { grant_id: gid(1) },
+                expires_at: t(5000),
+                ..device_record(64, 65)
+            },
+        ))
+        .await?;
     uow.consents()
         .upsert(&Consent::from_record(ConsentRecord {
             id: ConsentId {
@@ -3538,6 +3573,13 @@ async fn purge_expired_deletes_deleted_clients_with_related_rows(store: Store) -
     ensure!(
         uow.grants().find(gid(1)).await?.is_none(),
         "the grant of the purged client remains"
+    );
+    ensure!(
+        uow.device_authorizations()
+            .find_for_update(&hash(64))
+            .await?
+            .is_none(),
+        "the device authorization of the purged client remains"
     );
     ensure!(
         uow.access_tokens().find(&hash(61)).await?.is_none()
@@ -3730,5 +3772,286 @@ async fn pre_authorized_code_roundtrip_and_purge(store: Store) -> CaseResult {
     let counts = uow.purge().purge_expired(t(1000)).await?;
     ensure_eq!(counts.pre_authorized_codes, 2, "expired codes purged");
     ensure_eq!(counts.grants, 1, "the grant goes after its code");
+    Ok(())
+}
+
+/// A pending device authorization of client "a" with every optional field empty.
+fn device_record(id: u8, user_code: u8) -> DeviceAuthorizationRecord {
+    DeviceAuthorizationRecord {
+        id: hash(id),
+        user_code_hash: hash(user_code),
+        client_id: cid("a"),
+        scope: scope("read"),
+        resources: Vec::new(),
+        authorization_details: AuthorizationDetails::none(),
+        requested_ip: None,
+        interval_secs: 5,
+        last_polled_at: None,
+        subject: None,
+        status: DeviceAuthorizationStatus::Pending,
+        issued_at: t(0),
+        expires_at: t(600),
+    }
+}
+
+/// Every field, address family and status survives; `update` needs the row and, for
+/// `Redeemed`, the grant. A grant with a device code origin survives too.
+async fn device_authorization_roundtrip(store: Store) -> CaseResult {
+    seed_client(&store, "a").await?;
+    let full = DeviceAuthorizationRecord {
+        scope: scope("read write"),
+        resources: vec![
+            resource_uri("https://b.example"),
+            resource_uri("https://a.example"),
+        ],
+        authorization_details: AuthorizationDetails::parse(r#"[{"type":"payment","amount":"1"}]"#)
+            .map_err(|e| CaseFailure::new(e.to_string()))?,
+        requested_ip: Some([192, 0, 2, 1].into()),
+        interval_secs: 10,
+        last_polled_at: Some(t(7)),
+        subject: Some(subject("alice")),
+        status: DeviceAuthorizationStatus::Approved,
+        ..device_record(1, 11)
+    };
+    let ipv6 = DeviceAuthorizationRecord {
+        requested_ip: Some([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1].into()),
+        subject: Some(subject("alice")),
+        status: DeviceAuthorizationStatus::Denied,
+        ..device_record(2, 12)
+    };
+    let pending = device_record(3, 13);
+    let grant = GrantRecord {
+        origin: GrantOrigin::DeviceCode { code_hash: hash(3) },
+        ..grant_record(1, "a")
+    };
+    {
+        let mut uow = store.begin().await?;
+        for record in [&full, &ipv6, &pending] {
+            let inserted = uow
+                .device_authorizations()
+                .insert(&DeviceAuthorization::from_record(record.clone()))
+                .await?;
+            ensure!(inserted, "a new device authorization was not stored");
+        }
+        uow.commit().await?;
+    }
+    {
+        let mut uow = store.begin().await?;
+        let taken_id = uow
+            .device_authorizations()
+            .insert(&DeviceAuthorization::from_record(device_record(1, 19)))
+            .await;
+        ensure!(
+            matches!(taken_id, Err(StoreError::Conflict)),
+            "duplicate id: expected Conflict, got {taken_id:?}"
+        );
+    }
+    let mut uow = store.begin().await?;
+    for expected in [&full, &ipv6, &pending] {
+        ensure_eq!(
+            uow.device_authorizations()
+                .find_for_update(&expected.id)
+                .await?
+                .map(|a| a.to_record()),
+            Some(expected.clone()),
+            "device_authorizations().find_for_update"
+        );
+        ensure_eq!(
+            uow.device_authorizations()
+                .find_by_user_code_for_update(&expected.user_code_hash)
+                .await?
+                .map(|a| a.to_record()),
+            Some(expected.clone()),
+            "device_authorizations().find_by_user_code_for_update"
+        );
+    }
+    ensure!(
+        uow.device_authorizations()
+            .find_for_update(&hash(9))
+            .await?
+            .is_none()
+            && uow
+                .device_authorizations()
+                .find_by_user_code_for_update(&hash(9))
+                .await?
+                .is_none(),
+        "unknown device authorization is found"
+    );
+    let unknown = uow
+        .device_authorizations()
+        .update(&DeviceAuthorization::from_record(device_record(9, 19)))
+        .await;
+    ensure!(unknown.is_err(), "update of an unknown row must fail");
+    drop(uow);
+
+    let redeemed = DeviceAuthorizationRecord {
+        interval_secs: 15,
+        last_polled_at: Some(t(9)),
+        subject: Some(subject("bob")),
+        status: DeviceAuthorizationStatus::Redeemed { grant_id: gid(1) },
+        ..pending.clone()
+    };
+    let mut uow = store.begin().await?;
+    let missing_grant = uow
+        .device_authorizations()
+        .update(&DeviceAuthorization::from_record(redeemed.clone()))
+        .await;
+    ensure!(
+        missing_grant.is_err(),
+        "Redeemed without its grant must be rejected"
+    );
+    drop(uow);
+    let mut uow = store.begin().await?;
+    uow.grants()
+        .insert(&Grant::from_record(grant.clone()))
+        .await?;
+    uow.device_authorizations()
+        .update(&DeviceAuthorization::from_record(redeemed.clone()))
+        .await?;
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.device_authorizations()
+            .find_for_update(&redeemed.id)
+            .await?
+            .map(|a| a.to_record()),
+        Some(redeemed),
+        "device_authorizations().find_for_update after Redeemed"
+    );
+    ensure_eq!(
+        uow.grants().find(gid(1)).await?.map(|g| g.to_record()),
+        Some(grant),
+        "grants().find device_code"
+    );
+    Ok(())
+}
+
+/// A taken `user_code_hash` is reported without spoiling the unit of work.
+async fn device_authorization_duplicate_user_code(store: Store) -> CaseResult {
+    seed_client(&store, "a").await?;
+    let mut uow = store.begin().await?;
+    ensure!(
+        uow.device_authorizations()
+            .insert(&DeviceAuthorization::from_record(device_record(1, 11)))
+            .await?,
+        "a new device authorization was not stored"
+    );
+    ensure!(
+        !uow.device_authorizations()
+            .insert(&DeviceAuthorization::from_record(device_record(2, 11)))
+            .await?,
+        "a taken user_code_hash was stored"
+    );
+    ensure!(
+        uow.device_authorizations()
+            .insert(&DeviceAuthorization::from_record(device_record(2, 12)))
+            .await?,
+        "another user_code_hash was not stored"
+    );
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.device_authorizations()
+            .find_by_user_code_for_update(&hash(11))
+            .await?
+            .map(|a| a.to_record().id),
+        Some(hash(1)),
+        "the holder of the user_code_hash"
+    );
+    ensure!(
+        uow.device_authorizations()
+            .find_for_update(&hash(2))
+            .await?
+            .is_some(),
+        "the second insert was not committed"
+    );
+    Ok(())
+}
+
+/// Only expired rows go, and a redeemed row frees its grant in the same run.
+async fn device_authorization_purge(store: Store) -> CaseResult {
+    seed_client(&store, "a").await?;
+    let redeemed = DeviceAuthorizationRecord {
+        subject: Some(subject("alice")),
+        status: DeviceAuthorizationStatus::Redeemed { grant_id: gid(1) },
+        ..device_record(1, 11)
+    };
+    let live = DeviceAuthorizationRecord {
+        subject: Some(subject("alice")),
+        status: DeviceAuthorizationStatus::Redeemed { grant_id: gid(2) },
+        expires_at: t(2000),
+        ..device_record(2, 12)
+    };
+    let mut uow = store.begin().await?;
+    for n in [1, 2] {
+        uow.grants()
+            .insert(&Grant::from_record(grant_record(n, "a")))
+            .await?;
+    }
+    for record in [redeemed, live] {
+        uow.device_authorizations()
+            .insert(&DeviceAuthorization::from_record(record))
+            .await?;
+    }
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    let counts = uow.purge().purge_expired(t(1000)).await?;
+    ensure_eq!(counts.device_authorizations, 1, "expired rows purged");
+    ensure_eq!(counts.grants, 1, "the grant goes after its row");
+    ensure!(
+        uow.device_authorizations()
+            .find_for_update(&hash(2))
+            .await?
+            .is_some()
+            && uow.grants().find(gid(2)).await?.is_some(),
+        "a live row or its grant was purged"
+    );
+    Ok(())
+}
+
+async fn user_code_attempts_lock_update_and_purge(store: Store) -> CaseResult {
+    let alice = subject("alice");
+    let mut uow = store.begin().await?;
+    let mut attempts = uow.user_code_attempts().lock(&alice, t(0)).await?;
+    ensure_eq!(
+        attempts,
+        UserCodeAttempts::new(alice.clone(), t(0)),
+        "user_code_attempts().lock of a new user"
+    );
+    attempts.record_failure(t(1));
+    uow.user_code_attempts().update(&attempts).await?;
+    uow.commit().await?;
+
+    let mut uow = store.begin().await?;
+    ensure_eq!(
+        uow.user_code_attempts().lock(&alice, t(5)).await?,
+        attempts,
+        "user_code_attempts().lock after update"
+    );
+    // Another user's window ends later.
+    uow.user_code_attempts()
+        .lock(&subject("bob"), t(500))
+        .await?;
+    let end = attempts.window_ends_at;
+    let early = uow
+        .purge()
+        .purge_expired(end - time::Duration::seconds(1))
+        .await?;
+    ensure_eq!(early.user_code_attempts, 0, "nothing ended yet");
+    let counts = uow.purge().purge_expired(end).await?;
+    ensure_eq!(counts.user_code_attempts, 1, "ended windows purged");
+    drop(uow);
+
+    let mut uow = store.begin().await?;
+    let mut attempts = uow.user_code_attempts().lock(&alice, t(5)).await?;
+    attempts.failures = UserCodeAttempts::MAX_FAILURES + 1;
+    let too_many = uow.user_code_attempts().update(&attempts).await;
+    ensure!(
+        matches!(too_many, Err(StoreError::Other(_))),
+        "failures above the maximum: expected Other, got {too_many:?}"
+    );
     Ok(())
 }

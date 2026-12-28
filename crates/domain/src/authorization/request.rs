@@ -185,13 +185,7 @@ impl AuthorizationRequest {
     /// `resources()` followed by the `locations` of the authorization details, without
     /// duplicates. What the consent screen shows and the authorization code carries.
     pub fn target_resources(&self) -> Vec<ResourceUri> {
-        let mut out = self.resources.clone();
-        for location in self.authorization_details.locations() {
-            if !out.contains(&location) {
-                out.push(location);
-            }
-        }
-        out
+        super::with_locations(&self.resources, &self.authorization_details)
     }
 
     pub fn dpop_jkt(&self) -> Option<&Jkt> {

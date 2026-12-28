@@ -380,6 +380,8 @@ pub struct ApplicationConfig {
     /// DPoP (RFC 9449). Defaults to [`DpopPolicy::new`]. Its ranges are checked by the
     /// [`DpopPolicy`] constructors, so [`Self::validate`] does not look at it.
     pub dpop: DpopPolicy,
+    /// Device Authorization Grant (RFC 8628). Defaults to `None`: the flow is off.
+    pub device_authorization: Option<DeviceAuthorizationConfig>,
     /// Whether `Dependencies::credential_datasets` is set. Each service's `new` sets it from
     /// the dependencies, so a library user cannot.
     pub(crate) credential_datasets_present: bool,
@@ -595,6 +597,21 @@ impl ApplicationConfig {
         self
     }
 
+    /// Sets `device_authorization`.
+    #[must_use]
+    pub fn with_device_authorization(mut self, value: DeviceAuthorizationConfig) -> Self {
+        self.device_authorization = Some(value);
+        self
+    }
+
+    /// The settings when the flow is on: configured, and `device_code` is not in
+    /// `disabled_grant_types`.
+    pub fn active_device_authorization(&self) -> Option<&DeviceAuthorizationConfig> {
+        self.device_authorization
+            .as_ref()
+            .filter(|_| !self.disabled_grant_types.contains(&GrantType::DeviceCode))
+    }
+
     /// Checks combinations of settings that cannot work together, and that no duration setting
     /// is longer than [`Self::MAX_DURATION`]. For a used registration or client metadata document
     /// policy it also checks the count and the duplicates of `access_token_audiences`. Returns the
@@ -612,6 +629,11 @@ impl ApplicationConfig {
             .contains(&self.pre_authorized_code_ttl)
         {
             return Err(ApplicationConfigError::PreAuthorizedCodeTtlOutOfRange);
+        }
+        if self.device_authorization.as_ref().is_some_and(|device| {
+            !(Duration::seconds(60)..=Duration::seconds(1800)).contains(&device.ttl)
+        }) {
+            return Err(ApplicationConfigError::DeviceAuthorizationTtlOutOfRange);
         }
         if self
             .refresh_token_max_lifetime
@@ -815,8 +837,50 @@ impl ApplicationConfig {
             registration: RegistrationPolicy::default(),
             client_metadata_document: ClientMetadataDocumentPolicy::default(),
             dpop: DpopPolicy::new(),
+            device_authorization: None,
             credential_datasets_present: false,
         }
+    }
+}
+
+/// Device Authorization Grant settings (RFC 8628).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DeviceAuthorizationConfig {
+    /// Lifetime of the `device_code` and the `user_code`: 60 to 1800 seconds. Defaults to 600.
+    pub ttl: Duration,
+    /// Also return `verification_uri_complete`, a link that carries the `user_code`. Defaults
+    /// to `false`.
+    pub verification_uri_complete: bool,
+}
+
+impl DeviceAuthorizationConfig {
+    /// The defaults.
+    pub fn new() -> Self {
+        Self {
+            ttl: Duration::seconds(600),
+            verification_uri_complete: false,
+        }
+    }
+
+    /// Sets `ttl`.
+    #[must_use]
+    pub fn with_ttl(mut self, value: Duration) -> Self {
+        self.ttl = value;
+        self
+    }
+
+    /// Sets `verification_uri_complete`.
+    #[must_use]
+    pub fn with_verification_uri_complete(mut self, value: bool) -> Self {
+        self.verification_uri_complete = value;
+        self
+    }
+}
+
+impl Default for DeviceAuthorizationConfig {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -979,6 +1043,9 @@ pub enum ApplicationConfigError {
     /// `pre_authorized_code_ttl` is not between 60 and 86400 seconds.
     #[error("pre_authorized_code_ttl must be between 60 and 86400 seconds")]
     PreAuthorizedCodeTtlOutOfRange,
+    /// `device_authorization.ttl` is not between 60 and 1800 seconds.
+    #[error("device_authorization ttl must be between 60 and 1800 seconds")]
+    DeviceAuthorizationTtlOutOfRange,
     /// `disabled_grant_types` contains `AuthorizationCode`.
     #[error("authorization_code cannot be disabled")]
     AuthorizationCodeDisabled,

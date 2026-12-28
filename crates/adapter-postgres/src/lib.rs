@@ -13,6 +13,7 @@ mod codec;
 mod consent;
 mod credential_signing_key;
 mod deferred_error;
+mod device_authorization;
 mod error;
 mod grant;
 mod initial_access_token;
@@ -29,6 +30,7 @@ mod uow;
 mod used_assertion;
 mod user;
 mod user_claims;
+mod user_code_attempt;
 
 use std::borrow::Cow;
 use std::time::Duration;
@@ -317,7 +319,13 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         include_str!("../migrations/0034_certificate_bound_tokens.sql").into_sql_str(),
         false,
     );
-    // 0035 is left free for the Device Authorization Grant.
+    let device_authorizations = Migration::new(
+        35,
+        Cow::Borrowed("device_authorizations"),
+        MigrationType::Simple,
+        include_str!("../migrations/0035_device_authorizations.sql").into_sql_str(),
+        false,
+    );
     let user_claims = Migration::new(
         36,
         Cow::Borrowed("user_claims"),
@@ -360,6 +368,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), StoreError> {
         signed_authorization_response,
         client_tls_client_auth,
         certificate_bound_tokens,
+        device_authorizations,
         user_claims,
     ])
     .run(pool)

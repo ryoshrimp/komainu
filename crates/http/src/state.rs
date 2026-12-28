@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use komainu_application::{
     AttestationChallenges, AuthorizationService, CachedJwtSigner, CredentialNames,
-    PushedAuthorizationService, RegistrationMode, RegistrationService, ResponseMode,
-    SigningKeyService, TokenService,
+    DeviceAuthorizationService, PushedAuthorizationService, RegistrationMode, RegistrationService,
+    ResponseMode, SigningKeyService, TokenService,
 };
 
 use crate::csp::ContentSecurityPolicy;
@@ -95,7 +95,8 @@ impl HttpConfig {
         self
     }
 
-    /// Sets the `Max-Age` of the `komainu_csrf` cookie; it should match
+    /// Sets the `Max-Age` of the `komainu_csrf` cookie (and of `komainu_device_csrf`, the one of
+    /// the login form of `/device`); it should match
     /// `ApplicationConfig::authorization_request_ttl`.
     ///
     /// `komainu::KomainuBuilder` overrides this value with
@@ -240,6 +241,7 @@ pub struct AppState {
     pub(crate) authorization: AuthorizationService,
     pub(crate) token: TokenService,
     pub(crate) pushed_authorization: PushedAuthorizationService,
+    pub(crate) device: DeviceAuthorizationService,
     pub(crate) config: Arc<HttpConfig>,
     pub(crate) screens: Arc<dyn ScreenRenderer>,
     pub(crate) metadata: Arc<AuthorizationServerMetadata>,
@@ -283,6 +285,7 @@ impl AppState {
                 authorization.clone(),
                 token.clone(),
             ),
+            device: DeviceAuthorizationService::new(authorization.clone(), token.clone()),
             authorization,
             token,
             config: Arc::new(config),

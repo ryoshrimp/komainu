@@ -10,7 +10,8 @@ use komainu::adapter_reqwest::{MetadataDocumentFetcherConfig, ReqwestMetadataDoc
 use komainu::adapter_std::{OsSecureRandom, SystemClock};
 use komainu::application::{
     ApplicationConfig, AuthorizationDetailTypeDefinition, ClientMetadataDocumentPolicy,
-    MetadataDocumentFetcher, RegistrationPolicy, RequestContext, ScopeDefinition, new_uuid_v7,
+    DeviceAuthorizationConfig, MetadataDocumentFetcher, RegistrationPolicy, RequestContext,
+    ScopeDefinition, new_uuid_v7,
 };
 use komainu::domain::{AuthorizationDetailType, GrantType, ScopeToken, TokenEndpointAuthMethod};
 use komainu::http::{ContentSecurityPolicy, HttpConfig, MetadataConfig};
@@ -143,6 +144,7 @@ impl Settings {
             database,
             session,
             oauth,
+            device_authorization,
             signing,
             credential_keys,
             dpop,
@@ -241,6 +243,13 @@ impl Settings {
             "oauth.disabled_auth_methods",
             &oauth.disabled_auth_methods,
         )?);
+        if device_authorization.enabled {
+            application = application.with_device_authorization(
+                DeviceAuthorizationConfig::new()
+                    .with_ttl(secs(device_authorization.ttl_secs))
+                    .with_verification_uri_complete(device_authorization.verification_uri_complete),
+            );
+        }
         let mut key_sealer: Option<Arc<dyn KeySealer>> = None;
         if signing.enabled() {
             let days = |value: u64| time::Duration::days(i64::try_from(value).unwrap_or(i64::MAX));
@@ -529,6 +538,30 @@ mod tests {
             time::Duration::seconds(120)
         );
         assert!(set.application.require_pushed_authorization_requests);
+    }
+
+    #[test]
+    fn device_authorization_settings_reach_the_application() {
+        let default = settings("", "").expect("ok");
+        assert_eq!(default.application.device_authorization, None);
+        Jail::expect_with(|jail| {
+            let file = EXAMPLE.replace(
+                "enabled = false\nttl_secs = 600",
+                "enabled = true\nttl_secs = 120",
+            );
+            let file = file.replace(
+                "verification_uri_complete = false",
+                "verification_uri_complete = true",
+            );
+            jail.create_file("komainu.toml", &file)?;
+            let mut config = config::load(None).expect("load");
+            config::validate(&mut config).expect("validate");
+            let set = Settings::from_config(config).expect("settings");
+            let device = set.application.device_authorization.expect("on");
+            assert_eq!(device.ttl, time::Duration::seconds(120));
+            assert!(device.verification_uri_complete);
+            Ok(())
+        });
     }
 
     #[test]

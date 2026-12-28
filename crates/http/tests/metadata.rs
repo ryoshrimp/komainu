@@ -127,6 +127,42 @@ async fn certificate_bound_tokens_and_aliases_follow_client_certificates() {
 }
 
 #[tokio::test]
+async fn device_authorization_endpoint_is_published_while_the_flow_is_on() {
+    const URN: &str = "urn:ietf:params:oauth:grant-type:device_code";
+    let base = || {
+        app_config()
+            .with_client_certificates(true)
+            .with_mtls_base_url(Some("https://mtls.auth.example.com".to_owned()))
+    };
+    let off = harness_for(base());
+    let off_body = json_body(&off.send(get(PATH, "")).await.body);
+    let mut config = base();
+    config.device_authorization = Some(komainu_application::DeviceAuthorizationConfig::new());
+    let on = harness_for(config);
+    let mut body = json_body(&on.send(get(PATH, "")).await.body);
+
+    assert_eq!(
+        body["device_authorization_endpoint"],
+        format!("{}/device_authorization", common::BASE)
+    );
+    assert_eq!(
+        body["mtls_endpoint_aliases"]["device_authorization_endpoint"],
+        "https://mtls.auth.example.com/device_authorization"
+    );
+    let grants = body["grant_types_supported"].as_array_mut().unwrap();
+    assert!(grants.iter().any(|g| g == URN));
+    // Apart from these three, the document is the one without the flow.
+    grants.retain(|g| g != URN);
+    let members = body.as_object_mut().unwrap();
+    members.remove("device_authorization_endpoint");
+    members["mtls_endpoint_aliases"]
+        .as_object_mut()
+        .unwrap()
+        .remove("device_authorization_endpoint");
+    assert_eq!(body, off_body);
+}
+
+#[tokio::test]
 async fn issuer_keeps_the_path_of_public_base_url() {
     let mut config = app_config();
     config.issuer = "https://example.com/auth".to_owned();

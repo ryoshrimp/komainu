@@ -35,11 +35,12 @@ const ACCESS_TOKEN_FORMATS: [&str; 2] = ["opaque", "jwt"];
 const SECURITY_PROFILES: [&str; 1] = ["fapi2"];
 const SECURITY_PROFILES_OR_NONE: [&str; 2] = ["fapi2", "none"];
 const ACCESS_TOKEN_ALGS: [&str; 2] = ["RS256", "ES256"];
-const GRANT_TYPES: [&str; 4] = [
+const GRANT_TYPES: [&str; 5] = [
     "authorization_code",
     "client_credentials",
     "refresh_token",
     "urn:ietf:params:oauth:grant-type:jwt-bearer",
+    "urn:ietf:params:oauth:grant-type:device_code",
 ];
 
 #[derive(Debug, Subcommand)]

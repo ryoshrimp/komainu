@@ -19,6 +19,9 @@ pub struct MtlsEndpointAliases {
     pub revocation_endpoint: String,
     pub introspection_endpoint: String,
     pub pushed_authorization_request_endpoint: String,
+    /// RFC 8628 §4. Set while the Device Authorization Grant is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_authorization_endpoint: Option<String>,
 }
 
 /// RFC 8414 authorization server metadata, serialized as the response body.
@@ -41,6 +44,9 @@ pub struct AuthorizationServerMetadata {
     pub token_endpoint: String,
     pub revocation_endpoint: String,
     pub introspection_endpoint: String,
+    /// RFC 8628 §4. Set while the Device Authorization Grant is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_authorization_endpoint: Option<String>,
     /// RFC 9126 §5. Always set.
     pub pushed_authorization_request_endpoint: String,
     /// RFC 9126 §5: `ApplicationConfig::require_pushed_authorization_requests`.
@@ -130,6 +136,9 @@ impl AuthorizationServerMetadata {
             token_endpoint: format!("{issuer}/token"),
             revocation_endpoint: format!("{issuer}/revoke"),
             introspection_endpoint: format!("{issuer}/introspect"),
+            device_authorization_endpoint: capabilities
+                .device_authorization
+                .then(|| format!("{issuer}/device_authorization")),
             pushed_authorization_request_endpoint: format!("{issuer}/par"),
             require_pushed_authorization_requests: capabilities
                 .require_pushed_authorization_requests,
@@ -208,6 +217,9 @@ impl AuthorizationServerMetadata {
                     revocation_endpoint: format!("{base}/revoke"),
                     introspection_endpoint: format!("{base}/introspect"),
                     pushed_authorization_request_endpoint: format!("{base}/par"),
+                    device_authorization_endpoint: capabilities
+                        .device_authorization
+                        .then(|| format!("{base}/device_authorization")),
                 }
             }),
             request_object_signing_alg_values_supported: capabilities
@@ -501,6 +513,7 @@ mod reserved_members {
             token_endpoint: text(),
             revocation_endpoint: text(),
             introspection_endpoint: text(),
+            device_authorization_endpoint: Some(text()),
             pushed_authorization_request_endpoint: text(),
             require_pushed_authorization_requests: true,
             require_signed_request_object: true,
@@ -526,6 +539,7 @@ mod reserved_members {
                 revocation_endpoint: text(),
                 introspection_endpoint: text(),
                 pushed_authorization_request_endpoint: text(),
+                device_authorization_endpoint: Some(text()),
             }),
             request_object_signing_alg_values_supported: vec!["x"],
             scopes_supported: vec![text()],

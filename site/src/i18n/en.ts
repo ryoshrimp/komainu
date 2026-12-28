@@ -194,7 +194,7 @@ export const en = {
     jose: 'Under the hood: komainu-jose',
     joseText: "Signing and verifying JWTs is done by komainu's own crate, which follows these:",
     notYet: 'Not yet',
-    notYetText: 'OpenID Connect, the device authorization grant and token exchange are planned but not here yet.',
+    notYetText: 'OpenID Connect and token exchange are planned but not here yet.',
     follow: 'Follow the roadmap on GitHub →',
   },
   spec: {

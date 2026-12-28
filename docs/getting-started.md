@@ -459,6 +459,61 @@ secret. See [docs/security/wallet-attestation.md](security/wallet-attestation.md
 
 How a Credential Issuer uses Wallet Attestation is in [Issuing Credentials](credential-issuance.md#12-haip).
 
+## Device Authorization Grant (optional)
+
+The [Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628) lets a device without a
+browser, such as a television or a command-line tool, get a token: the user opens a page on another
+device, enters the code the device shows and allows the request. It is off by default. Turn it on in
+`komainu.toml`; a device client is usually public, so allow public clients too:
+
+```toml
+[device_authorization]
+enabled = true
+# ttl_secs = 600                     # 60 to 1800
+# verification_uri_complete = false  # true: also return a link (for a QR code) that carries the code
+
+[clients]
+allow_public = true
+```
+
+Restart `komainu serve`, then register a client that may use the grant (only an administrator can
+give it) and copy its `client_id`:
+
+```sh
+komainu client create --name tv --type public --scope read \
+  --grant-type urn:ietf:params:oauth:grant-type:device_code --grant-type refresh_token
+```
+
+The device asks for a `device_code` and a `user_code`:
+
+```sh
+curl -s -d client_id="$DEVICE_ID" -d scope=read http://localhost:8080/device_authorization
+```
+
+The answer has `device_code`, `user_code`, `verification_uri`, `expires_in` (600) and `interval`
+(5). Open `verification_uri` (`http://localhost:8080/device`) in a browser, sign in as `alice`, enter
+the `user_code`, check the screen and choose **Allow**. Meanwhile the device polls, waiting at least
+`interval` seconds between requests:
+
+```sh
+curl -s -d grant_type=urn:ietf:params:oauth:grant-type:device_code \
+  -d device_code="$DEVICE_CODE" -d client_id="$DEVICE_ID" http://localhost:8080/token
+```
+
+Until the user decides, the answer is `400` with `authorization_pending` (`slow_down` if it polls too
+often, which adds 5 seconds to the interval). After **Allow** it is a token response with
+`access_token` and, for a client with the `refresh_token` grant, `refresh_token`. After **Deny** it is
+`access_denied`, and after `expires_in` seconds `expired_token`.
+
+Before you use this flow in production:
+
+- Behind a reverse proxy, set `[proxy] trusted`. Without it every request has the proxy's address,
+  so the screen shows that address and cannot warn that the user is on another network.
+- An attacker can send their own code to a user and ask them to allow it, and the screen can only
+  warn. Assess which resources may be protected with this flow, and do not use it for a use that
+  fits on one device (use the authorization code flow) or for high-value resources. See the
+  [RFC 10027 checklist](security/rfc10027.md) and the [RFC 8628 checklist](security/rfc8628.md).
+
 ## Token introspection
 
 A resource server can ask komainu whether an access token is active with `POST /introspect`
@@ -708,7 +763,9 @@ see the [checklist](security/rfc10017.md)).
   ```
 - `oauth.disabled_grant_types` and `oauth.disabled_auth_methods` (arrays, empty by default) turn off
   grants and client authentication methods. Grants: `client_credentials`, `refresh_token`,
-  `urn:ietf:params:oauth:grant-type:jwt-bearer` (`authorization_code` cannot be disabled). Methods:
+  `urn:ietf:params:oauth:grant-type:jwt-bearer`, `urn:ietf:params:oauth:grant-type:device_code`
+  (`authorization_code` cannot be disabled; listing `device_code` turns the Device Authorization
+  Grant off even with `device_authorization.enabled = true`). Methods:
   `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `tls_client_auth`,
   `self_signed_tls_client_auth`, `none`. For example,
   `disabled_grant_types = ["client_credentials"]` removes that grant from the metadata and from

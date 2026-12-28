@@ -19,10 +19,12 @@ pub mod config;
 pub mod context;
 pub mod credential_key;
 pub mod deps;
+pub mod device;
 mod dpop;
 mod encryption;
 mod hmac_token;
 pub mod ids;
+mod login;
 pub mod maintenance;
 pub mod port;
 pub mod pre_authorization;
@@ -60,9 +62,9 @@ pub use client_attestation::{
 };
 pub use client_certificate::ClientCertificate;
 pub use config::{
-    ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy, DpopNonceConfig,
-    DpopNonceSecret, DpopPolicy, DpopPolicyError, HostPattern, InvalidNonceSecret,
-    RegistrationMode, RegistrationPolicy, ScopeDefinition,
+    ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy,
+    DeviceAuthorizationConfig, DpopNonceConfig, DpopNonceSecret, DpopPolicy, DpopPolicyError,
+    HostPattern, InvalidNonceSecret, RegistrationMode, RegistrationPolicy, ScopeDefinition,
 };
 pub use context::RequestContext;
 pub use credential_key::{
@@ -70,6 +72,10 @@ pub use credential_key::{
     CredentialKeySummary, CurrentCredentialKey,
 };
 pub use deps::Dependencies;
+pub use device::{
+    DeviceAuthorizationRequest, DeviceAuthorizationResponse, DeviceAuthorizationService,
+    DeviceNetwork, DevicePrompt, DeviceVerificationError,
+};
 pub use encryption::EncryptionKeyResolver;
 pub use ids::{new_opaque_token, new_uuid_v7};
 pub use maintenance::{MaintenanceService, PurgeReport};

@@ -3,12 +3,13 @@
 use komainu_application::{
     AccessTokenRepository, AuditLogRepository, AuthorizationCodeRepository,
     AuthorizationRequestRepository, BoxFuture, ClientRepository, ConsentRepository,
-    CredentialSigningKeyRepository, DeferredAuthorizationErrorRepository, GrantRepository,
-    InitialAccessTokenRepository, LoginSessionRepository, PreAuthorizedCodeRepository,
-    PurgeRepository, PushedAuthorizationRequestRepository, RefreshTokenRepository,
-    ResourceServerRepository, SigningKeyRepository, StoreError, SubjectMappingRepository,
-    TrustedIssuerRepository, UnitOfWork, UnitOfWorkFactory, UsedAssertionRepository,
-    UserClaimsRepository, UserRepository,
+    CredentialSigningKeyRepository, DeferredAuthorizationErrorRepository,
+    DeviceAuthorizationRepository, GrantRepository, InitialAccessTokenRepository,
+    LoginSessionRepository, PreAuthorizedCodeRepository, PurgeRepository,
+    PushedAuthorizationRequestRepository, RefreshTokenRepository, ResourceServerRepository,
+    SigningKeyRepository, StoreError, SubjectMappingRepository, TrustedIssuerRepository,
+    UnitOfWork, UnitOfWorkFactory, UsedAssertionRepository, UserClaimsRepository,
+    UserCodeAttemptRepository, UserRepository,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -73,6 +74,12 @@ impl UnitOfWork for PgUnitOfWork {
         self
     }
     fn pre_authorized_codes(&mut self) -> &mut dyn PreAuthorizedCodeRepository {
+        self
+    }
+    fn device_authorizations(&mut self) -> &mut dyn DeviceAuthorizationRepository {
+        self
+    }
+    fn user_code_attempts(&mut self) -> &mut dyn UserCodeAttemptRepository {
         self
     }
     fn consents(&mut self) -> &mut dyn ConsentRepository {

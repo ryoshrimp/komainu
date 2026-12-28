@@ -381,6 +381,51 @@ mod flow {
         assert_eq!(String::from_utf8_lossy(&body), routed.body);
     }
 
+    #[tokio::test]
+    async fn device_authorization_is_served_only_when_configured() {
+        use komainu::application::{DeviceAuthorizationConfig, TokenError};
+        for on in [false, true] {
+            let mut config = config().with_allow_public_clients(true);
+            if on {
+                config = config.with_device_authorization(DeviceAuthorizationConfig::new());
+            }
+            let komainu = builder().application_config(config).build().unwrap();
+            let metadata = send(&komainu, get("/.well-known/oauth-authorization-server", "")).await;
+            assert_eq!(metadata.body.contains("device_authorization_endpoint"), on);
+            let page = send(&komainu, get("/device", "")).await;
+            let expected = if on {
+                StatusCode::OK
+            } else {
+                StatusCode::NOT_FOUND
+            };
+            assert_eq!(page.status, expected);
+            // The service of the facade answers like the route.
+            let response = komainu
+                .device_authorization()
+                .authorize(
+                    &ctx(),
+                    komainu::application::ClientAuthentication::PublicId {
+                        client_id: "unknown".to_owned(),
+                    },
+                    komainu::DeviceAuthorizationRequest::default(),
+                )
+                .await;
+            assert_eq!(komainu.device_authorization().is_enabled(), on);
+            let error = response.expect_err("an unknown client");
+            if on {
+                assert!(
+                    matches!(error, TokenError::InvalidClient { .. }),
+                    "{error:?}"
+                );
+            } else {
+                assert!(
+                    matches!(error, TokenError::UnsupportedGrantType),
+                    "{error:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn signed_metadata_without_signing_is_reported() {
         use komainu::http::MetadataConfig;

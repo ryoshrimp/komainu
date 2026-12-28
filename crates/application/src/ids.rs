@@ -21,6 +21,22 @@ pub fn new_opaque_token(random: &dyn SecureRandom) -> OpaqueToken {
         .expect("43 base64url characters are a valid opaque token")
 }
 
+/// `length` characters of `alphabet`, uniform over it: bytes that would bias the choice are
+/// drawn again.
+pub(crate) fn random_string(random: &dyn SecureRandom, alphabet: &[u8], length: usize) -> String {
+    // The largest multiple of the alphabet size that fits in a byte.
+    let limit = 256 - 256 % alphabet.len();
+    let mut out = String::with_capacity(length);
+    let mut byte = [0u8; 1];
+    while out.len() < length {
+        random.fill_bytes(&mut byte);
+        if usize::from(byte[0]) < limit {
+            out.push(char::from(alphabet[usize::from(byte[0]) % alphabet.len()]));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};

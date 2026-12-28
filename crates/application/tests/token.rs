@@ -51,7 +51,7 @@ fn token_request_debug_redacts_secrets() {
         text,
         "TokenRequest { grant_type: Some(\"authorization_code\"), code: Some([REDACTED]), \
          redirect_uri: None, scope: None, refresh_token: Some([REDACTED]), code_verifier: Some([REDACTED]), \
-         assertion: None, authorization_details: None, pre_authorized_code: None, tx_code: None, resources: [], duplicated: [], dpop_proof: None, extension_parameters: [] }"
+         assertion: None, authorization_details: None, pre_authorized_code: None, tx_code: None, device_code: None, resources: [], duplicated: [], dpop_proof: None, extension_parameters: [] }"
     );
     assert!(
         !text.contains("abc123") && !text.contains("rt-xyz") && !text.contains(&"v".repeat(43))
