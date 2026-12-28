@@ -16,7 +16,7 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | RFC 7800, Proof-of-Possession Key Semantics for JWTs | [rfc7800.md](rfc7800.md) | Resource server | — |
 | RFC 8252, OAuth 2.0 for Native Apps | [rfc8252.md](rfc8252.md) | Authorization server | — |
 | RFC 8414, Authorization Server Metadata | [rfc8414.md](rfc8414.md) | Authorization server | — |
-| RFC 8628, Device Authorization Grant | [rfc8628.md](rfc8628.md) | Authorization server | none filed yet |
+| RFC 8628, Device Authorization Grant | [rfc8628.md](rfc8628.md) | Authorization server | #349 |
 | RFC 8705, OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens | [rfc8705.md](rfc8705.md) | Authorization server | — |
 | RFC 8707, Resource Indicators | [rfc8707.md](rfc8707.md) | Authorization server | — |
 | RFC 8949, CBOR | [rfc8949.md](rfc8949.md) | Library (`komainu-cose`) | — |
@@ -36,7 +36,7 @@ specification, says whether komainu meets them, and links every gap to an issue.
 | SD-JWT VC (draft-ietf-oauth-sd-jwt-vc-28) | [sd-jwt-vc.md](sd-jwt-vc.md) | Issuer | — |
 | Token Status List (draft-ietf-oauth-status-list-21) | [status-list.md](status-list.md) | Issuer | — |
 | RFC 10017, OAuth 2.0 for Browser-Based Applications | [rfc10017.md](rfc10017.md) | Authorization server | #2 |
-| RFC 10027, Cross-Device Flows (BCP 247) | [rfc10027.md](rfc10027.md) | Authorization server | none filed yet |
+| RFC 10027, Cross-Device Flows (BCP 247) | [rfc10027.md](rfc10027.md) | Authorization server | #349, #350 |
 | OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document-03) | [client-id-metadata-document.md](client-id-metadata-document.md) | Authorization server | #80, #89, #90, #126, #127, #128, #129 |
 | MCP authorization (version 2026-07-28) | [mcp-authorization.md](mcp-authorization.md) | Authorization server and resource server | #104, #105, #127 |
 | Attestation-Based Client Authentication (draft-ietf-oauth-attestation-based-client-auth-12) and HAIP 1.0 §4.4.1 | [wallet-attestation.md](wallet-attestation.md) | Authorization server | #205, #206 |
