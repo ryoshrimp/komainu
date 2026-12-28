@@ -9,8 +9,8 @@
     "check:links": "node scripts/check-links.mjs"
   },
   "dependencies": {
-    "astro": "^7.4.13",
-    "budoux": "^0.10.4",
-    "marked": "^18.3.0"
+    "astro": "^7.5.3",
+    "budoux": "^0.11.0",
+    "marked": "^18.4.4"
   }
 }
