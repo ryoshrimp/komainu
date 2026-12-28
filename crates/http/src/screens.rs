@@ -63,7 +63,7 @@ pub trait ScreenRenderer: Send + Sync + 'static {
     fn error_redirect(&self, screen: &ErrorRedirectScreen<'_>) -> Result<String, RenderError> {
         DefaultScreens.error_redirect(screen)
     }
-    /// The error screen (status 400 or 500).
+    /// The error screen (status 400, 403, 500 or 503).
     ///
     /// # Errors
     ///
@@ -225,7 +225,7 @@ pub struct ErrorScreen<'a> {
     pub request: ScreenRequest<'a>,
     /// What went wrong.
     pub kind: ErrorKind,
-    /// Status komainu will send: 400 or 500.
+    /// Status komainu will send: 400, 403, 500 or 503.
     pub status: u16,
 }
 
@@ -407,6 +407,8 @@ pub enum ErrorKind {
     CsrfMismatch,
     /// The user has to sign in again.
     LoginRequired,
+    /// The sign-in could not be completed (status 403). The reason is not told apart.
+    LoginRejected,
     /// Store failure or another internal error (status 500).
     TemporarilyUnavailable,
     /// The client's metadata document was rejected.
@@ -437,6 +439,7 @@ impl ErrorKind {
             Self::InvalidRequestUri => "The request_uri is invalid, expired or already used.",
             Self::CsrfMismatch => "The form has expired. Please start again from the application.",
             Self::LoginRequired => "Please sign in again.",
+            Self::LoginRejected => "Sign-in could not be completed.",
             Self::TemporarilyUnavailable => "Temporarily unavailable.",
             Self::InvalidClientMetadataDocument => {
                 "The application's metadata could not be verified."
@@ -775,7 +778,7 @@ impl<'a> ScreenCtx<'a> {
         response
     }
 
-    /// The error screen with `status` (400 or 500).
+    /// The error screen with `status`.
     pub(crate) fn error(&self, status: StatusCode, kind: ErrorKind) -> Response {
         let screen = ErrorScreen {
             request: self.request(),
@@ -788,6 +791,11 @@ impl<'a> ScreenCtx<'a> {
     /// The `400` error screen of a non-redirectable error.
     pub(crate) fn bad_request(&self, error: NonRedirectableError) -> Response {
         self.error(StatusCode::BAD_REQUEST, ErrorKind::from(error))
+    }
+
+    /// The `403` error screen of a sign-in that cannot be completed.
+    pub(crate) fn login_rejected(&self) -> Response {
+        self.error(StatusCode::FORBIDDEN, ErrorKind::LoginRejected)
     }
 
     /// The `503` error screen of a client metadata document that cannot be fetched now.

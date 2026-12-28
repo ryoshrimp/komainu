@@ -147,11 +147,13 @@ fn stored_values_make_the_consent_screen_and_the_code() {
     let names: Vec<_> = prompt.scopes.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["write"]);
     assert_eq!(prompt.resources, ["https://b.example"]);
-    let location = block_on(
-        fx.authz
-            .decide(&ctx(), rid, &csrf, Some(&logged.session_token), true),
-    )
-    .unwrap();
+    let location = location_of(
+        block_on(
+            fx.authz
+                .decide(&ctx(), rid, &csrf, Some(&logged.session_token), true),
+        )
+        .unwrap(),
+    );
     assert!(location.starts_with(REDIRECT), "{location}");
     assert_eq!(query_param(&location, "state").as_deref(), Some("xyz"));
     let code = query_param(&location, "code").unwrap();
@@ -215,7 +217,7 @@ fn decide(
     session: &OpaqueToken,
     approve: bool,
 ) -> Result<String, AuthorizeError> {
-    block_on(fx.authz.decide(&ctx(), rid, csrf, Some(session), approve))
+    block_on(fx.authz.decide(&ctx(), rid, csrf, Some(session), approve)).map(location_of)
 }
 
 fn used_at_of_pushed_rows(fx: &Fixture) -> Vec<Option<time::OffsetDateTime>> {
@@ -1667,9 +1669,27 @@ mod par {
             acrs(&["b", "a"])
         );
 
+        // `prompt=none` without a session stores no request; ending with `login_required`
+        // shows that it was read.
+        for raw in ["none", "none none"] {
+            let (fx, client) = setup();
+            let response =
+                push_with_auth(&fx, client.basic(), body(&client.id, &[("prompt", raw)])).unwrap();
+            let params = by_uri(&client.id, &response.request_uri, &[]);
+            let error = start(&fx, params).unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    AuthorizeError::Redirect {
+                        error: AuthorizeErrorCode::LoginRequired,
+                        ..
+                    }
+                ),
+                "{raw}: {error:?}"
+            );
+        }
+
         for (raw, expected) in [
-            ("none", vec![Prompt::None]),
-            ("none none", vec![Prompt::None]),
             ("consent", vec![]),
             ("login", vec![Prompt::Login]),
             ("consent login login", vec![Prompt::Login]),
@@ -1795,6 +1815,33 @@ mod par {
             assert_eq!(
                 saved_requirements(&fx, &id, &response.request_uri),
                 expected
+            );
+        }
+    }
+
+    #[test]
+    fn pushed_prompt_login_and_max_age_0_ask_a_signed_in_user_to_sign_in() {
+        let (fx, _fetcher) = assertion_fixture();
+        let key = key_with_kid("k1");
+        let id = jwks_client(&fx, &key);
+        create_user(&fx, "alice");
+        // The client authenticates to push, so the session comes from another client.
+        let other = register(&fx, confidential(&ALL_GRANTS));
+        let session = session_for(&fx, &other.id);
+        fx.env.clock.advance(Duration::seconds(1));
+
+        let mut claims = object(&fx, &id);
+        claims.custom.insert("max_age".to_owned(), json!(0));
+        let jar = push_object(&fx, &id, &key, "a1", &sign_object(&claims, &key), &[]).unwrap();
+        let auth = assertion_auth(Some(&id), assertion(&fx, &key, &id, "a2"));
+        let plain = push_with_auth(&fx, auth, body(&id, &[("prompt", "login")])).unwrap();
+        for response in [jar, plain] {
+            let params = by_uri(&id, &response.request_uri, &[]);
+            let started = start_with(&fx, params, Some(&session)).unwrap();
+            assert!(
+                matches!(started.outcome, AuthorizeOutcome::LoginRequired { .. }),
+                "{:?}",
+                started.outcome
             );
         }
     }
@@ -1992,7 +2039,9 @@ mod par {
         )
         .unwrap()
         .session_token;
-        let location = block_on(fx.authz.decide(&ctx(), rid, &csrf, Some(&session), true)).unwrap();
+        let location = location_of(
+            block_on(fx.authz.decide(&ctx(), rid, &csrf, Some(&session), true)).unwrap(),
+        );
         assert!(location.starts_with(REDIRECT), "{location}");
         let code = query_param(&location, "code").unwrap();
         let token = exchange(
@@ -2062,7 +2111,9 @@ mod par {
         )
         .unwrap()
         .session_token;
-        let location = block_on(fx.authz.decide(&ctx(), rid, &csrf, Some(&session), true)).unwrap();
+        let location = location_of(
+            block_on(fx.authz.decide(&ctx(), rid, &csrf, Some(&session), true)).unwrap(),
+        );
         let code = query_param(&location, "code").unwrap();
         let at = now(&fx);
         let other = DpopKey::new();

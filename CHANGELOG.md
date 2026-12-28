@@ -44,7 +44,7 @@ a breaking change bumps the minor version.
   `prompt` and `login_hint` (#34). A malformed `max_age`, `acr_values` or `prompt` is
   `invalid_request`, a repeated parameter of the five too, and a malformed `login_hint` is
   ignored. The values are saved with the authorization request (`nonce` only with the pushed
-  request), and are not yet enforced.
+  request). `max_age`, `acr_values` and `prompt` are enforced as described under Changed.
 
 ### Changed
 
@@ -71,6 +71,19 @@ a breaking change bumps the minor version.
   type"), even when the Device Authorization Grant is off.
 - The message of the client rule about `refresh_token` is now
   `refresh_token requires the authorization_code or device_code grant`.
+- `/authorize`, `/authorize/resume` and an approval at `/authorize/decision` check the login
+  session against `max_age`, `prompt` and `acr_values` (#34): the user is asked to sign in again,
+  or the request ends with `login_required` or `unmet_authentication_requirements`.
+  `prompt=none` shows no screen and ends with `login_required` or `consent_required`; a client
+  registered by an administrator is redirected even without a login session, and a dynamic or
+  metadata document client gets a `403` error page instead. A request without these parameters
+  behaves as before. `ApplicationConfig::with_acr_values_supported` lists the `acr` values that
+  signing in again can reach.
+- Breaking (return type): `AuthorizationService::decide` returns an `AuthorizeOutcome`
+  (`Redirect` or `ErrorRedirectConfirmation`) instead of the `Location` string.
+- Breaking (new variants), for code that matches these enums exhaustively:
+  `AuthorizeError::LoginRejected` and `AuthorizeErrorCode::{LoginRequired, ConsentRequired,
+  UnmetAuthenticationRequirements}`. `komainu_http::ErrorKind` has `LoginRejected` (`403`).
 - Breaking (return type of a port): `AuthenticationOutcome::Authenticated` holds an
   `AuthenticatedUser` instead of a `Subject`. A `ResourceOwnerAuthenticator` returns
   `AuthenticatedUser::new(subject)`.

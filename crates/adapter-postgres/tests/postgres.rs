@@ -870,10 +870,14 @@ async fn tokens_are_stored_hashed_only() {
         .unwrap()
     {
         AuthorizeOutcome::Redirect { location } => location,
-        AuthorizeOutcome::ConsentRequired { .. } => authz
+        AuthorizeOutcome::ConsentRequired { .. } => match authz
             .decide(&ctx(), request_id, &csrf, Some(&session), true)
             .await
-            .unwrap(),
+            .unwrap()
+        {
+            AuthorizeOutcome::Redirect { location } => location,
+            other => panic!("unexpected {other:?}"),
+        },
         other => panic!("unexpected {other:?}"),
     };
     let code = location

@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use komainu_domain::{
-    AccessTokenFormat, AuthorizationDetailType, Client, GrantType, ResourceUri, ScopeToken, Secret,
-    SigningAlgorithm, SigningPolicy, TokenEndpointAuthMethod,
+    AccessTokenFormat, Acr, AuthorizationDetailType, Client, GrantType, ResourceUri, ScopeToken,
+    Secret, SigningAlgorithm, SigningPolicy, TokenEndpointAuthMethod,
 };
 use komainu_jose::x509::TrustAnchors;
 use time::Duration;
@@ -331,6 +331,9 @@ pub struct ApplicationConfig {
     /// RFC 9101 §10.5: every client must push a signed request object. Default `false`.
     pub require_signed_request_object: bool,
     pub login_session_ttl: Duration,
+    /// The `acr` values the way of signing in can reach. A request that asks for one of them
+    /// with `acr_values` sends a session without it to sign in again. Defaults to empty.
+    pub acr_values_supported: Vec<Acr>,
     pub require_state: bool,
     pub allow_public_clients: bool,
     /// Accept redirect URIs with a private-use scheme (RFC 8252 §7.1, such as
@@ -451,6 +454,13 @@ impl ApplicationConfig {
     #[must_use]
     pub fn with_login_session_ttl(mut self, value: Duration) -> Self {
         self.login_session_ttl = value;
+        self
+    }
+
+    /// Sets `acr_values_supported`.
+    #[must_use]
+    pub fn with_acr_values_supported(mut self, value: Vec<Acr>) -> Self {
+        self.acr_values_supported = value;
         self
     }
 
@@ -820,6 +830,7 @@ impl ApplicationConfig {
             require_pushed_authorization_requests: false,
             require_signed_request_object: false,
             login_session_ttl: Duration::hours(8),
+            acr_values_supported: Vec::new(),
             require_state: false,
             allow_public_clients: false,
             allow_private_use_redirect_schemes: false,

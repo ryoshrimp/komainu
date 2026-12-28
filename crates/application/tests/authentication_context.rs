@@ -117,7 +117,8 @@ fn password_login_context_reaches_the_grant_and_survives_refresh() {
     let session = Some(&logged.session_token);
     let outcome = block_on(fx.authz.resume(&ctx(), rid, session)).unwrap();
     assert!(matches!(outcome, AuthorizeOutcome::ConsentRequired { .. }));
-    let location = block_on(fx.authz.decide(&ctx(), rid, &csrf, session, true)).unwrap();
+    let location =
+        location_of(block_on(fx.authz.decide(&ctx(), rid, &csrf, session, true)).unwrap());
     let code = query_param(&location, "code").unwrap();
     let response = block_on(fx.token.exchange(
         &ctx(),

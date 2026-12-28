@@ -344,11 +344,13 @@ fn consent_flow_issues_code_and_stores_consent() {
     .unwrap();
     let outcome = block_on(fx.authz.resume(&ctx(), rid, Some(&logged.session_token))).unwrap();
     assert!(matches!(outcome, AuthorizeOutcome::ConsentRequired { .. }));
-    let location = block_on(
-        fx.authz
-            .decide(&ctx(), rid, &csrf, Some(&logged.session_token), true),
-    )
-    .unwrap();
+    let location = location_of(
+        block_on(
+            fx.authz
+                .decide(&ctx(), rid, &csrf, Some(&logged.session_token), true),
+        )
+        .unwrap(),
+    );
     assert!(location.starts_with(REDIRECT));
     assert_eq!(query_param(&location, "code").unwrap().len(), 43);
     assert_eq!(query_param(&location, "state").as_deref(), Some("xyz"));
@@ -463,12 +465,13 @@ fn denial_redirects_with_access_denied_and_request_is_consumed() {
             .login(&ctx(), rid, &csrf, credentials("alice", PASSWORD)),
     )
     .unwrap();
-    let location =
+    let location = location_of(
         block_on(
             fx.authz
                 .decide(&ctx(), rid, &csrf, Some(&logged.session_token), false),
         )
-        .unwrap();
+        .unwrap(),
+    );
     assert_eq!(
         location,
         format!(
@@ -1651,7 +1654,9 @@ mod code_ttl {
         )
         .unwrap()
         .session_token;
-        let location = block_on(fx.authz.decide(&ctx(), rid, &csrf, Some(&session), true)).unwrap();
+        let location = location_of(
+            block_on(fx.authz.decide(&ctx(), rid, &csrf, Some(&session), true)).unwrap(),
+        );
         query_param(&location, "code").unwrap()
     }
 

@@ -13,6 +13,10 @@ pub enum AuthorizeError {
         location: String,
         error: AuthorizeErrorCode,
     },
+    /// The request cannot be authorized, the client's redirect URI is self-asserted and nobody
+    /// is signed in. Show an error page (403); never redirected.
+    #[error("sign-in could not be completed")]
+    LoginRejected,
     /// The client's metadata document could not be fetched now. Show an error page (503);
     /// never redirected.
     #[error("client metadata document temporarily unavailable")]
@@ -87,6 +91,12 @@ pub enum AuthorizeErrorCode {
     RequestNotSupported,
     /// A port failed (RFC 6749 section 4.1.2.1).
     ServerError,
+    /// OpenID Connect Core 1.0 §3.1.2.6: the user must sign in, and no screen may be shown.
+    LoginRequired,
+    /// OpenID Connect Core 1.0 §3.1.2.6: the user must consent, and no screen may be shown.
+    ConsentRequired,
+    /// RFC 9470 section 5: `acr_values` cannot be met.
+    UnmetAuthenticationRequirements,
 }
 
 impl AuthorizeErrorCode {
@@ -102,6 +112,31 @@ impl AuthorizeErrorCode {
             Self::InvalidRequestObject => "invalid_request_object",
             Self::RequestNotSupported => "request_not_supported",
             Self::ServerError => "server_error",
+            Self::LoginRequired => "login_required",
+            Self::ConsentRequired => "consent_required",
+            Self::UnmetAuthenticationRequirements => "unmet_authentication_requirements",
+        }
+    }
+
+    /// The fixed `error_description` of the codes that end a request without asking the user.
+    pub(crate) fn description(&self) -> &'static str {
+        match self {
+            Self::LoginRequired => "the user must sign in again",
+            Self::ConsentRequired => "the user must consent",
+            Self::UnmetAuthenticationRequirements => {
+                "the requested authentication requirements cannot be met"
+            }
+            // These do not end a request this way: they come with their own description.
+            Self::InvalidRequest
+            | Self::UnauthorizedClient
+            | Self::AccessDenied
+            | Self::UnsupportedResponseType
+            | Self::InvalidScope
+            | Self::InvalidTarget
+            | Self::InvalidAuthorizationDetails
+            | Self::InvalidRequestObject
+            | Self::RequestNotSupported
+            | Self::ServerError => self.as_str(),
         }
     }
 }

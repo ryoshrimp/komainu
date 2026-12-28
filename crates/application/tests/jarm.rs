@@ -349,8 +349,9 @@ fn consent_and_denial_give_jwts() {
     let client = client(&fx, |c| c.skip_consent = false);
     let decide = |approve| {
         let (rid, csrf, session) = awaiting_consent(&fx, &client.id, &[("response_mode", "jwt")]);
-        let location =
-            block_on(fx.authz.decide(&ctx(), rid, &csrf, Some(&session), approve)).unwrap();
+        let location = location_of(
+            block_on(fx.authz.decide(&ctx(), rid, &csrf, Some(&session), approve)).unwrap(),
+        );
         claims_of(&fx, &location, &client.id)
     };
     // The denial first: an approval is remembered and would skip the next prompt.
