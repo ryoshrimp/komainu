@@ -1,6 +1,6 @@
 # Dependabot 設計書
 
-- 状態: レビュー済み
+- 状態: 実装済み
 - 最終更新: 2026-12-28
 - 関連: [#334](https://github.com/ryoshrimp/komainu/issues/334)、[#163](https://github.com/ryoshrimp/komainu/issues/163)（開発フロー）、[Dependabot options reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference)
 
