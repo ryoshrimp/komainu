@@ -118,7 +118,7 @@ thiserror = "2"
 anyhow = "1"
 
 # Test-only
-testcontainers = { version = "0.27", features = ["reusable-containers"] }
+testcontainers = { version = "0.29", features = ["reusable-containers"] }
 assert_cmd = "2"
 proptest = "1"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto", "use_pem"] }
