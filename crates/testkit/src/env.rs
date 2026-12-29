@@ -219,7 +219,9 @@ mod tests {
                 .unwrap();
             assert!(matches!(
                 &ok,
-                AuthenticationOutcome::Authenticated(subject) if *subject == user.subject()
+                AuthenticationOutcome::Authenticated(authenticated)
+                    if authenticated.subject == user.subject()
+                        && authenticated.amr.iter().map(|a| a.as_str()).eq(["pwd"])
             ));
             for (name, pw) in [
                 ("alice", "bad"),

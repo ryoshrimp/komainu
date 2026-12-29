@@ -5,9 +5,9 @@ use komainu_domain::*;
 use sqlx::postgres::PgRow;
 
 use crate::codec::{
-    col, details_from_db, details_to_db, hash_from_db, hash_to_db, issuer_state_from_db,
-    issuer_state_to_db, jkt_from_db, jkt_to_db, resources_from_db, resources_to_db, scope_from_db,
-    scope_to_db, valid,
+    authentication_from_db, authentication_to_db, col, details_from_db, details_to_db,
+    hash_from_db, hash_to_db, issuer_state_from_db, issuer_state_to_db, jkt_from_db, jkt_to_db,
+    resources_from_db, resources_to_db, scope_from_db, scope_to_db, valid,
 };
 use crate::error::{corrupted, map_sqlx, not_found};
 use crate::uow::PgUnitOfWork;
@@ -80,6 +80,7 @@ fn from_row(row: &PgRow) -> Result<AuthorizationCode, StoreError> {
                 "authorization_codes.code_challenge_method",
             )?,
         ),
+        authentication: authentication_from_db(row, "authorization_codes")?,
         status,
         issued_at: col(row, "issued_at")?,
         expires_at: col(row, "expires_at")?,
@@ -96,7 +97,7 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
             let row = sqlx::query(
                 "SELECT id, client_id, subject, redirect_uri, redirect_uri_provided, scope, resources, \
                  authorization_details, code_challenge, code_challenge_method, status, grant_id, \
-                 redeemed_at, issued_at, expires_at, dpop_jkt, issuer_state \
+                 redeemed_at, issued_at, expires_at, dpop_jkt, issuer_state, auth_time, acr, amr \
                  FROM authorization_codes WHERE id = $1 FOR UPDATE",
             )
             .bind(hash_to_db(&id))
@@ -111,11 +112,14 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
         let r = code.to_record();
         Box::pin(async move {
             let (status, grant_id, redeemed_at) = status_to_db(&r.status);
+            let (auth_time, acr, amr) = authentication_to_db(r.authentication.as_ref());
             sqlx::query(
                 "INSERT INTO authorization_codes (id, client_id, subject, redirect_uri, \
                  redirect_uri_provided, scope, code_challenge, code_challenge_method, status, \
-                 grant_id, redeemed_at, issued_at, expires_at, resources, authorization_details, dpop_jkt, issuer_state) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+                 grant_id, redeemed_at, issued_at, expires_at, resources, authorization_details, dpop_jkt, issuer_state, \
+                 auth_time, acr, amr) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
+                 $18, $19, $20)",
             )
             .bind(hash_to_db(&r.id))
             .bind(r.client_id.as_inner())
@@ -134,6 +138,9 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
             .bind(details_to_db(&r.authorization_details))
             .bind(jkt_to_db(&r.dpop_jkt))
             .bind(issuer_state_to_db(&r.issuer_state))
+            .bind(auth_time)
+            .bind(acr)
+            .bind(amr)
             .execute(&mut *self.tx)
             .await
             .map(|_| ())
@@ -145,12 +152,14 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
         let r = code.to_record();
         Box::pin(async move {
             let (status, grant_id, redeemed_at) = status_to_db(&r.status);
+            let (auth_time, acr, amr) = authentication_to_db(r.authentication.as_ref());
             let done = sqlx::query(
                 "UPDATE authorization_codes SET client_id = $2, subject = $3, redirect_uri = $4, \
                  redirect_uri_provided = $5, scope = $6, \
                  code_challenge = $7, code_challenge_method = $8, status = $9, grant_id = $10, \
                  redeemed_at = $11, issued_at = $12, expires_at = $13, resources = $14, \
-                 authorization_details = $15, dpop_jkt = $16, issuer_state = $17 WHERE id = $1",
+                 authorization_details = $15, dpop_jkt = $16, issuer_state = $17, auth_time = $18, \
+                 acr = $19, amr = $20 WHERE id = $1",
             )
             .bind(hash_to_db(&r.id))
             .bind(r.client_id.as_inner())
@@ -169,6 +178,9 @@ impl AuthorizationCodeRepository for PgUnitOfWork {
             .bind(details_to_db(&r.authorization_details))
             .bind(jkt_to_db(&r.dpop_jkt))
             .bind(issuer_state_to_db(&r.issuer_state))
+            .bind(auth_time)
+            .bind(acr)
+            .bind(amr)
             .execute(&mut *self.tx)
             .await
             .map_err(map_sqlx)?;

@@ -64,6 +64,7 @@ pub(crate) fn authorize_failure(
         }
         AuthorizeError::NonRedirectable(error) => (screens.bad_request(error), "error_page"),
         AuthorizeError::Redirect { location, .. } => (redirect(&location), "redirect_error"),
+        AuthorizeError::LoginRejected => (screens.login_rejected(), "error_page"),
         AuthorizeError::ClientMetadataUnavailable => (screens.metadata_unavailable(), "error_page"),
         AuthorizeError::ResponseSigning(error) => {
             tracing::error!(%error, "authorization response signing failed");
@@ -76,9 +77,9 @@ pub(crate) fn authorize_failure(
     }
 }
 
-/// Renders the outcome of `start` or `resume`. `csrf` is the token for the consent form;
+/// Renders the outcome of `start`, `resume` or `decide`. `csrf` is the token for the consent form;
 /// `set_cookie` stores it in `komainu_csrf` (only `start` creates a new request).
-fn outcome_response(
+pub(crate) fn outcome_response(
     screens: ScreenCtx<'_>,
     outcome: AuthorizeOutcome,
     csrf: Option<OpaqueToken>,

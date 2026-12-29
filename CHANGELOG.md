@@ -33,6 +33,37 @@ a breaking change bumps the minor version.
   See [Getting started](docs/getting-started.md#device-authorization-grant-optional) and the
   checklists for [RFC 8628](docs/security/rfc8628.md) and [RFC 10027](docs/security/rfc10027.md).
 - The PostgreSQL schema needs migration 0035 (run `komainu migrate`).
+- Your own login page (#34): with `ApplicationConfig::with_login(LoginMode::External { login_url })`,
+  `GET /login` redirects (`303`) to `login_url` with `request_id`, and after you have identified the
+  user, `Komainu::complete_login` (`AppState::complete_login`, or
+  `AuthorizationService::complete_login`) signs them in and the authorization continues.
+  `Komainu::login_form` reads what the page needs. Your route must always report
+  `AuthenticatedUser::auth_time`, the time the user really authenticated: without it the login
+  fails. `ResourceOwnerAuthenticator` must be given
+  (only `is_active` is called). `POST /login` answers `400`. The audit event `login.succeeded` has
+  the `method` `external`. `AuthorizationService::login_mode` returns the setting. With the
+  Device Authorization Grant, a `GET /device` without a session redirects to `login_url` with
+  `device_login` (and `user_code` when the code from `verification_uri_complete` is carried
+  over), and `Komainu::complete_device_login` (`AppState::complete_device_login`, or
+  `DeviceAuthorizationService::complete_login` after your own CSRF check) signs the user in.
+  `POST /device/login` answers `400`. A `login_url` with `request_id`, `device_login` or
+  `user_code` in its query is rejected.
+- The built-in login screen pre-fills the username with `login_hint` (#34). `LoginFormView` has
+  `reauthenticate`, `max_age`, `acr_values` and `login_hint`, and `Debug` of `LoginScreen` does not
+  show `username`.
+- The authentication context of a login (`auth_time`, `acr`, `amr`) is recorded on the login
+  session and carried to the authorization request, the authorization code, the device
+  authorization that the user allows, and the grant
+  (#34). The built-in login reports `amr` `["pwd"]`. New types in `komainu_domain`: `Acr`, `Amr`,
+  `AuthenticationContext`, `MaxAge`, `Prompt`, `LoginHint` and `AuthenticationRequirements`, and
+  `komainu_application::AuthenticatedUser`. The audit event `login.succeeded` has the detail
+  `method` (`password`). The PostgreSQL migration 0037 adds the columns; existing login sessions
+  get `auth_time` = `created_at`.
+- `/authorize` and `/par` (also in a request object) read `nonce`, `max_age`, `acr_values`,
+  `prompt` and `login_hint` (#34). A malformed `max_age`, `acr_values` or `prompt` is
+  `invalid_request`, a repeated parameter of the five too, and a malformed `login_hint` is
+  ignored. The values are saved with the authorization request (`nonce` only with the pushed
+  request). `max_age`, `acr_values` and `prompt` are enforced as described under Changed.
 
 ### Changed
 
@@ -59,6 +90,43 @@ a breaking change bumps the minor version.
   type"), even when the Device Authorization Grant is off.
 - The message of the client rule about `refresh_token` is now
   `refresh_token requires the authorization_code or device_code grant`.
+- Breaking (arguments): `AuthorizationService::login_form` takes `Option<&OpaqueToken>`, the CSRF
+  token of the browser; `login_hint` is returned only when it matches the request (#34).
+- Breaking (new fields and variants). A struct literal of `LoginFormView` must set
+  `reauthenticate`, `max_age`, `acr_values` and `login_hint`. `ApplicationConfigError`, matched
+  exhaustively, has `LoginUrlInvalid`, `LoginUrlInsecure`, `LoginUrlHostMismatch` and
+  `PasswordLoginDisabledWithoutIdentityProvider`.
+- The message of `BuildError::MissingComponent` is now "{name} is required and has no default in
+  this configuration". `AuthorizationService::login` returns `RequestNotFound` unless the login
+  mode is `Screen { password: true }`, which is the default.
+- `/authorize`, `/authorize/resume` and an approval at `/authorize/decision` check the login
+  session against `max_age`, `prompt` and `acr_values` (#34): the user is asked to sign in again,
+  or the request ends with `login_required` or `unmet_authentication_requirements`.
+  `prompt=none` shows no screen and ends with `login_required` or `consent_required`; a client
+  registered by an administrator is redirected even without a login session, and a dynamic or
+  metadata document client gets a `403` error page instead. A request without these parameters
+  behaves as before. `ApplicationConfig::with_acr_values_supported` lists the `acr` values that
+  signing in again can reach.
+- Breaking (return type): `AuthorizationService::decide` returns an `AuthorizeOutcome`
+  (`Redirect` or `ErrorRedirectConfirmation`) instead of the `Location` string.
+- Breaking (new variants), for code that matches these enums exhaustively:
+  `AuthorizeError::LoginRejected` and `AuthorizeErrorCode::{LoginRequired, ConsentRequired,
+  UnmetAuthenticationRequirements}`. `komainu_http::ErrorKind` has `LoginRejected` (`403`).
+- Breaking (return type of a port): `AuthenticationOutcome::Authenticated` holds an
+  `AuthenticatedUser` instead of a `Subject`. A `ResourceOwnerAuthenticator` returns
+  `AuthenticatedUser::new(subject)`.
+- Breaking (arguments): `LoginSession::start` takes an `AuthenticationContext`,
+  `AuthorizationRequest::approve` takes one too, and `AuthorizationRequest::deny` takes
+  `Option<Subject>`.
+- Breaking (new fields). A struct literal must set them: `LoginSessionRecord::authentication`,
+  `NewAuthorizationRequest::authentication_requirements`,
+  `AuthorizationRequestRecord::{authentication_requirements, login_completed_at, authentication}`,
+  `AuthorizationCodeRecord::authentication`, `GrantRecord::authentication` and
+  `AuthorizeParams::{nonce, max_age, acr_values, prompt, login_hint}`. A custom store
+  persists them (`run_store_conformance` checks it).
+- Breaking (new variants), for code that matches these enums exhaustively:
+  `LoginError::Inactive` and `LoginError::InvalidAuthentication`. The `subject` of
+  `AuthorizationRequestEvent::Denied` is now an `Option<Subject>`.
 
 ## [0.1.0-alpha.6] - 2026-12-28
 

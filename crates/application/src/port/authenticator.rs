@@ -1,4 +1,5 @@
-use komainu_domain::{Secret, Subject};
+use komainu_domain::{Acr, Amr, Secret, Subject};
+use time::OffsetDateTime;
 
 use super::{BoxFuture, StoreError, UnitOfWork};
 
@@ -11,9 +12,54 @@ pub struct LoginCredentials {
     pub password: Secret<String>,
 }
 
+/// What an authenticating party reports about a signed-in resource owner. komainu checks
+/// the values when the login is completed.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct AuthenticatedUser {
+    pub subject: Subject,
+    /// The authentication context class reference.
+    pub acr: Option<Acr>,
+    /// The authentication methods: at most 10, without duplicates.
+    pub amr: Vec<Amr>,
+    /// When the user really authenticated. Required with `LoginMode::External`; on komainu's
+    /// own screen, `None` means komainu's current time.
+    pub auth_time: Option<OffsetDateTime>,
+}
+
+impl AuthenticatedUser {
+    /// A user with no `acr`, no `amr` and no `auth_time`.
+    pub fn new(subject: Subject) -> Self {
+        Self {
+            subject,
+            acr: None,
+            amr: Vec::new(),
+            auth_time: None,
+        }
+    }
+
+    /// Sets `acr`.
+    pub fn with_acr(mut self, acr: Acr) -> Self {
+        self.acr = Some(acr);
+        self
+    }
+
+    /// Sets `amr`.
+    pub fn with_amr(mut self, amr: Vec<Amr>) -> Self {
+        self.amr = amr;
+        self
+    }
+
+    /// Sets `auth_time`.
+    pub fn with_auth_time(mut self, auth_time: OffsetDateTime) -> Self {
+        self.auth_time = Some(auth_time);
+        self
+    }
+}
+
 #[derive(Debug)]
 pub enum AuthenticationOutcome {
-    Authenticated(Subject),
+    Authenticated(AuthenticatedUser),
     InvalidCredentials,
     Disabled,
 }

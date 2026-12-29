@@ -3,8 +3,9 @@
 use std::str::FromStr;
 
 use komainu_domain::{
-    AuthorizationDetails, Client, ClientType, CodeChallenge, CodeChallengeMethod, GrantType,
-    IssuerState, Jkt, PkceChallenge, RedirectUri, ResourceUri, ResponseMode, ScopeSet, State,
+    Acr, AuthenticationRequirements, AuthorizationDetails, Client, ClientType, CodeChallenge,
+    CodeChallengeMethod, GrantType, IssuerState, Jkt, LoginHint, MaxAge, PkceChallenge, Prompt,
+    RedirectUri, ResourceUri, ResponseMode, ScopeSet, State,
 };
 
 use super::{AuthorizeErrorCode, AuthorizeParams, NonRedirectableError};
@@ -45,6 +46,7 @@ pub(crate) struct ValidatedRequest {
     pub dpop_jkt: Option<Jkt>,
     pub issuer_state: Option<IssuerState>,
     pub pkce: PkceChallenge,
+    pub authentication_requirements: AuthenticationRequirements,
     /// The response goes back as a signed JWT (JARM).
     pub signed_response: bool,
 }
@@ -80,6 +82,71 @@ fn fail(code: AuthorizeErrorCode, description: &str) -> Rejection {
         description: description.to_owned(),
         cause: None,
     }
+}
+
+/// `max_age`, `acr_values`, `prompt` and `login_hint` (authentication.md, "データ"), checked in
+/// that order.
+fn authentication_requirements(
+    params: &AuthorizeParams,
+) -> Result<AuthenticationRequirements, Rejection> {
+    let invalid = |name: &str| {
+        fail(
+            AuthorizeErrorCode::InvalidRequest,
+            &format!("{name} is invalid"),
+        )
+    };
+    let max_age = params
+        .max_age
+        .as_deref()
+        .map(|raw| {
+            // `str::parse` accepts a leading `+`, so check the digits first.
+            raw.bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| raw.parse().ok())
+                .flatten()
+                .and_then(|seconds| MaxAge::try_new(seconds).ok())
+                .ok_or_else(|| invalid("max_age"))
+        })
+        .transpose()?;
+    let mut acr_values: Vec<Acr> = Vec::new();
+    if let Some(raw) = params.acr_values.as_deref() {
+        for (index, value) in raw.split(' ').enumerate() {
+            // At most 10, counted before duplicates are removed.
+            if index >= 10 {
+                return Err(invalid("acr_values"));
+            }
+            let acr = Acr::try_new(value.to_owned()).map_err(|_| invalid("acr_values"))?;
+            if !acr_values.contains(&acr) {
+                acr_values.push(acr);
+            }
+        }
+    }
+    let mut prompt: Vec<Prompt> = Vec::new();
+    if let Some(raw) = params.prompt.as_deref() {
+        let values: Vec<&str> = raw.split(' ').collect();
+        // An empty value is a repeated, leading or trailing space. `none` goes with no other
+        // value, not even one the server ignores.
+        if values.contains(&"") || (values.contains(&"none") && values.iter().any(|v| *v != "none"))
+        {
+            return Err(invalid("prompt"));
+        }
+        for value in values.iter().filter_map(|v| v.parse::<Prompt>().ok()) {
+            if !prompt.contains(&value) {
+                prompt.push(value);
+            }
+        }
+    }
+    // A malformed hint counts as absent.
+    let login_hint = params
+        .login_hint
+        .clone()
+        .and_then(|raw| LoginHint::try_new(raw).ok());
+    Ok(AuthenticationRequirements {
+        max_age,
+        acr_values,
+        prompt,
+        login_hint,
+    })
 }
 
 /// The checks of `/authorize` after the client is found, in the order of `start`.
@@ -252,6 +319,8 @@ pub(crate) async fn validate_request(
             .resolve_scope(requested.as_ref())
             .map_err(|_| fail(AuthorizeErrorCode::InvalidScope, "scope is not allowed"))?;
 
+        let authentication_requirements = authentication_requirements(params)?;
+
         // Target resources (RFC 8707): the allow list when omitted, else a subset of it.
         let resources = resolve_resources(client, &params.resources).map_err(|reason| {
             fail(
@@ -331,6 +400,7 @@ pub(crate) async fn validate_request(
             issuer_state,
             challenge,
             method,
+            authentication_requirements,
         ))
     })();
     let (
@@ -342,6 +412,7 @@ pub(crate) async fn validate_request(
         issuer_state,
         challenge,
         method,
+        authentication_requirements,
     ) = match checked {
         Ok(checked) => checked,
         Err(rejection) => return rejected(echo, rejection),
@@ -419,6 +490,7 @@ pub(crate) async fn validate_request(
         dpop_jkt,
         issuer_state,
         pkce: PkceChallenge::new(challenge, method),
+        authentication_requirements,
         signed_response,
     }))
 }

@@ -1475,6 +1475,10 @@ mod tests {
         OffsetDateTime::UNIX_EPOCH + Duration::days(1000)
     }
 
+    fn authentication() -> AuthenticationContext {
+        AuthenticationContext::try_new(t0(), None, Vec::new()).unwrap()
+    }
+
     fn user(n: u128, name: &str) -> User {
         User::create(
             UserId::new(uuid::Uuid::from_u128(n)),
@@ -1668,7 +1672,7 @@ mod tests {
             let ttl = Duration::hours(1);
             let mut uow = store.begin().await.unwrap();
             for (n, s) in [(1, &s1), (2, &s1), (3, &s2)] {
-                let session = LoginSession::start(hash(n), s.clone(), t0(), ttl);
+                let session = LoginSession::start(hash(n), s.clone(), authentication(), t0(), ttl);
                 uow.login_sessions().insert(&session).await.unwrap();
             }
             assert_eq!(
@@ -1690,8 +1694,20 @@ mod tests {
             let mut uow = store.begin().await.unwrap();
             let subject = Subject::try_new("u1".to_owned()).unwrap();
             // Sessions expiring exactly at the cutoff (purged) and one second later (kept).
-            let old = LoginSession::start(hash(1), subject.clone(), cutoff - ttl, ttl);
-            let fresh = LoginSession::start(hash(2), subject, cutoff - ttl + Duration::SECOND, ttl);
+            let old = LoginSession::start(
+                hash(1),
+                subject.clone(),
+                authentication(),
+                cutoff - ttl,
+                ttl,
+            );
+            let fresh = LoginSession::start(
+                hash(2),
+                subject,
+                authentication(),
+                cutoff - ttl + Duration::SECOND,
+                ttl,
+            );
             uow.login_sessions().insert(&old).await.unwrap();
             uow.login_sessions().insert(&fresh).await.unwrap();
 

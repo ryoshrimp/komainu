@@ -5,8 +5,8 @@ use super::event::AuthorizationCodeEvent;
 use super::request::{AuthorizationRequest, AuthorizationRequestStatus};
 use crate::error::DomainError;
 use crate::{
-    AuthorizationDetails, ClientId, CodeVerifier, GrantId, IssuerState, Jkt, PkceChallenge,
-    RedirectUri, ResourceUri, ScopeSet, Subject, TokenHash,
+    AuthenticationContext, AuthorizationDetails, ClientId, CodeVerifier, GrantId, IssuerState, Jkt,
+    PkceChallenge, RedirectUri, ResourceUri, ScopeSet, Subject, TokenHash,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +46,7 @@ pub struct AuthorizationCode {
     dpop_jkt: Option<Jkt>,
     issuer_state: Option<IssuerState>,
     pkce: PkceChallenge,
+    authentication: Option<AuthenticationContext>,
     status: AuthorizationCodeStatus,
     issued_at: OffsetDateTime,
     expires_at: OffsetDateTime,
@@ -67,6 +68,8 @@ pub struct AuthorizationCodeRecord {
     pub dpop_jkt: Option<Jkt>,
     pub issuer_state: Option<IssuerState>,
     pub pkce: PkceChallenge,
+    /// The authentication of the resource owner, copied from the authorization request.
+    pub authentication: Option<AuthenticationContext>,
     pub status: AuthorizationCodeStatus,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
@@ -99,6 +102,7 @@ impl AuthorizationCode {
             dpop_jkt: request.dpop_jkt().cloned(),
             issuer_state: request.issuer_state().cloned(),
             pkce: request.pkce().clone(),
+            authentication: request.authentication().cloned(),
             status: AuthorizationCodeStatus::Issued,
             issued_at: now,
             expires_at: now.saturating_add(ttl),
@@ -145,6 +149,11 @@ impl AuthorizationCode {
 
     pub fn pkce(&self) -> &PkceChallenge {
         &self.pkce
+    }
+
+    /// The authentication of the resource owner.
+    pub fn authentication(&self) -> Option<&AuthenticationContext> {
+        self.authentication.as_ref()
     }
 
     pub fn status(&self) -> &AuthorizationCodeStatus {
@@ -218,6 +227,7 @@ impl AuthorizationCode {
             dpop_jkt: self.dpop_jkt.clone(),
             issuer_state: self.issuer_state.clone(),
             pkce: self.pkce.clone(),
+            authentication: self.authentication.clone(),
             status: self.status,
             issued_at: self.issued_at,
             expires_at: self.expires_at,
@@ -238,6 +248,7 @@ impl AuthorizationCode {
             dpop_jkt: record.dpop_jkt,
             issuer_state: record.issuer_state,
             pkce: record.pkce,
+            authentication: record.authentication,
             status: record.status,
             issued_at: record.issued_at,
             expires_at: record.expires_at,
@@ -248,7 +259,7 @@ impl AuthorizationCode {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::super::request::tests::{pkce, request, subject, t0};
+    use super::super::request::tests::{authentication, pkce, request, subject, t0};
     use super::*;
     use crate::Secret;
 
@@ -258,7 +269,7 @@ pub(crate) mod tests {
 
     pub fn issued_code(provided: bool) -> AuthorizationCode {
         let mut req = request(provided);
-        req.approve(subject(), t0()).unwrap();
+        req.approve(subject(), authentication(), t0()).unwrap();
         AuthorizationCode::issue(
             TokenHash::from_bytes([7; 32]),
             &req,
@@ -288,7 +299,7 @@ pub(crate) mod tests {
         record.issuer_state = Some(state.clone());
         let mut req = AuthorizationRequest::from_record(record);
         assert_eq!(req.issuer_state(), Some(&state));
-        req.approve(subject(), t0()).unwrap();
+        req.approve(subject(), authentication(), t0()).unwrap();
         let code = AuthorizationCode::issue(
             TokenHash::from_bytes([7; 32]),
             &req,
@@ -313,7 +324,7 @@ pub(crate) mod tests {
         record.dpop_jkt = Some(jkt.clone());
         let mut req = AuthorizationRequest::from_record(record);
         assert_eq!(req.dpop_jkt(), Some(&jkt));
-        req.approve(subject(), t0()).unwrap();
+        req.approve(subject(), authentication(), t0()).unwrap();
         let code = AuthorizationCode::issue(
             TokenHash::from_bytes([7; 32]),
             &req,
@@ -338,7 +349,7 @@ pub(crate) mod tests {
         let mut record = request(true).to_record();
         record.authorization_details = details.clone();
         let mut req = AuthorizationRequest::from_record(record);
-        req.approve(subject(), t0()).unwrap();
+        req.approve(subject(), authentication(), t0()).unwrap();
         let code = AuthorizationCode::issue(
             TokenHash::from_bytes([7; 32]),
             &req,
@@ -388,7 +399,7 @@ pub(crate) mod tests {
         );
         assert!(matches!(result, Err(DomainError::InvalidState(_))));
         let mut denied = request(true);
-        denied.deny(subject(), t0()).unwrap();
+        denied.deny(Some(subject()), t0()).unwrap();
         let result = AuthorizationCode::issue(
             TokenHash::from_bytes([1; 32]),
             &denied,
@@ -545,7 +556,7 @@ pub(crate) mod tests {
     #[test]
     fn issue_with_max_ttl_saturates() {
         let mut req = request(true);
-        req.approve(subject(), t0()).unwrap();
+        req.approve(subject(), authentication(), t0()).unwrap();
         let code =
             AuthorizationCode::issue(TokenHash::from_bytes([7; 32]), &req, t0(), Duration::MAX)
                 .unwrap();

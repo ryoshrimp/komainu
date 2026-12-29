@@ -64,7 +64,8 @@ pub use client_certificate::ClientCertificate;
 pub use config::{
     ApplicationConfig, ApplicationConfigError, ClientMetadataDocumentPolicy,
     DeviceAuthorizationConfig, DpopNonceConfig, DpopNonceSecret, DpopPolicy, DpopPolicyError,
-    HostPattern, InvalidNonceSecret, RegistrationMode, RegistrationPolicy, ScopeDefinition,
+    HostPattern, InvalidNonceSecret, LoginMode, RegistrationMode, RegistrationPolicy,
+    ScopeDefinition,
 };
 pub use context::RequestContext;
 pub use credential_key::{

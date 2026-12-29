@@ -332,6 +332,14 @@ pub fn request_id(outcome: &AuthorizeOutcome) -> AuthorizationRequestId {
     }
 }
 
+/// The `Location` of a redirect outcome.
+pub fn location_of(outcome: AuthorizeOutcome) -> String {
+    match outcome {
+        AuthorizeOutcome::Redirect { location } => location,
+        other => panic!("expected a redirect, got {other:?}"),
+    }
+}
+
 /// Runs the whole flow (start, login, resume, decide) and returns the authorization code.
 pub fn obtain_code(fx: &Fixture, client: &ClientId, user: &str, extra: &[(&str, &str)]) -> String {
     obtain_code_with(fx, user, params(client, extra))
@@ -351,13 +359,13 @@ pub fn obtain_code_with(fx: &Fixture, user: &str, params: AuthorizeParams) -> St
     .unwrap();
     let outcome = block_on(fx.authz.resume(&ctx(), rid, Some(&logged_in.session_token))).unwrap();
     let location = match outcome {
-        AuthorizeOutcome::ConsentRequired { .. } => {
+        AuthorizeOutcome::ConsentRequired { .. } => location_of(
             block_on(
                 fx.authz
                     .decide(&ctx(), rid, &csrf, Some(&logged_in.session_token), true),
             )
-            .unwrap()
-        }
+            .unwrap(),
+        ),
         AuthorizeOutcome::Redirect { location } => location,
         AuthorizeOutcome::LoginRequired { .. } => panic!("still not logged in"),
         AuthorizeOutcome::ErrorRedirectConfirmation { .. } => panic!("unexpected confirmation"),

@@ -5,7 +5,9 @@ use time::{Duration, OffsetDateTime};
 use crate::{ClientId, IssuerState, TokenHash};
 
 /// Input of [`PushedAuthorizationRequest::create`].
-#[derive(Debug, Clone)]
+///
+/// `Debug` prints parameter names only, like the aggregate.
+#[derive(Clone)]
 pub struct NewPushedAuthorizationRequest {
     /// SHA-256 of the random part of `request_uri` (`OpaqueToken::hash`).
     pub request_uri_hash: TokenHash,
@@ -34,7 +36,9 @@ pub struct PushedAuthorizationRequest {
 }
 
 /// Persistence form of [`PushedAuthorizationRequest`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Debug` prints parameter names only, like the aggregate.
+#[derive(Clone, PartialEq, Eq)]
 pub struct PushedAuthorizationRequestRecord {
     pub request_uri_hash: TokenHash,
     pub client_id: ClientId,
@@ -135,12 +139,38 @@ impl PushedAuthorizationRequest {
     }
 }
 
+/// The parameter names, for `Debug`: the values include `state` and `login_hint`.
+fn names(parameters: &[(String, String)]) -> Vec<&str> {
+    parameters.iter().map(|(n, _)| n.as_str()).collect()
+}
+
+impl fmt::Debug for NewPushedAuthorizationRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewPushedAuthorizationRequest")
+            .field("client_id", &self.client_id)
+            .field("parameters", &names(&self.parameters))
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for PushedAuthorizationRequestRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PushedAuthorizationRequestRecord")
+            .field("client_id", &self.client_id)
+            .field("parameters", &names(&self.parameters))
+            .field("created_at", &self.created_at)
+            .field("expires_at", &self.expires_at)
+            .field("used_at", &self.used_at)
+            .field("retain_until", &self.retain_until)
+            .finish_non_exhaustive()
+    }
+}
+
 impl fmt::Debug for PushedAuthorizationRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: Vec<&str> = self.parameters.iter().map(|(n, _)| n.as_str()).collect();
         f.debug_struct("PushedAuthorizationRequest")
             .field("client_id", &self.client_id)
-            .field("parameters", &names)
+            .field("parameters", &names(&self.parameters))
             .field("created_at", &self.created_at)
             .field("expires_at", &self.expires_at)
             .field("used_at", &self.used_at)
@@ -206,6 +236,21 @@ mod tests {
         let debug = format!("{:?}", pushed());
         assert!(debug.contains("state"));
         assert!(!debug.contains("secret-state-value"));
+    }
+
+    #[test]
+    fn debug_of_the_input_and_the_record_hides_values() {
+        let record = pushed().to_record();
+        let new = NewPushedAuthorizationRequest {
+            request_uri_hash: record.request_uri_hash,
+            client_id: record.client_id.clone(),
+            parameters: record.parameters.clone(),
+            issuer_state: None,
+        };
+        for debug in [format!("{new:?}"), format!("{record:?}")] {
+            assert!(debug.contains("state"), "{debug}");
+            assert!(!debug.contains("secret-state-value"), "{debug}");
+        }
     }
 
     #[test]

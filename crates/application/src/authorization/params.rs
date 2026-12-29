@@ -23,6 +23,16 @@ pub struct AuthorizeParams {
     pub request: Option<String>,
     /// `response_mode` (OAuth 2.0 Multiple Response Types §2.1, JARM §2.3).
     pub response_mode: Option<String>,
+    /// `nonce` (OpenID Connect Core 1.0 §3.1.2.1). Hidden from `Debug`.
+    pub nonce: Option<String>,
+    /// `max_age` (OpenID Connect Core 1.0 §3.1.2.1).
+    pub max_age: Option<String>,
+    /// `acr_values` (OpenID Connect Core 1.0 §3.1.2.1).
+    pub acr_values: Option<String>,
+    /// `prompt` (OpenID Connect Core 1.0 §3.1.2.1).
+    pub prompt: Option<String>,
+    /// `login_hint` (OpenID Connect Core 1.0 §3.1.2.1). Hidden from `Debug`.
+    pub login_hint: Option<String>,
     /// `issuer_state` (OID4VCI 1.0 §5.1.3). Read only when `CredentialDatasets` is set; never
     /// part of [`to_pairs`](Self::to_pairs), because `/par` stores the accepted value apart.
     pub issuer_state: Option<String>,
@@ -52,6 +62,11 @@ impl AuthorizeParams {
                 request_uri,
                 request,
                 response_mode,
+                nonce,
+                max_age,
+                acr_values,
+                prompt,
+                login_hint,
                 issuer_state,
             ],
             duplicated,
@@ -70,6 +85,11 @@ impl AuthorizeParams {
                 "request_uri",
                 "request",
                 "response_mode",
+                "nonce",
+                "max_age",
+                "acr_values",
+                "prompt",
+                "login_hint",
                 "issuer_state",
             ],
         );
@@ -86,6 +106,11 @@ impl AuthorizeParams {
             request_uri,
             request,
             response_mode,
+            nonce,
+            max_age,
+            acr_values,
+            prompt,
+            login_hint,
             issuer_state,
             resources,
             duplicated,
@@ -94,9 +119,28 @@ impl AuthorizeParams {
 
     /// The parameters to store for a pushed request: `response_type`, `redirect_uri`,
     /// `scope`, `state`, `code_challenge`, `code_challenge_method`, `authorization_details`,
-    /// `dpop_jkt`, `response_mode` (each when present, in this order), then every `resource` in
-    /// order. Never `client_id`, `request_uri` or `request`.
+    /// `dpop_jkt`, `response_mode`, `nonce`, `max_age`, `acr_values`, `prompt`, `login_hint`
+    /// (each when present, in this order), then every `resource` in order. Never `client_id`,
+    /// `request_uri` or `request`.
+    ///
+    /// PostgreSQL `jsonb` cannot hold NUL, so a `nonce` or `login_hint` with one is left out,
+    /// and so is each such value inside `prompt`. Validation refuses NUL everywhere else.
     pub fn to_pairs(&self) -> Vec<(String, String)> {
+        let without_nul = |value: &Option<String>| value.clone().filter(|v| !v.contains('\0'));
+        let nonce = without_nul(&self.nonce);
+        let login_hint = without_nul(&self.login_hint);
+        // `validate_request` ignores unknown `prompt` values, so only those are removed: the
+        // others (`login`) must survive.
+        let prompt = self
+            .prompt
+            .as_deref()
+            .map(|raw| {
+                raw.split(' ')
+                    .filter(|value| !value.contains('\0'))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .filter(|kept| !kept.is_empty());
         let singles = [
             ("response_type", &self.response_type),
             ("redirect_uri", &self.redirect_uri),
@@ -107,6 +151,11 @@ impl AuthorizeParams {
             ("authorization_details", &self.authorization_details),
             ("dpop_jkt", &self.dpop_jkt),
             ("response_mode", &self.response_mode),
+            ("nonce", &nonce),
+            ("max_age", &self.max_age),
+            ("acr_values", &self.acr_values),
+            ("prompt", &prompt),
+            ("login_hint", &login_hint),
         ];
         singles
             .into_iter()
@@ -150,6 +199,11 @@ impl fmt::Debug for AuthorizeParams {
             .field("request_uri", &Redacted(&self.request_uri))
             .field("request", &Redacted(&self.request))
             .field("response_mode", &self.response_mode)
+            .field("nonce", &Redacted(&self.nonce))
+            .field("max_age", &self.max_age)
+            .field("acr_values", &self.acr_values)
+            .field("prompt", &self.prompt)
+            .field("login_hint", &Redacted(&self.login_hint))
             .field("issuer_state", &Redacted(&self.issuer_state))
             .field("resources", &self.resources)
             .field("duplicated", &self.duplicated)
@@ -184,6 +238,32 @@ mod tests {
     }
 
     #[test]
+    fn debug_hides_nonce_and_login_hint() {
+        let params = AuthorizeParams::from_pairs([
+            ("nonce".to_owned(), "nonce-marker".to_owned()),
+            ("login_hint".to_owned(), "hint-marker".to_owned()),
+        ]);
+        let shown = format!("{params:?}");
+        assert!(!shown.contains("marker"), "{shown}");
+    }
+
+    #[test]
+    fn to_pairs_leaves_out_values_with_nul() {
+        let pairs = |prompt: &str| {
+            AuthorizeParams::from_pairs(
+                [("nonce", "a\0"), ("prompt", prompt), ("login_hint", "a\0")]
+                    .map(|(n, v)| (n.to_owned(), v.to_owned())),
+            )
+            .to_pairs()
+        };
+        assert!(pairs("x\0").is_empty());
+        assert_eq!(
+            pairs("login x\0"),
+            [("prompt".to_owned(), "login".to_owned())]
+        );
+    }
+
+    #[test]
     fn to_pairs_round_trips_in_order() {
         let pairs: Vec<(String, String)> = [
             ("response_type", "code"),
@@ -194,6 +274,11 @@ mod tests {
             ("code_challenge_method", "S256"),
             ("authorization_details", "[]"),
             ("response_mode", "jwt"),
+            ("nonce", "n"),
+            ("max_age", "60"),
+            ("acr_values", "a b"),
+            ("prompt", "login"),
+            ("login_hint", "alice"),
             ("resource", "https://b.example"),
             ("resource", "https://a.example"),
         ]

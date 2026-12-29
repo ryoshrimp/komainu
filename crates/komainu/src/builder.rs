@@ -9,12 +9,16 @@ use komainu_application::{
     AttestationStatusCheck, AuthorizationDetailsPolicy, AuthorizationService, BuiltinAuthenticator,
     Clock, ConfiguredAuthorizationDetailsPolicy, CredentialKeyConfig, CredentialKeyService,
     Dependencies, DeviceAuthorizationService, EncryptionKeyResolver, ExtensionClientAuth,
-    ExtensionGrant, JwksFetcher, JwksResolver, KeySealer, MaintenanceService,
+    ExtensionGrant, JwksFetcher, JwksResolver, KeySealer, LoginMode, MaintenanceService,
     MappingTableSubjectResolver, MetadataDocumentFetcher, PasswordHasher, PreAuthorizationService,
     RegistrationService, ResourceOwnerAuthenticator, SecureRandom, SigningKeyService,
     StoredUserClaims, TokenService, UnitOfWorkFactory, UserClaims, WalletAttestationAuth,
     WalletAttestationConfig, WalletAttestationConfigError, validate_extensions,
 };
+#[cfg(feature = "http")]
+use komainu_application::{AuthenticatedUser, AuthorizeError, LoginFormView, RequestContext};
+#[cfg(feature = "http")]
+use komainu_domain::AuthorizationRequestId;
 #[cfg(feature = "http")]
 use komainu_http::{AppState, HttpConfig, MetadataConfig, ScreenRenderer};
 
@@ -130,6 +134,174 @@ impl Komainu {
     #[cfg(feature = "http")]
     pub fn router(&self) -> axum::Router {
         komainu_http::router(self.state.clone())
+    }
+
+    /// What to show on your own login page (`LoginMode::External`): reads the `komainu_csrf`
+    /// cookie from `headers` and calls `AuthorizationService::login_form`. `login_hint` is
+    /// `Some` only when the cookie is the request's. See [`Self::complete_login`] for an
+    /// example.
+    ///
+    /// # Errors
+    ///
+    /// The errors of `AuthorizationService::login_form`, such as an unknown or expired
+    /// `request_id`.
+    #[cfg(feature = "http")]
+    pub async fn login_form(
+        &self,
+        ctx: &RequestContext,
+        headers: &axum::http::HeaderMap,
+        request_id: AuthorizationRequestId,
+    ) -> Result<LoginFormView, AuthorizeError> {
+        self.state.login_form(ctx, headers, request_id).await
+    }
+
+    /// Finishes the login of a user that your own route identified
+    /// (`LoginMode::External`): reads the `komainu_csrf` cookie from `headers` and, on
+    /// success, answers `303` to `/authorize/resume` with the `komainu_session` cookie.
+    /// Otherwise it is an error screen: `400` without a matching cookie or for an unknown or
+    /// expired request, `403` for an inactive user, `500` for an invalid report (logged) or a
+    /// failure. Return the response as it is; it carries the security headers of the router.
+    ///
+    /// `GET /login` redirects to `login_url` with `request_id` in the query. Verify the user
+    /// yourself before calling this.
+    ///
+    /// Always pass the time the user really authenticated as `auth_time`
+    /// (`AuthenticatedUser::with_auth_time`): without it, the login fails. Never pass the
+    /// current time for an older session of your app. When the request has `prompt=login` or
+    /// `max_age` (`LoginFormView::reauthenticate`), authenticate the user again first.
+    ///
+    /// Your route does not pass through the middleware of the router, so you build the
+    /// `RequestContext` yourself. `client_ip` goes to the audit log: behind a reverse proxy,
+    /// use the address that your proxy setup lets you trust, not the peer address (and not a
+    /// forwarding header that any client can set).
+    ///
+    /// ```no_run
+    /// use std::net::SocketAddr;
+    /// use std::time::SystemTime;
+    ///
+    /// use axum::http::{HeaderMap, StatusCode};
+    /// use axum::response::{IntoResponse, Response};
+    /// use komainu::Komainu;
+    /// use komainu::application::{AuthenticatedUser, AuthorizeError, RequestContext};
+    /// use komainu::domain::{AuthorizationRequestId, Subject};
+    ///
+    /// /// Asks for the credentials again and returns when the user gave them.
+    /// async fn authenticate_again() -> SystemTime {
+    ///     todo!()
+    /// }
+    ///
+    /// /// The handler of your login route, after it has checked the user's credentials.
+    /// async fn after_sign_in(
+    ///     komainu: &Komainu,
+    ///     headers: &HeaderMap,
+    ///     peer: SocketAddr,
+    ///     request_id: &str, // from the query of `login_url`
+    ///     subject: Subject,
+    ///     authenticated_at: SystemTime, // when the user really authenticated
+    /// ) -> Response {
+    ///     let Ok(id) = request_id.parse() else {
+    ///         return StatusCode::BAD_REQUEST.into_response();
+    ///     };
+    ///     let request_id = AuthorizationRequestId::new(id);
+    ///     let ctx = RequestContext {
+    ///         request_id: "your-request-id".to_owned(),
+    ///         // Behind a proxy, the address your setup lets you trust instead.
+    ///         client_ip: Some(peer.ip()),
+    ///         client_certificate: None,
+    ///     };
+    ///     // Also what your login page shows: the client and `login_hint`.
+    ///     let view = match komainu.login_form(&ctx, headers, request_id).await {
+    ///         Ok(view) => view,
+    ///         Err(AuthorizeError::NonRedirectable(_)) => {
+    ///             return StatusCode::BAD_REQUEST.into_response();
+    ///         }
+    ///         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    ///     };
+    ///     // `prompt=login` or `max_age`: an earlier sign-in is not enough.
+    ///     let authenticated_at = if view.reauthenticate {
+    ///         authenticate_again().await
+    ///     } else {
+    ///         authenticated_at
+    ///     };
+    ///     let user = AuthenticatedUser::new(subject).with_auth_time(authenticated_at.into());
+    ///     komainu.complete_login(&ctx, headers, request_id, user).await
+    /// }
+    /// ```
+    #[cfg(feature = "http")]
+    pub async fn complete_login(
+        &self,
+        ctx: &RequestContext,
+        headers: &axum::http::HeaderMap,
+        request_id: AuthorizationRequestId,
+        user: AuthenticatedUser,
+    ) -> axum::response::Response {
+        self.state
+            .complete_login(ctx, headers, request_id, user)
+            .await
+    }
+
+    /// Finishes the login of `/device` (Device Authorization Grant) for a user that your own
+    /// route identified (`LoginMode::External`). When `device_login` matches the
+    /// `komainu_device_csrf` cookie of `headers`, answers `303` to `/device` with the
+    /// `komainu_session` cookie, where the user enters the code. Otherwise it is an error
+    /// screen: `400` without a matching cookie, `403` for an inactive user, `500` for an
+    /// invalid report (logged) or a failure. Return the response as it is; it carries the
+    /// security headers of the router.
+    ///
+    /// Without a session, `GET /device` redirects to `login_url` with `device_login` in the
+    /// query, and with `user_code` when the code from `verification_uri_complete` is carried
+    /// over. Pass both as they are. A query without `device_login` has `request_id` instead:
+    /// it is the login of an authorization request, for [`Self::complete_login`]. Verify the
+    /// user yourself before calling this, and pass the time they really authenticated as
+    /// `auth_time` (`AuthenticatedUser::with_auth_time`): without it, the login fails.
+    /// See [`Self::complete_login`] about `RequestContext`.
+    ///
+    /// The URL of your login page carries `device_login` and `user_code`, so send the page
+    /// with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, and keep its query
+    /// out of your logs.
+    ///
+    /// ```no_run
+    /// use std::collections::HashMap;
+    /// use std::time::SystemTime;
+    ///
+    /// use axum::http::{HeaderMap, StatusCode};
+    /// use axum::response::{IntoResponse, Response};
+    /// use komainu::Komainu;
+    /// use komainu::application::{AuthenticatedUser, RequestContext};
+    /// use komainu::domain::Subject;
+    ///
+    /// /// The handler of your login route, after it has checked the user's credentials.
+    /// async fn after_sign_in(
+    ///     komainu: &Komainu,
+    ///     ctx: &RequestContext,
+    ///     headers: &HeaderMap,
+    ///     query: &HashMap<String, String>, // the query of `login_url`
+    ///     subject: Subject,
+    ///     authenticated_at: SystemTime, // when the user really authenticated
+    /// ) -> Response {
+    ///     let Some(device_login) = query.get("device_login") else {
+    ///         // `request_id`: call `complete_login` instead.
+    ///         return StatusCode::BAD_REQUEST.into_response();
+    ///     };
+    ///     let user_code = query.get("user_code").map(String::as_str);
+    ///     let user = AuthenticatedUser::new(subject).with_auth_time(authenticated_at.into());
+    ///     komainu
+    ///         .complete_device_login(ctx, headers, device_login, user_code, user)
+    ///         .await
+    /// }
+    /// ```
+    #[cfg(feature = "http")]
+    pub async fn complete_device_login(
+        &self,
+        ctx: &RequestContext,
+        headers: &axum::http::HeaderMap,
+        device_login: &str,
+        user_code: Option<&str>,
+        user: AuthenticatedUser,
+    ) -> axum::response::Response {
+        self.state
+            .complete_device_login(ctx, headers, device_login, user_code, user)
+            .await
     }
 
     /// The RFC 8414 metadata, without `signed_metadata`. It is the body the router serves at
@@ -256,6 +428,10 @@ impl KomainuBuilder {
     }
 
     /// Default: `BuiltinAuthenticator` over the password hasher.
+    ///
+    /// Required with `LoginMode::External`, where only `is_active` is called.
+    /// `BuiltinAuthenticator` is not the default there: it treats a `Subject` that is not in
+    /// komainu's users as inactive.
     pub fn authenticator(mut self, authenticator: Arc<dyn ResourceOwnerAuthenticator>) -> Self {
         self.authenticator = Some(authenticator);
         self
@@ -450,10 +626,6 @@ impl KomainuBuilder {
             (clock, random, hasher)
         };
 
-        let authenticator = self
-            .authenticator
-            .unwrap_or_else(|| Arc::new(BuiltinAuthenticator::new(password_hasher.clone())));
-
         #[cfg(feature = "http")]
         let http_config = self.http_config.ok_or(BuildError::MissingHttpConfig)?;
         #[cfg(feature = "http")]
@@ -470,6 +642,20 @@ impl KomainuBuilder {
         application_config
             .validate()
             .map_err(BuildError::InvalidConfig)?;
+        // No identity provider exists yet, so nothing else could sign the user in.
+        if application_config.login == (LoginMode::Screen { password: false }) {
+            return Err(BuildError::InvalidConfig(
+                ApplicationConfigError::PasswordLoginDisabledWithoutIdentityProvider,
+            ));
+        }
+        let authenticator: Arc<dyn ResourceOwnerAuthenticator> = match self.authenticator {
+            Some(authenticator) => authenticator,
+            // `BuiltinAuthenticator` would call every user of your own route inactive.
+            None if matches!(application_config.login, LoginMode::External { .. }) => {
+                return Err(BuildError::MissingComponent("authenticator"));
+            }
+            None => Arc::new(BuiltinAuthenticator::new(password_hasher.clone())),
+        };
         #[cfg(feature = "http")]
         let http_config =
             http_config.with_csrf_cookie_ttl(application_config.authorization_request_ttl);
@@ -736,8 +922,10 @@ pub enum BuildError {
     /// No store was given.
     #[error("a store is required; call KomainuBuilder::store")]
     MissingStore,
-    /// Without the `std` feature, this component has no default.
-    #[error("{0} is required when the `std` feature is disabled")]
+    /// This component has no default in this configuration: `clock`, `random` and
+    /// `password_hasher` without the `std` feature, `authenticator` with
+    /// `LoginMode::External`.
+    #[error("{0} is required and has no default in this configuration")]
     MissingComponent(&'static str),
     /// With the `http` feature, the HTTP settings are required.
     #[error("an HTTP configuration is required; call KomainuBuilder::http_config")]

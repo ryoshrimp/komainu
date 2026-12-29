@@ -4,19 +4,22 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::*;
 use komainu_application::{
-    ApplicationConfig, AuditKind, AuditOutcome, AuthorizationDetailTypeDefinition,
+    ApplicationConfig, AuditKind, AuditOutcome, AuthenticatedUser, AuthenticationOutcome,
+    AuthorizationDetailTypeDefinition, AuthorizeError, AuthorizeOutcome, BoxFuture,
     ClientAuthentication, ClientCertificate, Clock, DeviceAuthorizationConfig,
     DeviceAuthorizationRequest, DeviceAuthorizationResponse, DeviceAuthorizationService,
-    Introspection, IntrospectionRequest, RevocationRequest, TokenError, TokenRequest,
-    TokenResponse,
+    Introspection, IntrospectionRequest, LoginCredentials, LoginError, LoginMode,
+    NonRedirectableError, ResourceOwnerAuthenticator, RevocationRequest, StoreError, TokenError,
+    TokenRequest, TokenResponse, UnitOfWork,
 };
 use komainu_domain::{
-    AccessTokenUpdate, AuthorizationDetailType, ClientId, ClientUpdate, DeviceAuthorizationRecord,
-    DeviceAuthorizationStatus, GrantStatus, GrantType, OpaqueToken, RedirectUri, ResourceUri,
-    Username, X5tS256,
+    AccessTokenUpdate, Amr, AuthenticationContext, AuthorizationDetailType, ClientId, ClientUpdate,
+    DeviceAuthorizationRecord, DeviceAuthorizationStatus, GrantStatus, GrantType, OpaqueToken,
+    RedirectUri, ResourceUri, Subject, Username, X5tS256,
 };
 use komainu_jose::SigningKey;
 use komainu_jose::x509::test_util::{ClientCertOptions, TestCa, TestCurve};
@@ -544,4 +547,142 @@ fn the_device_code_is_not_shown_or_audited() {
     for event in s.fx.env.store.audit_events() {
         assert!(!format!("{event:?}").contains(secret));
     }
+}
+
+// ---- the authentication context and the ways to sign in ----
+
+#[test]
+fn the_built_in_login_reaches_the_grant_and_survives_refresh() {
+    let s = setup();
+    let signed_in_at = s.fx.env.deps.clock.now();
+    let code = s.approved(ONE);
+    let pwd = Amr::try_new("pwd".to_owned()).unwrap();
+    let expected = AuthenticationContext::try_new(signed_in_at, None, vec![pwd]).unwrap();
+    assert_eq!(s.row(&code).authentication.as_ref(), Some(&expected));
+
+    s.advance(30);
+    let first = s.poll(&code).unwrap();
+    let refresh = first.refresh_token.unwrap();
+    s.advance(30);
+    s.send(refresh_request(refresh.expose(), None)).unwrap();
+    let state = s.fx.env.store.state();
+    let grant = state.grants.values().next().unwrap();
+    assert_eq!(grant.authentication.as_ref(), Some(&expected));
+
+    let events = s.fx.env.store.audit_events();
+    let login = events
+        .iter()
+        .find(|e| e.kind.as_str() == "login.succeeded")
+        .unwrap();
+    assert_eq!(login.details["method"], "password");
+    assert_eq!(login.client_id, None);
+}
+
+#[test]
+fn a_denied_code_records_no_authentication() {
+    let s = setup();
+    let code = s.issue(ONE);
+    s.decide(&code, false);
+    assert_eq!(s.row(&code).authentication, None);
+}
+
+/// Accepts every password and counts how often it is asked.
+#[derive(Default)]
+struct CountingAuthenticator(AtomicUsize);
+
+impl ResourceOwnerAuthenticator for CountingAuthenticator {
+    fn authenticate<'a>(
+        &'a self,
+        _uow: &'a mut dyn UnitOfWork,
+        _credentials: &'a LoginCredentials,
+    ) -> BoxFuture<'a, Result<AuthenticationOutcome, StoreError>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let subject = Subject::try_new("ext-user".to_owned()).unwrap();
+        Box::pin(async {
+            Ok(AuthenticationOutcome::Authenticated(
+                AuthenticatedUser::new(subject),
+            ))
+        })
+    }
+
+    fn is_active<'a>(
+        &'a self,
+        _uow: &'a mut dyn UnitOfWork,
+        _subject: &'a Subject,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+#[test]
+fn each_login_of_the_device_screens_is_only_for_its_mode() {
+    let external = device_config().with_login(LoginMode::External {
+        login_url: "https://auth.example.com/signin".to_owned(),
+    });
+    let mut env = TestEnv::new(external);
+    let authenticator = Arc::new(CountingAuthenticator::default());
+    env.deps.authenticator = authenticator.clone();
+    let fx = Fixture::with_env(env);
+    let service = DeviceAuthorizationService::new(fx.authz.clone(), fx.token.clone());
+    let result = block_on(service.login(&ctx(), credentials("alice", PASSWORD)));
+    assert!(matches!(
+        result,
+        Err(LoginError::Authorize(AuthorizeError::NonRedirectable(
+            NonRedirectableError::RequestNotFound
+        )))
+    ));
+    assert_eq!(authenticator.0.load(Ordering::SeqCst), 0);
+    assert!(fx.env.store.state().login_sessions.is_empty());
+
+    let s = setup();
+    let user = AuthenticatedUser::new(Subject::try_new("ext-user".to_owned()).unwrap());
+    let result = block_on(s.service.complete_login(&ctx(), user));
+    assert!(matches!(
+        result,
+        Err(LoginError::InvalidAuthentication(
+            "external login is not enabled"
+        ))
+    ));
+    let events = s.fx.env.store.audit_events();
+    assert!(
+        events
+            .iter()
+            .all(|e| !e.kind.as_str().starts_with("login."))
+    );
+}
+
+#[test]
+fn an_external_device_login_keeps_the_reported_auth_time() {
+    let mut env = TestEnv::new(device_config().with_login(LoginMode::External {
+        login_url: "https://auth.example.com/signin".to_owned(),
+    }));
+    env.deps.authenticator = Arc::new(CountingAuthenticator::default());
+    let fx = Fixture::with_env(env);
+    let service = DeviceAuthorizationService::new(fx.authz.clone(), fx.token.clone());
+    let user = || AuthenticatedUser::new(Subject::try_new("ext-user".to_owned()).unwrap());
+
+    let result = block_on(service.complete_login(&ctx(), user()));
+    assert!(matches!(
+        result,
+        Err(LoginError::InvalidAuthentication("auth_time is required"))
+    ));
+    assert!(fx.env.store.state().login_sessions.is_empty());
+    let events = fx.env.store.audit_events();
+    let failed: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind.as_str() == "login.failed")
+        .collect();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].details["reason"], "invalid_authentication");
+
+    let an_hour_ago = fx.env.deps.clock.now() - Duration::hours(1);
+    let logged =
+        block_on(service.complete_login(&ctx(), user().with_auth_time(an_hour_ago))).unwrap();
+    let client = register(&fx, confidential(&[GrantType::AuthorizationCode]));
+    let request = params(&client.id, &[("max_age", "60")]);
+    let started = block_on(fx.authz.start(&ctx(), request, Some(&logged.session_token))).unwrap();
+    assert!(matches!(
+        started.outcome,
+        AuthorizeOutcome::LoginRequired { .. }
+    ));
 }

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use komainu_domain::{Password, Secret, Subject, UserId, Username};
+use komainu_domain::{Amr, Password, Secret, Subject, UserId, Username};
 
 use crate::port::{
-    AuthenticationOutcome, BoxFuture, LoginCredentials, PasswordHasher, ResourceOwnerAuthenticator,
-    StoreError, UnitOfWork,
+    AuthenticatedUser, AuthenticationOutcome, BoxFuture, LoginCredentials, PasswordHasher,
+    ResourceOwnerAuthenticator, StoreError, UnitOfWork,
 };
 
 /// Authenticates against the built-in user store.
@@ -46,7 +46,10 @@ impl ResourceOwnerAuthenticator for BuiltinAuthenticator {
             if !user.is_active() {
                 return Ok(AuthenticationOutcome::Disabled);
             }
-            Ok(AuthenticationOutcome::Authenticated(user.subject()))
+            let pwd = Amr::try_new("pwd".to_owned()).expect("pwd is a valid amr");
+            Ok(AuthenticationOutcome::Authenticated(
+                AuthenticatedUser::new(user.subject()).with_amr(vec![pwd]),
+            ))
         })
     }
 

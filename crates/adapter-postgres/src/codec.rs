@@ -2,11 +2,12 @@
 
 use komainu_application::StoreError;
 use komainu_domain::{
-    AuthorizationDetailType, AuthorizationDetails, DomainError, IssuerState, Jkt, ResourceUri,
-    ScopeSet, ScopeToken, TokenHash, X5tS256,
+    Acr, Amr, AuthenticationContext, AuthorizationDetailType, AuthorizationDetails, DomainError,
+    IssuerState, Jkt, ResourceUri, ScopeSet, ScopeToken, TokenHash, X5tS256,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Decode, Row, Type};
+use time::OffsetDateTime;
 
 use crate::error::{corrupted, map_sqlx};
 
@@ -108,6 +109,47 @@ pub(crate) fn issuer_state_from_db(
     value
         .map(|v| valid(IssuerState::new(v), column))
         .transpose()
+}
+
+/// Values of the `auth_time`, `acr` and `amr` columns.
+pub(crate) fn authentication_to_db(
+    value: Option<&AuthenticationContext>,
+) -> (Option<OffsetDateTime>, Option<&str>, Vec<&str>) {
+    (
+        value.map(AuthenticationContext::auth_time),
+        value.and_then(|a| a.acr()).map(Acr::as_str),
+        value.map_or_else(Vec::new, |a| a.amr().iter().map(Amr::as_str).collect()),
+    )
+}
+
+/// Reads the `auth_time`, `acr` and `amr` columns of `table`; `None` without `auth_time`.
+pub(crate) fn authentication_from_db(
+    row: &PgRow,
+    table: &str,
+) -> Result<Option<AuthenticationContext>, StoreError> {
+    let auth_time = col::<Option<OffsetDateTime>>(row, "auth_time")?;
+    let acr = col::<Option<String>>(row, "acr")?;
+    let amr = col::<Vec<String>>(row, "amr")?;
+    let Some(auth_time) = auth_time else {
+        return if acr.is_none() && amr.is_empty() {
+            Ok(None)
+        } else {
+            Err(corrupted(&format!("{table}.auth_time")))
+        };
+    };
+    let acr = acr
+        .map(|v| valid(Acr::try_new(v), &format!("{table}.acr")))
+        .transpose()?;
+    let amr_column = format!("{table}.amr");
+    let amr = amr
+        .into_iter()
+        .map(|v| valid(Amr::try_new(v), &amr_column))
+        .collect::<Result<Vec<_>, _>>()?;
+    valid(
+        AuthenticationContext::try_new(auth_time, acr, amr),
+        &amr_column,
+    )
+    .map(Some)
 }
 
 pub(crate) fn hash_to_db(hash: &TokenHash) -> &[u8] {

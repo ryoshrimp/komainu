@@ -5,14 +5,16 @@ mod params;
 mod pushed;
 mod request_object;
 mod response;
+mod session_check;
 mod ttl;
 mod validate;
 
 use komainu_domain::{
-    AuthorizationCode, AuthorizationDetails, AuthorizationRequest, AuthorizationRequestId,
+    Acr, AuthorizationCode, AuthorizationDetails, AuthorizationRequest, AuthorizationRequestId,
     AuthorizationRequestStatus, Client, ClientId, ClientOrigin, Consent,
-    DeferredAuthorizationError, NewAuthorizationRequest, NewDeferredAuthorizationError,
-    OpaqueToken, Origin, RedirectUri, ScopeSet, Secret, State, Subject, TokenHash,
+    DeferredAuthorizationError, LoginHint, MaxAge, NewAuthorizationRequest,
+    NewDeferredAuthorizationError, OpaqueToken, Origin, RedirectUri, ScopeSet, Secret, State,
+    Subject, TokenHash,
 };
 use time::OffsetDateTime;
 
@@ -22,15 +24,17 @@ pub use pushed::{
     PushedAuthorizationError, PushedAuthorizationResponse, PushedAuthorizationService,
 };
 use response::{ResponseTarget, location};
+use session_check::{SessionCheck, check_session};
 use validate::{Rejection, RequestEntry, RequestInvalid, ValidatedRequest, validate_request};
 
 use crate::audit::{AuditActor, AuditKind, AuditOutcome};
 use crate::client_metadata::{ResolveEndpoint, ResolveError};
+use crate::config::LoginMode;
 use crate::context::RequestContext;
 use crate::deps::Dependencies;
 use crate::ids::{new_opaque_token, new_uuid_v7};
-use crate::login::{password_login, session_subject};
-use crate::port::{LoginCredentials, StoreError, UnitOfWork};
+use crate::login::{LoginTarget, SignedIn, finish_login, password_login, signed_in};
+use crate::port::{AuthenticatedUser, LoginCredentials, StoreError, UnitOfWork};
 use crate::signing::PreparedSigners;
 use crate::support::{
     AuditEventExt, append_all, audit_event, code_events, consent_events, request_events,
@@ -119,7 +123,8 @@ pub enum AuthorizeOutcome {
 #[derive(Debug)]
 pub struct StartResult {
     pub outcome: AuthorizeOutcome,
-    /// Set when a new pending request was created and the outcome is not a redirect.
+    /// Set when the outcome is not a redirect: the token of the new pending request, or of the
+    /// deferred error behind it.
     pub csrf_token: Option<OpaqueToken>,
 }
 
@@ -139,6 +144,17 @@ pub struct LoginFormView {
     /// Origins that may frame this screen; see `Client::frame_ancestors`. Empty: the screen
     /// cannot be framed.
     pub frame_ancestors: Vec<Origin>,
+    /// The request has `prompt=login` or `max_age`: have the user authenticate again now.
+    /// What to report is described at `AuthenticatedUser::auth_time`. False for a deferred
+    /// error.
+    pub reauthenticate: bool,
+    /// The `max_age` of the request. `None` for a deferred error.
+    pub max_age: Option<MaxAge>,
+    /// The `acr_values` of the request, in order. Empty for a deferred error.
+    pub acr_values: Vec<Acr>,
+    /// The `login_hint` of the request; `Some` only when the CSRF token given to
+    /// `login_form` is the request's.
+    pub login_hint: Option<LoginHint>,
 }
 
 #[derive(Debug)]
@@ -331,6 +347,7 @@ impl AuthorizationService {
             dpop_jkt,
             issuer_state,
             pkce,
+            authentication_requirements,
             signed_response,
         } = match validate_request(deps, ctx, uow.as_mut(), &client, params, entry).await? {
             Ok(validated) => validated,
@@ -377,15 +394,16 @@ impl AuthorizationService {
                 csrf_token_hash: csrf.hash(),
                 pkce,
                 signed_response,
+                authentication_requirements,
             },
             now,
             deps.config.authorization_request_ttl,
         );
 
         // 12
-        let subject = session_subject(&self.deps, uow.as_mut(), session, now).await?;
+        let signed_in = signed_in(deps, uow.as_mut(), session, now).await?;
         let outcome = self
-            .proceed(ctx, uow, &client, request, subject, true, &signers)
+            .proceed(ctx, uow, &client, request, signed_in, true, &signers)
             .await?;
         let csrf_token = (!matches!(outcome, AuthorizeOutcome::Redirect { .. })).then_some(csrf);
         Ok(StartResult {
@@ -480,9 +498,7 @@ impl AuthorizationService {
     ) -> Result<StartResult, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
-        let signed_in = session_subject(&self.deps, uow.as_mut(), session, now)
-            .await?
-            .is_some();
+        let signed_in = signed_in(deps, uow.as_mut(), session, now).await?.is_some();
         // A dynamic or metadata document client's redirect URI is self-asserted, so even a
         // signed-in user is asked first.
         if signed_in && !is_unverified(&client) {
@@ -556,23 +572,33 @@ impl AuthorizationService {
         &self,
         _ctx: &RequestContext,
         request_id: AuthorizationRequestId,
+        csrf: Option<&OpaqueToken>,
     ) -> Result<LoginFormView, AuthorizeError> {
         let now = self.deps.clock.now();
         let mut uow = self.deps.store.begin().await?;
-        let (client, redirect_uri, loopback_redirect) =
+        let (client, redirect_uri, loopback_redirect, requirements, csrf_ok) =
             match self.load_pending(uow.as_mut(), request_id, now).await {
                 Ok((request, client)) => {
                     let loopback = is_loopback_redirect(&client, request.redirect_uri());
-                    (client, request.redirect_uri().clone(), loopback)
+                    let csrf_ok = csrf.is_some_and(|csrf| request.verify_csrf(csrf));
+                    let requirements = request.authentication_requirements().clone();
+                    let redirect_uri = request.redirect_uri().clone();
+                    (client, redirect_uri, loopback, requirements, csrf_ok)
                 }
                 Err(e) if is_request_not_found(&e) => {
                     let (deferred, client) =
                         self.load_deferred(uow.as_mut(), request_id, now).await?;
-                    (client, deferred.redirect_uri().clone(), false)
+                    let redirect_uri = deferred.redirect_uri().clone();
+                    (client, redirect_uri, false, Default::default(), false)
                 }
                 Err(e) => return Err(e),
             };
+        let reauthenticate = requirements.reauthenticate();
         Ok(LoginFormView {
+            reauthenticate,
+            max_age: requirements.max_age,
+            acr_values: requirements.acr_values,
+            login_hint: requirements.login_hint.filter(|_| csrf_ok),
             client_name: client.name().as_inner().to_string(),
             unverified: is_unverified(&client),
             client_id_host: client_id_host(&client),
@@ -591,8 +617,57 @@ impl AuthorizationService {
         credentials: LoginCredentials,
     ) -> Result<LoggedIn, LoginError> {
         let deps = &self.deps;
-        let now = deps.clock.now();
+        if !matches!(deps.config.login, LoginMode::Screen { password: true }) {
+            return Err(non_redirectable(NonRedirectableError::RequestNotFound).into());
+        }
         let mut uow = deps.store.begin().await?;
+        let target = self
+            .load_login_target(uow.as_mut(), request_id, csrf)
+            .await?;
+        password_login(deps, ctx, uow, target, credentials).await
+    }
+
+    /// Finishes the login of a user your own route has identified. Only with
+    /// `LoginMode::External`. `csrf` is the value of the `komainu_csrf` cookie.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidAuthentication` when the mode is another one (nothing is read or audited), when
+    /// `user.auth_time` is `None`, or when a reported value is invalid. `Inactive` when
+    /// `is_active` is false for the user. `Authorize` for an unknown or expired request or a CSRF mismatch.
+    pub async fn complete_login(
+        &self,
+        ctx: &RequestContext,
+        request_id: AuthorizationRequestId,
+        csrf: &OpaqueToken,
+        user: AuthenticatedUser,
+    ) -> Result<LoggedIn, LoginError> {
+        if !matches!(self.deps.config.login, LoginMode::External { .. }) {
+            return Err(LoginError::InvalidAuthentication(
+                "external login is not enabled",
+            ));
+        }
+        let mut uow = self.deps.store.begin().await?;
+        let target = self
+            .load_login_target(uow.as_mut(), request_id, csrf)
+            .await?;
+        finish_login(&self.deps, ctx, uow, target, user, "external", None).await
+    }
+
+    /// How the resource owner signs in (`ApplicationConfig::login`).
+    pub fn login_mode(&self) -> &LoginMode {
+        &self.deps.config.login
+    }
+
+    /// The first step of a login: the pending request (or deferred error) exists and the
+    /// CSRF token matches. The request stays locked in `uow`.
+    async fn load_login_target(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        request_id: AuthorizationRequestId,
+        csrf: &OpaqueToken,
+    ) -> Result<LoginTarget, LoginError> {
+        let now = self.deps.clock.now();
         let request = uow
             .authorization_requests()
             .find_for_update(request_id)
@@ -602,14 +677,18 @@ impl AuthorizationService {
         let (client_id, csrf_ok) = match &request {
             Some(request) => (request.client_id().clone(), request.verify_csrf(csrf)),
             None => {
-                let (deferred, _) = self.load_deferred(uow.as_mut(), request_id, now).await?;
+                let (deferred, _) = self.load_deferred(uow, request_id, now).await?;
                 (deferred.client_id().clone(), deferred.verify_csrf(csrf))
             }
         };
         if !csrf_ok {
             return Err(non_redirectable(NonRedirectableError::CsrfMismatch).into());
         }
-        password_login(deps, ctx, uow, Some(&client_id), credentials).await
+        Ok(LoginTarget {
+            client_id: Some(client_id),
+            request,
+            now,
+        })
     }
 
     /// Continues a stored request after login (same decision as the end of `start`).
@@ -626,7 +705,7 @@ impl AuthorizationService {
             Ok(found) => found,
             Err(e) if is_request_not_found(&e) => {
                 let (deferred, client) = self.load_deferred(uow.as_mut(), request_id, now).await?;
-                if session_subject(&self.deps, uow.as_mut(), session, now)
+                if signed_in(&self.deps, uow.as_mut(), session, now)
                     .await?
                     .is_none()
                 {
@@ -658,8 +737,8 @@ impl AuthorizationService {
             }
             Err(e) => return Err(e),
         };
-        let subject = session_subject(&self.deps, uow.as_mut(), session, now).await?;
-        self.proceed(ctx, uow, &client, request, subject, false, &signers)
+        let signed_in = signed_in(&self.deps, uow.as_mut(), session, now).await?;
+        self.proceed(ctx, uow, &client, request, signed_in, false, &signers)
             .await
     }
 
@@ -680,7 +759,7 @@ impl AuthorizationService {
         if !deferred.verify_csrf(csrf) {
             return Err(non_redirectable(NonRedirectableError::CsrfMismatch));
         }
-        if session_subject(&self.deps, uow.as_mut(), session, now)
+        if signed_in(&self.deps, uow.as_mut(), session, now)
             .await?
             .is_none()
         {
@@ -725,7 +804,12 @@ impl AuthorizationService {
         )
     }
 
-    /// Records the user's consent decision and returns the redirect target.
+    /// Records the user's consent decision. The outcome is `Redirect`, or
+    /// `ErrorRedirectConfirmation` when an approval ends with an error for a self-asserted
+    /// client (the session no longer satisfies the request).
+    ///
+    /// An approval is checked like `resume`; a session that has to be renewed is
+    /// `NonRedirectableError::LoginRequired`. A denial is not checked: no code is issued.
     pub async fn decide(
         &self,
         ctx: &RequestContext,
@@ -733,7 +817,7 @@ impl AuthorizationService {
         csrf: &OpaqueToken,
         session: Option<&OpaqueToken>,
         approve: bool,
-    ) -> Result<String, AuthorizeError> {
+    ) -> Result<AuthorizeOutcome, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
         let signers = PreparedSigners::prepare(deps.signing_keys.as_deref()).await;
@@ -742,8 +826,27 @@ impl AuthorizationService {
         if !request.verify_csrf(csrf) {
             return Err(non_redirectable(NonRedirectableError::CsrfMismatch));
         }
-        let Some(subject) = session_subject(&self.deps, uow.as_mut(), session, now).await? else {
-            return Err(non_redirectable(NonRedirectableError::LoginRequired));
+        let signed_in = signed_in(deps, uow.as_mut(), session, now).await?;
+        let login_required = || non_redirectable(NonRedirectableError::LoginRequired);
+        let (subject, authentication) = if approve {
+            let check = check_session(
+                &request,
+                signed_in.as_ref().map(|(_, authentication)| authentication),
+                &deps.config.acr_values_supported,
+                now,
+            );
+            match (check, signed_in) {
+                (SessionCheck::Reject(code), signed_in) => {
+                    let subject = signed_in.map(|(subject, _)| subject);
+                    return self
+                        .end_with_error(ctx, uow, &client, request, code, subject, false, &signers)
+                        .await;
+                }
+                (SessionCheck::Proceed, Some(signed_in)) => signed_in,
+                (SessionCheck::Proceed | SessionCheck::Login, _) => return Err(login_required()),
+            }
+        } else {
+            signed_in.ok_or_else(login_required)?
         };
         let not_found = |_| non_redirectable(NonRedirectableError::RequestNotFound);
         let mut events = Vec::new();
@@ -766,7 +869,9 @@ impl AuthorizationService {
             };
             uow.consents().upsert(&consent).await?;
             events.extend(consent_events(deps, ctx, &mut consent));
-            request.approve(subject, now).map_err(not_found)?;
+            request
+                .approve(subject, authentication, now)
+                .map_err(not_found)?;
             let (mut code, location) = self.issue_code(&signers, &client, &request, now)?;
             uow.authorization_requests().update(&request).await?;
             uow.authorization_codes().insert(&code).await?;
@@ -776,7 +881,7 @@ impl AuthorizationService {
             location
         } else {
             Self::use_up_request_uri(uow.as_mut(), &request, now).await?;
-            request.deny(subject, now).map_err(not_found)?;
+            request.deny(Some(subject), now).map_err(not_found)?;
             uow.authorization_requests().update(&request).await?;
             events.extend(request_events(deps, ctx, &mut request));
             location(
@@ -798,7 +903,7 @@ impl AuthorizationService {
         };
         append_all(uow.as_mut(), events).await?;
         uow.commit().await?;
-        Ok(location)
+        Ok(AuthorizeOutcome::Redirect { location })
     }
 
     /// Deletes the login session, if there is one.
@@ -916,7 +1021,99 @@ impl AuthorizationService {
         Ok((code, location))
     }
 
-    /// Step 12 of `start`: decides login / consent / code issuance and commits.
+    /// Ends a request that cannot be authorized without asking the user (authentication.md,
+    /// "エラーで終える"): denies it, uses up its `request_uri`, audits, and decides how the
+    /// error reaches the client. `subject` is that of the valid login session, if any.
+    /// `is_new` requests are not stored. Commits `uow`, unless signing the response fails. For a
+    /// self-asserted client nothing is signed here: the response is signed when the user confirms
+    /// (`confirm_error_redirect`).
+    #[allow(clippy::too_many_arguments)] // one more input of the same decision each
+    async fn end_with_error(
+        &self,
+        ctx: &RequestContext,
+        mut uow: Box<dyn UnitOfWork>,
+        client: &Client,
+        mut request: AuthorizationRequest,
+        code: AuthorizeErrorCode,
+        subject: Option<Subject>,
+        is_new: bool,
+        signers: &PreparedSigners,
+    ) -> Result<AuthorizeOutcome, AuthorizeError> {
+        let deps = &self.deps;
+        let now = deps.clock.now();
+        let signed_in = subject.is_some();
+        // Signed before anything is written: a signing failure leaves the request pending.
+        let location = if is_unverified(client) {
+            None
+        } else {
+            Some(location(
+                signers,
+                &ResponseTarget {
+                    issuer: &deps.config.issuer,
+                    client_id: client.id(),
+                    alg: client.authorization_signed_response_alg(),
+                    redirect_uri: request.redirect_uri(),
+                    signed: request.signed_response(),
+                },
+                &error_params(code.as_str(), code.description(), request.state()),
+                now,
+            )?)
+        };
+        Self::use_up_request_uri(uow.as_mut(), &request, now).await?;
+        request
+            .deny(subject, now)
+            .map_err(|_| non_redirectable(NonRedirectableError::RequestNotFound))?;
+        if !is_new {
+            uow.authorization_requests().update(&request).await?;
+        }
+        let events = request_events(deps, ctx, &mut request)
+            .into_iter()
+            .map(|event| event.detail("error", code.as_str()))
+            .collect();
+        append_all(uow.as_mut(), events).await?;
+
+        if let Some(location) = location {
+            uow.commit().await?;
+            return Err(AuthorizeError::Redirect {
+                location,
+                error: code,
+            });
+        }
+        // A self-asserted redirect URI: nobody who is not signed in is sent there, and a
+        // signed-in user is asked first.
+        if !signed_in {
+            uow.commit().await?;
+            return Err(AuthorizeError::LoginRejected);
+        }
+        let request_id = *request.id();
+        let record = request.to_record();
+        let prompt = ErrorRedirectPrompt {
+            client_name: client.name().as_inner().to_string(),
+            redirect_host: redirect_host(&record.redirect_uri),
+            error: code.as_str().to_owned(),
+        };
+        let deferred = DeferredAuthorizationError::create(
+            NewDeferredAuthorizationError {
+                id: request_id,
+                client_id: record.client_id,
+                redirect_uri: record.redirect_uri,
+                state: record.state,
+                error: code.as_str().to_owned(),
+                error_description: code.description().to_owned(),
+                csrf_token_hash: record.csrf_token_hash,
+                signed_response: record.signed_response,
+            },
+            now,
+            deps.config.authorization_request_ttl,
+        );
+        uow.deferred_authorization_errors()
+            .insert(&deferred)
+            .await?;
+        uow.commit().await?;
+        Ok(AuthorizeOutcome::ErrorRedirectConfirmation { request_id, prompt })
+    }
+
+    /// Step 12 of `start`: decides login / consent / code issuance / error and commits.
     #[allow(clippy::too_many_arguments)] // the keys are one more input of the same decision
     async fn proceed(
         &self,
@@ -924,19 +1121,34 @@ impl AuthorizationService {
         mut uow: Box<dyn UnitOfWork>,
         client: &Client,
         mut request: AuthorizationRequest,
-        subject: Option<Subject>,
+        signed_in: Option<SignedIn>,
         is_new: bool,
         signers: &PreparedSigners,
     ) -> Result<AuthorizeOutcome, AuthorizeError> {
         let deps = &self.deps;
         let now = deps.clock.now();
         let request_id = *request.id();
-        let Some(subject) = subject else {
-            if is_new {
-                uow.authorization_requests().insert(&request).await?;
+        let check = check_session(
+            &request,
+            signed_in.as_ref().map(|(_, authentication)| authentication),
+            &deps.config.acr_values_supported,
+            now,
+        );
+        let (subject, authentication) = match (check, signed_in) {
+            (SessionCheck::Reject(code), signed_in) => {
+                let subject = signed_in.map(|(subject, _)| subject);
+                return self
+                    .end_with_error(ctx, uow, client, request, code, subject, is_new, signers)
+                    .await;
             }
-            uow.commit().await?;
-            return Ok(AuthorizeOutcome::LoginRequired { request_id });
+            (SessionCheck::Proceed, Some(signed_in)) => signed_in,
+            (SessionCheck::Proceed | SessionCheck::Login, _) => {
+                if is_new {
+                    uow.authorization_requests().insert(&request).await?;
+                }
+                uow.commit().await?;
+                return Ok(AuthorizeOutcome::LoginRequired { request_id });
+            }
         };
         // RFC 8252 §8.6: a public client cannot be told apart from an impostor, so a remembered
         // consent never skips the prompt for it.
@@ -952,7 +1164,7 @@ impl AuthorizationService {
         if client.skip_consent() || covered {
             Self::use_up_request_uri(uow.as_mut(), &request, now).await?;
             request
-                .approve(subject, now)
+                .approve(subject, authentication, now)
                 .map_err(|_| non_redirectable(NonRedirectableError::RequestNotFound))?;
             let (mut code, location) = self.issue_code(signers, client, &request, now)?;
             if is_new {
@@ -967,6 +1179,22 @@ impl AuthorizationService {
             append_all(uow.as_mut(), events).await?;
             uow.commit().await?;
             return Ok(AuthorizeOutcome::Redirect { location });
+        }
+        // OpenID Connect Core 3.1.2.1: `prompt=none` never shows a screen.
+        if request.authentication_requirements().is_silent() {
+            let code = AuthorizeErrorCode::ConsentRequired;
+            return self
+                .end_with_error(
+                    ctx,
+                    uow,
+                    client,
+                    request,
+                    code,
+                    Some(subject),
+                    is_new,
+                    signers,
+                )
+                .await;
         }
         if is_new {
             uow.authorization_requests().insert(&request).await?;

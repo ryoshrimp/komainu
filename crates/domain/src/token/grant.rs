@@ -6,8 +6,8 @@ use time::OffsetDateTime;
 use super::event::GrantEvent;
 use crate::error::DomainError;
 use crate::{
-    AuthorizationCode, AuthorizationDetails, ClientId, DeviceAuthorization, ExtensionName, GrantId,
-    IssuerState, ResourceUri, ScopeSet, Subject, TokenHash,
+    AuthenticationContext, AuthorizationCode, AuthorizationDetails, ClientId, DeviceAuthorization,
+    ExtensionName, GrantId, IssuerState, ResourceUri, ScopeSet, Subject, TokenHash,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +96,7 @@ pub struct Grant {
     authorization_details: AuthorizationDetails,
     issuer_state: Option<IssuerState>,
     origin: GrantOrigin,
+    authentication: Option<AuthenticationContext>,
     status: GrantStatus,
     created_at: OffsetDateTime,
     #[aggregate(events)]
@@ -113,6 +114,8 @@ pub struct GrantRecord {
     pub authorization_details: AuthorizationDetails,
     pub issuer_state: Option<IssuerState>,
     pub origin: GrantOrigin,
+    /// The authentication of the resource owner; `None` for grants without a user login.
+    pub authentication: Option<AuthenticationContext>,
     pub status: GrantStatus,
     pub created_at: OffsetDateTime,
 }
@@ -123,7 +126,7 @@ impl Grant {
         code: &AuthorizationCode,
         now: OffsetDateTime,
     ) -> Grant {
-        Self::create(
+        let mut grant = Self::create(
             id,
             code.client_id().clone(),
             Some(code.subject().clone()),
@@ -135,7 +138,9 @@ impl Grant {
                 code_hash: *code.id(),
             },
             now,
-        )
+        );
+        grant.authentication = code.authentication().cloned();
+        grant
     }
 
     /// The grant a pre-authorized code is redeemed for. `resources` are the audiences of the
@@ -171,7 +176,7 @@ impl Grant {
         subject: Subject,
         now: OffsetDateTime,
     ) -> Grant {
-        Self::create(
+        let mut grant = Self::create(
             id,
             authorization.client_id().clone(),
             Some(subject),
@@ -183,7 +188,9 @@ impl Grant {
                 code_hash: *authorization.id(),
             },
             now,
-        )
+        );
+        grant.authentication = authorization.authentication().cloned();
+        grant
     }
 
     pub fn for_client_credentials(
@@ -281,6 +288,7 @@ impl Grant {
             authorization_details,
             issuer_state,
             origin,
+            authentication: None,
             status: GrantStatus::Active,
             created_at: now,
             events: Vec::new(),
@@ -355,6 +363,11 @@ impl Grant {
         &self.origin
     }
 
+    /// The authentication of the resource owner; `None` for grants without a user login.
+    pub fn authentication(&self) -> Option<&AuthenticationContext> {
+        self.authentication.as_ref()
+    }
+
     pub fn is_active(&self) -> bool {
         self.status == GrantStatus::Active
     }
@@ -369,6 +382,7 @@ impl Grant {
             authorization_details: self.authorization_details.clone(),
             issuer_state: self.issuer_state.clone(),
             origin: self.origin.clone(),
+            authentication: self.authentication.clone(),
             status: self.status,
             created_at: self.created_at,
         }
@@ -385,6 +399,7 @@ impl Grant {
             authorization_details: record.authorization_details,
             issuer_state: record.issuer_state,
             origin: record.origin,
+            authentication: record.authentication,
             status: record.status,
             created_at: record.created_at,
             events: Vec::new(),

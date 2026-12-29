@@ -59,8 +59,9 @@ mod flow {
     use http_body_util::BodyExt;
     use komainu::Komainu;
     use komainu::application::{
-        ApplicationConfig, AuthenticationOutcome, BoxFuture, LoginCredentials, RegisterClient,
-        RequestContext, ResourceOwnerAuthenticator, ScopeDefinition, StoreError, UnitOfWork,
+        ApplicationConfig, AuthenticatedUser, AuthenticationOutcome, BoxFuture, LoginCredentials,
+        RegisterClient, RequestContext, ResourceOwnerAuthenticator, ScopeDefinition, StoreError,
+        UnitOfWork,
     };
     use komainu::domain::{
         AccessTokenFormat, AccessTokenSettings, AuthorizationSettings, ClientName, ClientType,
@@ -319,7 +320,7 @@ mod flow {
         ) -> BoxFuture<'a, Result<AuthenticationOutcome, StoreError>> {
             Box::pin(async {
                 Ok(AuthenticationOutcome::Authenticated(
-                    Subject::try_new("ext-user".to_owned()).unwrap(),
+                    AuthenticatedUser::new(Subject::try_new("ext-user".to_owned()).unwrap()),
                 ))
             })
         }

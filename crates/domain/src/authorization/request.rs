@@ -6,8 +6,9 @@ use time::{Duration, OffsetDateTime};
 use super::event::AuthorizationRequestEvent;
 use crate::error::DomainError;
 use crate::{
-    AuthorizationDetails, AuthorizationRequestId, ClientId, IssuerState, Jkt, OpaqueToken,
-    PkceChallenge, RedirectUri, ResourceUri, ScopeSet, State, Subject, TokenHash,
+    AuthenticationContext, AuthenticationRequirements, AuthorizationDetails,
+    AuthorizationRequestId, ClientId, IssuerState, Jkt, OpaqueToken, PkceChallenge, RedirectUri,
+    ResourceUri, ScopeSet, State, Subject, TokenHash,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -70,6 +71,8 @@ pub struct NewAuthorizationRequest {
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
+    /// What the request asks of the authentication (`max_age`, `prompt` and others).
+    pub authentication_requirements: AuthenticationRequirements,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +99,9 @@ pub struct AuthorizationRequest {
     state: Option<State>,
     csrf_token_hash: TokenHash,
     pkce: PkceChallenge,
+    authentication_requirements: AuthenticationRequirements,
+    login_completed_at: Option<OffsetDateTime>,
+    authentication: Option<AuthenticationContext>,
     status: AuthorizationRequestStatus,
     subject: Option<Subject>,
     created_at: OffsetDateTime,
@@ -125,6 +131,12 @@ pub struct AuthorizationRequestRecord {
     pub state: Option<State>,
     pub csrf_token_hash: TokenHash,
     pub pkce: PkceChallenge,
+    /// What the request asks of the authentication (`max_age`, `prompt` and others).
+    pub authentication_requirements: AuthenticationRequirements,
+    /// When a login was last completed for this request.
+    pub login_completed_at: Option<OffsetDateTime>,
+    /// The authentication of the session that approved the request.
+    pub authentication: Option<AuthenticationContext>,
     pub status: AuthorizationRequestStatus,
     pub subject: Option<Subject>,
     pub created_at: OffsetDateTime,
@@ -153,6 +165,9 @@ impl AuthorizationRequest {
             state: new.state,
             csrf_token_hash: new.csrf_token_hash,
             pkce: new.pkce,
+            authentication_requirements: new.authentication_requirements,
+            login_completed_at: None,
+            authentication: None,
             status: AuthorizationRequestStatus::Pending,
             subject: None,
             created_at: now,
@@ -221,6 +236,25 @@ impl AuthorizationRequest {
         self.subject.as_ref()
     }
 
+    /// What the request asks of the authentication.
+    pub fn authentication_requirements(&self) -> &AuthenticationRequirements {
+        &self.authentication_requirements
+    }
+
+    /// When a login was last completed for this request.
+    pub fn login_completed_at(&self) -> Option<OffsetDateTime> {
+        self.login_completed_at
+    }
+
+    /// The authentication of the session that approved the request.
+    pub fn authentication(&self) -> Option<&AuthenticationContext> {
+        self.authentication.as_ref()
+    }
+
+    pub fn created_at(&self) -> OffsetDateTime {
+        self.created_at
+    }
+
     /// Whether the request carried a redirect_uri (needed by `AuthorizationCode::issue`).
     pub(super) fn redirect_uri_provided(&self) -> bool {
         self.redirect_uri_provided
@@ -236,56 +270,65 @@ impl AuthorizationRequest {
         self.csrf_token_hash.ct_eq(&presented.hash())
     }
 
+    /// Records that a login was completed for this request. Records no event; a second
+    /// login overwrites the time.
+    pub fn complete_login(&mut self, now: OffsetDateTime) -> Result<(), AuthorizationRequestError> {
+        self.ensure_open(now)?;
+        self.login_completed_at = Some(now);
+        self.updated_at = now;
+        Ok(())
+    }
+
+    /// Approves the request and records the authentication of the approving session.
     pub fn approve(
         &mut self,
         subject: Subject,
+        authentication: AuthenticationContext,
         now: OffsetDateTime,
     ) -> Result<(), AuthorizationRequestError> {
-        self.decide(subject, now, AuthorizationRequestStatus::Approved)
+        self.ensure_open(now)?;
+        self.status = AuthorizationRequestStatus::Approved;
+        self.subject = Some(subject.clone());
+        self.authentication = Some(authentication);
+        self.updated_at = now;
+        self.record_event(AuthorizationRequestEvent::Approved {
+            request_id: self.id,
+            client_id: self.client_id.clone(),
+            subject,
+            scope: self.scope.clone(),
+            occurred_at: now,
+        });
+        Ok(())
     }
 
+    /// Denies the request. `subject` is `None` when nobody is signed in.
     pub fn deny(
         &mut self,
-        subject: Subject,
+        subject: Option<Subject>,
         now: OffsetDateTime,
     ) -> Result<(), AuthorizationRequestError> {
-        self.decide(subject, now, AuthorizationRequestStatus::Denied)
+        self.ensure_open(now)?;
+        self.status = AuthorizationRequestStatus::Denied;
+        self.subject = subject.clone();
+        self.updated_at = now;
+        self.record_event(AuthorizationRequestEvent::Denied {
+            request_id: self.id,
+            client_id: self.client_id.clone(),
+            subject,
+            scope: self.scope.clone(),
+            occurred_at: now,
+        });
+        Ok(())
     }
 
-    fn decide(
-        &mut self,
-        subject: Subject,
-        now: OffsetDateTime,
-        status: AuthorizationRequestStatus,
-    ) -> Result<(), AuthorizationRequestError> {
+    /// Pending and not expired.
+    fn ensure_open(&self, now: OffsetDateTime) -> Result<(), AuthorizationRequestError> {
         if self.status != AuthorizationRequestStatus::Pending {
             return Err(AuthorizationRequestError::NotPending);
         }
         if self.is_expired(now) {
             return Err(AuthorizationRequestError::Expired);
         }
-        self.status = status;
-        self.subject = Some(subject.clone());
-        self.updated_at = now;
-        let (request_id, client_id, scope, occurred_at) =
-            (self.id, self.client_id.clone(), self.scope.clone(), now);
-        self.record_event(if status == AuthorizationRequestStatus::Approved {
-            AuthorizationRequestEvent::Approved {
-                request_id,
-                client_id,
-                subject,
-                scope,
-                occurred_at,
-            }
-        } else {
-            AuthorizationRequestEvent::Denied {
-                request_id,
-                client_id,
-                subject,
-                scope,
-                occurred_at,
-            }
-        });
         Ok(())
     }
 
@@ -305,6 +348,9 @@ impl AuthorizationRequest {
             state: self.state.clone(),
             csrf_token_hash: self.csrf_token_hash,
             pkce: self.pkce.clone(),
+            authentication_requirements: self.authentication_requirements.clone(),
+            login_completed_at: self.login_completed_at,
+            authentication: self.authentication.clone(),
             status: self.status,
             subject: self.subject.clone(),
             created_at: self.created_at,
@@ -330,6 +376,9 @@ impl AuthorizationRequest {
             state: record.state,
             csrf_token_hash: record.csrf_token_hash,
             pkce: record.pkce,
+            authentication_requirements: record.authentication_requirements,
+            login_completed_at: record.login_completed_at,
+            authentication: record.authentication,
             status: record.status,
             subject: record.subject,
             created_at: record.created_at,
@@ -378,6 +427,7 @@ pub(super) mod tests {
                 state: Some(State::try_new("xyz".to_owned()).unwrap()),
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),
+                authentication_requirements: AuthenticationRequirements::default(),
             },
             t0(),
             Duration::seconds(600),
@@ -388,15 +438,41 @@ pub(super) mod tests {
         Subject::try_new("u1".to_owned()).unwrap()
     }
 
+    pub fn authentication() -> AuthenticationContext {
+        let pwd = crate::Amr::try_new("pwd".to_owned()).unwrap();
+        AuthenticationContext::try_new(t0(), None, vec![pwd]).unwrap()
+    }
+
+    #[test]
+    fn complete_login_only_while_open_and_overwrites() {
+        let mut req = request(true);
+        let later = t0() + Duration::seconds(5);
+        req.complete_login(t0()).unwrap();
+        req.complete_login(later).unwrap();
+        assert_eq!(req.login_completed_at(), Some(later));
+        assert!(req.pull_events().is_empty());
+        assert_eq!(
+            req.complete_login(t0() + Duration::seconds(600)),
+            Err(AuthorizationRequestError::Expired)
+        );
+        req.deny(None, t0()).unwrap();
+        assert_eq!(req.subject(), None);
+        assert_eq!(req.authentication(), None);
+        assert_eq!(
+            req.complete_login(t0()),
+            Err(AuthorizationRequestError::NotPending)
+        );
+    }
+
     #[test]
     fn approve_and_deny_once() {
         let mut req = request(true);
         assert_eq!(req.status(), AuthorizationRequestStatus::Pending);
-        req.approve(subject(), t0()).unwrap();
+        req.approve(subject(), authentication(), t0()).unwrap();
         assert_eq!(req.status(), AuthorizationRequestStatus::Approved);
         assert_eq!(req.subject(), Some(&subject()));
         assert_eq!(
-            req.deny(subject(), t0()),
+            req.deny(Some(subject()), t0()),
             Err(AuthorizationRequestError::NotPending)
         );
         assert!(matches!(
@@ -405,7 +481,7 @@ pub(super) mod tests {
         ));
 
         let mut req = request(true);
-        req.deny(subject(), t0()).unwrap();
+        req.deny(Some(subject()), t0()).unwrap();
         assert!(matches!(
             req.pull_events().as_slice(),
             [AuthorizationRequestEvent::Denied { .. }]
@@ -419,15 +495,15 @@ pub(super) mod tests {
         assert!(!req.is_expired(expiry - Duration::seconds(1)));
         assert!(req.is_expired(expiry));
         assert_eq!(
-            req.approve(subject(), expiry),
+            req.approve(subject(), authentication(), expiry),
             Err(AuthorizationRequestError::Expired)
         );
         assert_eq!(req.status(), AuthorizationRequestStatus::Pending);
 
-        req.approve(subject(), t0()).unwrap();
+        req.approve(subject(), authentication(), t0()).unwrap();
         // Both not pending and expired: NotPending wins.
         assert_eq!(
-            req.approve(subject(), expiry),
+            req.approve(subject(), authentication(), expiry),
             Err(AuthorizationRequestError::NotPending)
         );
     }
@@ -499,6 +575,7 @@ pub(super) mod tests {
                 state: None,
                 csrf_token_hash: token("csrf").hash(),
                 pkce: pkce(),
+                authentication_requirements: AuthenticationRequirements::default(),
             },
             t0(),
             Duration::MAX,

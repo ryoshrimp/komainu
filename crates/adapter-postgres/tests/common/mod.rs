@@ -129,6 +129,7 @@ pub fn gid(n: u128) -> GrantId {
 
 pub fn grant_record(n: u128, client: &str) -> GrantRecord {
     GrantRecord {
+        authentication: None,
         id: gid(n),
         client_id: cid(client),
         subject: Some(subject("alice")),
